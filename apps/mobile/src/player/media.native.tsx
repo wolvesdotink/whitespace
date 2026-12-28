@@ -7,11 +7,11 @@ import { Dimensions } from "react-native";
 import { RECORDINGS_OFFERED } from "../recordings/offered";
 import type { Seat } from "./PhonePlayer";
 
+export { placed } from "../recordings/nativeRecordings";
 export { PhonePlayer as Player } from "./PhonePlayer";
 
-/** Whether this build plays the videos and sounds of posts, and those of stories. */
+/** Whether this build plays videos and sounds. */
 export const PLAYS = RECORDINGS_OFFERED;
-export const PLAYS_STORIES = false;
 
 /** `attach` of `@whitespace/crypto/feed` for a phone: plays `open` in `seat` until the answer is called. */
 export function attach(
@@ -36,10 +36,4 @@ export function attach(
     failed,
   );
   return feed.detach;
-}
-
-/** A kept story has its video as a file of the browser, and no phone plays one yet. */
-export function attachKept(_: unknown, __: unknown, failed: () => void): () => void {
-  failed();
-  return () => undefined;
 }

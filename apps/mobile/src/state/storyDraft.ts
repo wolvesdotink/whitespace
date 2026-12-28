@@ -418,7 +418,7 @@ export class StoryDraftStore {
     const photos = next.kind === "photo" ? 1 : 0;
     const voice = next.voice?.id ?? next.unreadVoice;
     const words = { text, language, paidPartnership, voice, partnership: next.partnership };
-    this.#kept.keep("story", { ...words, photos, sent });
+    this.#kept.keep("story", { ...words, photos, recording: next.kind === "video", sent });
     for (const listener of this.#listeners) listener();
   }
 
@@ -654,7 +654,7 @@ export class StoryDraftStore {
       return true;
     }
     published.set();
-    const lost = took === "full" || took === "failed";
+    const lost = took !== "off" && took !== "kept";
     this.#announcer.say(lost ? "storyWriter.publishedNotKept" : "storyWriter.published");
     return true;
   }

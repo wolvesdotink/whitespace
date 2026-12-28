@@ -1,6 +1,6 @@
 import { Notice, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
-import { useRouter } from "expo-router";
+import { useIsFocused, useRouter } from "expo-router";
 import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { type TextInput, View } from "react-native";
@@ -182,6 +182,12 @@ export function StoryWriter({
   const kept = holdsSigned(draft);
   const kit = api.photos;
   const videos = api.recordings?.stories === true ? api.recordings : undefined;
+
+  const isAtWork =
+    making || sending || (status.kind === "waiting" && status.reason === "scan_pending");
+  const stayAwake =
+    useIsFocused() && draft.kind === "video" && isAtWork ? api.recordings?.stayAwake : undefined;
+  useEffect(() => stayAwake?.(), [stayAwake]);
 
   const publish = async () => {
     if (await storyDraft.publish(language, published)) {

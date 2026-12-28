@@ -22,7 +22,7 @@ import { renderScreens } from "../testing/screens";
 
 jest.mock("../members/offered", () => ({ PLACES_OFFERED: true, VOICES_OFFERED: true }));
 jest.mock("../player/RecordingPlayer", () => ({ RecordingPlayer: () => null }));
-jest.mock("../player/media", () => ({ PLAYS: true, PLAYS_STORIES: true }));
+jest.mock("../player/media", () => ({ PLAYS: true }));
 /** What a build plays: a phone build may have no player, and says so in `PLAYS`. */
 const player = jest.requireMock<{ PLAYS: boolean }>("../player/media");
 

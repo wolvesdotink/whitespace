@@ -21,6 +21,7 @@ const recordings: {
   derivations: [string, string, string];
   converted: string;
   of_poster: string;
+  story: Record<"story" | "story_id" | "record" | "manifest" | "standing" | "derivation", string>;
   objects: string[];
 } = JSON.parse(readFileSync(join(__dirname, "fixtures", "recordings.json"), "utf8"));
 
@@ -61,7 +62,7 @@ async function opened() {
     return { ok: true as const, bytes, mediaType: null };
   };
   const versions = (derivation: string) => viewer.verifyImageVersions(input, [fromHex(derivation)]);
-  return { blocks, objectsOf, ofDraft, load, versions };
+  return { viewer, blocks, objectsOf, ofDraft, load, versions };
 }
 
 test("a post says what a video and a recording show, and its derivations what they play", async () => {
@@ -97,6 +98,27 @@ test("a post says what a video and a recording show, and its derivations what th
   const long = await readPlayback(objectsOf(2), load);
   const starts = long.kind === "ready" && long.versions[0].segments.map(({ start }) => start);
   expect(starts).toEqual([0, 6, 12, 18, 24, 30, 36, 42, 48, 54]);
+});
+
+test("a video story says what it shows, and its derivation what it plays", async () => {
+  const { viewer, blocks } = await opened();
+  const { derivation, ...story } = recordings.story;
+  const input = {
+    record: fromHex(story.record),
+    story: fromHex(story.story),
+    manifest: fromHex(story.manifest),
+    standings: [fromHex(story.standing)],
+    requestedStory: fromHex(story.story_id),
+    requestedAccount: f.account,
+  };
+  const { content } = viewer.verifyStory(input);
+  const film = { kind: "video", width: 180, height: 320, altText: "The tide." };
+  expect(content).toMatchObject({ ...film, recordingOriginal: blocks[0]?.recordingOriginal });
+  const signed = fromHex(derivation);
+  const playlist = { contentId: expect.any(String), size: 10 };
+  expect(viewer.verifyStoryDerivation(input, signed, false)).toMatchObject([playlist]);
+  const ofPost = fromHex(recordings.derivations[0]);
+  expect(() => viewer.verifyStoryDerivation(input, ofPost, false)).toThrow();
 });
 
 test("the poster has the smaller versions of its derivation", async () => {

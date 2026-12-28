@@ -84,7 +84,7 @@ it("drops nothing to make room, and says which story it did not keep", async () 
   const archive = await turnedOn(store, 1_000);
   expect(await archive.keep(pictured("a"), photo)).toBe("kept");
   expect(await archive.keep(pictured("b"), photo)).toBe("full");
-  expect(["a", "b"].map((id) => archive.missed(id))).toEqual([false, true]);
+  expect(["a", "b"].map((id) => archive.missed(id))).toEqual([undefined, "full"]);
   expect((await found(store)).ids).toEqual(["a"]);
 });
 
@@ -98,7 +98,7 @@ it("leaves nothing of a story whose photo the device refuses", async () => {
   });
   const archive = await turnedOn(refusing);
   expect(await archive.keep(pictured("a"), photo)).toBe("failed");
-  expect(archive.missed("a")).toBe(true);
+  expect(archive.missed("a")).toBe("failed");
   expect((await found(store)).ids).toEqual([]);
 });
 
@@ -170,6 +170,15 @@ it("shows an open page a story once its files are there, and says nothing of one
   expect(pictures).toEqual([]);
   expect(await archive.keep(filmed("b"), film)).toBe("kept");
   expect(await Promise.all(pictures)).toEqual([PHOTO]);
+});
+
+it("keeps no video over the most a phone takes, reads none of it, and says so", async () => {
+  const store = new MemorySecretStore();
+  const archive = new StoryArchive(OWN, store, undefined, FILM.length - 1);
+  await archive.turn(true);
+  expect(await archive.keep(filmed("a"), none)).toBe("large");
+  expect(archive.missed("a")).toBe("large");
+  expect((await found(store)).ids).toEqual([]);
 });
 
 it("names each file of a video in the record, so that an app from before videos erases both and shows neither", async () => {

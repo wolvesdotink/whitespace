@@ -211,6 +211,14 @@ it("keeps the own stories as they were published, none of an organisation, and s
   expect(archive.getSnapshot()).toMatchObject({ stories: kept });
 });
 
+it("says that no copy stayed of a video over the most a phone keeps", async () => {
+  const { store, archive, said, publish } = setup();
+  jest.spyOn(archive, "keep").mockResolvedValue("large");
+  store.setText("Fog.");
+  expect(await publish()).toBe(true);
+  expect(said()).toBe("storyWriter.publishedNotKept");
+});
+
 it("mentions one person in a photo story, and nobody in the text that comes after it", async () => {
   const { store, memory, publish } = setup();
   const mention = { account: "b".repeat(32), name: "Aurelia", handle: "aurelia" };

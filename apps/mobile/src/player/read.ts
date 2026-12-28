@@ -25,7 +25,7 @@ export type PostRecording = {
    * a story shows. A post's asks the hub for the post again first, so that a
    * video taken down since does not start; a story's was read with its list.
    * Each download, now and later, goes the way that `way` says. A draft gives the address of its file instead, and a kept story
-   * its file, which is read once it is to play, or `null` if it is gone.
+   * the bytes of its file, which are read once it is to play, or `null` if they are gone.
    */
   readonly open:
     | {
@@ -33,6 +33,6 @@ export type PostRecording = {
         readonly account: string;
         readonly read: (signal: AbortSignal, way: RecordingWay) => Promise<RecordingRead>;
       }
-    | { readonly file: () => Promise<Blob | null> }
+    | { readonly file: () => Promise<Uint8Array | null> }
     | string;
 };

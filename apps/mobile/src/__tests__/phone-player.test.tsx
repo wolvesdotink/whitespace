@@ -5,12 +5,16 @@
 import type { RecordingRead } from "@whitespace/crypto/feed";
 import { feedPhone } from "@whitespace/crypto/phone-feed";
 import { MESSAGES } from "@whitespace/i18n";
+import { File } from "expo-file-system";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { useState } from "react";
+import { View } from "react-native";
+import { attachKept } from "../player/kept";
 import { RecordingPlayer } from "../player/RecordingPlayer";
 import type { PostRecording } from "../player/read";
 import { storesFor } from "../state/accountStores";
 import type { ImageStore } from "../state/images";
+import { flush } from "../testing/manualClock";
 import { memoryApi } from "../testing/memoryApi";
 import { renderScreens, turnApp } from "../testing/screens";
 
@@ -244,4 +248,154 @@ it("pauses a sound as the app leaves the screen, and waits for a press after tha
   await turnApp("active");
   expect(player.playing).toBe(false);
   expect(button("recording.play")).toBeOnTheScreen();
+});
+
+afterEach(() => jest.useRealTimers());
+let setPlays: (plays: boolean) => void = () => {};
+/** A video as the viewer of stories shows it, which says when it plays. */
+function Viewer({ open, store, heard }: ViewerProps) {
+  const [playing, set] = useState(true);
+  setPlays = set;
+  return (
+    <RecordingPlayer
+      recording={{ ...recording("video"), open }}
+      store={store}
+      near
+      testID="r0"
+      drive={{
+        playing,
+        onPlaying: (plays) => {
+          heard.push(plays);
+          set(plays);
+        },
+        onEnd: () => heard.push("end"),
+        onTap: (across) => heard.push(across),
+      }}
+      over={<View testID="words" />}
+    />
+  );
+}
+type ViewerProps = { open: PostRecording["open"]; store: ImageStore; heard: unknown[] };
+async function driven(open: PostRecording["open"]) {
+  const { api } = memoryApi();
+  const heard: unknown[] = [];
+  const { images } = storesFor(api);
+  const index = () => <Viewer open={open} store={images} heard={heard} />;
+  await renderScreens(api, { index }, "/");
+  return { heard, set: (plays: boolean) => act(async () => setPlays(plays)) };
+}
+
+it("plays a story as its viewer says, without sound, and tells it of a tap, a stop and the end", async () => {
+  const { heard, set } = await driven(recording("video").open);
+  await act(async () => feeds[0]?.play("http://127.0.0.1:1/s/list", 0));
+  const [player] = mockPlayers;
+  if (player === undefined) throw new Error("no player");
+  expect(player).toMatchObject({ playing: true, muted: true });
+  expect(screen.getByTestId("words")).toBeOnTheScreen();
+  await player.tells("sourceLoad", { duration: 100 });
+  await player.tells("playingChange", { status: "readyToPlay" });
+  expect(screen.queryByRole("button", { name: en["recording.pause"] })).toBeNull();
+  await set(false);
+  expect(player.playing).toBe(false);
+  await set(true);
+  expect(player.playing).toBe(true);
+  expect(heard).toEqual([]);
+
+  const picture = screen.getByTestId("r0-tap");
+  await fireEvent(picture, "layout", { nativeEvent: { layout: { width: 200 } } });
+  await fireEvent.press(picture, { nativeEvent: { locationX: 150 } });
+  jest.useFakeTimers();
+  const wait = () => act(async () => jest.advanceTimersByTime(400));
+  // It ran out of bytes for a moment, and says so as it has them again.
+  await player.tells("playingChange", { playing: false });
+  await player.tells("playingChange", { playing: true });
+  await wait();
+  await player.tells("playingChange", { playing: false, status: "loading" });
+  await wait();
+  expect(heard).toEqual([0.75]);
+  // A call that comes in.
+  await player.tells("playingChange", { status: "readyToPlay" });
+  await wait();
+  expect(heard).toEqual([0.75, false]);
+  // Played on by the button of a headset.
+  await player.tells("playingChange", { playing: true });
+  expect(heard).toEqual([0.75, false, true]);
+  await turnApp("background");
+  await set(true);
+  // A player stops at its end before it says so.
+  await player.tells("playingChange", { playing: false });
+  await player.tells("playToEnd");
+  await wait();
+  expect(heard).toEqual([0.75, false, true, false, "end"]);
+});
+
+it("counts a stop from the last one, and no longer once the person pressed", async () => {
+  await show(recording("video"));
+  const player = await plays();
+  jest.useFakeTimers();
+  const wait = (ms: number) => act(async () => jest.advanceTimersByTime(ms));
+  const stops = () => player.tells("playingChange", { playing: false });
+  await stops();
+  // A start in between is over by the time that its event comes.
+  await stops();
+  await wait(300);
+  await player.tells("playingChange", { playing: true });
+  await stops();
+  await wait(300);
+  expect(button("recording.pause")).toBeOnTheScreen();
+  await wait(100);
+  expect(button("recording.play")).toBeOnTheScreen();
+
+  await press("recording.play");
+  await press("recording.pause");
+  await stops();
+  await press("recording.play");
+  // The system has not begun yet.
+  Object.assign(player, { playing: false });
+  await wait(400);
+  expect(button("recording.pause")).toBeOnTheScreen();
+});
+
+it("plays a kept video from a file that goes with the player", async () => {
+  const { set } = await driven({ file: async () => Uint8Array.of(1, 2, 3) });
+  await flush();
+  const uri = mockPlayers[0]?.sources[0]?.uri ?? "";
+  expect(uri).toMatch(/\/whitespace-recordings\/[0-9a-f]{32}\.mp4$/);
+  expect(await new File(uri).bytes()).toEqual(Uint8Array.of(1, 2, 3));
+  await set(false);
+  expect(new File(uri).exists).toBe(true);
+  await screen.unmount();
+  expect(new File(uri).exists).toBe(false);
+});
+
+it.each([
+  [
+    "throws",
+    () => () => {
+      throw new Error("no player");
+    },
+  ],
+  [
+    "fails at once",
+    (stop: () => void) => () => {
+      stop();
+      return () => {};
+    },
+  ],
+])("deletes the file of a kept video when the player %s", async (_, playOf) => {
+  let uri = "";
+  const failed = jest.fn();
+  const play = playOf(() => detach());
+  const detach = attachKept(
+    async () => Uint8Array.of(1),
+    (address) => {
+      uri = address;
+      expect(new File(uri).exists).toBe(true);
+      return play();
+    },
+    failed,
+  );
+  await flush();
+  expect(uri).not.toBe("");
+  expect(new File(uri).exists).toBe(false);
 });

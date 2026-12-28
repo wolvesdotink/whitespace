@@ -3,10 +3,13 @@
 // it, and it goes with the account (`eraseStoryArchive`).
 
 import type { SecretStore, StoryWords } from "@whitespace/crypto";
+import { Platform } from "react-native";
 import type { Outcome } from "../session/controller";
 
 /** What one device keeps at most, with the photos and videos. */
 export const ARCHIVE_MAX_BYTES = 300 * 2 ** 20;
+/** The largest video it keeps. A phone seals the file in one piece, in its memory. */
+export const KEPT_VIDEO_MAX_BYTES = Platform.OS === "web" ? ARCHIVE_MAX_BYTES : 50_000_000;
 
 /** A photo of a kept story, or the picture of its video, without its bytes. */
 export type KeptPhoto = {
@@ -59,8 +62,11 @@ export type ShownArchive =
       readonly bytes: number;
     };
 
-/** What became of a story the hub took: `failed` where the device refused or the session ended. */
-export type Keeping = "off" | "kept" | "full" | "failed";
+/**
+ * What became of a story the hub took: `large` for a video over
+ * `KEPT_VIDEO_MAX_BYTES`, `failed` where the device refused or the session ended.
+ */
+export type Keeping = "off" | "kept" | "large" | "full" | "failed";
 
 const RECORD = "story-archive";
 /** What the file `id` of the record is stored under: a photo has the id of its story. */
@@ -163,16 +169,23 @@ export class StoryArchive {
   readonly #account: string;
   readonly #store: SecretStore;
   readonly #most: number;
+  readonly #mostVideo: number;
   readonly #listeners = new Set<() => void>();
   /** The stories in the record whose files are on their way. No page shows them yet. */
   readonly #storing = new Set<string>();
-  readonly #missed = new Set<string>();
+  readonly #missed = new Map<string, Keeping>();
   #shown: ShownArchive = { kind: "reading" };
 
-  constructor(account: string, store: SecretStore, most = ARCHIVE_MAX_BYTES) {
+  constructor(
+    account: string,
+    store: SecretStore,
+    most = ARCHIVE_MAX_BYTES,
+    mostVideo = KEPT_VIDEO_MAX_BYTES,
+  ) {
     this.#account = account;
     this.#store = store;
     this.#most = most;
+    this.#mostVideo = mostVideo;
   }
 
   getSnapshot = (): ShownArchive => this.#shown;
@@ -265,7 +278,7 @@ export class StoryArchive {
     this.#storing.delete(story.id);
     if (keeping === "failed") await this.remove(story.id);
     else if (keeping === "kept" && story.photo !== null) await this.read();
-    if (keeping === "full" || keeping === "failed") this.#missed.add(story.id);
+    if (keeping !== "off" && keeping !== "kept") this.#missed.set(story.id, keeping);
     return keeping;
   }
 
@@ -275,15 +288,16 @@ export class StoryArchive {
     await this.#change((archive) => {
       const next = { ...archive, stories: [story, ...archive.stories] };
       const fits = fileBytes(next) + encoded(next).length <= this.#most;
-      entered.keeping = !archive.on ? "off" : fits ? "kept" : "full";
+      const large = (story.video?.size ?? 0) > this.#mostVideo;
+      entered.keeping = !archive.on ? "off" : large ? "large" : fits ? "kept" : "full";
       return entered.keeping === "kept" ? next : null;
     });
     return entered.keeping;
   }
 
-  /** Whether this tab was to keep the story and could not. */
-  missed(id: string): boolean {
-    return this.#missed.has(id);
+  /** Why this tab did not keep the story, if it was to. */
+  missed(id: string): Keeping | undefined {
+    return this.#missed.get(id);
   }
 
   /** Deletes the copy of a story, if there is one. */

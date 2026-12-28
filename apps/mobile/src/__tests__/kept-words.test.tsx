@@ -46,6 +46,9 @@ function start(
   return { memory, storage, ...storesFor(memory.api) };
 }
 
+type Stores = ReturnType<typeof start>;
+const FILM = { name: "sea.mp4", blob: new Blob(["sea"]) };
+
 const notices = ({ memory }: ReturnType<typeof start>) =>
   renderScreens(memory.api, {
     index: () => <AccountNotices api={memory.api} onShown={() => {}} onStopped={() => {}} />,
@@ -165,17 +168,22 @@ describe("while the person writes", () => {
   });
 });
 
-it("brings the words of a post back without its video, and says so", async () => {
+it.each([
+  ["a post", (store: Stores) => void store.draft.addRecording(FILM)],
+  ["a story", (store: Stores) => void store.storyDraft.addVideo(FILM)],
+])("brings the words of %s back without its video, and says so", async (_, add) => {
   const never = () => new Promise<null>(() => {});
-  const kit = { stories: false, pick: never, copy: never, poster: never };
+  const kit = { stories: true, pick: never, copy: never, poster: never };
   const first = start(memoryStorage(), {}, kit);
   first.draft.setText("The sea");
-  void first.draft.addRecording({ name: "sea.mp4", blob: new Blob(["sea"]) });
+  first.storyDraft.setText("The sea");
+  add(first);
   await turn("background");
   const next = start(first.storage);
   await notices(next);
   expect(await screen.findByText(en["cutOff.recording"])).toBeOnTheScreen();
   expect(next.draft.getSnapshot()).toMatchObject({ text: "The sea", recording: null });
+  expect(next.storyDraft.getSnapshot()).toMatchObject({ kind: "text", text: "The sea" });
 });
 
 it("keeps nothing of a post and a story that went out behind other apps", async () => {

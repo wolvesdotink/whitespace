@@ -1457,6 +1457,7 @@
   "stories.deleteConfirm": "Diese Story löschen? Sie endet sofort für alle und lässt sich nicht wiederherstellen. Für jede Story gilt: Hat sie jemand gemeldet, kann die Moderation sie mit ihrem Foto oder Video noch sehen, bis der Fall abgeschlossen ist.",
   "stories.deleteKept": "Auch die Kopie auf diesem Gerät geht.",
   "stories.notKept": "Dieses Gerät konnte von dieser Story keine Kopie behalten. „Behaltene Storys“ in deinem Konto zeigt, wie viel Platz noch ist.",
+  "stories.notKeptLarge": "Dieses Handy behält von dieser Story keine Kopie, weil ihr Video größer als {most} ist.",
   "stories.deleted": "Story gelöscht.",
   "stories.project.by": "Story von {name}, im Projekt {project}.",
   "stories.project.off": "Deine Story wurde aus dem Projekt {project} genommen. Nur du siehst sie noch, bis sie zu Ende ist.",

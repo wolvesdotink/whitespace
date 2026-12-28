@@ -525,15 +525,28 @@ it("says of a story's video what is wrong with its description, and that the hub
   storyDraft.setRights(true);
   const problem = { kind: "story_text", code: "invalid_characters" } as const;
   memory.imageStorySteps({ kind: "refused", problem, signed: false });
-  await renderScreens(api, { index: () => <StoryWriter api={api} /> }, "/");
+  let awake = false;
+  const stayAwake = () => {
+    awake = true;
+    return () => {
+      awake = false;
+    };
+  };
+  const shown = Object.assign(api, {
+    recordings: api.recordings && { ...api.recordings, stayAwake },
+  });
+  await renderScreens(shown, { index: () => <StoryWriter api={shown} /> }, "/");
   await act(() => storyDraft.publish("en", { set: jest.fn() }));
   expect(screen.getByText(MESSAGES.en["storyWriter.error.characters"])).toBeOnTheScreen();
+  expect(awake).toBe(false);
   memory.imageStorySteps({ kind: "retry", reason: "scan_pending", after: 5, signed: false });
   await act(() => {
     void storyDraft.publish("en", { set: jest.fn() });
     return flush();
   });
   expect(screen.getByTestId("story-checking")).toHaveTextContent(MESSAGES.en["compose.wait.scan"]);
+  // The screen of a phone, which would end the wait as it locks itself.
+  expect(awake).toBe(true);
   const stop = () => screen.queryByRole("button", { name: MESSAGES.en["compose.stop"] });
   await fireEvent.press(screen.getByRole("button", { name: MESSAGES.en["compose.stop"] }));
   expect(screen.queryByTestId("story-checking")).toBeNull();

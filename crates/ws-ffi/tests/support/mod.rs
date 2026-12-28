@@ -116,7 +116,7 @@ pub struct Published {
     pub manifest: Option<Vec<u8>>,
 }
 
-/// One published image story and the answers that let a viewer verify it.
+/// One published story with media and the answers that let a viewer verify it.
 pub struct PublishedStory {
     pub story: Vec<u8>,
     pub story_id_text: String,
@@ -424,9 +424,7 @@ impl Keys {
         }
     }
 
-    /// An image story by `device`, created 600 seconds before `now`, with
-    /// a manifest that expires `lifetime` seconds later and a publication
-    /// record.
+    /// An image story, as [`Self::publish_media_story`] makes one.
     fn publish_story(&self, now: u64, lifetime: u64, standing: Vec<u8>) -> PublishedStory {
         let original = ContentId::of(b"the fixture's story image");
         let entry = ObjectEntry::new(
@@ -437,8 +435,26 @@ impl Keys {
             Vec::new(),
         )
         .unwrap();
+        let image = ImageBlock::new(original, AspectRatio::Portrait9x16, "A story image.").unwrap();
+        self.publish_media_story(now, lifetime, standing, vec![entry], |manifest| {
+            StoryContent::Image { manifest, image }
+        })
+    }
+
+    /// A story by `device` of the originals `entries`, created 600 seconds
+    /// before `now`, with a manifest that expires `lifetime` seconds later
+    /// and a publication record.
+    fn publish_media_story(
+        &self,
+        now: u64,
+        lifetime: u64,
+        standing: Vec<u8>,
+        entries: Vec<ObjectEntry>,
+        content: impl FnOnce(ContentId) -> StoryContent,
+    ) -> PublishedStory {
+        let original = entries[0].id();
         let created = at(now, -600);
-        let manifest = Manifest::new(self.account, created, vec![entry])
+        let manifest = Manifest::new(self.account, created, entries)
             .unwrap()
             .with_expiry(created.saturating_add(lifetime))
             .unwrap();
@@ -448,12 +464,7 @@ impl Keys {
             &self.device,
         );
         let manifest_id = ContentId::of(&manifest);
-        let image = ImageBlock::new(original, AspectRatio::Portrait9x16, "A story image.").unwrap();
-        let content = StoryContent::Image {
-            manifest: manifest_id,
-            image,
-        };
-        let story = Story::new(self.account, created, content)
+        let story = Story::new(self.account, created, content(manifest_id))
             .unwrap()
             .with_language(Some(LanguageTag::parse("en").unwrap()));
         let story = envelope(
@@ -784,6 +795,9 @@ pub struct Recordings {
     pub by_another_key: Vec<u8>,
     /// Every object a provider holds: the poster and the derived ones.
     pub objects: Vec<Vec<u8>>,
+    /// A video story, and the hub's derivation, whose one object is not kept.
+    pub story: PublishedStory,
+    pub of_story: Vec<u8>,
 }
 
 impl Recordings {
@@ -937,8 +951,41 @@ impl Recordings {
             .unwrap()
             .to_payload_bytes()
             .unwrap();
+        let film = VideoBlock::new(
+            video_id,
+            size([180, 320]),
+            second,
+            Some(poster),
+            "The tide.",
+        );
+        let story = k.publish_media_story(
+            NOW,
+            86_400,
+            k.standing(NOW, &k.device, None),
+            originals[..2].to_vec(),
+            |manifest| StoryContent::Video {
+                manifest,
+                video: film.unwrap(),
+            },
+        );
+        let playlist = entry(
+            b"a playlist",
+            MediaType::HlsPlaylist,
+            ObjectRole::HlsPlaylist,
+        );
+        let of_story = Derivation::new(
+            ContentId::of(&story.manifest),
+            video_id,
+            at(NOW, -540),
+            vec![playlist],
+        )
+        .unwrap()
+        .to_payload_bytes()
+        .unwrap();
         let sign = |payload: &Vec<u8>, key| envelope(StructureType::Derivation, payload, key);
         Self {
+            of_story: sign(&of_story, &k.media),
+            story,
             derivations: payloads.each_ref().map(|payload| sign(payload, &k.media)),
             converted: sign(&converted, &k.media),
             of_poster: sign(&of_poster, &k.media),
@@ -953,11 +1000,19 @@ impl Recordings {
     /// The fixture as JSON, every byte string in hex.
     pub fn to_json(&self) -> Value {
         json!({
-            "about": "A post with a video, a recording and a video of a minute for the viewer of viewer.json, the hub's derivations, the one of the last video with three smaller versions, the one of the poster, and the objects of the provider that viewer.json names. Written and checked by crates/ws-ffi/tests/viewer.rs, as viewer.json is.",
+            "about": "A post with a video, a recording and a video of a minute for the viewer of viewer.json, the hub's derivations, the one of the last video with three smaller versions, the one of the poster, a video story with its derivation, and the objects of the provider that viewer.json names. Written and checked by crates/ws-ffi/tests/viewer.rs, as viewer.json is.",
             "post": published(&self.published),
             "derivations": self.derivations.each_ref().map(|d| hex(d)),
             "converted": hex(&self.converted),
             "of_poster": hex(&self.of_poster),
+            "story": {
+                "story": hex(&self.story.story),
+                "story_id": self.story.story_id_text,
+                "record": hex(&self.story.record),
+                "manifest": hex(&self.story.manifest),
+                "standing": hex(&self.story.standing),
+                "derivation": hex(&self.of_story),
+            },
             "objects": self.objects.iter().map(|o| hex(o)).collect::<Vec<_>>(),
         })
     }
