@@ -11,7 +11,8 @@ import { storesFor } from "../state/accountStores";
  * Puts what the devices need to post as an organisation out of use for
  * everybody who should not have it any more, on the device of an owner that
  * can shut others out. It shows where the hub knows of a loss, `since` a day,
- * where a renewal broke off, and `always` on a page that leads to it.
+ * where a renewal broke off, and `always` on a page that leads to it or on a
+ * device that has the main key and cannot post.
  */
 export function Renew({
   api,

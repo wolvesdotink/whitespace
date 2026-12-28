@@ -473,7 +473,7 @@ it("shows each notification under its time, and links a removal to the statement
   ).toBeOnTheScreen();
   for (const panel of [unknown, removed]) {
     expect(
-      within(panel).getByRole("heading", { name: /^Notification of January 1[45], 2027, / }),
+      within(panel).getByRole("heading", { name: /^January 1[45], 2027, / }),
     ).toBeOnTheScreen();
   }
   expect(within(unknown).getByText(en["notifications.unknown"])).toBeOnTheScreen();

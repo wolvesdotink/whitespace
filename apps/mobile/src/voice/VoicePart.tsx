@@ -199,11 +199,16 @@ export function VoicePart({
       <>
         {overtaken && !can && <Text>{say("voice.otherOwner")}</Text>}
         <Text>
-          {say(can ? "voice.can" : damaged.includes("voice") ? "voice.damaged" : "voice.waits")}
+          {say(
+            can
+              ? "voice.can"
+              : decides
+                ? "voice.renewsItself"
+                : damaged.includes("voice")
+                  ? "voice.damaged"
+                  : "voice.waits",
+          )}
         </Text>
-        {!can && <PillButton label={say("voice.seeCode")} {...linkTo(DEVICES_PATH)} />}
-        {decides && deciding.length <= 1 && <Text>{say("voice.stillAlone")}</Text>}
-        {!decides && damaged.includes("root") && <Text>{say("voice.damagedDecides")}</Text>}
         {role === "owner" && (
           <Renew
             api={api}
@@ -212,10 +217,14 @@ export function VoicePart({
             since={value.dueSince}
             begun={value.replacing}
             can={decides}
+            always={decides && !can}
             change={change}
             onDone={look}
           />
         )}
+        {!can && <PillButton label={say("voice.seeCode")} {...linkTo(DEVICES_PATH)} />}
+        {decides && deciding.length <= 1 && <Text>{say("voice.stillAlone")}</Text>}
+        {!decides && damaged.includes("root") && <Text>{say("voice.damagedDecides")}</Text>}
         {further.map((device) => (
           <Text key={device.id} testID="voice-further">
             {intl.formatMessage(

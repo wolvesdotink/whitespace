@@ -578,7 +578,14 @@ it("shows nothing of a draft that does not verify, and leads to a new main key o
   const text = en["mainKey.openDraft"].replace("{from}", inSentence(MIRA));
   expect(within(await screen.findByTestId("main-key-open")).getByText(text)).toBeOnTheScreen();
   expect(await screen.findByText(en["collaborations.draft.unverified"])).toBeOnTheScreen();
+  // Silence would approve it, so the person can stop the time.
   expect(screen.queryByRole("button", { name: en["collaborations.draft.approve"] })).toBeNull();
+  await press(en["collaborations.draft.askChanges"]);
+  await fireEvent.changeText(screen.getByTestId("draft-note"), "I compare your new key first.");
+  await press(en["collaborations.draft.sendChanges"]);
+  await waitFor(() =>
+    expect(screen.getByTestId("part-state")).toHaveTextContent(/I compare your new key first/),
+  );
 });
 
 it("publishes the approved draft as it was signed, and only the newest", async () => {
