@@ -1081,13 +1081,18 @@ pub(crate) async fn moderated(pool: PgPool) -> Site {
 
 /// The path and the body that publish the text `text` in the name of `author`,
 /// signed with the key of `signer`.
-fn post_by(setup: &Setup, author: &Device, signer: &Device, text: &str) -> (String, String) {
+pub(crate) fn post_by(
+    setup: &Setup,
+    author: &Device,
+    signer: &Device,
+    text: &str,
+) -> (String, String) {
     let blocks = vec![Block::Text(TextBlock::new(text).unwrap())];
     let post = Post::new(author.account, setup.now(), None, blocks).unwrap();
     published(&post, signer)
 }
 
-fn published(post: &Post, signer: &Device) -> (String, String) {
+pub(crate) fn published(post: &Post, signer: &Device) -> (String, String) {
     let post = post.sign(&signer.key).unwrap();
     let id = ContentId::of(post.as_bytes()).to_text();
     let body = json!({"post": b64(post.as_bytes())}).to_string();
@@ -1095,7 +1100,7 @@ fn published(post: &Post, signer: &Device) -> (String, String) {
 }
 
 /// What the hub answers `by`, who asks it to publish `post`.
-async fn put(setup: &Setup, by: &Device, post: &(String, String)) -> Reply {
+pub(crate) async fn put(setup: &Setup, by: &Device, post: &(String, String)) -> Reply {
     setup.send(setup.signed(by, "PUT", &post.0, &post.1)).await
 }
 
@@ -1514,7 +1519,7 @@ async fn a_removed_project_page_is_for_its_members_until_a_reversal(pool: PgPool
 }
 
 /// As [`moderated`], with hosted storage and the way to people's nodes.
-async fn storing(pool: &PgPool, node: Arc<AnyNode>) -> (Site, Hosted, TempDir) {
+pub(crate) async fn storing(pool: &PgPool, node: Arc<AnyNode>) -> (Site, Hosted, TempDir) {
     let (mut site, hosted, dir) = Site::start_hosted(pool).await;
     let nodes = Nodes::with_access(site.setup.hub_root.verifying_key(), node);
     let state = site.setup.state.clone().with_extension(VoicesOpen);
@@ -1532,7 +1537,7 @@ async fn storing(pool: &PgPool, node: Arc<AnyNode>) -> (Site, Hosted, TempDir) {
 /// Every node is what its connect code says. The next check runs the statement
 /// first, as if it happened while the hub asks the node.
 #[derive(Default)]
-struct AnyNode(Mutex<Option<(PgPool, &'static str)>>);
+pub(crate) struct AnyNode(Mutex<Option<(PgPool, &'static str)>>);
 
 impl NodeAccess for AnyNode {
     fn check<'a>(&'a self, _: &'a CheckedAddress, _: Trial<'a>) -> NodeFuture<'a> {
@@ -1568,7 +1573,12 @@ impl NodeAccess for AnyNode {
 }
 
 /// `by` asks for a grant for `photo`, for `org` or for themself.
-async fn granted(setup: &Setup, by: &Device, org: Option<&Device>, photo: &[u8]) -> Reply {
+pub(crate) async fn granted(
+    setup: &Setup,
+    by: &Device,
+    org: Option<&Device>,
+    photo: &[u8],
+) -> Reply {
     let query = org.map_or(String::new(), |org| format!("?organisation={}", id(org)));
     let body = grant_body((photo, MediaType::Png));
     let path = format!("/media/grants{query}");
@@ -3799,7 +3809,7 @@ async fn the_feed_brings_each_post_of_a_followed_page_once(pool: PgPool) {
 }
 
 /// `path` with the parameter that lets a request act for `org`.
-fn as_org(path: &str, org: &Device) -> String {
+pub(crate) fn as_org(path: &str, org: &Device) -> String {
     format!("{path}?organisation={}", id(org))
 }
 
@@ -4518,7 +4528,12 @@ async fn an_organisation_and_a_person_ask_each_other_to_work_together(pool: PgPo
 }
 
 /// An accepted request of `person` to `org`, whose `admin` accepted it.
-async fn working_together(setup: &Setup, person: &Device, org: &Device, admin: &Device) -> String {
+pub(crate) async fn working_together(
+    setup: &Setup,
+    person: &Device,
+    org: &Device,
+    admin: &Device,
+) -> String {
     let setting = as_org("/collaborations/requests-from", org);
     let everyone = json!({"requests_from": "everyone"});
     worked(&tell(setup, admin, "PUT", &setting, &everyone).await);

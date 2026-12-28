@@ -652,6 +652,23 @@ pub fn plays_as_signed(duration_ms: u64, signed: NonZeroU32) -> bool {
     signed == duration_ms || signed.checked_add(1) == Some(duration_ms)
 }
 
+/// An image that a manifest lists, for a reader the hub shows it to without a
+/// signed post, as [`ManifestRecords::images`] answers it.
+#[derive(Debug, Clone)]
+pub struct HeldImage {
+    /// The content id of the original, which its bytes match.
+    pub content_id: ContentId,
+    /// Its size in bytes.
+    pub size: u64,
+    /// Its MIME type.
+    pub media_type: &'static str,
+    /// Where to fetch it. Empty while it is lost or no provider confirmed it,
+    /// and once the hub delisted it.
+    pub locations: Vec<LocationView>,
+    /// Whether the hub delisted it.
+    pub delisted: bool,
+}
+
 /// A provider that serves an object.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct LocationView {
@@ -773,6 +790,18 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
         manifest_id: ContentId,
     ) -> LookupFuture<'a, Vec<DerivationView>>;
 
+    /// The images among the originals of `manifest_id` of `account`, in their
+    /// order. Empty for a manifest that the hub does not serve. The caller
+    /// decides first who may read it. Uses connections of its own.
+    fn images<'a>(
+        &'a self,
+        _state: &'a AppState,
+        _manifest_id: ContentId,
+        _account: AccountId,
+    ) -> LookupFuture<'a, Vec<HeldImage>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// The objects of the manifests of `manifest_ids` that the hub
     /// delisted (section 16 of `docs/protocol/storage.md`), as pairs of
     /// manifest id and content id, in no particular order, without
@@ -823,12 +852,16 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Option<Vec<u8>>>;
 }
 
-/// Who still needs a media manifest for a post or a story that names it, from
-/// the least to the most.
+/// Who still needs a media manifest for a post, a story or a draft that names it,
+/// from the least to the most. The most that any module answers holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ManifestUse {
     /// Nobody.
     Unused,
+    /// Whoever may read a draft that is no publication. It ranks below what a
+    /// decision leaves to moderators, so no draft brings a withheld photo back,
+    /// whichever module answers for it.
+    Drafted,
     /// Moderators alone: its author deleted the content, and a case needs it.
     /// Nothing serves the content again.
     Kept,
@@ -837,6 +870,18 @@ pub enum ManifestUse {
     Withheld,
     /// Whoever may see the content.
     Served,
+}
+
+impl ManifestUse {
+    /// Whether somebody but moderators needs the manifest.
+    pub const fn is_served(self) -> bool {
+        matches!(self, Self::Drafted | Self::Served)
+    }
+
+    /// Whether a decision or a deletion leaves it to moderators alone.
+    pub const fn is_withheld(self) -> bool {
+        matches!(self, Self::Kept | Self::Withheld)
+    }
 }
 
 /// What names a media manifest, for the module that owns manifests: a post

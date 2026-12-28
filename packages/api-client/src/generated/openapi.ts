@@ -4088,6 +4088,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organisations/{id}/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The drafts that the members of an organisation share.
+         * @description Any member reads all of them, the newest save first. An organisation has at
+         *     most 50, so the list has no pages. A draft ends once a post is published from
+         *     it, once somebody deletes it, and 184 days after its last save.
+         */
+        get: operations["list_drafts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organisations/{id}/drafts/{draft}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a shared draft.
+         * @description Any member reads it, with where its photos are. The draft is unsigned: it is
+         *     what the hub holds, and a member who publishes it signs what they see.
+         */
+        get: operations["get_draft"];
+        /**
+         * Save a shared draft.
+         * @description An editor, admin or owner writes the whole draft, also before the website is
+         *     verified and while a moderator's decision removes the page: only a publication
+         *     needs a public page. The app draws the id of a new draft. A save names the
+         *     version it replaces. If another one stands, nothing changes, and the caller
+         *     reads it with `GET`. A repeat of a save that the hub took answers 200.
+         *
+         *     The photos lie in an upload list that an editor, admin or owner registered for
+         *     the organisation. It stays for as long as the draft names it.
+         */
+        put: operations["save_draft"];
+        post?: never;
+        /**
+         * Delete a shared draft.
+         * @description An editor, admin or owner deletes any draft of the organisation, whoever saved
+         *     it, in the version they read. Succeeds for one that is gone.
+         */
+        delete: operations["delete_draft"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organisations/{id}/invitations": {
         parameters: {
             query?: never;
@@ -10313,6 +10372,71 @@ export interface components {
              */
             width: number;
         };
+        /** @description What a shared draft holds: what the post would show. */
+        DraftContent: {
+            /** @description The language of the text, as in a post, or null. */
+            language?: string | null;
+            /**
+             * @description The upload list of the organisation that holds the photos and no other
+             *     file, as its manifest id of 66 lowercase hex digits. Null without photos.
+             */
+            manifest?: string | null;
+            /** @description Whether the post would carry the label for paid partnerships. */
+            paid_partnership: boolean;
+            /** @description The photos in their order, at most 32 with the text counted as one. */
+            photos: components["schemas"]["DraftPhoto"][];
+            /**
+             * @description The text, by the rules and the limit of a post. It can be empty in a draft
+             *     with photos.
+             */
+            text: string;
+        };
+        /** @description The file of a photo of a draft. */
+        DraftFile: {
+            /** @description Where to fetch it. Empty while no provider has it. */
+            locations: components["schemas"]["LocationView"][];
+            /** @description Its MIME type. */
+            media_type: string;
+            /** @description The content id, 66 lowercase hex digits. Check the bytes against it. */
+            original: string;
+            /**
+             * @description Whether a decision took the photo off the platform. A post with it is
+             *     refused.
+             */
+            removed: boolean;
+            /**
+             * Format: int64
+             * @description Its size in bytes.
+             */
+            size: number;
+        };
+        /** @description The body of `PUT /organisations/{id}/drafts/{draft}`. */
+        DraftInput: {
+            /** @description What the draft holds from now on. */
+            content: components["schemas"]["DraftContent"];
+            /**
+             * Format: int32
+             * @description The version that the caller read and that this one replaces. Absent for a
+             *     new draft.
+             */
+            replaces?: number;
+        };
+        /** @description A photo of a shared draft. */
+        DraftPhoto: {
+            /** @description The description for people who do not see it. Empty without one. */
+            alt_text: string;
+            /**
+             * Format: int32
+             * @description The code of the frame it is shown in, as in the image block of a post
+             *     (section 8.4 of docs/protocol/posts.md).
+             */
+            aspect_ratio: number;
+            /**
+             * @description The content id of the photo, 66 lowercase hex digits. The upload list of
+             *     the draft names it as an original.
+             */
+            original: string;
+        };
         /**
          * @description Why a monthly support ended, as its giver reads it.
          * @enum {string}
@@ -11914,6 +12038,7 @@ export interface components {
              *     32 of docs/protocol/posts.md, in base64url without padding.
              */
             post: string;
+            shared_draft?: components["schemas"]["PublishedDraft"] | null;
             topic?: components["schemas"]["Topic"] | null;
         };
         /**
@@ -13990,6 +14115,19 @@ export interface components {
             /** @description The comment record, in base64url without padding. */
             record: string;
         };
+        /**
+         * @description A draft that the members of an organisation share, in the version that a member
+         *     publishes.
+         */
+        PublishedDraft: {
+            /** @description The id of the draft, 32 lowercase hex digits. */
+            id: string;
+            /**
+             * Format: int32
+             * @description The version that the member read.
+             */
+            version: number;
+        };
         /** @description One published key package in the response. */
         PublishedKeyPackage: {
             /** @description The hub's id for this package, 32 hex digits. */
@@ -14813,6 +14951,73 @@ export interface components {
             member?: string | null;
             /** Format: int64 */
             share: number;
+        };
+        /** @description A draft in the list. */
+        SharedDraftEntry: {
+            /**
+             * Format: int64
+             * @description Seconds since the Unix epoch when it ends by itself.
+             */
+            ends_at: number;
+            /** @description The id, 32 lowercase hex digits. */
+            id: string;
+            /** @description Whether the post would carry the label for paid partnerships. */
+            paid_partnership: boolean;
+            /**
+             * Format: int32
+             * @description How many photos it has.
+             */
+            photos: number;
+            /**
+             * Format: int64
+             * @description Seconds since the Unix epoch when somebody saved it last.
+             */
+            saved_at: number;
+            /** @description Who saved it last, as in [`SharedDraftView`]. */
+            saved_by?: string | null;
+            /** @description The first 300 characters of the text. */
+            text: string;
+            /**
+             * Format: int32
+             * @description The version.
+             */
+            version: number;
+        };
+        /** @description The drafts of an organisation. */
+        SharedDraftList: {
+            /** @description All of them, at most 50, the newest save first. */
+            drafts: components["schemas"]["SharedDraftEntry"][];
+        };
+        /** @description A draft that the members of an organisation share. */
+        SharedDraftView: {
+            /** @description What it holds. */
+            content: components["schemas"]["DraftContent"];
+            /**
+             * Format: int64
+             * @description Seconds since the Unix epoch when the draft ends by itself, unless somebody
+             *     saves it again.
+             */
+            ends_at: number;
+            /** @description The files of its photos. One is absent that the hub does not serve. */
+            files: components["schemas"]["DraftFile"][];
+            /** @description The id, 32 lowercase hex digits. */
+            id: string;
+            /**
+             * Format: int64
+             * @description Seconds since the Unix epoch when somebody saved this version.
+             */
+            saved_at: number;
+            /**
+             * @description Who saved this version, 32 lowercase hex digits. Null for somebody who is no
+             *     member any more or hides their membership from the caller. The answer does
+             *     not say which.
+             */
+            saved_by?: string | null;
+            /**
+             * Format: int32
+             * @description The version, which goes up with each save.
+             */
+            version: number;
         };
         /**
          * @description Which key of an organisation a share carries.
@@ -26677,6 +26882,276 @@ export interface operations {
             };
         };
     };
+    list_drafts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The drafts. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["SharedDraftList"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+                /** @description The draft, 32 hex digits. */
+                draft: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The draft. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["SharedDraftView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. `draft_not_found`: somebody published or deleted it, or it ended. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    save_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+                /** @description The draft, 32 hex digits that the client drew at random. */
+                draft: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftInput"];
+            };
+        };
+        responses: {
+            /** @description The draft has a new version, or stood like this already. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["SharedDraftView"];
+                };
+            };
+            /** @description The draft is new. */
+            201: {
+                headers: {
+                    /** @description The path. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedDraftView"];
+                };
+            };
+            /** @description `malformed`. `invalid_draft`: it is empty, or no post could show it. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: the caller is a member below editor. `voices_closed`: organisations have no voice on this hub yet. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. `draft_not_found`: the draft it replaces was published or deleted, or it ended. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `draft_changed`: another version stands. `draft_limit_reached`: the organisation has 50 drafts. `draft_photos_missing`: the hub holds no such upload list of the organisation. Register it again. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_draft: {
+        parameters: {
+            query: {
+                /** @description The version that the caller read. */
+                version: number;
+            };
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+                /** @description The draft, 32 hex digits. */
+                draft: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organisation has no such draft now. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: the caller is a member below editor. `account_suspended`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `draft_changed`: another version stands. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_org_invitations: {
         parameters: {
             query?: {
@@ -31506,7 +31981,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `project_public`: `pages` says `members_only`, and the project is public or goes public with this paid part. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `project_opens_later`: the post is a part with a price, and its project is public only from the time in `until` on. `partnership_not_running`: no paid month runs in `partnership`, or the author does not deliver in it. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it, once they were told of the removal. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
+            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `project_public`: `pages` says `members_only`, and the project is public or goes public with this paid part. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `project_opens_later`: the post is a part with a price, and its project is public only from the time in `until` on. `partnership_not_running`: no paid month runs in `partnership`, or the author does not deliver in it. `shared_draft_changed`: somebody saved another version of `shared_draft`. `shared_draft_gone`: somebody published or deleted it, or it ended. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it, once they were told of the removal. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

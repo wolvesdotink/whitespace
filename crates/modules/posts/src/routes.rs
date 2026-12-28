@@ -49,9 +49,9 @@ mod collections;
 
 /// The largest body the module reads: the JSON of a publication with the
 /// largest envelope the protocol allows, in base64url, and room for the
-/// member names, the pages and who reads them, the limit of the comments, the topic
-/// and the partnership.
-pub const BODY_LIMIT_BYTES: usize = MAX_ENVELOPE_LEN.div_ceil(3) * 4 + 320;
+/// member names, the pages and who reads them, the limit of the comments, the topic,
+/// the partnership and the shared draft.
+pub const BODY_LIMIT_BYTES: usize = MAX_ENVELOPE_LEN.div_ceil(3) * 4 + 416;
 
 /// `Cache-Control` of every answer of the module. A deleted post must stop
 /// being served at once, so no cache may keep one.
@@ -153,6 +153,21 @@ pub struct NewPost {
     /// `pages` and `highlight` are absent: it shows on its author's timeline.
     #[serde(default)]
     pub partnership: Option<String>,
+    /// The draft of the organisation that the post was made from. It ends with the
+    /// publication. The post may show something else than the draft.
+    #[serde(default)]
+    pub shared_draft: Option<PublishedDraft>,
+}
+
+/// A draft that the members of an organisation share, in the version that a member
+/// publishes.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublishedDraft {
+    /// The id of the draft, 32 lowercase hex digits.
+    pub id: String,
+    /// The version that the member read.
+    pub version: u32,
 }
 
 /// What a post is about.
@@ -994,6 +1009,9 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
                            project is public only from the time in `until` on. \
                            `partnership_not_running`: no paid month runs in `partnership`, or \
                            the author does not deliver in it. \
+                           `shared_draft_changed`: somebody saved another version of \
+                           `shared_draft`. `shared_draft_gone`: somebody published or \
+                           deleted it, or it ended. \
                            `too_many_highlights`: the caller has 50 highlights. One that a \
                            moderator removed counts until they delete it, once they were \
                            told of the removal. \
@@ -1093,6 +1111,12 @@ async fn put_post(
             "A post for a partnership begins on its author's timeline alone.",
         ));
     }
+    let shared_draft = body.shared_draft.map(|draft| {
+        let id = text::parse_hex(draft.id.as_bytes());
+        let id = id.ok_or_else(|| malformed("shared_draft.id is not 32 lowercase hex digits."))?;
+        Ok::<_, Failure>((id, draft.version))
+    });
+    let shared_draft = shared_draft.transpose()?;
     let envelope = text::parse_base64(&body.post)
         .ok_or_else(|| malformed("post is not base64url without padding."))?;
     if ContentId::of(&envelope) != post_id {
@@ -1114,6 +1138,7 @@ async fn put_post(
         body.comments,
         body.topic,
         partnership,
+        shared_draft,
         &shared.env,
     )
     .await?;
@@ -1146,7 +1171,7 @@ pub(crate) async fn check_draft(
     let (directory, hub, records) = (directory(state)?, hub(state)?, records(state)?);
     let env = Env::default();
     let outcome = store::publish(
-        state, directory, hub, records, None, asked, post, None, None, None, None, &env,
+        state, directory, hub, records, None, asked, post, None, None, None, None, None, &env,
     );
     Ok(match outcome.await? {
         Outcome::Draft(passed_at) => Some(passed_at),
@@ -2787,6 +2812,10 @@ mod tests {
             comments: Some(CommentLimit::Followers),
             topic: Some(Topic::Photography),
             partnership: Some("0".repeat(32)),
+            shared_draft: Some(PublishedDraft {
+                id: "0".repeat(32),
+                version: u32::MAX,
+            }),
         })
         .unwrap_or_default();
         assert!(body.len() <= BODY_LIMIT_BYTES, "{}", body.len());

@@ -337,6 +337,7 @@ impl Setup {
             .with_post_drafts(ws_posts::DraftChecks)
             .with_story_drafts(ws_stories::DraftChecks)
             .with_collaboration_drafts(ws_collaborations::DraftRecords)
+            .with_shared_drafts(ws_organisations::SharedDraftRecords)
             .with_pages(ws_projects::ProjectPages(Box::new(ws_organisations::Roles)))
             .with_published_projects(ws_projects::PlaceRecords)
             .with_account_exports(registry.account_exports())
@@ -346,8 +347,7 @@ impl Setup {
             .with_connected_nodes(ws_media::MediaRecords)
             .with_page_pictures(ws_media::MediaRecords)
             .with_message_attachments(ws_media::MediaRecords)
-            .with_manifest_users(ws_stories::ChainedManifestUsers::new(
-                ws_collaborations::DraftManifests(ws_posts::PostsManifests, ws_moderation::Cases),
+            .with_manifest_users(ws_app::manifest_users(
                 ws_identity::IdentityDirectory::with_clock(clock.clone()),
             ))
             .with_published_posts(ws_app::published_posts())
@@ -363,8 +363,7 @@ impl Setup {
             .with_content_cases(ws_moderation::Cases)
             .with_staff_verifier(ws_staff::StaffVerifier::new(audience))
             .with_staff_log(ws_staff::Log)
-            .with_media_delisting(ws_media::Delister(ws_stories::ChainedManifestUsers::new(
-                ws_collaborations::DraftManifests(ws_posts::PostsManifests, ws_moderation::Cases),
+            .with_media_delisting(ws_media::Delister(ws_app::manifest_users(
                 ws_identity::IdentityDirectory::with_clock(clock.clone()),
             )))
             .with_derivation_signer(media_key.clone())

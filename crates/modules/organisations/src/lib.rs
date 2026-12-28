@@ -46,6 +46,10 @@
 //! | `POST /organisations/{id}/website/check` | The hub looks for the code at the website and in its DNS (owner) |
 //! | `PUT /organisations/{id}/voice-key/approval` | An owner approves the next voice key |
 //! | `POST /organisations/{id}/voice-key/revocations` | An owner revokes a voice key that was replaced |
+//! | `GET /organisations/{id}/drafts` | The drafts the members share (any member) |
+//! | `GET /organisations/{id}/drafts/{draft}` | One of them with its photos (any member) |
+//! | `PUT /organisations/{id}/drafts/{draft}` | An editor, admin or owner saves one |
+//! | `DELETE /organisations/{id}/drafts/{draft}` | An editor, admin or owner deletes one |
 //!
 //! # Who sees what
 //!
@@ -102,6 +106,7 @@
     )
 )]
 
+mod drafts;
 mod error;
 mod export;
 mod invitations;
@@ -115,19 +120,22 @@ mod verification;
 mod voice;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
+use ws_core::{AccountExport, AppState, Migration, Module, Subscription, Task};
 
+pub use drafts::{DraftContent, DraftManifests, DraftPhoto, SharedDraftRecords};
 pub use error::Code;
 pub use invitations::InvitationRecords;
 pub use moderation::{GOALS, OrganisationRecords};
 pub use routes::{
-    AcceptView, CreateInput, FoundOrganisation, FoundPage, InvitationPage, InvitationView,
-    InviteInput, MemberEntry, MemberPage, OnAccountDeletion, OrgInvitationEntry, OrgInvitationPage,
-    OrganisationEntry, OrganisationPage, OrganisationView, RootKeyChangeInput, RootKeyRecorded,
-    SetRoleInput, VoiceKeyApproval, VoiceKeyInput, VoiceKeyRevocation, VoiceKeyRevoked,
-    WebsiteCode, WebsiteInput, WordsInput,
+    AcceptView, CreateInput, DraftFile, DraftInput, FoundOrganisation, FoundPage, InvitationPage,
+    InvitationView, InviteInput, MemberEntry, MemberPage, OnAccountDeletion, OrgInvitationEntry,
+    OrgInvitationPage, OrganisationEntry, OrganisationPage, OrganisationView, RootKeyChangeInput,
+    RootKeyRecorded, SetRoleInput, SharedDraftEntry, SharedDraftList, SharedDraftView,
+    VoiceKeyApproval, VoiceKeyInput, VoiceKeyRevocation, VoiceKeyRevoked, WebsiteCode,
+    WebsiteInput, WordsInput,
 };
 pub use verification::{
     CodePlace, HubReader, ReadFuture, RecordFuture, WEBSITE_FETCHES, WebsiteReader, look_again,
@@ -232,6 +240,11 @@ impl Module for Organisations {
                 "the words of a goal",
                 include_str!("../migrations/0013_goal.sql"),
             ),
+            Migration::new(
+                14,
+                "drafts that members share",
+                include_str!("../migrations/0014_drafts.sql"),
+            ),
         ]
     }
 
@@ -246,4 +259,25 @@ impl Module for Organisations {
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
         Some(Arc::new(export::OrganisationsExport))
     }
+
+    fn tasks(&self) -> Vec<Task> {
+        vec![Task::every(
+            "forget_old_drafts",
+            FORGET_INTERVAL,
+            |state| async move { forget_old_drafts(&state).await },
+        )]
+    }
+}
+
+/// How often the worker looks for drafts that end by themselves.
+const FORGET_INTERVAL: Duration = Duration::from_secs(3600);
+
+/// One round of the task: ends the shared drafts that nobody saved for 184 days.
+///
+/// # Errors
+///
+/// A description fit for a log, which names nobody.
+pub async fn forget_old_drafts(state: &AppState) -> Result<(), String> {
+    let forgot = drafts::forget_old(state).await;
+    forgot.map_err(|failure| failure.into_handler_error().to_string())
 }

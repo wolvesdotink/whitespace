@@ -262,7 +262,7 @@ use crate::env::Env;
 pub use error::Code;
 pub use routes::{
     BODY_LIMIT_BYTES, DEFAULT_PAGE_LIMIT, FeedPage, MAX_HIGHLIGHTS, MAX_PAGE_LIMIT, NO_STORE,
-    NewPost, PostPage, PostPlaces, PostReaders, PostView, PublishedView,
+    NewPost, PostPage, PostPlaces, PostReaders, PostView, PublishedDraft, PublishedView,
 };
 
 /// The posts module.

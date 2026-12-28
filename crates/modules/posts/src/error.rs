@@ -114,6 +114,11 @@ pub enum Code {
     /// `partnership_not_running`: no paid month runs in the partnership that the
     /// request names, or its author does not deliver in it.
     PartnershipNotRunning,
+    /// `shared_draft_changed`: the draft of the organisation has another version
+    /// than the one that the member read.
+    SharedDraftChanged,
+    /// `shared_draft_gone`: the organisation has no such draft any more.
+    SharedDraftGone,
     /// `missing_partnership_label`: a post for a partnership lacks the
     /// paid-partnership label.
     MissingPartnershipLabel,
@@ -162,7 +167,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 54] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -198,6 +203,8 @@ impl Code {
         Self::DraftNotApproved,
         Self::ProjectOpensLater,
         Self::PartnershipNotRunning,
+        Self::SharedDraftChanged,
+        Self::SharedDraftGone,
         Self::MissingPartnershipLabel,
         Self::TooManyHighlights,
         Self::PageNotFound,
@@ -255,6 +262,8 @@ impl Code {
             Self::DraftNotApproved => "draft_not_approved",
             Self::ProjectOpensLater => "project_opens_later",
             Self::PartnershipNotRunning => "partnership_not_running",
+            Self::SharedDraftChanged => "shared_draft_changed",
+            Self::SharedDraftGone => "shared_draft_gone",
             Self::MissingPartnershipLabel => "missing_partnership_label",
             Self::TooManyHighlights => "too_many_highlights",
             Self::PageNotFound => "page_not_found",
@@ -333,6 +342,8 @@ impl Code {
             | Self::DraftNotApproved
             | Self::ProjectOpensLater
             | Self::PartnershipNotRunning
+            | Self::SharedDraftChanged
+            | Self::SharedDraftGone
             | Self::TooManyHighlights
             | Self::TopicRemoved
             | Self::AreaRemoved

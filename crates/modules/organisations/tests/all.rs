@@ -4,6 +4,7 @@
 
 mod common;
 
+mod drafts;
 mod invitations;
 mod membership;
 mod organisations;

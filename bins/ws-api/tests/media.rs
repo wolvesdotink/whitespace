@@ -809,8 +809,13 @@ async fn every_module_that_keeps_a_manifest_id_says_who_needs_it(pool: PgPool) {
     .fetch_all(&pool)
     .await
     .unwrap_or_else(|err| panic!("{err}"));
-    // Each has its answer in `ManifestUsers::manifest_use`, and a test here that
-    // calls `delete_unposted`.
-    let answered = ["collaborations.drafts", "posts.posts", "stories.stories"];
+    // Each has its answer in `ManifestUsers::manifest_use`, and a test that calls
+    // `delete_unposted`, for the shared drafts in `shared_drafts.rs`.
+    let answered = [
+        "collaborations.drafts",
+        "organisations.drafts",
+        "posts.posts",
+        "stories.stories",
+    ];
     assert_eq!(kept, answered);
 }

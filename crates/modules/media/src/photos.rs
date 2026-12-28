@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use tracing::{error, warn};
-use ws_core::{AppState, ManifestUse};
+use ws_core::AppState;
 use ws_imaging::Rendition;
 use ws_protocol::{MediaType, ObjectEntry, ObjectRole};
 
@@ -73,7 +73,7 @@ async fn make(state: &AppState, hub: &Hub<'_>, job: &PhotoJob) -> Result<End, De
         return Ok(End::Over);
     };
     let needed = users.manifest_use(&mut conn, &job.manifest_id).await;
-    if needed.map_err(Failure::from)? != ManifestUse::Served {
+    if !needed.map_err(Failure::from)?.is_served() {
         // A manifest is registered before its post, and some never get one:
         // ask again once it is twice as old.
         let now = hub.directory.peek_hub_clock(&mut conn).await;

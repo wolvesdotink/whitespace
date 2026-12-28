@@ -4,6 +4,7 @@
 //! gets the answer for an id that does not exist.
 
 mod bodies;
+mod drafts;
 mod invitations;
 mod members;
 mod search;
@@ -25,6 +26,7 @@ use ws_core::{
     path_id, shown_pictures, told_among,
 };
 use ws_protocol::AccountId;
+use ws_protocol::limits::MAX_ENVELOPE_LEN;
 
 pub use bodies::*;
 
@@ -39,6 +41,10 @@ const BODY_LIMIT: usize = 58_000;
 /// The largest body with a root key change: its envelope, with 1024 voice keys
 /// and two signatures of the root keys, has 50 KB, and base64url a third more.
 const CHANGE_LIMIT: usize = 72_000;
+
+/// The largest body with a shared draft: what the envelope of a post has room for,
+/// and the names of the members in JSON.
+const DRAFT_LIMIT: usize = MAX_ENVELOPE_LEN + 16 * 1024;
 
 /// The routes. `reader` fetches from the website of an organisation.
 pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> {
@@ -81,6 +87,9 @@ pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> 
         ))
         .layer(Extension(Arc::clone(&reader)))
         .layer(DefaultBodyLimit::max(CHANGE_LIMIT));
+    let with_draft = OpenApiRouter::default()
+        .routes(limited(LimitClass::PostWrite, routes!(drafts::save_draft)))
+        .layer(DefaultBodyLimit::max(DRAFT_LIMIT));
     // A body of one byte or more gets 413 before the signature is checked.
     let without_body = OpenApiRouter::default()
         .routes(limited(
@@ -145,9 +154,19 @@ pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> 
             LimitClass::AccountRead,
             routes!(invitations::list_org_invitations),
         ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(drafts::list_drafts),
+        ))
+        .routes(limited(LimitClass::AccountRead, routes!(drafts::get_draft)))
+        .routes(limited(
+            LimitClass::PostWrite,
+            routes!(drafts::delete_draft),
+        ))
         .layer(DefaultBodyLimit::max(0));
     with_body
         .merge(with_change)
+        .merge(with_draft)
         .merge(without_body)
         .layer(map_response(no_store))
 }

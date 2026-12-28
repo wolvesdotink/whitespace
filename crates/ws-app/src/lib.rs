@@ -132,13 +132,9 @@ pub fn handler_state(pool: PgPool) -> AppState {
         .with_block_check(ws_social::SocialBlockCheck::new())
         .with_published_posts(published_posts())
         .with_published_stories(published_stories())
-        .with_manifest_users(ws_stories::ChainedManifestUsers::new(
-            ws_collaborations::DraftManifests(ws_posts::PostsManifests, ws_moderation::Cases),
-            ws_identity::IdentityDirectory::new(),
-        ))
+        .with_manifest_users(manifest_users(ws_identity::IdentityDirectory::new()))
         .with_content_cases(ws_moderation::Cases)
-        .with_media_delisting(ws_media::Delister(ws_stories::ChainedManifestUsers::new(
-            ws_collaborations::DraftManifests(ws_posts::PostsManifests, ws_moderation::Cases),
+        .with_media_delisting(ws_media::Delister(manifest_users(
             ws_identity::IdentityDirectory::new(),
         )))
         .with_published_organisations(ws_organisations::OrganisationRecords(Box::new(
@@ -201,6 +197,14 @@ pub fn published_stories() -> ws_stories::StoryRecords {
         ws_identity::IdentityDirectory::new(),
         ws_media::MediaRecords,
     )
+}
+
+/// Who needs an upload list, by the hub clock of `directory`: posts, stories, the
+/// drafts of paid parts and those that an organisation shares.
+pub fn manifest_users(directory: ws_identity::IdentityDirectory) -> impl ws_core::ManifestUsers {
+    let posts = ws_organisations::DraftManifests(ws_posts::PostsManifests);
+    let drafts = ws_collaborations::DraftManifests(posts, ws_moderation::Cases);
+    ws_stories::ChainedManifestUsers::new(drafts, directory)
 }
 
 /// The social module, whose export asks for the posts, stories and pages.

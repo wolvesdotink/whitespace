@@ -111,6 +111,17 @@ pub enum Code {
     WebsiteFileWrong,
     /// `website_check_busy`: the hub checks too many websites right now.
     WebsiteCheckBusy,
+    /// `invalid_draft`: a post could not show what the draft holds.
+    InvalidDraft,
+    /// `draft_not_found`: the organisation has no such draft.
+    DraftNotFound,
+    /// `draft_changed`: the draft has another version than the caller read.
+    DraftChanged,
+    /// `draft_limit_reached`: the organisation has 50 drafts.
+    DraftLimitReached,
+    /// `draft_photos_missing`: the hub holds no such upload list of the
+    /// organisation.
+    DraftPhotosMissing,
     /// `voices_closed`: no organisation of this hub has a voice yet.
     VoicesClosed,
 }
@@ -163,6 +174,11 @@ impl RefusalCode for Code {
             Self::WebsiteFileTooLarge => "website_file_too_large",
             Self::WebsiteFileWrong => "website_file_wrong",
             Self::WebsiteCheckBusy => "website_check_busy",
+            Self::InvalidDraft => "invalid_draft",
+            Self::DraftNotFound => "draft_not_found",
+            Self::DraftChanged => "draft_changed",
+            Self::DraftLimitReached => "draft_limit_reached",
+            Self::DraftPhotosMissing => "draft_photos_missing",
             Self::VoicesClosed => "voices_closed",
         }
     }
@@ -184,8 +200,11 @@ impl RefusalCode for Code {
             | Self::InvalidLegalEntity
             | Self::InvalidLegalAddress
             | Self::InvalidLegalContact
-            | Self::InvalidWebsite => StatusCode::BAD_REQUEST,
-            Self::NotFound | Self::InvitationNotFound => StatusCode::NOT_FOUND,
+            | Self::InvalidWebsite
+            | Self::InvalidDraft => StatusCode::BAD_REQUEST,
+            Self::NotFound | Self::InvitationNotFound | Self::DraftNotFound => {
+                StatusCode::NOT_FOUND
+            }
             Self::AccountDeleted => StatusCode::GONE,
             Self::Forbidden | Self::VoicesClosed => StatusCode::FORBIDDEN,
             Self::CannotInviteAccount
@@ -205,7 +224,10 @@ impl RefusalCode for Code {
             | Self::WebsiteChanged
             | Self::WebsiteHeld
             | Self::WebsiteUnproven
-            | Self::WebsiteTooNew => StatusCode::CONFLICT,
+            | Self::WebsiteTooNew
+            | Self::DraftChanged
+            | Self::DraftLimitReached
+            | Self::DraftPhotosMissing => StatusCode::CONFLICT,
             Self::WebsiteCheckBusy => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
