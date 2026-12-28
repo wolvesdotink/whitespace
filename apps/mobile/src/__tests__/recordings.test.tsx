@@ -84,6 +84,7 @@ it("suggests a picture from a tenth of the video, and lets go of the one it repl
   await finish();
   expect(held()).toEqual(["copy", "picture at 2"]);
   draft.setWords("A walk.");
+  draft.setRights(true);
   const chosen = draft.choosePicture(7);
   // The post waits for the picture the person chose.
   expect(await draft.publish(null)).toBe(false);
@@ -127,6 +128,59 @@ it("keeps the text and names the file and the reason when the copy is refused", 
   });
 });
 
+const rights = () =>
+  screen.getByRole("checkbox", { name: MESSAGES.en["compose.recording.rights"] });
+
+it("keeps a post with a sound back until the person ticks that they may publish it, anew for each file", async () => {
+  const { api, draft, finish } = setup();
+  await renderScreens(api, { index: () => <ComposeScreen api={api} /> }, "/");
+  const post = () => screen.getByRole("button", { name: MESSAGES.en["compose.post"] });
+  await fireEvent.changeText(screen.getByTestId("compose-text"), "Listen.");
+  // A text alone asks for nothing.
+  expect(post()).toBeEnabled();
+  for (const _ of ["the first file", "another file"]) {
+    await act(async () => {
+      void draft.addRecording(PICKED);
+      await finish(null);
+      draft.setWords("Bells");
+    });
+    expect(rights()).not.toBeChecked();
+    expect(post()).toBeDisabled();
+    expect(screen.getByTestId("compose-blocked")).toHaveTextContent(
+      MESSAGES.en["compose.blocked.rights"],
+    );
+    expect(await draft.publish("en")).toBe(false);
+    await fireEvent.press(rights());
+    expect(rights()).toBeChecked();
+    expect(post()).toBeEnabled();
+    await act(() => draft.removeRecording());
+  }
+  endStores(api);
+});
+
+it("keeps a story with a video back until the person ticks that they may publish it, anew for each file", async () => {
+  const { api, storyDraft, finish } = setup(true);
+  await renderScreens(api, { index: () => <StoryWriter api={api} /> }, "/");
+  const publish = () => screen.getByRole("button", { name: MESSAGES.en["storyWriter.publish"] });
+  for (const _ of ["the first file", "another file"]) {
+    await act(async () => {
+      void storyDraft.addVideo(PICKED);
+      await finish();
+    });
+    expect(rights()).not.toBeChecked();
+    expect(publish()).toBeDisabled();
+    expect(screen.getByTestId("story-blocked")).toHaveTextContent(
+      MESSAGES.en["compose.blocked.rights"],
+    );
+    expect(await storyDraft.publish("en", { set: jest.fn() })).toBe(false);
+    await fireEvent.press(rights());
+    expect(publish()).toBeEnabled();
+    expect(screen.queryByTestId("story-blocked")).toBeNull();
+    await act(() => storyDraft.removeMedia());
+  }
+  endStores(api);
+});
+
 const square = (name: string, seed: number) => ({ name, blob: new Blob([png(120, 120, seed)]) });
 
 it("publishes a sound with the cover the person picked and described", async () => {
@@ -137,6 +191,7 @@ it("publishes a sound with the cover the person picked and described", async () 
   await press("add");
   await act(() => finish(null));
   await fireEvent.changeText(screen.getByTestId("compose-recording-words"), "Bells");
+  await fireEvent.press(rights());
   photos.pick(square("tower.png", 1));
   await press("addCover");
   await act(flush);
@@ -227,6 +282,7 @@ it("publishes a story of a video once its files are ready, and lets go of them",
   expect(await storyDraft.publish("en", published)).toBe(false);
   await finish();
   storyDraft.setAltText(" The tide comes in. ");
+  storyDraft.setRights(true);
   const chosen = storyDraft.choosePicture(7);
   // The story waits for the picture the person chose.
   expect(await storyDraft.publish("en", published)).toBe(false);
@@ -317,6 +373,7 @@ it("says of a story's video what is wrong with its description, and that the hub
   const { api, storyDraft, memory, finish } = setup(true);
   void storyDraft.addVideo(PICKED);
   await finish();
+  storyDraft.setRights(true);
   const problem = { kind: "story_text", code: "invalid_characters" } as const;
   memory.imageStorySteps({ kind: "refused", problem, signed: false });
   await renderScreens(api, { index: () => <StoryWriter api={api} /> }, "/");
