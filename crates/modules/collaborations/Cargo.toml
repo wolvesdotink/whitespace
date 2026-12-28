@@ -12,6 +12,7 @@ autotests = false
 [dependencies]
 axum = { workspace = true, features = ["json"] }
 base64.workspace = true
+futures-util.workspace = true
 getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true

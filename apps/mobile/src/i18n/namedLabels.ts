@@ -81,6 +81,8 @@ export const NAMED_LABELS = {
   askAboutNode: { label: "node.askAgain", name: "node.askAgainName" },
   /** The button that opens a payment's receipt, with the amount and the time in its name. */
   receipt: { label: "money.receipt.title", name: "money.receipt.name" },
+  /** The link from a payment for agreed work to the parts, with the same in its name. */
+  paidParts: { label: "collaborations.parts.open", name: "money.paid.openParts" },
   /** The button that stops a monthly support, with its amount and whom it is for in its name. */
   stopMonthly: { label: "money.monthly.stop", name: "money.monthly.stopName" },
   /** The button that takes back an entry of what a project's fund was spent on, with the entry in its name. */

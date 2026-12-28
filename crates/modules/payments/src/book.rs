@@ -1168,25 +1168,29 @@ impl Book {
 
     // What the book says.
 
-    /// What a supporter reads about a payment whose charge is entered. A note
-    /// of staff that they pay a failed refund in another way gives nothing
-    /// back: the hub cannot see whether they did.
-    pub(crate) fn supporter_state(&self) -> SupportState {
+    /// How many cents went back to whoever paid, or `None` while their bank asks
+    /// for the money. A note of staff that they pay a failed refund in another
+    /// way gives nothing back: the hub cannot see whether they did.
+    pub(crate) fn given_back(&self) -> Option<i64> {
         let mut stages = self.claims.values();
         if stages.any(|stage| matches!(stage, Stage::Inquiry | Stage::Open)) {
-            return SupportState::Disputed;
+            return None;
         }
         let back = self.entries.iter().fold(0, |back: i64, e| match e.kind {
             Kind::Refund | Kind::Dispute => back.saturating_add(e.amount),
             Kind::RefundFailed | Kind::DisputeWon => back.saturating_sub(e.amount),
             _ => back,
         });
-        if back <= 0 {
-            SupportState::Paid
-        } else if back < self.amount {
-            SupportState::PartlyGivenBack
-        } else {
-            SupportState::GivenBack
+        Some(back.max(0))
+    }
+
+    /// What a supporter reads about a payment whose charge is entered.
+    pub(crate) fn supporter_state(&self) -> SupportState {
+        match self.given_back() {
+            None => SupportState::Disputed,
+            Some(0) => SupportState::Paid,
+            Some(back) if back < self.amount => SupportState::PartlyGivenBack,
+            Some(_) => SupportState::GivenBack,
         }
     }
 

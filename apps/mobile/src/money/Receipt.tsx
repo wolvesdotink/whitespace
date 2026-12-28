@@ -1,9 +1,8 @@
 import type { components } from "@whitespace/api-client";
 import { PillButton, Text } from "@whitespace/ui";
 import { useState } from "react";
-import { useIntl } from "react-intl";
+import { type IntlShape, useIntl } from "react-intl";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { type LegalText, useLegalText } from "../legal/useLegalText";
 import type { AccountApi } from "../session/controller";
@@ -11,17 +10,53 @@ import type { Problem } from "../session/problems";
 import { dateOf } from "../statements/sentences";
 import { euros } from "./amount";
 import type { GivenPayment } from "./api";
-import { type Other, otherName } from "./other";
+import { fullName, type Other } from "./other";
 import { givenState } from "./state";
+
+type Payment = Pick<GivenPayment, "id" | "amount" | "paid_at">;
 
 type Props = {
   api: AccountApi;
-  payment: GivenPayment;
-  /** Whom the payment is for, or `null` if their account is deleted or it is the platform. */
-  to: Other;
-  /** When the hub said where the payment stands, in Unix seconds. */
-  asOf: number;
+  payment: Payment;
+  /** What it says, before the words about whoever runs the server. */
+  lines: readonly string[];
 };
+
+/** With what every receipt begins: when how much arrived. */
+export const arrival = (intl: IntlShape, { amount, paid_at }: Payment) => [
+  intl.formatMessage({ id: "money.receipt.date" }, { date: dateOf(paid_at ?? 0) }),
+  intl.formatMessage({ id: "money.receipt.amount" }, { amount: euros(intl, amount) }),
+];
+
+/**
+ * What the receipt of a gift says. `to` is `null` if the account is deleted or
+ * it is the platform, and `asOf` when the hub said where the payment stands, in
+ * Unix seconds.
+ */
+export function giftLines(intl: IntlShape, payment: GivenPayment, to: Other, asOf: number) {
+  const { id, commission, state: stands } = payment;
+  const kept = euros(intl, commission ?? 0);
+  const name = payment.platform
+    ? intl.formatMessage({ id: "money.platform.name" })
+    : to && fullName(intl, to);
+  return [
+    ...arrival(intl, payment),
+    // The commission went back with the rest, also if that refund failed later.
+    // The platform takes none of a gift to itself.
+    ...(payment.platform || (payment.gone_back != null && stands !== "partly_given_back")
+      ? []
+      : [intl.formatMessage({ id: "money.receipt.commission" }, { commission: kept })]),
+    name === null
+      ? intl.formatMessage({ id: "money.receipt.toDeleted" })
+      : intl.formatMessage({ id: "money.receipt.to" }, { name }),
+    intl.formatMessage(
+      { id: "money.receipt.asOf" },
+      { date: dateOf(asOf), state: givenState(intl, payment) },
+    ),
+    intl.formatMessage({ id: "money.receipt.number" }, { id }),
+    intl.formatMessage({ id: "money.receipt.noInvoice" }),
+  ];
+}
 
 /** The way to a payment's receipt, which opens in place, so that no address tells of a payment. */
 export function Receipt(props: Props) {
@@ -45,12 +80,10 @@ export function Receipt(props: Props) {
 }
 
 /** The receipt, and the button that saves the same words as a file. */
-function Opened({ api, payment, to, asOf }: Props) {
+function Opened({ api, payment: { id }, lines: own }: Props) {
   const intl = useIntl();
   const { state, retry } = useLegalText("legal-notice");
   const [problem, setProblem] = useState<Problem | null>(null);
-  const { id, amount, commission, paid_at, state: stands } = payment;
-  const kept = euros(intl, commission ?? 0);
   if (state.kind === "loading") {
     return <Text aria-live="polite">{intl.formatMessage({ id: "legal.loading" })}</Text>;
   }
@@ -58,29 +91,8 @@ function Opened({ api, payment, to, asOf }: Props) {
     const action = { label: intl.formatMessage({ id: "common.tryAgain" }), onPress: retry };
     return <ProblemNotice problem={state.problem} action={action} />;
   }
-  // The id says who it was even when no profile does.
-  const profile = to?.kind === "account" && to.byline.kind === "profile" ? to.byline.profile : null;
-  const known = profile ? `@${profile.handle}` : to?.id;
-  const name = payment.platform
-    ? intl.formatMessage({ id: "money.platform.name" })
-    : to && isolate(`${otherName(to, intl)} (${known})`);
   const lines = [
-    intl.formatMessage({ id: "money.receipt.date" }, { date: dateOf(paid_at ?? 0) }),
-    intl.formatMessage({ id: "money.receipt.amount" }, { amount: euros(intl, amount) }),
-    // The commission went back with the rest, also if that refund failed later.
-    // The platform takes none of a gift to itself.
-    ...(payment.platform || (payment.gone_back != null && stands !== "partly_given_back")
-      ? []
-      : [intl.formatMessage({ id: "money.receipt.commission" }, { commission: kept })]),
-    name === null
-      ? intl.formatMessage({ id: "money.receipt.toDeleted" })
-      : intl.formatMessage({ id: "money.receipt.to" }, { name }),
-    intl.formatMessage(
-      { id: "money.receipt.asOf" },
-      { date: dateOf(asOf), state: givenState(intl, payment) },
-    ),
-    intl.formatMessage({ id: "money.receipt.number" }, { id }),
-    intl.formatMessage({ id: "money.receipt.noInvoice" }),
+    ...own,
     intl.formatMessage({ id: "money.receipt.by" }),
     ...(state.kind === "ready" ? linesOf(state.text) : [intl.formatMessage({ id: "legal.none" })]),
   ];

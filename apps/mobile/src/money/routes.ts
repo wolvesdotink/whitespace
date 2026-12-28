@@ -29,6 +29,12 @@ export const organisationSupportHref = (organisation: string): Href => ({
   params: { organisation },
 });
 
+/** What an organisation paid for agreed work. For its owners. */
+export const organisationPaidHref = (organisation: string): Href => ({
+  pathname: "/organisation-paid/[organisation]",
+  params: { organisation },
+});
+
 /** The form to give to an account, by its handle, and to an organisation, by its id. */
 export const supportHref = (handle: string): Href => ({
   pathname: "/support/[handle]",

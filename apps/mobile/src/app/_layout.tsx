@@ -574,6 +574,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "collaborations.title" }) }}
         />
         <Stack.Screen
+          name="organisation-paid/[organisation]"
+          options={{ title: intl.formatMessage({ id: "money.paid.title" }) }}
+        />
+        <Stack.Screen
           name="open-to-work"
           options={{ title: intl.formatMessage({ id: "collaborations.directory.title" }) }}
         />

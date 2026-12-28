@@ -98,11 +98,16 @@ async fn look_at(state: &AppState, draft: &[u8]) -> Result<(), Failure> {
         tx.commit().await?;
         return Ok(());
     };
+    let directory = state
+        .key_directory()
+        .ok_or(Failure::Internal("the app has no key directory"))?;
+    // After the look at the story, whose end counts by the same clock.
+    let now = directory.peek_hub_clock(&mut tx).await?;
     if paid.stage == PartStage::Waits && is_public {
         // Not while the bank asks for the money. Then the next round does.
         let money = prices::money(state)?;
         money
-            .move_to(&mut tx, &request, &key, PartStage::Live, None)
+            .move_to(&mut tx, &request, &key, PartStage::Live, Some(now))
             .await?;
     }
     if !is_public && gone == Some(live_at) {
@@ -112,11 +117,7 @@ async fn look_at(state: &AppState, draft: &[u8]) -> Result<(), Failure> {
             prices::give_back(state, &mut tx, &request, &[part]).await?;
         }
     }
-    let directory = state
-        .key_directory()
-        .ok_or(Failure::Internal("the app has no key directory"))?;
-    // After the look at the story, whose end counts by the same clock.
-    let now = stamp(directory.peek_hub_clock(&mut tx).await?)?;
+    let now = stamp(now)?;
     let has_ended = is_story && now.saturating_sub(live_at) >= DAY.cast_signed();
     if is_public != gone.is_none() && !has_ended {
         // The time of the publication says that nobody could read it from the start.

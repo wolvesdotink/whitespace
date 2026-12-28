@@ -31,7 +31,7 @@ use ws_app::config::Vars;
 use ws_app::legal::{LEGAL_TEXTS_DIR, LegalTexts};
 use ws_core::payment_double::{Fault, InMemoryProvider};
 use ws_core::{
-    AccountStatus, AccountSuspended, AgreedParts, Agreements, AppState, BalanceOwner,
+    AccountStatus, AccountSuspended, AgreedParts, AgreedWork, Agreements, AppState, BalanceOwner,
     BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId, CheckoutState, ConnectedAccountId,
     Currency, DisputeStatus, FixedRate, ForPartnership, LimitClass, LookupError, LookupFuture,
     Money, MonthMoney, OrganisationAccounts, PaidWorkOpen, PartMoney, PartName, PartStage,
@@ -7435,6 +7435,18 @@ impl AgreedParts for Terms {
             Ok(to_pay.map(|part| (*self.delivers.lock().unwrap(), part)))
         })
     }
+
+    fn work<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        parts: &'a [([u8; 16], Option<[u8; 32]>)],
+    ) -> LookupFuture<'a, Vec<Option<AgreedWork>>> {
+        let work = |(_, key): &(_, Option<[u8; 32]>)| AgreedWork {
+            title: "A walk".to_owned(),
+            shows: key.map(|key| format!("Photo {}", key[0])),
+        };
+        Box::pin(async move { Ok(parts.iter().map(|part| Some(work(part))).collect()) })
+    }
 }
 
 const PARTS: &str = "/payments/parts";
@@ -8038,20 +8050,28 @@ async fn a_payment_for_a_part_is_read_by_who_delivers_and_the_owners_who_pay(poo
         json!([]),
         "not yet paid"
     );
-    assert_eq!(parts(&partner, &mine).await[0]["state"], "open");
+    let open = parts(&partner, &mine).await[0].clone();
+    assert_eq!(
+        (&open["state"], &open["given_back"]),
+        (&json!("open"), &Value::Null)
+    );
     let charge = till.pay(&session).await;
 
     let mut read = parts(&site.reporter, PARTS).await[0].clone();
     let paid = json!({"pays": false, "other": id(&till.org), "amount": 10_000, "fee": 50,
-                      "commission": 1000, "state": "paid", "request": hex(&REQUEST)});
+                      "commission": 1000, "state": "paid", "request": hex(&REQUEST),
+                      "given_back": 0, "work": {"title": "A walk", "shows": "Photo 0"}});
     for (member, value) in paid.as_object().unwrap() {
         assert_eq!(&read[member], value, "{read}");
     }
-    assert!(
-        site.export(&site.reporter)
-            .await
-            .contains(&read.to_string())
-    );
+    // The export has the words with the terms.
+    let in_export = |read: &Value| {
+        let mut read = read.clone();
+        read.as_object_mut().unwrap().remove("work");
+        read.to_string()
+    };
+    let export = site.export(&site.reporter).await;
+    assert!(export.contains(&in_export(&read)));
     let year = site.own(&site.reporter, "/payments/received/years").await;
     let total = &year["years"][0]["total"];
     let came = (&total["received"], &total["work"], &total["given_back"]);
@@ -8061,21 +8081,55 @@ async fn a_payment_for_a_part_is_read_by_who_delivers_and_the_owners_who_pay(poo
     assert_eq!(parts(&partner, &mine).await, json!([read]));
     let (_, export) = setup.export_for(owner, Some(till.org.account)).await;
     let export = String::from_utf8(export.unwrap()).unwrap();
-    assert!(export.contains(&read.to_string()));
+    assert!(export.contains(&in_export(&read)));
 
     // They read that the money went back, and no reason.
     let refund = till.provider.create_refund(&charge, "key").await;
     let refund = WebhookEvent::RefundChanged(refund.unwrap().id);
     till.hear(refund).await;
-    (read["pays"], read["other"], read["fee"], read["state"]) = (
-        json!(false),
-        json!(id(&till.org)),
-        json!(50),
-        json!("given_back"),
-    );
+    (read["pays"], read["other"], read["fee"]) = (json!(false), json!(id(&till.org)), json!(50));
+    (read["state"], read["given_back"]) = (json!("given_back"), json!(10_000));
     assert_eq!(parts(&site.reporter, PARTS).await, json!([read]));
     site.delete_account(&site.reporter).await;
     assert_eq!(parts(owner, &mine).await[0]["other"], Value::Null);
+}
+
+#[sqlx::test(migrations = false)]
+async fn nobody_but_an_owner_reads_what_a_payment_between_organisations_was_for(pool: PgPool) {
+    let (mut till, terms) = Till::paid_work(pool).await;
+    till.opens(&SupportKind::ALL);
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let maker = setup.device().await;
+    let studio = voiced(setup, &maker).await;
+    verify(setup, &studio).await;
+    let onboarding = as_org(ONBOARDING, &studio);
+    worked(&till.set_up(&maker, &onboarding, true).await);
+    till.enable().await;
+    *terms.delivers.lock().unwrap() = studio.account;
+    till.pay(&till.part(1, 0).await).await;
+
+    let (paid, got) = (till.of_org(PARTS), as_org(PARTS, &studio));
+    for (by, list) in [(owner, &paid), (&maker, &got)] {
+        let read = site.own(by, list).await["payments"][0].clone();
+        assert_eq!(
+            (&read["work"]["shows"], &read["given_back"]),
+            (&json!("Photo 0"), &json!(0))
+        );
+    }
+    for (org, by, list) in [(&till.org, owner, &paid), (&studio, &maker, &got)] {
+        for role in ["admin", "editor", "owner"] {
+            let member = setup.device().await;
+            let membership = join(setup, by, &member, &path(org), role).await;
+            if role == "owner" {
+                assert!(site.own(&member, list).await["payments"][0]["work"].is_object());
+                worked(&setup.call(&member, "DELETE", &membership).await);
+            }
+            not_acting(&setup.call(&member, "GET", list).await);
+            assert_eq!(site.own(&member, PARTS).await["payments"], json!([]));
+        }
+    }
+    not_acting(&setup.call(owner, "GET", &got).await);
+    not_acting(&setup.call(&maker, "GET", &paid).await);
 }
 
 /// Terms of the reporter and the organisation, whose two parts the reporter
@@ -8302,6 +8356,9 @@ async fn a_side_ends_a_partnership_and_the_payer_confirms_the_paid_month(pool: P
     );
 
     let running = work.first_month(&till).await;
+    let paid = (till.site.own(&till.site.owner, &till.of_org(PARTS))).await;
+    let work_of_month = json!({"title": "Walks", "shows": null});
+    assert_eq!(paid["payments"][0]["work"], work_of_month);
     let paid = read(&till).await;
     assert_eq!(
         (&paid["state"], &paid["payable"]),
@@ -9368,9 +9425,12 @@ async fn the_money_of_a_part_waits_until_everybody_can_read_it(pool: PgPool) {
                           "known_images": [ContentId::of(&photo).to_text()]});
     let case = text(&cases["cases"][0]["case_id"]);
     site.decide(&case, decision).await;
+    // The clock of the hub is ahead of the one of the database, and the days count by it.
+    let ahead = "UPDATE identity.clock SET value = value + 30 RETURNING value";
+    let ahead: i64 = sqlx::query_scalar(ahead).fetch_one(&pool).await.unwrap();
     let mut part = work.part(&till, 0).await;
     let until = std::mem::replace(&mut part["object_until"], waits["object_until"].clone());
-    assert!(until.is_i64(), "{until}");
+    assert!(until.as_i64() >= Some(ahead + 7 * 86_400), "{until}");
     assert_eq!(part, waits, "the side that paid reads no difference");
     let gone = json!({"kind": "part_gone", "request": work.request}).to_string();
     assert!(!heard().await.contains(&gone));
@@ -9409,6 +9469,77 @@ async fn the_money_of_a_part_waits_until_everybody_can_read_it(pool: PgPool) {
     // Nobody objected in the seven days since the check.
     till.work(9 * ONE_DAY).await;
     assert_eq!(work.money(&till).await, ["released"]);
+}
+
+/// With what both modules hold.
+#[sqlx::test(migrations = false)]
+async fn a_payment_says_what_it_was_for_and_how_much_went_back(pool: PgPool) {
+    let mut till = Till::start(pool.clone()).await;
+    let work = Work::start(&mut till).await;
+    let (first, second) = (work.pay(&till, 1, 0).await, work.pay(&till, 1, 1).await);
+    // What each payment was for, how much went back and where it is, by the part.
+    let read = async || {
+        let list = till.site.own(&till.site.owner, &till.of_org(PARTS)).await;
+        let of = |payment: &Value| {
+            let work = &payment["work"];
+            json!([
+                work["title"],
+                work["shows"],
+                payment["given_back"],
+                payment["state"]
+            ])
+        };
+        let list = list["payments"].as_array().unwrap().iter();
+        let mut read: Vec<Value> = list.map(of).collect();
+        read.sort_by_key(Value::to_string);
+        json!(read)
+    };
+    assert_eq!(
+        read().await,
+        json!([["A walk", "A", 0, "paid"], ["A walk", "B", 0, "paid"]])
+    );
+
+    // Both sign the second part away twice over: the words stay.
+    for number in [2, 3] {
+        for signature in work.version(&till, number, &["A"]).await {
+            worked(&till.site.setup.send(signature).await);
+        }
+    }
+    till.work(0).await;
+    assert_eq!(till.given_back().await, [second]);
+    let gone = json!(["A walk", "B", 10_000, "given_back"]);
+    let dispute = till.provider.open_dispute(&first, 400, 0).unwrap();
+    till.hear(WebhookEvent::DisputeChanged(dispute.clone()))
+        .await;
+    assert_eq!(
+        read().await,
+        json!([["A walk", "A", null, "disputed"], gone]),
+        "nobody knows yet"
+    );
+    till.provider
+        .end_dispute(&dispute, DisputeStatus::Lost)
+        .unwrap();
+    till.hear(WebhookEvent::DisputeChanged(dispute)).await;
+    assert_eq!(
+        read().await,
+        json!([["A walk", "A", 400, "partly_given_back"], gone])
+    );
+
+    // What both signed outlives the account of one of them.
+    till.site.delete_account(&till.site.reporter).await;
+    till.site.run_outbox().await;
+    assert_eq!(
+        read().await,
+        json!([["A walk", "A", 400, "partly_given_back"], gone])
+    );
+    run(&pool, "DELETE FROM collaborations.signatures").await;
+    let list = till.site.own(&till.site.owner, &till.of_org(PARTS)).await;
+    let list = list["payments"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert!(
+        list.iter()
+            .all(|payment| payment.get("work") == Some(&Value::Null))
+    );
 }
 
 /// With what both modules hold: the charge comes and the last signature under
