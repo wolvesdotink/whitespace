@@ -1,4 +1,4 @@
-import { Panel, PillButton, Text } from "@whitespace/ui";
+import { List, Panel, PillButton, Text } from "@whitespace/ui";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
@@ -36,6 +36,20 @@ const VOICE = {
   checks: "exportData.voice.checks",
   export: "exportData.voice.export",
 } as const;
+/** What the file of an organisation holds, each as an item of a list. */
+const VOICE_HOLDS = [
+  "page",
+  "members",
+  "keys",
+  "posts",
+  "figures",
+  "follows",
+  "complaints",
+  "authorities",
+  "projects",
+  "money",
+  "usage",
+] as const;
 
 /**
  * Exports the account's data into one file the person keeps, or with
@@ -119,6 +133,12 @@ export function ExportScreen({ api, organisation }: { api: AccountApi; organisat
           {intl.formatMessage({ id: words.title })}
         </Text>
         <Text>{intl.formatMessage({ id: words.body })}</Text>
+        {organisation !== undefined && (
+          <List
+            testID="export-holds"
+            items={VOICE_HOLDS.map((one) => intl.formatMessage({ id: `exportData.voice.${one}` }))}
+          />
+        )}
         <Text>{intl.formatMessage({ id: words.leavesOut })}</Text>
         <Text>{intl.formatMessage({ id: words.notBackup })}</Text>
         <Text tone="muted">{intl.formatMessage({ id: words.checks })}</Text>

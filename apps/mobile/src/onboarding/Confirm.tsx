@@ -3,10 +3,13 @@ import { PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Keyboard, Platform, ScrollView, useWindowDimensions, View } from "react-native";
 import { type FocusTarget, focus, refocus } from "../components/focus";
+import { Opener } from "../components/Opener";
 
 export type ConfirmProps = {
   /** What will happen, in plain words, already translated. */
   question: string;
+  /** What else to know, which the person opens. Never what cannot be undone. */
+  more?: { readonly label: string; readonly text: string };
   confirmLabel: string;
   cancelLabel: string;
   onConfirm: () => void;
@@ -39,6 +42,7 @@ type Handle = FocusTarget;
  */
 export function Confirm({
   question,
+  more,
   confirmLabel,
   cancelLabel,
   onConfirm,
@@ -72,11 +76,17 @@ export function Confirm({
       {refused}
       <ScrollView
         style={{ flexGrow: 0, ...(!inScroll && { maxHeight: height / 3 }) }}
+        contentContainerStyle={{ gap: theme.space.md }}
         persistentScrollbar
       >
         <View ref={asked} tabIndex={-1} testID="confirm-question">
           <Text role="alert">{question}</Text>
         </View>
+        {more && (
+          <Opener label={more.label}>
+            <Text>{more.text}</Text>
+          </Opener>
+        )}
       </ScrollView>
       {gate?.field}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>

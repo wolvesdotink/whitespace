@@ -275,18 +275,18 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
         />
       )}
       {read !== null &&
-        read.kind !== "unverified" &&
         draft.live_at == null &&
         isNewest &&
         !isOver &&
         !shown.removed &&
         (isOwn
-          ? isApproved(draft) &&
+          ? read.kind !== "unverified" &&
+            isApproved(draft) &&
             !isNameGone &&
             !isDisputed && <Publish {...acts} draft={read} own={shown.own} />
           : draft.answer == null && (
               <Answer
-                {...{ ...acts, rounds, naming }}
+                {...{ ...acts, id, rounds, naming }}
                 object={
                   mayObject(of) && of.key !== null
                     ? linkTo(objectionHref(request, of.key, organisation))
@@ -294,7 +294,7 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
                 }
                 mayApprove={isWhole && !isNameGone}
                 again={() => void again()}
-                draft={read}
+                draft={read.kind === "unverified" ? null : read}
               />
             ))}
     </>,
@@ -335,7 +335,11 @@ function useAllShown(store: ImageStore, photos: readonly PostImage[]) {
   return { state, again };
 }
 
-/** What the other side does with a draft that waits: approve it, or ask for changes. */
+/**
+ * What the other side does with a draft that waits: approve it, or ask for
+ * changes. It can ask also for one that this device cannot show, since silence
+ * would approve it.
+ */
 function Answer({
   api,
   request,
@@ -343,6 +347,7 @@ function Answer({
   change,
   act,
   other,
+  id,
   draft,
   mayApprove,
   again,
@@ -350,7 +355,9 @@ function Answer({
   rounds,
   object,
 }: Acts & {
-  draft: ApprovedDraft;
+  id: string;
+  /** `null` if this device could not verify it. */
+  draft: ApprovedDraft | null;
   /** Whether this app can show all of it, and it can still run. */
   mayApprove: boolean;
   /** Reads the draft again. */
@@ -369,10 +376,11 @@ function Answer({
   const { announcer, images } = storesFor(api);
   const photos = useAllShown(
     images,
-    useMemo(() => photosOf(draft), [draft]),
+    useMemo(() => (draft === null ? [] : photosOf(draft)), [draft]),
   );
-  const isShown = photos.state === "shown" && naming.isRead && draft.playable;
-  const waitsFor = !draft.playable
+  const isPlayable = draft?.playable === true;
+  const isShown = photos.state === "shown" && naming.isRead && isPlayable;
+  const waitsFor = !isPlayable
     ? "collaborations.draft.notPlayed"
     : photos.state !== "shown"
       ? "collaborations.draft.notLoaded"
@@ -396,7 +404,7 @@ function Answer({
           label={intl.formatMessage({ id: "collaborations.draft.sendChanges" })}
           send={() =>
             act(
-              () => side.askForChanges(request, draft.id, constructText(note)),
+              () => side.askForChanges(request, id, constructText(note)),
               () => announcer.say("collaborations.draft.changesSaid", { who: other }),
             )
           }
@@ -406,7 +414,8 @@ function Answer({
         />
       </Panel>
     );
-  if (confirming)
+  // A read since the question may have found that this device cannot show it.
+  if (confirming && mayApprove)
     return (
       <Confirm
         question={intl.formatMessage({ id: "collaborations.draft.approveAsk" }, { who: other })}
@@ -414,7 +423,7 @@ function Answer({
         cancelLabel={intl.formatMessage({ id: "common.cancel" })}
         onConfirm={() =>
           act(
-            () => side.approveDraft(request, draft.id),
+            () => side.approveDraft(request, id),
             () => announcer.say("collaborations.draft.approveSaid"),
           )
         }
@@ -426,13 +435,13 @@ function Answer({
   return (
     <>
       {mayApprove && !isShown && <Text>{intl.formatMessage({ id: waitsFor })}</Text>}
-      {mayApprove && (photos.state === "failed" || naming.again !== null || !draft.playable) && (
+      {mayApprove && (photos.state === "failed" || naming.again !== null || !isPlayable) && (
         <PillButton
           label={intl.formatMessage({ id: "common.tryAgain" })}
           onPress={() => {
             photos.again();
             naming.again?.();
-            if (!draft.playable) again();
+            if (!isPlayable) again();
           }}
         />
       )}

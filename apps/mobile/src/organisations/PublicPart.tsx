@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -332,18 +333,26 @@ function TakeOff({ api, page, change, edit, toStart }: PartProps & { toStart: ()
   const label = intl.formatMessage({ id: "organisation.takeOff" });
   if (!confirming)
     return <PillButton ref={trigger} label={label} onPress={ask} disabled={change.busy} />;
-  const question = [
-    "organisation.takeOffConfirm" as const,
-    ...(VOICES_OFFERED
-      ? (["organisation.takeOffVoice", "organisation.takeOffSupport"] as const)
-      : []),
-    ...(COLLABORATIONS_OFFERED ? ["organisation.takeOffWork" as const] : []),
-  ];
+  const say = (always: MessageId, voice: readonly MessageId[], work: MessageId) =>
+    [always, ...(VOICES_OFFERED ? voice : []), ...(COLLABORATIONS_OFFERED ? [work] : [])]
+      .map((id) => intl.formatMessage({ id }, { name: isolate(page.name) }))
+      .join("\n\n");
   return (
     <Confirm
-      question={question
-        .map((id) => intl.formatMessage({ id }, { name: isolate(page.name) }))
-        .join("\n\n")}
+      // What nobody can undo stands here, and what comes back with the page under it.
+      question={say(
+        "organisation.takeOffConfirm",
+        ["organisation.takeOffEnds"],
+        "organisation.takeOffWorkEnds",
+      )}
+      more={{
+        label: intl.formatMessage({ id: "common.moreAbout" }),
+        text: say(
+          "organisation.takeOffWebsite",
+          ["organisation.takeOffVoice", "organisation.takeOffSupport"],
+          "organisation.takeOffWork",
+        ),
+      }}
       confirmLabel={label}
       cancelLabel={intl.formatMessage({ id: "common.cancel" })}
       onConfirm={() =>
