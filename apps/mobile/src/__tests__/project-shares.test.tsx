@@ -14,9 +14,11 @@ import { renderScreens } from "../testing/screens";
 const en = MESSAGES.en;
 const ID = "1".repeat(32);
 const MIRA = "b".repeat(32);
+const HARBOUR = "c".repeat(32);
 /** Quill was offered 1 of 4, Mira accepted 2 of 4, and the fund has 1 of 4. */
 const SPLIT: ProjectSplit = {
-  ...{ fund: 1, of: 4, hidden: false, held: false },
+  ...{ fund: 1, of: 4, hidden: false, held: false, purpose_missing: false },
+  fund_record: { purpose: "", entries: [] },
   shares: [
     { member: OWN, share: 1, accepted: false },
     { member: MIRA, share: 2, accepted: true },
@@ -34,10 +36,23 @@ const button = (name: string) => screen.findByRole("button", { name });
 const press = async (name: string) => fireEvent.press(await button(name));
 
 function hub(role: StoredProject["members"][number]["role"], ...splits: ProjectSplit[]) {
+  // Who else is in the project: the organisation, where a share is its.
+  const isHarbours = splits.some(({ shares }) => shares.some(({ member }) => member === HARBOUR));
+  const owner = isHarbours ? HARBOUR : MIRA;
   const memory = memoryApi({
     profiles: new Map([
       [OWN, profileOf(OWN, "quill", "Quill")],
       [MIRA, profileOf(MIRA, "mira", "Mira")],
+    ]),
+    // Without a proven website it has no public page.
+    organisations: new Map([
+      [
+        HARBOUR,
+        {
+          ...{ name: "Harbour Museum", description: "", invitations: [] },
+          members: [{ account: OWN, role: "owner" }],
+        },
+      ],
     ]),
     projects: new Map([
       [
@@ -46,7 +61,7 @@ function hub(role: StoredProject["members"][number]["role"], ...splits: ProjectS
           ...{ name: "Night Atlas", description: "", invitations: [] },
           members: [
             { account: OWN, role },
-            { account: MIRA, role: role === "owner" ? "contributor" : "owner" },
+            { account: owner, role: role === "owner" ? "contributor" : "owner" },
           ],
         },
       ],
@@ -94,6 +109,31 @@ it("shows the share anew when the owner changed it, and leads to receiving money
   await press(en["money.shares.accept"]);
   expect(await screen.findByRole("link", receive)).toBeOnTheScreen();
   expect(memory.requests).toContain("POST split 1 of 5");
+});
+
+it("lets the owners of an organisation divide the money of its project in its name", async () => {
+  const shares = [
+    { member: OWN, share: 1, accepted: false },
+    { member: HARBOUR, share: 2, accepted: false },
+  ];
+  const memory = hub("contributor", { ...SPLIT, shares }, { ...SPLIT, shares });
+  const splitOf = jest.spyOn(memory.api.money, "splitOf");
+  memory.queue("acceptShare", code("receive_first"));
+  await renderScreens(memory.api, {
+    index: () => <SharesScreen api={memory.api} project={ID} organisation={HARBOUR} />,
+    "organisation-money/[organisation]": () => null,
+  });
+  // The account itself is a contributor and has a share of 25%.
+  expect(await screen.findByTestId("own-share")).toHaveTextContent(/offers you 50%/);
+  expect(splitOf).toHaveBeenCalledWith(HARBOUR);
+  expect(memory.requests).toContain(`GET /projects/${ID}?organisation=${HARBOUR}`);
+  expect(screen.getByText(/^This is about .*Harbour Museum/)).toBeOnTheScreen();
+  expect(screen.getByTestId("divided")).toHaveTextContent(/Harbour Museum.*50%/);
+  expect(screen.getByTestId("shares-form")).toBeOnTheScreen();
+  expect(screen.getByTestId("fund-purpose")).toBeOnTheScreen();
+  await press(en["money.shares.accept"]);
+  await fireEvent.press(await screen.findByRole("link", { name: en["money.receive.title"] }));
+  await waitFor(() => expect(screen).toHavePathname(`/organisation-money/${HARBOUR}`));
 });
 
 it("names who left without a yes, and a share too small to show", async () => {
@@ -153,41 +193,60 @@ it("says that staff hold the money back, and that supporters see no shares", asy
 });
 
 it("tells a member on the project's page of a share that waits for their yes", async () => {
-  const { api } = hub("contributor", SPLIT, ACCEPTED);
+  const { api } = hub("contributor", { ...SPLIT, purpose_missing: true }, ACCEPTED);
   const index = () => <ProjectScreen api={api} id={ID} />;
   await renderScreens(api, { index });
   expect(await screen.findByText(en["money.shares.waitsForYou"])).toBeOnTheScreen();
+  expect(screen.getByText(en["money.fund.missing"])).toBeOnTheScreen();
   expect(screen.getByRole("link", { name: en["money.shares.title"] })).toBeOnTheScreen();
   await screen.unmount();
   await renderScreens(api, { index });
   await screen.findByTestId("project-money");
+  expect(screen.queryByText(en["money.fund.missing"])).toBeNull();
   expect(screen.queryByText(en["money.shares.waitsForYou"])).toBeNull();
 });
 
-it("asks the hub about the split, and says apart that who accepts has to receive money first", async () => {
-  const sent: string[] = [];
-  const client = createApiClient({
-    baseUrl: "https://hub.test",
-    fetch: async (url, init) => {
-      const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
-      sent.push(`${init?.method} ${new URL(`${url}`).pathname} ${body}`.trim());
-      if (sent.length < 3) return Response.json(SPLIT);
-      return new Response(JSON.stringify({ status: 409, code: "cannot_receive" }), {
-        status: 409,
-        headers: { "Content-Type": "application/problem+json" },
-      });
-    },
-    signer: () => "AAAA",
-  });
-  const money = moneyApi(client, storedPayment(undefined).of(OWN), { versionOf: () => "" });
-  expect(await money.readSplit(ID)).toEqual(answer(SPLIT));
-  const wish = { fund: 1, shares: [], hidden: false };
-  await money.declareSplit(ID, wish);
-  expect(await money.acceptShare(ID, { share: 1, of: 4 })).toEqual(code("receive_first"));
-  const path = `/payments/projects/${ID}/split`;
-  expect(sent).toEqual([
-    `GET ${path}`,
-    `PUT ${path} ${JSON.stringify(wish)}`,
-    `POST ${path}/acceptance ${JSON.stringify({ share: 1, of: 4 })}`,
-  ]);
-});
+it.each([
+  ["for the account", undefined, ""],
+  ["for an organisation", MIRA, `?organisation=${MIRA}`],
+])(
+  "asks the hub about the split %s, and says apart that who accepts has to receive money first",
+  async (_, organisation, query) => {
+    const sent: string[] = [];
+    const client = createApiClient({
+      baseUrl: "https://hub.test",
+      fetch: async (url, init) => {
+        const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
+        const { pathname, search } = new URL(`${url}`);
+        sent.push(`${init?.method} ${pathname}${search} ${body}`.trim());
+        if (sent.length < 3) return Response.json(SPLIT);
+        if (sent.length < 6) return Response.json(SPLIT.fund_record);
+        return new Response(JSON.stringify({ status: 409, code: "cannot_receive" }), {
+          status: 409,
+          headers: { "Content-Type": "application/problem+json" },
+        });
+      },
+      signer: () => "AAAA",
+    });
+    const own = moneyApi(client, storedPayment(undefined).of(OWN), { versionOf: () => "" });
+    const money = organisation === undefined ? own : own.splitOf(organisation);
+    expect(await money.readSplit(ID)).toEqual(answer(SPLIT));
+    const wish = { fund: 1, shares: [], hidden: false };
+    await money.declareSplit(ID, wish);
+    const spent = { spent_on: "2026-05-31", amount: 1, words: "Paint" };
+    await money.sayPurpose(ID, "Paint", "");
+    await money.addSpent(ID, MIRA, spent);
+    await money.takeSpentBack(ID, MIRA);
+    expect(await money.acceptShare(ID, { share: 1, of: 4 })).toEqual(code("receive_first"));
+    const path = `/payments/projects/${ID}/split`;
+    const fund = `/projects/${ID}/fund`;
+    expect(sent).toEqual([
+      `GET ${path}${query}`,
+      `PUT ${path}${query} ${JSON.stringify(wish)}`,
+      `PUT ${fund}${query} ${JSON.stringify({ purpose: "Paint", replaces: "" })}`,
+      `PUT ${fund}/entries/${MIRA}${query} ${JSON.stringify(spent)}`,
+      `DELETE ${fund}/entries/${MIRA}${query}`,
+      `POST ${path}/acceptance${query} ${JSON.stringify({ share: 1, of: 4 })}`,
+    ]);
+  },
+);

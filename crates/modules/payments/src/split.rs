@@ -14,9 +14,8 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 use ws_core::{
-    AccountStanding, AppState, LimitClass, LookupError, PathId, Problem, ProjectMember,
-    SignedRequest, Standing, begin_read_as, begin_write_as, hex, limited, no_query, parse_hex,
-    path_id,
+    AppState, FundRecord, LimitClass, LookupError, PathId, Problem, ProjectMember, SignedRequest,
+    Standing, begin_read_as, hex, limited, organisation_query, parse_hex, path_id,
 };
 use ws_protocol::AccountId;
 
@@ -25,7 +24,7 @@ use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, opened, standing};
 use crate::payees::payees_of;
 use crate::store::Error;
-use crate::{PaymentService, Recipient, SupportKind, supporters};
+use crate::{PaymentService, Recipient, SupportKind, recipients, supporters};
 
 /// The largest share, so that whole percents and finer ones fit.
 const LARGEST: i64 = 10_000;
@@ -87,6 +86,12 @@ struct SplitView {
     /// Whether staff hold back the project's money. Then nobody gets any of it,
     /// and nobody can support the project.
     held: bool,
+    /// What the owner says the fund is for and was spent on.
+    fund_record: FundRecord,
+    /// Whether nobody can begin to support the project before the owner says
+    /// what the fund is for, since it gets a share, or one that waits to be
+    /// accepted.
+    purpose_missing: bool,
     /// Whether everybody reads who supports the project, of those who chose it.
     /// `null` on a hub that is not open for such lists.
     supporters_shown: Option<bool>,
@@ -115,6 +120,8 @@ pub(crate) struct SupportSplit {
     not_accepted: i64,
     /// The shares of members who accepted them.
     shares: Vec<SupportShare>,
+    /// What the owner says the fund is for and was spent on.
+    fund_record: FundRecord,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -130,6 +137,8 @@ struct SupportShare {
 #[expect(dead_code, reason = "it only describes the answers")]
 pub(crate) enum NoSplit {
     /// `project_not_found`: the caller is in no such project.
+    /// `organisation_not_found`: they own no organisation that the query names,
+    /// on a route that takes one.
     #[response(status = 404, content_type = "application/problem+json")]
     Unknown(Problem),
     /// `payments_off`: the hub has no payment provider, or, for the split, is not
@@ -171,13 +180,24 @@ impl Declared {
         counts.collect()
     }
 
+    /// Whether the fund gets more than the cents that rounding leaves: a share
+    /// of its own, or one that waits to be accepted.
+    fn feeds_fund(&self, members: &[Member]) -> bool {
+        let accepted = self.accepted(members);
+        let of = self.of();
+        let rest = accepted
+            .values()
+            .fold(of, |rest, s| rest.saturating_sub(*s));
+        of == 0 || rest > 0
+    }
+
     async fn view(
         &self,
         conn: &mut PgConnection,
         service: &PaymentService,
         project: Uuid,
         members: &[Member],
-    ) -> Result<SplitView, sqlx::Error> {
+    ) -> Result<SplitView, LookupError> {
         let accepted = self.accepted(members);
         let mut left = self.shares.clone();
         let shares = members.iter().filter_map(|(member, payee)| {
@@ -195,7 +215,10 @@ impl Declared {
             accepted: false,
         }));
         let recipient = Recipient::Project(*project.as_bytes());
+        let fund_record = service.projects.fund(conn, project.as_bytes()).await?;
         Ok(SplitView {
+            purpose_missing: fund_record.purpose.is_empty() && self.feeds_fund(members),
+            fund_record,
             fund: self.fund,
             of: self.of(),
             shares,
@@ -241,12 +264,28 @@ pub(crate) async fn in_force(
     }))
 }
 
+/// Whether `project` says what its fund is for, or the fund gets no share.
+pub(crate) async fn says_enough(
+    conn: &mut PgConnection,
+    service: &PaymentService,
+    project: [u8; 16],
+) -> Result<bool, Failure> {
+    let record = service.projects.fund(conn, &project).await?;
+    if !record.purpose.is_empty() {
+        return Ok(true);
+    }
+    let project = Uuid::from_bytes(project);
+    let split = load(conn, project, None).await?;
+    let members = members(conn, service, project).await?;
+    Ok(!split.feeds_fund(&members))
+}
+
 /// The split of `project` for somebody who can support it, or `None` if its
 /// owner hides it.
 pub(crate) async fn for_supporters(
+    state: &AppState,
     conn: &mut PgConnection,
     service: &PaymentService,
-    standing: &dyn AccountStanding,
     project: Uuid,
 ) -> Result<Option<SupportSplit>, Failure> {
     let split = load(conn, project, None).await?;
@@ -255,7 +294,11 @@ pub(crate) async fn for_supporters(
     }
     let members = members(conn, service, project).await?;
     let accounts: Vec<AccountId> = members.iter().map(|(m, _)| m.account).collect();
-    let hidden = standing.hidden(conn, &accounts).await?;
+    let mut hidden = standing(state)?.hidden(conn, &accounts).await?;
+    for (member, _) in members.iter().filter(|(member, _)| member.is_organisation) {
+        let owners = recipients::owners_if_open(state, conn, &member.account).await?;
+        hidden.extend(owners.is_none().then_some(member.account));
+    }
     let accepted = split.accepted(&members);
     let shares = members.iter().filter_map(|(member, payee)| {
         let share = *accepted.get(payee.as_ref()?)?;
@@ -272,6 +315,7 @@ pub(crate) async fn for_supporters(
         fund,
         not_accepted: fund.saturating_sub(split.fund),
         shares: shares.collect(),
+        fund_record: service.projects.fund(conn, project.as_bytes()).await?,
     }))
 }
 
@@ -294,7 +338,10 @@ async fn members(
 /// Every member of the project sees the whole split at all times.
 #[utoipa::path(
     get, path = "/projects/{id}/split", tag = "payments",
-    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    params(
+        ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "An organisation the caller owns, in whose name they ask, 32 lowercase hex digits."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The split. `of` is 0 until the owner declared one.",
@@ -309,7 +356,8 @@ async fn read_split(
     signed: SignedRequest,
 ) -> Result<Json<SplitView>, Failure> {
     let service = opened(&state, SupportKind::Projects)?;
-    let (caller, project) = (signed.caller().account(), project_id(path, &signed)?);
+    let project = project_id(path, &signed)?;
+    let caller = recipients::reading(&state, &signed).await?;
     let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &caller).await?;
     let (_, members) = member(&mut tx, service, project, &caller).await?;
     let split = load(&mut tx, project, None).await?;
@@ -325,11 +373,15 @@ async fn read_split(
 #[utoipa::path(
     put, path = "/projects/{id}/split", tag = "payments",
     request_body = SplitInput,
-    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    params(
+        ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "An organisation the caller owns, in whose name they ask, 32 lowercase hex digits."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The split as it is now.", body = SplitView),
-        (status = 403, description = "`not_the_owner`: only the project's owner declares it.",
+        (status = 403, description = "`not_the_owner`: only the project's owner declares it. \
+            `device_too_new`: for an organisation.",
             body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`not_a_member`: a share is for somebody else.",
             body = Problem, content_type = "application/problem+json"),
@@ -343,16 +395,15 @@ async fn set_split(
     signed: SignedRequest,
 ) -> Result<Json<SplitView>, Failure> {
     let service = opened(&state, SupportKind::Projects)?;
-    let (caller, project) = (signed.caller().account(), project_id(path, &signed)?);
+    let project = project_id(path, &signed)?;
     let input = serde_json::from_slice::<SplitInput>(signed.body()).ok();
     let Some((fund, shares, hidden)) = input.and_then(checked) else {
         return Err(Failure::refuse(Code::Malformed, "The body is no split."));
     };
-    let standing = standing(&state)?;
-    let mut tx = begin_write_as::<Code>(state.pool(), standing, &caller).await?;
-    // The projects module may not have heard yet that an account is deleted.
     let accounts: Vec<AccountId> = shares.keys().copied().collect();
-    let standings = standing.lock_standing(&mut tx, &accounts).await?;
+    let (mut tx, caller) = recipients::begin_on(&state, &signed, &accounts).await?;
+    // The projects module may not have heard yet that an account is deleted.
+    let standings = standing(&state)?.lock_standing(&mut tx, &accounts).await?;
     lock(&mut tx, project).await?;
     let (me, team) = member(&mut tx, service, project, &caller).await?;
     if !me.0.owner {
@@ -396,10 +447,15 @@ async fn set_split(
 #[utoipa::path(
     post, path = "/projects/{id}/split/acceptance", tag = "payments",
     request_body = AcceptInput,
-    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    params(
+        ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "An organisation the caller owns, in whose name they ask, 32 lowercase hex digits."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The split as it is now.", body = SplitView),
+        (status = 403, description = "`device_too_new`: for an organisation.",
+            body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`split_changed`: the caller has another share or none, read \
             the split again. `cannot_receive`: they have to set up to receive money first.",
             body = Problem, content_type = "application/problem+json"),
@@ -413,11 +469,11 @@ async fn accept_share(
     signed: SignedRequest,
 ) -> Result<Json<SplitView>, Failure> {
     let service = opened(&state, SupportKind::Projects)?;
-    let (caller, project) = (signed.caller().account(), project_id(path, &signed)?);
+    let project = project_id(path, &signed)?;
     let Ok(input) = serde_json::from_slice::<AcceptInput>(signed.body()) else {
         return Err(Failure::refuse(Code::Malformed, "The body names no share."));
     };
-    let mut tx = begin_write_as::<Code>(state.pool(), standing(&state)?, &caller).await?;
+    let (mut tx, caller) = recipients::begin(&state, &signed).await?;
     lock(&mut tx, project).await?;
     let ((_, payee), members) = member(&mut tx, service, project, &caller).await?;
     let mut split = load(&mut tx, project, None).await?;
@@ -445,7 +501,7 @@ async fn accept_share(
 }
 
 fn project_id(path: PathId, signed: &SignedRequest) -> Result<Uuid, Failure> {
-    no_query::<Code>(signed)?;
+    organisation_query::<Code>(signed)?;
     let id = path_id(path, NOT_A_PROJECT)?;
     Ok(Uuid::from_bytes(id))
 }

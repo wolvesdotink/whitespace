@@ -80,6 +80,7 @@ import {
   type PageWords,
   type ProfileField,
   type ProfileWords,
+  pageRows,
   pageShown,
   profileSentence,
   profileShown,
@@ -1021,6 +1022,12 @@ const organisation = (state: string, now: PageWords | null, reported?: string) =
   return { ok: true, data } as OrganisationRead;
 };
 const moved = { ...words, legal_notice: { ...notice, address: "2 Example Street" } };
+const row = { spent_on: "2026-05-31", amount: 4200 };
+const entries = [
+  { ...row, id: "01", words: "Two brushes" },
+  { ...row, id: "02", words: null },
+];
+const funded = { ...words, fund: { purpose: "Paint", entries } };
 const withholds = /^Removing hides the page at once .+ It suspends nobody and closes no account/;
 test.each<[string, OrganisationRead, PageWords | null, RegExp, boolean]>([
   ["with the reported words", organisation("shown", { ...words }), null, withholds, false],
@@ -1032,6 +1039,7 @@ test.each<[string, OrganisationRead, PageWords | null, RegExp, boolean]>([
     withholds,
     false,
   ],
+  ["with other words on a fund", organisation("shown", funded), funded, withholds, false],
   ["that closed", organisation("gone", null), null, /^The organisation has closed/, false],
   ["not read", { ok: false, error: new ApiNetworkError(false) }, null, withholds, true],
   ["without its words", { ok: true, data: {} } as OrganisationRead, null, withholds, true],
@@ -1041,6 +1049,13 @@ test.each<[string, OrganisationRead, PageWords | null, RegExp, boolean]>([
   expect(shown.kind === "page" ? shown.changed : null).toEqual(changed);
   expect(outcomeHintOf(t, "removed", content, false)).toMatch(removing);
   expect(unseenOf(t, content) !== null).toBe(unseen);
+});
+
+test("a moderator reads what a project says of its fund, without what was taken back", () => {
+  expect(pageRows("project", funded).slice(2)).toEqual([
+    ["case.project_fund", "Paint"],
+    ["case.project_spent", "2026-05-31: Two brushes"],
+  ]);
 });
 
 test("of a page with a picture the picture can go alone, and the question says so", () => {

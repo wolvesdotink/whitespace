@@ -223,7 +223,8 @@ async fn each_member_gets_their_accepted_share_and_the_owner_the_fund(pool: PgPo
     let share = |n: u8, share| json!({"member": hex(&[n; 16]), "share": share, "accepted": true});
     let shares = [share(2, 30), share(3, 20)];
     let split = json!({"fund": 50, "of": 100, "shares": shares, "hidden": false, "held": false,
-                       "supporters_shown": false});
+                       "supporters_shown": false, "purpose_missing": false,
+                       "fund_record": {"purpose": "Paint and brushes.", "entries": []}});
     assert_eq!(*agreed.assert_status(StatusCode::OK), split);
     let (first, charge) = hub.pay().await;
     hub.declare(1, 40, &[(2, 30), (3, 30)]).await;
@@ -379,7 +380,8 @@ async fn what_nobody_can_receive_for_60_days_is_not_left_without_an_owner(pool: 
 }
 
 /// The owner hands the project over between two payments. The fund of the first
-/// was paid to them, and that of the second waits for the new owner.
+/// was paid to them, and that of the second waits for the new owner. An
+/// organisation is not told of a third, which its editors would read.
 #[sqlx::test(migrations = false)]
 async fn who_had_a_part_or_was_to_get_one_is_told_that_it_went_back(pool: PgPool) {
     let hub = Hub::start(pool).await;
@@ -389,10 +391,13 @@ async fn who_had_a_part_or_was_to_get_one_is_told_that_it_went_back(pool: PgPool
     hub.money.work(7 * DAY).await;
     let (waits, later) = hub.pay().await;
     hub.money.see(later.clone(), 7 * DAY).await;
+    let (last, latest) = hub.pay().await;
+    hub.money.see(latest.clone(), 7 * DAY).await;
     let mut owner = member(4, 0);
     owner.owner = true;
-    hub.belong(vec![owner]);
-    for seen in [seen, later] {
+    for (seen, is_organisation) in [(seen, false), (later, false), (latest, true)] {
+        owner.is_organisation = is_organisation;
+        hub.belong(vec![owner]);
         let Seen::Charge(charge) = seen else {
             panic!("a charge");
         };
@@ -407,6 +412,7 @@ async fn who_had_a_part_or_was_to_get_one_is_told_that_it_went_back(pool: PgPool
     };
     assert_eq!(told(paid).await, [1, 2, 3].map(|n: u8| hex(&[n; 16])));
     assert_eq!(told(waits).await, [2, 3, 4].map(|n: u8| hex(&[n; 16])));
+    assert_eq!(told(last).await, [2, 3].map(|n: u8| hex(&[n; 16])));
 }
 
 /// Two payments to people and one to the project come in an hour before the end

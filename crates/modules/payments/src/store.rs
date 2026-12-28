@@ -320,7 +320,9 @@ pub(crate) async fn enter(
 
 /// Publishes to everybody who gets something of the payment `id` that it came:
 /// its payee, or of a project each member with a part and, if the fund has one,
-/// the owner. Everybody told finds the payment in their list.
+/// the owner. Everybody told finds the payment in their list. An organisation is
+/// not told of its part of a project's money, or of the fund: its editors read
+/// what it is told, and the money of a project is for its owners alone.
 async fn tell_recipients(
     tx: &mut Transaction<'_, Postgres>,
     service: &PaymentService,
@@ -328,13 +330,15 @@ async fn tell_recipients(
     book: &Book,
 ) -> Result<(), Error> {
     let accounts = "SELECT encode(account, 'hex') FROM payments.payees \
-                    WHERE payee = ANY($1) AND account IS NOT NULL ORDER BY payee";
+                    WHERE payee = ANY($1) AND account IS NOT NULL \
+                        AND NOT (organisation AND $2) ORDER BY payee";
     let accounts = sqlx::query_scalar(accounts).bind(book.payees());
+    let accounts = accounts.bind(book.project.is_some());
     let accounts: Vec<String> = accounts.fetch_all(&mut **tx).await?;
     let mut recipients: BTreeSet<String> = accounts.into_iter().collect();
     if let Some(project) = book.project.filter(|_| book.has_fund()) {
         let team = service.projects.members(tx, project.as_bytes()).await?;
-        let owner = team.iter().filter(|member| member.owner);
+        let owner = team.iter().filter(|m| m.owner && !m.is_organisation);
         recipients.extend(owner.map(|owner| hex(owner.account.as_bytes())));
     }
     for recipient in recipients {
@@ -347,7 +351,8 @@ async fn tell_recipients(
 
 /// Publishes to the giver of the payment `id`, and to everyone who has it in
 /// their list of what they got, that its money went back. Whoever is both hears
-/// it as the giver.
+/// it as the giver. An organisation is not told of a project's money, as in
+/// [`tell_recipients`].
 async fn tell_of_return(
     tx: &mut Transaction<'_, Postgres>,
     service: &PaymentService,
@@ -358,17 +363,19 @@ async fn tell_of_return(
     let mut owner = None;
     if let Some(project) = fund_waits {
         let team = service.projects.members(tx, project.as_bytes()).await?;
-        owner = team.into_iter().find(|member| member.owner);
+        owner = team.into_iter().find(|m| m.owner && !m.is_organisation);
     }
     let accounts: Vec<(String, bool)> = sqlx::query_as(
         "SELECT encode(account, 'hex'), giver IS NOT NULL FROM payments.payees \
          LEFT JOIN payments.support ON payment = $1 AND giver = payee \
          WHERE account IS NOT NULL \
-             AND (giver IS NOT NULL OR payee = ANY($2) OR account = $3) ORDER BY payee",
+             AND (giver IS NOT NULL OR payee = ANY($2) OR account = $3) \
+             AND NOT (organisation AND $4) ORDER BY payee",
     )
     .bind(id)
     .bind(payees)
     .bind(owner.map(|owner| owner.account.as_bytes().to_vec()))
+    .bind(book.project.is_some())
     .fetch_all(&mut **tx)
     .await?;
     for (account, is_giver) in accounts {

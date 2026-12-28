@@ -4,6 +4,7 @@
 //! gets the answer for an id that does not exist.
 
 mod bodies;
+mod fund;
 mod invitations;
 mod members;
 mod named;
@@ -25,6 +26,7 @@ use ws_core::{
 use ws_protocol::AccountId;
 
 pub use bodies::*;
+pub use fund::{FundEntryInput, FundPurposeInput};
 
 use crate::acting::Acting;
 use crate::error::{Code, Failure};
@@ -51,6 +53,14 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::InvitationWrite,
             routes!(members::set_project_member_role),
         ))
+        .routes(limited(
+            LimitClass::ProjectWrite,
+            routes!(fund::set_fund_purpose),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(fund::add_fund_entry),
+        ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT));
     // A body of one byte or more gets 413 before the signature is checked.
     let without_body = OpenApiRouter::default()
@@ -71,6 +81,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(members::leave_project),
         ))))
         .routes(limited(LimitClass::ProjectWrite, routes!(archive_project)))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(fund::take_fund_entry_back),
+        ))
         .routes(limited(LimitClass::ProjectWrite, routes!(publish_project)))
         .routes(open_to_suspended(limited(
             LimitClass::ProjectWrite,

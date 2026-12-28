@@ -6,13 +6,14 @@ use std::collections::hash_map::Entry;
 
 use sqlx::PgConnection;
 use ws_core::{
-    ActingRole, ActsFor, HeldPage, LookupError, LookupFuture, PageKind, PageStanding, PageWords,
-    Pages, PublishedPages,
+    ActingRole, ActsFor, FundRecord, HeldPage, LookupError, LookupFuture, PageKind, PageStanding,
+    PageWords, Pages, PublishedPages,
 };
 use ws_protocol::AccountId;
 
 use crate::PlaceRecords;
 use crate::error::Failure;
+use crate::fund;
 use crate::named::is_named;
 use crate::store::{ORGANISATION, ROLE_ADMIN, ROLE_OWNER, id, membership};
 
@@ -190,8 +191,9 @@ impl Pages for ProjectPages {
     }
 }
 
-fn words((name, description, links): (String, String, Vec<String>)) -> PageWords {
+fn words((name, description, links): (String, String, Vec<String>), fund: FundRecord) -> PageWords {
     PageWords {
+        fund: (fund != FundRecord::default()).then_some(fund),
         name,
         description,
         links,
@@ -212,9 +214,10 @@ impl PublishedPages for PlaceRecords {
                  WHERE id = $1 AND public_at <= now() AND removed_by = '{}' FOR SHARE",
             )
             .bind(&project[..])
-            .fetch_optional(conn)
+            .fetch_optional(&mut *conn)
             .await?;
-            Ok(found.map(words))
+            let Some(found) = found else { return Ok(None) };
+            Ok(Some(words(found, fund::read(conn, project).await?)))
         })
     }
 
@@ -230,18 +233,20 @@ impl PublishedPages for PlaceRecords {
                  FROM projects.projects WHERE id = $1",
             )
             .bind(&project[..])
-            .fetch_optional(conn)
+            .fetch_optional(&mut *conn)
             .await?;
-            Ok(
-                found.map(|(name, description, links, removed, is_public)| HeldPage {
-                    words: words((name, description, links)),
-                    standing: match (removed, is_public) {
-                        (true, _) => PageStanding::Withheld,
-                        (false, true) => PageStanding::Shown,
-                        (false, false) => PageStanding::Unverified,
-                    },
-                }),
-            )
+            let Some((name, description, links, removed, is_public)) = found else {
+                return Ok(None);
+            };
+            let fund = fund::read(conn, project).await?;
+            Ok(Some(HeldPage {
+                words: words((name, description, links), fund),
+                standing: match (removed, is_public) {
+                    (true, _) => PageStanding::Withheld,
+                    (false, true) => PageStanding::Shown,
+                    (false, false) => PageStanding::Unverified,
+                },
+            }))
         })
     }
 

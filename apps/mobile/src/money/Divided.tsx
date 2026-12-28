@@ -11,7 +11,7 @@ import type { Split, Terms } from "./api";
  * How the money of a project is divided, with the names of who gets a share.
  * Supporters read only the shares that members accepted.
  */
-export type Divided = Pick<Split, "of" | "fund"> & {
+export type Divided = Pick<Split, "of" | "fund" | "fund_record"> & {
   readonly shares: readonly (Split["shares"][number] & { readonly accepted?: boolean })[];
   readonly names: ReadonlyMap<string, Byline>;
 };
@@ -53,13 +53,13 @@ export function DividedPart({ divided }: { divided: Divided | null }) {
       {shares.map(({ member, share, accepted }, index) => {
         const byline = names.get(member ?? "");
         // Members read `accepted`, and there the hub names everybody who is still in the project.
-        const nobody = accepted === undefined ? "closedMember" : "formerMember";
+        const nobody = accepted === undefined ? "hiddenMember" : "formerMember";
         const name = byline
           ? nameOf(byline, intl)
           : intl.formatMessage({ id: `money.project.${nobody}` });
         const waits = accepted === false && member != null;
         return (
-          <Text key={member ?? `closed-${index}`}>
+          <Text key={member ?? `hidden-${index}`}>
             {intl.formatMessage(
               { id: waits ? "money.shares.partWaits" : "money.project.part" },
               { name, part: part(share) },

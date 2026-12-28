@@ -33,6 +33,7 @@ fn words(org: Organisation) -> PageWords {
         description: org.description,
         links: org.links,
         website: org.website,
+        fund: None,
         legal_notice: org.legal_notice,
     }
 }

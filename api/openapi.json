@@ -21470,7 +21470,7 @@
             }
           },
           "404": {
-            "description": "`project_not_found`: the caller is in no such project.",
+            "description": "`project_not_found`: the caller is in no such project.\n`organisation_not_found`: they own no organisation that the query names,\non a route that takes one.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21545,6 +21545,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "An organisation the caller owns, in whose name they ask, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -21579,7 +21588,7 @@
             }
           },
           "404": {
-            "description": "`project_not_found`: the caller is in no such project.",
+            "description": "`project_not_found`: the caller is in no such project.\n`organisation_not_found`: they own no organisation that the query names,\non a route that takes one.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21652,6 +21661,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "An organisation the caller owns, in whose name they ask, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -21696,7 +21714,7 @@
             }
           },
           "403": {
-            "description": "`not_the_owner`: only the project's owner declares it.",
+            "description": "`not_the_owner`: only the project's owner declares it. `device_too_new`: for an organisation.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21706,7 +21724,7 @@
             }
           },
           "404": {
-            "description": "`project_not_found`: the caller is in no such project.",
+            "description": "`project_not_found`: the caller is in no such project.\n`organisation_not_found`: they own no organisation that the query names,\non a route that takes one.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21791,6 +21809,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "An organisation the caller owns, in whose name they ask, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -21834,8 +21861,18 @@
               }
             }
           },
+          "403": {
+            "description": "`device_too_new`: for an organisation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "`project_not_found`: the caller is in no such project.",
+            "description": "`project_not_found`: the caller is in no such project.\n`organisation_not_found`: they own no organisation that the query names,\non a route that takes one.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21909,7 +21946,7 @@
           "payments"
         ],
         "summary": "Read whether a project can be supported, and how its money is divided.",
-        "description": "`can_receive` is one answer for a project that is unknown, not public,\nremoved by a moderator or archived, whose owner cannot receive money or has\na closed account, that the caller belongs to, and with one of whose members\nthere is a block in either direction.",
+        "description": "`can_receive` is one answer for a project that is unknown, not public,\nremoved by a moderator or archived, whose owner cannot receive money or has\na closed account or has not said what the fund is for that gets a share, that\nthe caller belongs to, and with one of whose members\nthere is a block in either direction.",
         "operationId": "read_project_terms",
         "parameters": [
           {
@@ -28134,6 +28171,416 @@
           }
         ],
         "x-whitespace-limit-class": "project_write"
+      }
+    },
+    "/projects/{id}/fund": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Say what the project's fund is for.",
+        "description": "Only the owner says it, also of an archived project. They can say something\nelse, but no longer nothing. Before they said it, nobody can support a\nproject whose fund would get a share.",
+        "operationId": "set_fund_purpose",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FundPurposeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the owner says of the fund.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FundRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: also for empty words. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller is not the owner.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`words_changed`: neither the replaced words nor the new ones stand.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `project_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "project_write"
+      }
+    },
+    "/projects/{id}/fund/entries/{entry}": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Add something the fund was spent on.",
+        "description": "Only the owner adds it, also to an archived project. The client draws the\nid. A repeat adds nothing and compares nothing: the answer shows what\nstands. The hub does not compare an entry with what the fund got.",
+        "operationId": "add_fund_entry",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entry",
+            "in": "path",
+            "description": "The entry, 32 lowercase hex digits the client drew at random.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FundEntryInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the owner says of the fund.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FundRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: also for a day in the future. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the words.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller is not the owner.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`entry_limit_reached`: the project has 500 entries, or 100 of the last 24 hours.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      },
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Take back something the fund was spent on.",
+        "description": "Only the owner does. The entry keeps its day and its amount and loses its\nwords, so that everybody sees it was there. A repeat changes nothing, and\nso does an id that names no entry.",
+        "operationId": "take_fund_entry_back",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entry",
+            "in": "path",
+            "description": "The entry, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the owner says of the fund.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FundRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: an id does not parse, or the query has another parameter than `organisation`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller is not the owner.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
       }
     },
     "/projects/{id}/invitations": {
@@ -39926,6 +40373,101 @@
           }
         }
       },
+      "FundEntry": {
+        "type": "object",
+        "description": "Something a project's fund was spent on.",
+        "required": [
+          "id",
+          "spent_on",
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The amount in euro cents."
+          },
+          "id": {
+            "type": "string",
+            "description": "The id, 32 lowercase hex digits."
+          },
+          "spent_on": {
+            "type": "string",
+            "description": "The day, as `YYYY-MM-DD`."
+          },
+          "words": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it was for, or `null` once the owner took the entry back."
+          }
+        }
+      },
+      "FundEntryInput": {
+        "type": "object",
+        "description": "Something the fund was spent on.",
+        "required": [
+          "spent_on",
+          "amount",
+          "words"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The amount in euro cents, from 1 to 10 000 000 000."
+          },
+          "spent_on": {
+            "type": "string",
+            "description": "The day, as `YYYY-MM-DD`.",
+            "example": "2026-05-31"
+          },
+          "words": {
+            "type": "string",
+            "description": "What it was for: 1 to 200 grapheme clusters on one line."
+          }
+        }
+      },
+      "FundPurposeInput": {
+        "type": "object",
+        "description": "What the fund is for.",
+        "required": [
+          "purpose",
+          "replaces"
+        ],
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "description": "The new words, by the rules of a description. They are never empty."
+          },
+          "replaces": {
+            "type": "string",
+            "description": "The words that they replace, as the caller last read them."
+          }
+        }
+      },
+      "FundRecord": {
+        "type": "object",
+        "description": "What the owner of a project says of its fund. The hub checks none of it\nagainst the money.",
+        "required": [
+          "purpose",
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FundEntry"
+            },
+            "description": "What it was spent on, the newest day first."
+          },
+          "purpose": {
+            "type": "string",
+            "description": "What the fund is for, empty while the owner has not said it."
+          }
+        }
+      },
       "GoalInput": {
         "type": "object",
         "required": [
@@ -44175,6 +44717,10 @@
             "type": "string",
             "description": "The description, empty when there is none."
           },
+          "fund": {
+            "$ref": "#/components/schemas/FundRecord",
+            "description": "What the owner says of the project's fund, which stands beside the\nsplit of its money. Absent when they said nothing."
+          },
           "legal_notice": {
             "oneOf": [
               {
@@ -47405,13 +47951,19 @@
           "of",
           "shares",
           "hidden",
-          "held"
+          "held",
+          "fund_record",
+          "purpose_missing"
         ],
         "properties": {
           "fund": {
             "type": "integer",
             "format": "int64",
             "description": "The declared share of the project's fund. The fund also gets every\nshare that is not accepted, and the cents that rounding leaves."
+          },
+          "fund_record": {
+            "$ref": "#/components/schemas/FundRecord",
+            "description": "What the owner says the fund is for and was spent on."
           },
           "held": {
             "type": "boolean",
@@ -47425,6 +47977,10 @@
             "type": "integer",
             "format": "int64",
             "description": "The sum of all shares, with the fund's."
+          },
+          "purpose_missing": {
+            "type": "boolean",
+            "description": "Whether nobody can begin to support the project before the owner says\nwhat the fund is for, since it gets a share, or one that waits to be\naccepted."
           },
           "shares": {
             "type": "array",
@@ -48467,13 +49023,18 @@
           "of",
           "fund",
           "not_accepted",
-          "shares"
+          "shares",
+          "fund_record"
         ],
         "properties": {
           "fund": {
             "type": "integer",
             "format": "int64",
             "description": "What the project's fund gets, which its owner is paid: its own share\nand `not_accepted`."
+          },
+          "fund_record": {
+            "$ref": "#/components/schemas/FundRecord",
+            "description": "What the owner says the fund is for and was spent on."
           },
           "not_accepted": {
             "type": "integer",

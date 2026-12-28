@@ -44,9 +44,10 @@ export const projectSupportHref = (project: string): Href => ({
   pathname: "/project-support/[project]",
   params: { project },
 });
-export const projectSharesHref = (project: string): Href => ({
+/** With an `organisation`, for its owners in its name. */
+export const projectSharesHref = (project: string, organisation?: string): Href => ({
   pathname: "/project-shares/[project]",
-  params: { project },
+  params: { project, ...(organisation !== undefined && { organisation }) },
 });
 export const supportProjectHref = (project: string): Href => ({
   pathname: "/support-project/[project]",

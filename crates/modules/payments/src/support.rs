@@ -26,7 +26,7 @@ use crate::book::Book;
 use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, opened, service, standing};
 use crate::payees::payees_of;
-use crate::recipients::takes;
+use crate::recipients::takes_first;
 use crate::store::{self, Recipient, clock, open_payment, seconds};
 use crate::terms::giving;
 use crate::transfers::{DAY, ask};
@@ -388,7 +388,7 @@ async fn store(
     let Some(giver_row) = row(true).filter(|_| is_known) else {
         return Err(Failure::Internal("an account has no row"));
     };
-    let (is_open, able) = takes(state, service, &mut tx, giver, to).await?;
+    let (is_open, able) = takes_first(state, service, &mut tx, giver, to).await?;
     if !is_open {
         return Err(refused());
     }

@@ -1,4 +1,5 @@
 import { Checkbox, Panel, PillButton, Text, TextField } from "@whitespace/ui";
+import type { Href } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -14,7 +15,8 @@ import type { Problem } from "../session/problems";
 import { type Byline, bylinesOf, storesFor } from "../state/accountStores";
 import type { ProjectSplit } from "./api";
 import { DividedPart, partOf } from "./Divided";
-import { RECEIVE_PATH } from "./routes";
+import { FundForms, FundPart } from "./Fund";
+import { organisationMoneyHref, RECEIVE_PATH } from "./routes";
 import { SupportersPanel } from "./Supporters";
 import { useRead } from "./useRead";
 
@@ -26,24 +28,45 @@ type Shares = {
   readonly names: ReadonlyMap<string, Byline>;
 };
 
+/** Whose share it is and who asks: the account, or an organisation that it owns. */
+const actingFor = (api: AccountApi, organisation: string | undefined) =>
+  organisation === undefined
+    ? { account: api.account, money: api.money, projects: api.projects }
+    : {
+        account: organisation,
+        money: api.money.splitOf(organisation),
+        projects: api.projectsOf(organisation),
+      };
+
 /** Every member with this project's split, for the names and for the owner's form. */
-async function readShares(api: AccountApi, project: string): Promise<Outcome<Shares>> {
-  const [split, page] = await Promise.all([
-    api.money.readSplit(project),
-    api.projects.read(project),
-  ]);
+async function readShares(
+  api: AccountApi,
+  { account, money, projects }: ReturnType<typeof actingFor>,
+  project: string,
+): Promise<Outcome<Shares>> {
+  const [split, page] = await Promise.all([money.readSplit(project), projects.read(project)]);
   if (!split.ok) return split;
   if (!page.ok) return page;
   const members: string[] = [];
   let cursor: string | null = null;
   do {
-    const some: Awaited<ReturnType<typeof api.projects.readMembers>> =
-      await api.projects.readMembers(project, cursor);
+    const some: Awaited<ReturnType<typeof projects.readMembers>> = await projects.readMembers(
+      project,
+      cursor,
+    );
     if (!some.ok) return some;
     members.push(...some.value.items.map(({ account }) => account));
     cursor = some.value.nextCursor;
   } while (cursor !== null);
   const names = await bylinesOf(api, members);
+  if (account !== api.account && names.get(account)?.kind !== "organisation") {
+    // Without a public page only its members read its name, and the reader is one.
+    const own = await api.organisations.read(account);
+    if (own.ok) {
+      const { name, picture } = own.value;
+      names.set(account, { kind: "organisation", id: account, name, picture });
+    }
+  }
   const { name, role } = page.value;
   return {
     ok: true,
@@ -54,15 +77,36 @@ async function readShares(api: AccountApi, project: string): Promise<Outcome<Sha
 /**
  * How the money of a project is divided: every member reads it and accepts
  * their share, and the owner sets it and whether everybody reads who gave.
+ * With an `organisation`, its owners do that for it.
  */
-export function SharesScreen({ api, project }: { api: AccountApi; project: string }) {
+export function SharesScreen({
+  api,
+  project,
+  organisation,
+}: {
+  api: AccountApi;
+  project: string;
+  organisation?: string | undefined;
+}) {
   const intl = useIntl();
-  const leave = useLeave(`/project/${project}`);
+  const leave = useLeave(
+    organisation === undefined ? `/project/${project}` : `/organisation-projects/${organisation}`,
+  );
+  const [acting] = useState(() => actingFor(api, organisation));
+  const { money } = acting;
   const { announcer } = storesFor(api);
   const [answer, again] = useRead(
-    useCallback(() => readShares(api, project), [api, project]),
+    useCallback(() => readShares(api, acting, project), [api, acting, project]),
     false,
   );
+  // The last shares that arrived. A read that fails keeps them, and with them
+  // what somebody wrote in the forms.
+  const [page, setPage] = useState<Shares | null>(null);
+  const [seen, setSeen] = useState(answer);
+  if (answer !== seen) {
+    setSeen(answer);
+    if (answer?.ok) setPage(answer.value);
+  }
   const [asking, setAsking] = useState(false);
   const [failed, setFailed] = useState<{ of: "accept" | "save"; problem: Problem } | null>(null);
   const divided = useRef<FocusTarget>(null);
@@ -85,39 +129,51 @@ export function SharesScreen({ api, project }: { api: AccountApi; project: strin
       {intl.formatMessage({ id: "money.shares.title" })}
     </Text>
   );
-  if (!answer?.ok) {
-    const action = {
-      label: intl.formatMessage({ id: "common.tryAgain" }),
-      onPress: () => void again(),
-    };
+  const action = {
+    label: intl.formatMessage({ id: "common.tryAgain" }),
+    onPress: () => void again(),
+  };
+  const unread = answer?.ok === false && (
+    <ProblemNotice problem={answer.problem} action={action} testID="unread" />
+  );
+  if (page === null) {
     return (
       <ActionScreen testID="shares" back={leave}>
         {title}
         <Panel>
-          {answer === null ? (
+          {unread || (
             <Text tone="muted" aria-live="polite">
               {intl.formatMessage({ id: "money.shares.reading" })}
             </Text>
-          ) : (
-            <ProblemNotice problem={answer.problem} action={action} />
           )}
         </Panel>
       </ActionScreen>
     );
   }
-  const { name, isOwner, split, members, names } = answer.value;
-  const own = split.shares.find(({ member }) => member === api.account);
+  const { name, isOwner, split, members, names } = page;
+  const own = split.shares.find(({ member }) => member === acting.account);
   return (
     <ActionScreen testID="shares" back={leave}>
       {title}
+      {unread && <Panel>{unread}</Panel>}
       <Panel gap="lg">
         <Text tone="muted">
           {intl.formatMessage({ id: "money.shares.intro" }, { name: isolate(name) })}
         </Text>
+        {organisation !== undefined && (
+          <Text>
+            {intl.formatMessage(
+              { id: "money.organisation.you" },
+              { name: isolate(nameOf(names.get(organisation) ?? { kind: "unknown" }, intl)) },
+            )}
+          </Text>
+        )}
         {split.held && <Text>{intl.formatMessage({ id: "money.shares.held" })}</Text>}
         <View ref={divided} tabIndex={-1}>
           <DividedPart divided={{ ...split, names }} />
         </View>
+        {!isOwner && <FundPart record={split.fund_record} />}
+        {split.purpose_missing && <Text>{intl.formatMessage({ id: "money.fund.missing" })}</Text>}
         <Text>
           {intl.formatMessage({
             id: split.hidden ? "money.shares.isHidden" : "money.shares.isShown",
@@ -131,12 +187,15 @@ export function SharesScreen({ api, project }: { api: AccountApi; project: strin
           isOwner={isOwner}
           accepted={own.accepted}
           asking={asking}
-          receive={failed?.problem.kind === "payment" && failed.problem.code === "receive_first"}
+          receive={
+            failed?.problem.kind === "payment" && failed.problem.code === "receive_first"
+              ? organisation === undefined
+                ? RECEIVE_PATH
+                : organisationMoneyHref(organisation)
+              : null
+          }
           onAccept={() =>
-            void change(
-              "accept",
-              api.money.acceptShare(project, { share: own.share, of: split.of }),
-            )
+            void change("accept", money.acceptShare(project, { share: own.share, of: split.of }))
           }
         >
           {notice("accept")}
@@ -146,10 +205,31 @@ export function SharesScreen({ api, project }: { api: AccountApi; project: strin
       {isOwner && (
         <SharesForm
           {...{ split, members, names, asking }}
-          onSave={(wish) => void change("save", api.money.declareSplit(project, wish))}
+          onSave={(wish) => void change("save", money.declareSplit(project, wish))}
         >
           {notice("save")}
         </SharesForm>
+      )}
+      {isOwner && (
+        <FundForms
+          {...{ api, money, project }}
+          record={split.fund_record}
+          again={async (sent) => {
+            const now = await again();
+            if (now.ok) return now.value.split.fund_record;
+            if (sent.ok) {
+              setPage((last) => {
+                if (last === null) return null;
+                const purpose_missing = last.split.purpose_missing && sent.value.purpose === "";
+                return {
+                  ...last,
+                  split: { ...last.split, fund_record: sent.value, purpose_missing },
+                };
+              });
+            }
+            return null;
+          }}
+        />
       )}
       {isOwner && split.supporters_shown != null && (
         <SupportersPanel
@@ -178,8 +258,8 @@ function OwnShare({
   isOwner: boolean;
   accepted: boolean;
   asking: boolean;
-  /** Whether they have to set up receiving money first. */
-  receive: boolean;
+  /** Where they set up receiving money, if they have to do that first. */
+  receive: Href | null;
   onAccept: () => void;
   children: React.ReactNode;
 }) {
@@ -200,10 +280,10 @@ function OwnShare({
         {intl.formatMessage({ id: isOwner ? "money.shares.ownerWaits" : "money.shares.waits" })}
       </Text>
       {children}
-      {receive && (
+      {receive !== null && (
         <PillButton
           label={intl.formatMessage({ id: "money.receive.title" })}
-          {...linkTo(RECEIVE_PATH)}
+          {...linkTo(receive)}
         />
       )}
       {!accepted && (

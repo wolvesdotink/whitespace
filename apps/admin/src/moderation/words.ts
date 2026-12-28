@@ -539,12 +539,19 @@ export function pageRows(
 ): readonly (readonly [AdminMessageId, string | null])[] {
   const { name, description, website, legal_notice: notice } = words;
   const links = words.links ?? [];
+  const { purpose = "", entries = [] } = words.fund ?? {};
+  // An entry that was taken back has no words to judge.
+  const spent = entries.flatMap((entry) =>
+    entry.words == null ? [] : [`${entry.spent_on}: ${entry.words}`],
+  );
   const both: readonly (readonly [AdminMessageId, string | null])[] = [
     ["case.organisation_name", name],
     description === ""
       ? ["case.organisation_no_description", null]
       : ["case.organisation_description", description],
     ...(links.length === 0 ? [] : ([["case.profile_links", links.join("\n")]] as const)),
+    ...(purpose === "" ? [] : ([["case.project_fund", purpose]] as const)),
+    ...(spent.length === 0 ? [] : ([["case.project_spent", spent.join("\n")]] as const)),
   ];
   // A project has neither a website nor a legal notice.
   if (kind === "project") return both;

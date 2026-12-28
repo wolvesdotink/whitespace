@@ -67,7 +67,7 @@ use utoipa::ToSchema;
 use ws_protocol::{AccountId, ContentId, KeyId, ProviderId, UnixTime};
 
 use crate::usage::parse_account;
-use crate::{AppState, Area, Event, MatchedImage, ReviewReason, ShowsImage};
+use crate::{AppState, Area, Event, FundRecord, MatchedImage, ReviewReason, ShowsImage};
 
 /// Why a call into another module's records failed.
 #[derive(Debug, thiserror::Error)]
@@ -2486,6 +2486,11 @@ pub struct PageWords {
     pub website: Option<String>,
     /// Who answers for the organisation, or null.
     pub legal_notice: Option<LegalNotice>,
+    /// What the owner says of the project's fund, which stands beside the
+    /// split of its money. Absent when they said nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub fund: Option<FundRecord>,
 }
 
 /// Who reads the page of an organisation or of a project now.

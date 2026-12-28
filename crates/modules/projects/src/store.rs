@@ -387,7 +387,7 @@ pub(crate) async fn set_words(
 /// Begins a transaction in which the owner decides about the whole project,
 /// which it holds locked. Returns whether the project is archived. Refuses
 /// every other member.
-async fn begin_as_owner(
+pub(crate) async fn begin_as_owner(
     acting: &Acting<'_>,
     project: &[u8; 16],
 ) -> Result<(Transaction<'static, Postgres>, AccountId, bool), Failure> {
@@ -955,6 +955,10 @@ pub(crate) async fn erase(state: &AppState, account: &AccountId) -> Result<(), F
     }
 
     let mut tx = begin_write(pool).await?;
+    sqlx::query("UPDATE projects.fund_entries SET written_by = NULL WHERE written_by = $1")
+        .bind(me)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM projects.creation_keys WHERE account = $1")
         .bind(me)
         .execute(&mut *tx)

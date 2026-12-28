@@ -4,6 +4,7 @@
 
 mod common;
 
+mod fund;
 mod invitations;
 mod members;
 mod projects;
