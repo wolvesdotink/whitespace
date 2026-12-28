@@ -14,7 +14,13 @@ import {
   type StoredReplacement,
   sameBytes,
 } from "./account.ts";
-import { type BackupsLeft, backupKeysOf, backupsLeft, sealBackupsAnew } from "./backupPhrase.ts";
+import {
+  type BackupsLeft,
+  backupKeysOf,
+  backupsLeft,
+  dropEarlierKeys,
+  sealBackupsAnew,
+} from "./backupPhrase.ts";
 import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 import {
   type Opener,
@@ -742,8 +748,12 @@ async function sign(
   const earlier = options.loseEarlierBackups === true ? null : ready.openers.earlierBackups;
   const backupKeys = backupKeysOf(rootKey, account, earlier);
   if (backupKeys === null) return { ok: false, step: "earlier_backups_closed" };
-  const earlierBackups = backupKeys.sealFor(newRootKey);
-  backupKeys.dispose();
+  let earlierBackups: Uint8Array;
+  try {
+    earlierBackups = backupKeys.sealFor(newRootKey);
+  } finally {
+    backupKeys.dispose();
+  }
   const { list } = ready.openers;
   const openers = list && sealedTo(crypto, options, own, list, newRootKey, signedAt);
   if (openers && "ok" in openers) return openers;
@@ -864,6 +874,8 @@ async function submit(
   if (replaced === "replaced_here") {
     const hub = signing(options, own.session);
     const backups = await backupsLeft(hub, replacement.backup.recipient);
+    // Without the hub's list nobody knows whether a backup still needs them.
+    if (backups?.behind === 0) await dropEarlierKeys(hub, replacement.root_key_id);
     return { ok: true, at, backups, only_openers };
   }
   if (replaced !== null) return { ok: false, step: replaced };

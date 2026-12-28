@@ -38,6 +38,15 @@ export async function backupsLeft(
 }
 
 /**
+ * Takes the keys of the earlier backups from the hub, once it lists none that
+ * needs them: `rootKey` is the id of the root key they are sealed for. If the
+ * hub does not hear it, the next change brings them along.
+ */
+export async function dropEarlierKeys(client: ApiClient, rootKey: string): Promise<void> {
+  await client.delete("/identity/earlier-backups/{root_key}", { path: { root_key: rootKey } });
+}
+
+/**
  * The keys of every backup of `account`, whose root key is `rootKey`, with
  * what the hub keeps of the `earlier` ones, or `null` if that does not open.
  * The caller disposes them.
@@ -85,10 +94,8 @@ export async function sealBackupsAnew(
       const all = backups.filter((one) => one.recipient !== recipient);
       const left = all.filter((one) => !unverified.has(`${one.device_key_id} ${one.written_at}`));
       if (left.length === 0 || round === 2) {
-        // Nothing needs them any more. If the hub does not hear it, the next change brings them along.
         if (all.length === 0 && earlier !== null) {
-          const path = { root_key: toHex(to.keyId) };
-          await client.delete("/identity/earlier-backups/{root_key}", { path });
+          await dropEarlierKeys(client, toHex(to.keyId));
         }
         return { behind: left.length, unverified: all.length - left.length };
       }

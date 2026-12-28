@@ -801,6 +801,7 @@ An opener is a passkey or a key file that opens the account (identity protocol s
 |---|---|
 | `signInWithPasskey` | Finds the account of a used passkey, checks what the hub sent, and enrols this device. From there on it is as after `signInWithPhrase` |
 | `readOpeners` | The account's openers, verified with the root key that this device holds, whether each ever opened the account, and which day the hub took it and from which device (`takenOn`, `takenBy`, by the word of the hub). The device keeps the newest list that it has seen, also over a restart and for all tabs, and refuses an older one or none (`unverified`) |
+| `openRootKeyFrom` | Opens the account's root key for one act, by a used passkey, whose secret it wipes, or by the typed words. The caller disposes it. `closed` and `other_account` say why a passkey does not |
 | `signPasskey` | Signs the list with a new passkey. It asks the hub nothing, so whoever is offline after the touch keeps what it gave |
 | `signOpeners` | Signs the list that follows `before` on a device without the root key, which the caller opened: with another passkey, without one, or both |
 | `sendOpeners` | Sends a signed list, as often as it takes. Do not sign another one for a lost answer |

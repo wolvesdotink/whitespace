@@ -664,6 +664,28 @@ test("after a stop in between each device seals its own backup anew, and the two
   expect(await restored(next, chat)).toEqual([["whole", "whole"], 1]);
 });
 
+test("what opens the backups before goes from the hub once it says that none needs it", async () => {
+  const { first, phrase, next } = await threeDevices();
+  const kept = async () => {
+    const read = await (await clientOf(first)).get("/identity/openers");
+    if (!read.ok) throw read.error;
+    return read.data.earlier_backups;
+  };
+  const none = { keep: [], keepOpeners: [] };
+  // No answer is no list: a backup may still need it.
+  const unread: FetchFunction = (url, init) =>
+    new URL(url).pathname.endsWith("/media/backups") ? lost() : fetch(url, init);
+  const change = { from: phrase, newPhrase: next, ...none };
+  expect(await replaceRootKey(crypto, { ...settings(first, unread), ...change })).toMatchObject({
+    ok: true,
+    backups: null,
+  });
+  expect(await kept()).toEqual(expect.any(String));
+  const last = { from: next, newPhrase: crypto.generateRootKey().phrase(), ...none };
+  expect(await replaceRootKey(crypto, { ...settings(first), ...last })).toEqual(done);
+  expect(await kept()).toBeNull();
+});
+
 describe("a change after one that left the backups behind", () => {
   async function leftBehind() {
     const { first, phrase, next, chat } = await backedUp();
