@@ -9,12 +9,30 @@ import { useAppShows } from "../components/useAppShows";
 import { useLatest } from "../page/LikeControl";
 import { usePhotoMaxHeight } from "../page/PostImages";
 import type { Camera, CameraUse, Facing, Shot, Viewfinder } from "./camera";
-import type { PickedPhoto } from "./prepare";
 
-type State = "closed" | "why" | "starting" | "refused" | "none" | Viewfinder;
+type State<Taken> = "closed" | "why" | "starting" | "refused" | "none" | Viewfinder<Taken>;
+
+/** What the step says of what it takes. Only a phone's own camera app takes a video. */
+const WORDS = {
+  photo: (isSystem) => ({
+    take: "camera.take",
+    why: isSystem ? "camera.whyPhone" : "camera.whyBrowser",
+    refused: isSystem ? "camera.refusedPhone" : "camera.refusedBrowser",
+    none: "camera.none",
+  }),
+  video: () => ({
+    take: "compose.recording.film",
+    why: "camera.whyFilm",
+    refused: "camera.refusedFilm",
+    none: "camera.noneFilm",
+  }),
+} satisfies Record<
+  string,
+  (isSystem: boolean) => Record<"take" | "why" | "refused" | "none", MessageId>
+>;
 
 /**
- * "Take a photo", and under it what the camera needs: why it asks for the
+ * "Take a photo" or "Record a video", and under it what the camera needs: why it asks for the
  * permission, before the browser or the phone does, and in a browser what
  * the camera sees, with the button that takes the photo. Nothing is taken
  * before that press. Without the permission or a camera it says so, and the
@@ -22,28 +40,33 @@ type State = "closed" | "why" | "starting" | "refused" | "none" | Viewfinder;
  * photo is taken, the person closes it, the screen no longer shows, or the
  * post is full.
  */
-export function CameraStep({
+export function CameraStep<
+  Taken extends { readonly blob: { release?: (() => unknown) | undefined } },
+>({
+  takes = "photo",
   camera,
   use,
   disabled,
-  onPhoto,
+  onTaken,
   buttonRef,
 }: {
-  camera: Camera;
-  /** What the photo is for, or `null` for one that nothing takes up again after the system ended the app. */
+  takes?: keyof typeof WORDS;
+  camera: Camera<Taken>;
+  /** What it is for, or `null` for one that nothing takes up again after the system ended the app. */
   use: CameraUse | null;
   disabled: boolean;
-  onPhoto: (photo: PickedPhoto) => void;
+  onTaken: (taken: Taken) => void;
   buttonRef: Ref<FocusTarget>;
 }) {
   const intl = useIntl();
   const theme = useTheme();
   const maxHeight = usePhotoMaxHeight();
-  const [state, setState] = useState<State>("closed");
+  const [state, setState] = useState<State<Taken>>("closed");
   const button = useRef<FocusTarget>(null);
   const first = useRef<FocusTarget>(null);
   const place = useRef<FocusTarget>(null);
-  const photoTo = useLatest(onPhoto);
+  const takenTo = useLatest(onTaken);
+  const words = WORDS[takes](camera.isSystem);
   const finder = typeof state === "object" ? state : null;
   // Which opening is the last one: an answer to another comes too late.
   const run = useRef(0);
@@ -82,16 +105,16 @@ export function CameraStep({
 
   useEffect(() => {
     if (use === null) return;
-    void camera.left(use).then((photo) => {
-      if (photo !== null) photoTo.current(photo);
+    void camera.left(use).then((left) => {
+      if (left !== null) takenTo.current(left);
     });
-  }, [camera, use, photoTo]);
+  }, [camera, use, takenTo]);
 
-  const taken = (shot: Shot) => {
+  const show = (shot: Shot<Taken>) => {
     switch (shot.kind) {
-      case "photo":
+      case "taken":
         setState("closed");
-        return photoTo.current(shot.photo);
+        return takenTo.current(shot.taken);
       case "viewfinder":
         return setState(shot.finder);
       default:
@@ -105,21 +128,21 @@ export function CameraStep({
     finder?.stop();
     setState("starting");
     const shot = await camera.open(use, facing);
-    // A photo counts also once a chosen file took the place of this button.
-    if (mine === run.current && (!stopped.current || shot.kind === "photo")) return taken(shot);
+    // It counts also once a chosen file took the place of this button.
+    if (mine === run.current && (!stopped.current || shot.kind === "taken")) return show(shot);
     if (shot.kind === "viewfinder") shot.finder.stop();
-    if (shot.kind === "photo") shot.photo.blob.release?.();
+    if (shot.kind === "taken") void shot.taken.blob.release?.();
   };
   const press = async () => {
     if (state !== "closed" && state !== "refused" && state !== "none") return;
     if (await camera.asks()) setState("why");
     else await open();
   };
-  const shoot = async (from: Viewfinder) => {
-    const photo = await from.shoot();
-    if (photo === null) return setState("none");
+  const shoot = async (from: Viewfinder<Taken>) => {
+    const taken = await from.shoot();
+    if (taken === null) return setState("none");
     setState("closed");
-    photoTo.current(photo);
+    takenTo.current(taken);
   };
   const close = () => {
     run.current += 1;
@@ -143,8 +166,8 @@ export function CameraStep({
           if (typeof buttonRef === "function") buttonRef(view);
           else if (buttonRef !== null) buttonRef.current = view;
         }}
-        testID="take-photo"
-        label={intl.formatMessage({ id: "camera.take" })}
+        testID={`take-${takes}`}
+        label={intl.formatMessage({ id: words.take })}
         disabled={disabled}
         onPress={() => void press()}
       />
@@ -152,14 +175,14 @@ export function CameraStep({
         <View testID="camera" style={{ width: "100%", gap: theme.space.sm }}>
           {state === "why" && (
             <>
-              {say(camera.isSystem ? "camera.whyPhone" : "camera.whyBrowser")}
+              {say(words.why)}
               <View style={row}>
                 {act("camera.open", () => void open(), true)}
                 {act("common.cancel", close)}
               </View>
             </>
           )}
-          {state === "starting" && (
+          {state === "starting" && !camera.isSystem && (
             <>
               <Text tone="muted" aria-live="polite">
                 {intl.formatMessage({ id: "camera.starting" })}
@@ -189,17 +212,7 @@ export function CameraStep({
           )}
           {(state === "refused" || state === "none") && (
             <View ref={first} tabIndex={-1}>
-              <Notice
-                testID="camera-refused"
-                text={intl.formatMessage({
-                  id:
-                    state === "none"
-                      ? "camera.none"
-                      : camera.isSystem
-                        ? "camera.refusedPhone"
-                        : "camera.refusedBrowser",
-                })}
-              />
+              <Notice testID="camera-refused" text={intl.formatMessage({ id: words[state] })} />
             </View>
           )}
         </View>

@@ -45,6 +45,28 @@ it("builds no app for people that does not say which host its passkeys belong to
   expect(() => appConfig({ config: {} })).not.toThrow();
 });
 
+it.each([
+  ["on", { en: /^The microphone is for the sound/, de: /^Das Mikrofon ist für den Ton/ }],
+  ["", { en: /^undefined$/, de: /^undefined$/ }],
+])(
+  "tells an iPhone what the microphone is for where the app films (%j), and has Android ask for none",
+  async (EXPO_PUBLIC_RECORDINGS, texts) => {
+    // What `expo prebuild` would write, after every plugin.
+    const made = spawnSync("npx", ["expo", "config", "--type", "introspect", "--json"], {
+      cwd: join(__dirname, "../.."),
+      env: { ...process.env, EXPO_PUBLIC_RECORDINGS, EXPO_NO_TELEMETRY: "1" },
+      encoding: "utf8",
+    });
+    const { locales, _internal } = JSON.parse(made.stdout);
+    const { ios, android } = _internal.modResults;
+    expect(`${ios.infoPlist.NSMicrophoneUsageDescription}`).toMatch(texts.en);
+    expect(`${locales.de.ios.NSMicrophoneUsageDescription}`).toMatch(texts.de);
+    expect(android.manifest.manifest["uses-permission"]).toContainEqual({
+      $: { "android:name": "android.permission.RECORD_AUDIO", "tools:node": "remove" },
+    });
+  },
+);
+
 it("builds nothing from a wrong setting, and puts package.json back when it is stopped", () => {
   const folder = mkdtempSync(join(tmpdir(), "release-"));
   leftover = folder;

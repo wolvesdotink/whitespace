@@ -28,6 +28,7 @@ import { renderScreens } from "../testing/screens";
 
 jest.mock("../node/open", () => ({ OWN_COMPUTER_OPEN: true }));
 
+const { en } = MESSAGES;
 const PICKED = { name: "walk.mp4", blob: new Blob(["walk"]) };
 
 /** A kit whose copy ends when the test says so, with the addresses still in use. */
@@ -620,6 +621,47 @@ it("neither shows an upload nor says a word more while the hub checks a post's v
   expect(memory.calls().runs).toBe(4);
   expect(said).toEqual(["compose.upload.begins", "compose.wait.scan", "compose.published"]);
   expect(shown).toEqual([]);
+  endStores(api);
+});
+
+it("offers a phone's two pickers, keeps its screen on while a video is copied and sent, and says how much room a copy needs", async () => {
+  const { api, draft, memory, finish, refuse } = setup();
+  const kit = api.recordings;
+  if (kit === undefined) throw new Error("no kit");
+  let awake = 0;
+  const blob = { source: "picked:0", size: 50_000_000, release: async () => {} };
+  const pickFile = jest.fn(async () => ({ name: "walk.mp4", blob }));
+  const stayAwake = () => {
+    awake += 1;
+    return () => {
+      awake -= 1;
+    };
+  };
+  const shown = Object.assign(api, { recordings: { ...kit, pickFile, stayAwake } });
+  await renderScreens(shown, { index: () => <ComposeScreen api={shown} /> }, "/");
+  expect(screen.getByRole("button", { name: en["storyWriter.addVideo"] })).toBeEnabled();
+  const add = () =>
+    fireEvent.press(screen.getByRole("button", { name: en["compose.recording.addFile"] }));
+  await add();
+  await waitFor(() => expect(awake).toBe(1));
+  await act(() => refuse("no_room"));
+  expect(awake).toBe(0);
+  expect(screen.getByText(/needs 250\.0 MB of free space/)).toBeOnTheScreen();
+  await add();
+  await act(() => finish());
+  expect(awake).toBe(0);
+  memory.publishSteps({ kind: "hang" });
+  await act(async () => {
+    draft.setRights(true);
+    void draft.publish("en");
+  });
+  expect(awake).toBe(1);
+  await act(async () => draft.stop());
+  expect(awake).toBe(0);
+  // The post has a video by now, so nobody would close this one.
+  const release = jest.fn(async () => {});
+  void draft.addRecording({ name: "b.mp4", blob: { source: "picked:1", size: 1, release } });
+  expect(release).toHaveBeenCalledTimes(1);
   endStores(api);
 });
 

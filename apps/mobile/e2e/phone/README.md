@@ -8,6 +8,7 @@ These flows drive the Android app on an emulator, against a real test hub. They 
 | `sign-in` | The 24 words sign in on a phone that was wiped. The keyboard hears of their field as a shown password and that it may learn nothing from it: as the field opens, after an error, which gives the cursor back, with larger text and when the field is shown again. |
 | `typed-words` | Somebody writes a post and makes the text of the phone larger. The post stands on the same screen, which has the new size once the keyboard came. Android ends the app behind others, and the post is still there. |
 | `play-video` | Somebody finds a person and plays the video of their post to its end, in the player of the system. |
+| `post-video` | Somebody picks a video of the phone's gallery with the system's choice of files and posts it. It then plays on their own page. |
 
 After each step, the app may hold no permission that Android asks a person for. A flow in which the app gets one has to show the question.
 

@@ -242,17 +242,18 @@ function Notice({
   );
 }
 
-/** After a start: that a post or a story did not go out, or lost its photos. */
+/** After a start: that a post or a story did not go out, or lost its files. */
 function CutOffNotices({ kept }: { kept: KeptWords }) {
   const intl = useIntl();
   const theme = useTheme();
   const router = useRouter();
-  return useSnapshot(kept).map(({ name, sent, photos }) => (
+  return useSnapshot(kept).map(({ name, sent, photos, recording }) => (
     <Panel key={name} testID={`cut-off-${name}`}>
       {sent !== null && (
         <Text role="alert">{intl.formatMessage({ id: `cutOff.${name}.${sent}` })}</Text>
       )}
       {photos > 0 && <Text>{intl.formatMessage({ id: "cutOff.photos" })}</Text>}
+      {recording && <Text>{intl.formatMessage({ id: "cutOff.recording" })}</Text>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
         <PillButton
           label={intl.formatMessage({ id: "cutOff.open" })}

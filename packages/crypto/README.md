@@ -929,10 +929,11 @@ Rejected: a loader of our own in `AVPlayer`, which takes playlists from it and n
 - The app names a folder of its cache that holds nothing but these copies. Each has a random name and is readable for the app alone.
 - A copy goes at once if it is refused, if the person stops it, and if the disk is full, also in the middle. A finished one goes with `release()`.
 - `removeLeftovers(folder)` deletes what an app that was ended left there. It takes only names of the form it gives itself, and none that this run of the app made, so it may run while a copy is written or sent.
-- Nothing here writes to the source or deletes it. It may be the only copy of a video.
+- Nothing here writes to the source or deletes it. It may be the only copy of a video. `removePickerCopy` deletes one file, and only if it really lies in a folder of the system's pickers, after every link is followed.
+- Android names a picked file by an address that is no path. `PickedFileModule.kt` opens it there and hands the open file over, by its number. From then on Rust owns it, closes it on `closePicked`, and calls it by a name that `phone-copy` takes in place of a path.
 - The upload reads from the file it wrote, which stays open, so another file at the same path is never sent. It keeps the hash of each piece as it was written, and gives out no byte of a piece that has another one by then.
 
-Rejected: a hash of the whole copy before the upload, which reads 1 GiB once more and says nothing about a change during the upload; and the upload by a session of the system in the background, which goes on when the app is gone, but sends one request, so a cut costs everything, and leaves the copy on the disk until somebody opens the app again.
+Rejected: Android's picker of photos, which copies a whole video before the app learns its size; the address `/proc/self/fd/<number>`, which opens the file a second time, and Android may refuse that; a hash of the whole copy before the upload, which reads 1 GiB once more and says nothing about a change during the upload; and the upload by a session of the system in the background, which goes on when the app is gone, but sends one request, so a cut costs everything, and leaves the copy on the disk until somebody opens the app again.
 
 ### What a script in the app reaches
 
@@ -941,7 +942,7 @@ A script that runs in the app, such as a hostile npm package, can sign and seal 
 ### Decisions
 
 - UniFFI with the player `@ubjs/react-native`, which works with React Native 0.88 and Expo SDK 58 on both platforms. Rejected: the C++ that the same generator writes for each library, which would close the way to the memory above, for over ten thousand generated lines to build in both apps; an Expo module over a C interface of our own, which would repeat the interface by hand.
-- The attributes of UniFFI are in `ws-ffi`, behind the feature. What its macros expand to is unsafe code, to which rustc does not apply `unsafe_code = "forbid"`, so the rule stays as it is. The one hand-written unsafe entry is in `ws-native`, which cannot inherit the workspace's lints and denies unsafe code outside it. Rejected: wrappers for each type in `ws-native`, which would repeat the interface.
+- The attributes of UniFFI are in `ws-ffi`, behind the feature. What its macros expand to is unsafe code, to which rustc does not apply `unsafe_code = "forbid"`, so the rule stays as it is. The hand-written unsafe code is in the entries of `ws-native`, which cannot inherit the workspace's lints and denies unsafe code outside it. Rejected: wrappers for each type in `ws-native`, which would repeat the interface.
 - `exportForDeviceStorage` returns sealed bytes on a phone, so the account record is the same on the web and on a phone. Rejected: a store that keeps the keys apart from the record in native code, which would split one atomic write in two.
 - One storage key for the root key and one for the rest, so the root key can go alone. Rejected: one key for all, under which a deleted root key could be restored from an old copy of the file.
 - Files under a key of the Keychain. Rejected: the record itself in the Keychain, which outlives the app and would give the next person on the phone the last one's account.

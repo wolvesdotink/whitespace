@@ -208,7 +208,7 @@ export type SessionEnvironment =
        * Picks a video or a sound for a post and makes what the composer
        * publishes of it. Without it the composer offers neither.
        */
-      readonly recordings?: (crypto: Core.WhitespaceCrypto) => RecordingKit;
+      readonly recordings?: (crypto: Core.WhitespaceCrypto, account: string) => RecordingKit;
       /** Deletes the copies of videos and sound that this device still holds. */
       readonly removeRecordings?: () => Promise<void>;
       /**

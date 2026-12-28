@@ -78,6 +78,13 @@ export class Phone {
     expect(await this.permissions(), `${name} gave the app a permission by itself`).toEqual([]);
   }
 
+  /** Puts `file` among the videos of the phone's camera, as `name`. */
+  async keep(file: string, name: string): Promise<void> {
+    await adb("push", file, `/sdcard/DCIM/Camera/${name}`);
+    const volume = ["--uri", "content://media", "--arg", "external_primary"];
+    await adb("shell", "content", "call", "--method", "scan_volume", ...volume);
+  }
+
   /** The permissions that the app holds and that Android asks a person for. */
   private async permissions(): Promise<string[]> {
     const all = await adb("shell", "dumpsys", "package", APP);

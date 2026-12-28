@@ -292,6 +292,11 @@ const DEFINITIONS = {
       ret: FfiType.Void,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_native_fn_func_close_picked": {
+      args: [FfiType.RustBuffer],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_native_fn_func_erase_rows": {
       args: [],
       ret: FfiType.Void,
@@ -354,6 +359,11 @@ const DEFINITIONS = {
     },
     "uniffi_ws_native_fn_func_remove_left_copies": {
       args: [FfiType.RustBuffer],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_func_remove_picker_copy": {
+      args: [FfiType.RustBuffer, FfiType.RustBuffer],
       ret: FfiType.Void,
       hasRustCallStatus: true,
     },
@@ -457,6 +467,11 @@ const DEFINITIONS = {
       ret: FfiType.UInt32,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_native_checksum_func_close_picked": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_native_checksum_func_erase_rows": {
       args: [],
       ret: FfiType.UInt16,
@@ -518,6 +533,11 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_native_checksum_func_remove_left_copies": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_func_remove_picker_copy": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -692,6 +712,7 @@ interface NativeModuleInterface {
     uniffi_ws_native_fn_free_failure(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_clone_pieceserver(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_native_fn_free_pieceserver(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_native_fn_func_close_picked(name: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_func_erase_rows(uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_func_error_codes(uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_hub_image_max_bytes(uniffi_out_err: UniffiRustCallStatus): bigint;
@@ -705,6 +726,7 @@ interface NativeModuleInterface {
     uniffi_ws_native_fn_func_read_phrase(phrase: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_read_row(device: Uint8Array, name: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_remove_left_copies(folder: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_native_fn_func_remove_picker_copy(path: Uint8Array, folders: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_func_row_names(device: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_seal_root_key(key: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_seal_session(session: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -725,6 +747,7 @@ interface NativeModuleInterface {
     uniffi_ws_native_fn_method_pieceserver_put(uniffiSelf: bigint, contentId: Uint8Array, bytes: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_method_pieceserver_wanted(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     ffi_ws_native_uniffi_contract_version(): number;
+    uniffi_ws_native_checksum_func_close_picked(): number;
     uniffi_ws_native_checksum_func_erase_rows(): number;
     uniffi_ws_native_checksum_func_error_codes(): number;
     uniffi_ws_native_checksum_func_hub_image_max_bytes(): number;
@@ -738,6 +761,7 @@ interface NativeModuleInterface {
     uniffi_ws_native_checksum_func_read_phrase(): number;
     uniffi_ws_native_checksum_func_read_row(): number;
     uniffi_ws_native_checksum_func_remove_left_copies(): number;
+    uniffi_ws_native_checksum_func_remove_picker_copy(): number;
     uniffi_ws_native_checksum_func_row_names(): number;
     uniffi_ws_native_checksum_func_seal_root_key(): number;
     uniffi_ws_native_checksum_func_seal_session(): number;

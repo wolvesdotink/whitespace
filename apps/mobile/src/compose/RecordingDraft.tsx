@@ -6,12 +6,17 @@ import { Checkbox, Notice, PillButton, Text, TextField, useTheme } from "@whites
 import { useIsFocused } from "expo-router";
 import { type ComponentProps, type ComponentRef, type Ref, useMemo } from "react";
 import { type IntlShape, useIntl } from "react-intl";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { formatBytes } from "../footprint/format";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { RecordingPlayer, type RecordingPlayerProps } from "../player/RecordingPlayer";
 import type { PostRecording } from "../player/read";
-import { MAX_SECONDS, type RecordingRefusal, type RecordingUse } from "../recordings/prepare";
+import {
+  MAX_SECONDS,
+  type RecordingRefusal,
+  type RecordingUse,
+  roomFor,
+} from "../recordings/prepare";
 
 import type { ImageStore } from "../state/images";
 import { type DraftRecording, isHere } from "../state/recording";
@@ -29,6 +34,7 @@ const REFUSALS: Record<RecordingRefusal, MessageId> = {
   layout: "compose.recording.refused.layout",
   damaged: "compose.recording.refused.damaged",
   no_room: "compose.recording.refused.noRoom",
+  not_on_phone: "compose.recording.refused.notOnPhone",
   no_picture: "compose.recording.refused.noPicture",
   too_slow: "compose.recording.refused.tooSlow",
   no_parts: "compose.recording.refused.noParts",
@@ -42,13 +48,18 @@ const STORY_REFUSALS: Partial<Record<RecordingRefusal, MessageId>> = {
   shape: "storyWriter.video.shape",
 };
 
-/** Why the file `name` is not published as `use`, and what to do instead. */
+/** Why the file `name` of `size` bytes is not published as `use`, and what to do instead. */
 export function recordingRefusalText(
   intl: IntlShape,
   name: string,
   refusal: RecordingRefusal,
   use: RecordingUse = "post",
+  size = 0,
 ): string {
+  if (refusal === "no_room" && Platform.OS !== "web") {
+    const needed = formatBytes(intl, BigInt(roomFor(size)));
+    return intl.formatMessage({ id: "compose.recording.refused.noRoomPhone" }, { name, needed });
+  }
   const id = (use === "story" && STORY_REFUSALS[refusal]) || REFUSALS[refusal];
   const limits = { minutes: MAX_SECONDS.post / 60, seconds: MAX_SECONDS.story };
   return intl.formatMessage({ id }, { name, ...limits });
