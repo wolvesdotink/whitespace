@@ -43,9 +43,15 @@ async function commented(verdict: "pass" | "rephrase", fetch: FetchFunction = no
 
 it("verifies the account's own comment with the root key it holds, without asking the hub for it", async () => {
   const paths: string[] = [];
-  const recording: FetchFunction = (input, init) => {
-    paths.push(new URL(input).pathname);
-    return nodeFetch(input, init);
+  // The hub marks what was written in a private project, which no post here is in.
+  const recording: FetchFunction = async (input, init) => {
+    const { pathname } = new URL(input);
+    paths.push(pathname);
+    const answer = await nodeFetch(input, init);
+    if (!pathname.startsWith("/comments/by-post/")) return answer;
+    const page: { comments: object[] } = await answer.json();
+    const comments = page.comments.map((entry) => ({ ...entry, members_only: true }));
+    return Response.json({ ...page, comments });
   };
   const { api, postId, comment, signal, start } = await commented("pass", recording);
 
@@ -55,7 +61,14 @@ it("verifies the account's own comment with the root key it holds, without askin
     if (!page.ok || page.value === null) throw new Error("the comments did not read");
     if (page.value.comments.length > 0) {
       expect(page.value).toMatchObject({
-        comments: [{ id: comment.commentIdText, writer: api.account, text: "Answering myself." }],
+        comments: [
+          {
+            id: comment.commentIdText,
+            writer: api.account,
+            text: "Answering myself.",
+            membersOnly: true,
+          },
+        ],
         failed: false,
         nextCursor: null,
       });

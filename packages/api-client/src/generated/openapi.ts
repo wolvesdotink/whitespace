@@ -13891,6 +13891,12 @@ export interface components {
             /** @description The comment id, 66 lowercase hex digits. */
             comment_id: string;
             /**
+             * @description Whether the comment was sent while the post stood in a private project.
+             *     Then only the members of that project read it, also once the project is
+             *     public.
+             */
+            members_only?: boolean;
+            /**
              * Format: int64
              * @description Hub data, outside every signature: when the hub published the
              *     comment, by the hub clock, in seconds since the Unix epoch.

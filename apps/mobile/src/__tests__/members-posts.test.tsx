@@ -1,14 +1,16 @@
 // The posts of a project that only its members read: the way to them from the
-// project's page, the post on its own page, and what a former member reads.
+// project's page, the post on its own page, and what a former member reads; and
+// the comments they wrote there once everybody reads the post.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import MembersPostsRoute from "../app/members-posts/[project]";
 import PostCommentsRoute from "../app/post-comments/[post]";
 import ProjectRoute from "../app/project/[project]";
 import ProjectPageRoute from "../app/project-page/[project]";
 import YourProjectsRoute from "../app/your-projects";
 import type { AccountApi } from "../session/controller";
+import { comment } from "../testing/comments";
 import { inSentence } from "../testing/fixtures";
 import { memoryApi, OWN, profileOf, textPost } from "../testing/memoryApi";
 import { renderScreens, turnApp } from "../testing/screens";
@@ -145,4 +147,102 @@ it("leads to the public page once everybody reads the project", async () => {
   Object.assign(world.project, { isPublic: true });
   await open(world, `/members-posts/${ID}`);
   await waitFor(() => expect(screen).toHavePathname(`/project-page/${ID}`));
+});
+
+/** A post in the project, public by now, with a comment from before and one since. */
+function publicHub(left: boolean) {
+  const world = hub(left);
+  Object.assign(world.project, { isPublic: true });
+  const places = { organisation: null, project: ID, onTimeline: true };
+  const post = { ...textPost(postId(3), MIRA, "Open to all", 3), readers: null, places };
+  const { posts, comments } = world.memory.world;
+  posts.set(MIRA, [post]);
+  const then = comment("k1", MIRA, "Among us.");
+  comments.set(postId(3), [{ ...then, membersOnly: true }, comment("k2", MIRA, "Welcome.")]);
+  return world;
+}
+const NORTH = "9".repeat(32);
+const north = (role: "member" | "admin") => ({
+  name: "North",
+  description: "",
+  members: [{ account: OWN, role }],
+  invitations: [],
+});
+
+it.each([
+  ["a member", () => publicHub(false)],
+  [
+    "an admin of an organisation that is one",
+    () => {
+      const world = publicHub(true);
+      world.project.members.push({ account: NORTH, role: "contributor" });
+      world.memory.world.organisations.set(NORTH, north("admin"));
+      return world;
+    },
+  ],
+  [
+    "whom an organisation named",
+    () => {
+      const world = publicHub(true);
+      world.project.members.push({ account: NORTH, role: "contributor" });
+      Object.assign(world.project, { named: { [NORTH]: [OWN] } });
+      world.memory.world.organisations.set(NORTH, north("member"));
+      return world;
+    },
+  ],
+])(
+  "goes on showing %s what was commented before all could read it, and says who can",
+  async (_, of) => {
+    const world = of();
+    await open(world, `/post-comments/${postId(3)}`);
+    expect(await screen.findByText("Among us.")).toBeOnTheScreen();
+    expect(screen.getByText("Welcome.")).toBeOnTheScreen();
+    expect(screen.getAllByText(en["comments.forMembers"])).toHaveLength(1);
+  },
+);
+
+it("signs no more reads for whoever leaves the project here, whose list they never opened", async () => {
+  const world = publicHub(false);
+  const comments = `/post-comments/${postId(3)}`;
+  await open(world, comments);
+  expect(await screen.findByText("Among us.")).toBeOnTheScreen();
+  await open(world, `/project/${ID}`);
+  await fireEvent.press(await screen.findByRole("button", { name: en["project.leave"] }));
+  await fireEvent.press(
+    within(screen.getByTestId("confirm")).getByRole("button", { name: en["project.leave"] }),
+  );
+  await waitFor(() => expect(world.project.members).toHaveLength(1));
+  const before = world.memory.count(`GET /comments/by-post/${postId(3)}/in-project`);
+  await open(world, comments);
+  expect(await screen.findByText("Welcome.")).toBeOnTheScreen();
+  expect(screen.queryByText("Among us.")).toBeNull();
+  expect(world.memory.count(`GET /comments/by-post/${postId(3)}/in-project`)).toBe(before);
+});
+
+it("shows each comment once to whoever left the project on another device", async () => {
+  const world = publicHub(false);
+  const comments = [comment("k2", MIRA, "Welcome.")];
+  const everybodys = { ok: true, value: { comments, failed: false, nextCursor: null } } as const;
+  // The hub answers the signed read with what everybody reads.
+  world.memory.queue("readComments", everybodys, everybodys);
+  await open(world, `/post-comments/${postId(3)}`);
+  expect(await screen.findAllByText("Welcome.")).toHaveLength(1);
+});
+
+it("does not say of a comment that the project was private while it still is", async () => {
+  const world = hub();
+  const comments = [{ ...comment("k1", MIRA, "Among us."), membersOnly: true as const }];
+  const page = { comments, failed: false, nextCursor: null };
+  world.memory.queue("readComments", { ok: true, value: page });
+  await open(world, `/post-comments/${postId(2)}`);
+  expect(await screen.findByText("Among us.")).toBeOnTheScreen();
+  expect(screen.queryByText(en["comments.forMembers"])).toBeNull();
+});
+
+it("signs no read of the comments for whoever is not in the project", async () => {
+  const world = publicHub(true);
+  await open(world, `/post-comments/${postId(3)}`);
+  expect(await screen.findByText("Welcome.")).toBeOnTheScreen();
+  expect(screen.queryByText("Among us.")).toBeNull();
+  expect(world.memory.count(`GET /comments/by-post/${postId(3)}/in-project`)).toBe(0);
 });

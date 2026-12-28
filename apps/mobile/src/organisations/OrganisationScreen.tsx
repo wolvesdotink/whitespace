@@ -26,12 +26,16 @@ const WORDS = {
  * are one. An owner may leave while there is another, and delete it.
  */
 export function OrganisationScreen({ api, id }: { api: AccountApi; id: string }) {
-  const { organisations, announcer } = storesFor(api);
+  const { organisations, projects, announcer } = storesFor(api);
   const [lists] = useState(
     (): EntryLists<Role, OrganisationEntry> => ({
-      saw: (_, now) => organisations.update(now.id, () => now),
+      saw: (_, now) => {
+        organisations.update(now.id, () => now);
+        projects.changed();
+      },
       member: (page, account, role) => {
         if (account !== api.account) return;
+        projects.changed();
         if (role === null) organisations.filter((entry) => entry.id !== page);
         else organisations.update(page, (entry) => ({ ...entry, role }));
       },

@@ -427,6 +427,8 @@ export type PostComment = {
   readonly language: string | null;
   /** When the hub received it, from its signed record, in seconds since the Unix epoch. */
   readonly receivedAt: number;
+  /** The hub says that only the members of the project it was written in read it. */
+  readonly membersOnly?: true;
 };
 
 /** One page of a post's published comments, oldest first, as the hub orders them. */
@@ -965,12 +967,15 @@ export interface AccountApi extends BlocksApi {
    * One page of a post's published comments, each verified on this device,
    * or `null` if the hub publishes no such post. An id that is not a post
    * id gets `null` without a request. Unsigned, as the hub's route is: the
-   * answer is the same for every reader. `signal` stops it.
+   * answer is the same for every reader. `asMember` signs it, and the hub adds
+   * what was written while the post stood in a private project of the
+   * account's. `signal` stops it.
    */
   readComments(
     postId: string,
     cursor: string | null,
     signal: AbortSignal,
+    asMember?: boolean,
   ): Promise<Outcome<CommentsPage | null>>;
   /**
    * One page of the comments this account hid under its post `postId`,
@@ -3923,13 +3928,13 @@ export class SessionController {
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
-      readComments: async (postId, cursor, signal) => {
+      readComments: async (postId, cursor, signal, asMember = false) => {
         if (!isPostId(postId)) return { ok: true, value: null };
         return this.#readComments(
           env,
           crypto,
           hub,
-          { account, postId, cursor, signal, hidden: false },
+          { account, postId, cursor, signal, hidden: false, asMember },
           live,
           stored,
         );
@@ -4935,7 +4940,7 @@ export class SessionController {
     env: Available,
     crypto: WhitespaceCrypto,
     hub: ApiClient,
-    { account, postId, cursor, signal, hidden, organisation }: CommentsRead,
+    { account, postId, cursor, signal, hidden, organisation, asMember = false }: CommentsRead,
     live: () => boolean,
     stored: () => Promise<boolean>,
   ): Promise<Outcome<CommentsPage | null>> {
@@ -4956,9 +4961,9 @@ export class SessionController {
       const gone = (error: ApiError) =>
         error.kind === "problem" && error.status === 404 && error.is("post_not_found");
       const read = hidden ? env.core.readHiddenComments : env.core.readPostComments;
-      let page = await read(options);
+      let page = await read({ ...options, asMember });
       // Signed only then, for the reason `readPost` gives.
-      if (!page.ok && !hidden && account !== "" && gone(page.error)) {
+      if (!page.ok && !hidden && !asMember && account !== "" && gone(page.error)) {
         page = await env.core.readPostComments({ ...options, asMember: true });
       }
       if (!page.ok) {
@@ -4967,7 +4972,7 @@ export class SessionController {
         return { ok: false, problem: hidden ? commentsProblem(error) : problemOf(error) };
       }
       if (!live() || this.#othersPins !== viewer) return unexpected;
-      const shown = ({ comment }: (typeof page.comments)[number]): PostComment[] =>
+      const shown = ({ comment, membersOnly }: (typeof page.comments)[number]): PostComment[] =>
         // A published comment carries the hub's record; without its time
         // it counts as one that did not verify.
         comment.receivedAt === null
@@ -4979,6 +4984,7 @@ export class SessionController {
                 text: comment.text,
                 language: comment.language,
                 receivedAt: comment.receivedAt,
+                ...(membersOnly && { membersOnly }),
               },
             ];
       const comments = page.comments.flatMap(shown);
@@ -6210,4 +6216,5 @@ type CommentsRead = {
   readonly hidden: boolean;
   /** The organisation whose post it is, for its editors and above. */
   readonly organisation?: string | undefined;
+  readonly asMember?: boolean;
 };

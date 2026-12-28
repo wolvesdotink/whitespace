@@ -318,6 +318,7 @@ export function storesFor(api: AccountApi): AccountStores {
       return answer.ok ? { ok: true, value: answer.value.notifications[0]?.id ?? null } : answer;
     });
   const newNotifications = markOf();
+  const organisations = new PagedList((cursor) => api.organisations.list(cursor));
   const marks = new Map<string, NewNotifications>();
   const devices = devicesList(api);
   const made: AccountStores = {
@@ -361,8 +362,8 @@ export function storesFor(api: AccountApi): AccountStores {
         (id) => newNotifications.shown(id),
       ),
     ),
-    organisations: new PagedList((cursor) => api.organisations.list(cursor)),
-    projects: new ProjectLists(api),
+    organisations,
+    projects: new ProjectLists(api, organisations),
     requests: new RequestLists(api),
     newNotifications,
     newNotificationsOf: (organisation) => {

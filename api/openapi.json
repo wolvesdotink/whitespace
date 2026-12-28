@@ -48866,6 +48866,10 @@
             "type": "string",
             "description": "The comment id, 66 lowercase hex digits."
           },
+          "members_only": {
+            "type": "boolean",
+            "description": "Whether the comment was sent while the post stood in a private project.\nThen only the members of that project read it, also once the project is\npublic."
+          },
           "published_at": {
             "type": "integer",
             "format": "int64",
