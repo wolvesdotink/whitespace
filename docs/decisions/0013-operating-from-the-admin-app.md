@@ -1,6 +1,6 @@
 # 0013: What the admin app does with the servers
 
-Status: proposed, 2026-12-24. It answers the last two parts of open question 9 in [the plan](../PLAN.md) and says what of "Infrastructure in the admin app" the first version builds. Applies to `bins/ws-ops`, `crates/ws-hetzner`, `crates/ws-core`, `apps/admin`, `deploy/` and `infra/`. Section 8 says what is built.
+Status: accepted, 2026-12-28, proposed 2026-12-24. Questions 2 to 5 of section 10 still wait for the owner, and until then the recommendations hold. It answers the last two parts of open question 9 in [the plan](../PLAN.md) and says what of "Infrastructure in the admin app" the first version builds. Applies to `bins/ws-ops`, `crates/ws-hetzner`, `crates/ws-core`, `apps/admin`, `deploy/` and `infra/`. Section 8 says what is built.
 
 Marks: **[R]** read in Hetzner's public documentation on 2026-12-24, **[code]** read in this repository at `a5d0af0d`, **[?]** not checked. Everything else is a decision or follows from the marked facts. No server exists, so nothing was tried against the provider. Section 9 lists what waits for one.
 
@@ -10,7 +10,7 @@ In the first version the admin app **shows** the servers and changes none. `ws-o
 
 Two people who both own the platform change things with commands: a restart, a reboot, a larger server, a new transcoder, an update. No token that may write exists except while one of them applies a change.
 
-We do not build now: the restart of a service, growing or shrinking a pool, snapshots, cost entries proposed from the provider, the plan of a change in the admin app, and the second operator who confirms. Sections 1 and 5 say what has to be there first. The plan's sentences get corrected, section 7.
+We do not build now: the restart of a service, growing or shrinking a pool, snapshots, cost entries proposed from the provider, the plan of a change in the admin app, and the second operator who confirms. Sections 1 and 5 say what has to be there first. Section 7 has the sentences of the plan.
 
 **Why the reboot stays off.** It is built, but it cannot help when it is needed:
 
@@ -179,7 +179,7 @@ Both people need SSH, a console login and the offline keys within reach. If only
 
 ## 7. What the plan says then
 
-Once the owner agrees, step 1 changes "Infrastructure in the admin app":
+Step 1 changed "Infrastructure in the admin app":
 
 - "**It shows** servers and storage, their state and load, and which version runs where. The provider gives no bill through its API, so finance enters each invoice."
 - "**It changes nothing in the first version.** Owners restart, reboot and resize with the commands of the deployment guide. The service's token may only read. Actions come once somebody operates the platform who is not an owner, and with them the second operator of decision 0013."
@@ -193,7 +193,7 @@ Each is one change with its tests. The sizes are estimates.
 
 | Step | What | Needs | Tested by | Lines |
 |---|---|---|---|---|
-| 1 | The plan's sentences. **Done:** the section of `docs/deploy.md`, the token that is deleted after use | The owner's answers | Review | 120 |
+| 1 | **Done:** the plan's sentences, the section of `docs/deploy.md`, the token that is deleted after use | The owner's answers | Review | 120 |
 | 2 | **Done:** `deploy/staff-changes.sh`. One line to `ALERT_URL` for each change of staff, from the database server | Nothing | `deploy/prove/run.sh`: enrol, one line; a second look, none | 120 |
 | 3 | **Done:** `WS_OPS_ACTIONS` and the limit of eight requests in `ws-ops`; the page without the button | Nothing | The service's tests, the admin app's browser suite | 250 |
 | 4 | **Done:** `ws-ops` in `keys.sh`, `setup.sh`, the Caddyfile, `watch.sh`, `check.sh`, the guide | 3 | `deploy/prove/run.sh`: a signed request gets past the staff check and ends at a provider that is away; `ws_ops` cannot read an account | 450 |
@@ -218,7 +218,7 @@ Only if question 1 is answered with no: a server for `ws-ops` in `infra/` (200 l
 
 ## 10. Questions for the owner
 
-1. **May the first version only show the servers, and change nothing?** Recommendation: yes. The button would not help when the hub hangs, and its token could read and delete everything. This narrows your earlier decision that the servers are run from the admin app.
+1. **May the first version only show the servers, and change nothing?** Yes, the owner said on 28 December 2026. The button would not help when the hub hangs, and its token could read and delete everything. This narrows your earlier decision that the servers are run from the admin app.
 2. **Do both people get root on the servers, a console login with two-factor authentication, and the offline keys?** Recommendation: yes, before the hub opens. Otherwise nobody can help when one of them is away.
 3. **Do we make a new writing token for each change, and delete it afterwards?** Recommendation: yes. It costs two minutes each time.
 4. **Do we enter the provider's invoice by hand, once a month?** Recommendation: yes. The provider offers no other way that is exact.
