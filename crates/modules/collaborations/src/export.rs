@@ -20,7 +20,7 @@ use crate::objections;
 use crate::objections_routes::{CollaborationObjection, objection_view};
 use crate::partnership;
 use crate::partnership_routes::CollaborationMonthPost;
-use crate::routes::{RequestsFromSetting, view};
+use crate::routes::{EndedCollaborationRequest, RequestsFromSetting, view};
 use crate::store::{self, List, RequestState};
 use crate::terms;
 use crate::terms_routes::{CollaborationSide, CollaborationVersion, version_view};
@@ -30,8 +30,8 @@ use crate::thread;
 const EXPORT_BATCH: i64 = 100;
 
 /// Writes the setting, if the account chose one, its entry in the directory,
-/// every request it sent, and of those it received the ones its own list
-/// shows, each followed by the versions of its terms, what became of its
+/// every request it sent, and of those it received the ones its own lists
+/// show, each followed by the versions of its terms, what became of its
 /// partnership, the drafts and the objections, and the names of members for a
 /// thread: the account's own, and those that it gave.
 pub(crate) struct CollaborationsExport;
@@ -143,6 +143,8 @@ async fn write(
     for (list, kind) in [
         (List::Sent, "request_sent"),
         (List::Received, "request_received"),
+        // As its own list has them: more would tell a block from a withdrawal.
+        (List::Ended, "request_ended"),
     ] {
         let mut after = None;
         loop {
@@ -158,6 +160,11 @@ async fn write(
             )
             .await?;
             for request in requests {
+                if list == List::Ended {
+                    let ended = EndedCollaborationRequest::of(request);
+                    sink.record(kind, &ended).await?;
+                    continue;
+                }
                 let (id, state) = (request.id, request.state);
                 sink.record(kind, &view(list, request)).await?;
                 if state != RequestState::Accepted {

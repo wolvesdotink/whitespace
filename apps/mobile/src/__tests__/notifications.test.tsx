@@ -295,6 +295,30 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     [`/organisation/${CASE}`],
   ],
   [
+    "a website that another organisation has now",
+    { kind: "website_taken", organisation: CASE },
+    "notifications.websiteTaken",
+    [`/organisation/${CASE}`],
+  ],
+  [
+    "a post taken off an organisation's page",
+    { kind: "post_off_organisation", post_id: POST, organisation: CASE },
+    "notifications.postOffOrganisation",
+    [`/post-pages/${POST}`, `/organisation-page/${CASE}`],
+  ],
+  [
+    "a post taken off a project",
+    { kind: "post_off_project", post_id: POST, project: CASE },
+    "notifications.postOffProject",
+    [`/post-pages/${POST}`, `/project/${CASE}`],
+  ],
+  [
+    "a story taken off a project",
+    { kind: "story_off_project", story_id: POST, project: CASE },
+    "notifications.storyOffProject",
+    [`/project/${CASE}`],
+  ],
+  [
     "an invitation to a project",
     { kind: "project_invited", project: CASE },
     "notifications.projectInvited",
@@ -617,6 +641,20 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
     { project: CASE },
     /waits until an owner/,
     [`/project-shares/${CASE}?organisation=${NORTH}`],
+  ],
+  [
+    "a post taken off a project",
+    "post_off_project",
+    { post_id: POST, project: CASE },
+    /took a post of the organisation off/,
+    [PROJECTS],
+  ],
+  [
+    "a story taken off a project",
+    "story_off_project",
+    { story_id: POST, project: CASE },
+    /took a story of the organisation off/,
+    [PROJECTS],
   ],
   ["what no organisation gets", "followed", { account: ADA }, /this version of the app/, []],
 ])(

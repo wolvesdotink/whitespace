@@ -367,7 +367,7 @@ For the owner to confirm, built as section 7 says:
 
 - Decision 0006, section 1: the agreements move from `payments` to `collaborations`. Section 5 points here: a payment for each part, silence counts as approval, and the states of section 6 here.
 - The plan: who pays (question 3), and one price for each deliverable in place of one for all.
-- The posts protocol speaks of a "brand", which step 7 corrects where it touches it.
+- The protocol texts spoke of a "brand" where the plan says "organisation". They now say so too.
 
 ## Revisit when
 

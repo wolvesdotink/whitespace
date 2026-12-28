@@ -6,27 +6,33 @@ import { Platform, Share } from "react-native";
 
 const web = Platform.OS === "web";
 
-/** Hands `text` to the clipboard in a browser, and to the system's share sheet, which can copy it, on iOS and Android. */
-export async function handOver(text: string): Promise<MessageId | null> {
+/**
+ * Hands `text` to the clipboard in a browser, and to the system's share sheet, which can copy it, on iOS and Android.
+ * Says whether it went there. Only iOS tells that the person closed the sheet.
+ */
+export async function handOver(
+  text: string,
+): Promise<{ readonly done: boolean; readonly said: MessageId | null }> {
   try {
     if (!web) {
-      await Share.share({ message: text });
-      return null;
+      const { action } = await Share.share({ message: text });
+      return { done: action !== Share.dismissedAction, said: null };
     }
     await navigator.clipboard.writeText(text);
-    return "organisation.copied";
+    return { done: true, said: "organisation.copied" };
   } catch {
-    return "organisation.copyFailed";
+    return { done: false, said: "organisation.copyFailed" };
   }
 }
 
-/** A button that copies `text`, and says whether it did. Its label can name `what` it copies. */
+/** A button that copies `text`, and says whether it did, `onDone` too. Its label can name `what` it copies. */
 export function CopyButton({
   text,
   copy,
   share,
   what = "",
-}: { text: string; what?: string } & Record<"copy" | "share", MessageId>) {
+  onDone,
+}: { text: string; what?: string; onDone?: () => void } & Record<"copy" | "share", MessageId>) {
   const intl = useIntl();
   const [said, setSaid] = useState<MessageId | null>(null);
   return (
@@ -36,7 +42,10 @@ export function CopyButton({
         onPress={() => {
           // Emptied first, or a second copy would change nothing to announce.
           setSaid(null);
-          void handOver(text).then(setSaid);
+          void handOver(text).then((over) => {
+            setSaid(over.said);
+            if (over.done) onDone?.();
+          });
         }}
       />
       <Text variant="caption" aria-live="polite">

@@ -379,7 +379,7 @@ WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test story_vectors
 
 1. Mentions of organisations and projects. It is open who of an organisation takes a mention out, and a project has no account.
 2. A limit for the text of a text card. Until one is set, the hub applies the limits of posts section 9.5, which allow more text than a screen holds.
-3. How a brand approves a story. Answered by section 10 of `docs/protocol/collaborations.md`: it approves a draft that names a manifest which lasts, and the hub compares the story that runs with it.
+3. How the other side of a collaboration approves a story. Answered by section 10 of `docs/protocol/collaborations.md`: it approves a draft that names a manifest which lasts, and the hub compares the story that runs with it.
 4. Who signs the story of a project. Answered: whoever posts it, a member or an organisation that is one ([decision 0007](../decisions/0007-organisation-voice.md)).
 5. How an archive at the hub would show an ended story. A viewer refuses it with `expired`, so it would need a retained reading, as storage section 8 has for a manifest. The app keeps copies on the device instead, and a collaboration keeps the approved draft.
 

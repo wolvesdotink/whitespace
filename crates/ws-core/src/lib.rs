@@ -53,7 +53,8 @@
 //!   suspension,
 //!   [`ReportDecided`] that a report's case was decided,
 //!   [`ComplaintDecided`] that a complaint was decided,
-//!   [`PostCollected`] that staff chose a post for a collection, and
+//!   [`PostCollected`] that staff chose a post for a collection,
+//!   [`TakenOffPage`] that somebody else took a post or story off a page, and
 //!   [`StoryMentionChanged`] that a story mentions somebody, or nobody any more.
 //! - [`AccountExport`] and [`write_bundle`]: the account export, to which
 //!   each module contributes its section. [`ExportHeaderSigner`] signs its
@@ -212,7 +213,7 @@ pub use activity::{
     OrganisationKeyChanged, OwnerLeft, PayoutFailed, ProjectAnnounced, ProjectNamed,
     ProjectPartExpected, ProjectPlace, ProjectPlaceOffered, ProjectPlaces, ReportedRequest,
     RequestPlace, RequestTermsWords, RequestWords, ShareOffered, ShareOffers, SupportReceived,
-    SupportWentBack, ThreadPeople, ThreadPeopleChanged, WebsiteUnproven,
+    SupportWentBack, ThreadPeople, ThreadPeopleChanged, WebsiteTaken, WebsiteUnproven,
 };
 pub use area::{Area, AreaView, InBothLanguages};
 pub use auth::{
@@ -275,7 +276,9 @@ pub use parts::{
     PartToPay, PartsMoney,
 };
 pub use pictures::{HeldPicture, PagePictures, shown_pictures};
-pub use posts::{ManifestReleased, PostCollected, PostDeleted, StoryEnded, StoryMentionChanged};
+pub use posts::{
+    ManifestReleased, PostCollected, PostDeleted, StoryEnded, StoryMentionChanged, TakenOffPage,
+};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use programs::{Program, SeenProgram, running_programs};
 pub use project_members::{

@@ -18,7 +18,8 @@ use axum::http::Method;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::time::Instant;
 use ws_core::{
-    AccountStanding, LegalNotice, RateLimited, WebsiteUnproven, begin_write_as, hex, publish_all,
+    AccountStanding, LegalNotice, RateLimited, WebsiteTaken, WebsiteUnproven, begin_write_as, hex,
+    publish_all,
 };
 use ws_fetch::{
     Answer, CheckedAddress, Egress, FetchError, FetchRequest, Fetcher, Slots, check_address,
@@ -561,6 +562,14 @@ pub(crate) async fn check(
     // Each code belongs to one website, so the code says which was checked.
     // The website may be verified for another organisation, which loses it:
     // the file shows who controls the website now.
+    let loses: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT v.organisation FROM organisations.verified_websites v
+         JOIN organisations.organisations o ON o.website = v.website
+         WHERE o.id = $1 AND v.organisation <> o.id FOR UPDATE OF v",
+    )
+    .bind(&org[..])
+    .fetch_optional(&mut *tx)
+    .await?;
     let verified = sqlx::query(
         "INSERT INTO organisations.verified_websites (website, organisation)
          SELECT website, id FROM organisations.organisations
@@ -616,6 +625,14 @@ pub(crate) async fn check(
             Code::WebsiteHeld,
             "The hub verifies no organisation with this website now.",
         ));
+    }
+    if let Some(loses) = loses {
+        let told = owners(&mut tx, &loses).await?.map(|account| WebsiteTaken {
+            organisation: hex(&loses),
+            account,
+        });
+        let told: Vec<_> = told.collect();
+        publish_all(&mut tx, &told).await.map_err(unpublished)?;
     }
     let verified = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
     tx.commit().await?;
@@ -728,13 +745,11 @@ async fn look_at_next(
     Ok(true)
 }
 
-/// Tells each owner that the hub found no code at the website, or with `ended`
-/// that the verification ended.
-async fn tell_owners(
+/// The owners of `org`, each as 32 lowercase hex digits.
+async fn owners(
     tx: &mut Transaction<'_, Postgres>,
     org: &[u8],
-    ended: bool,
-) -> Result<(), Failure> {
+) -> Result<impl Iterator<Item = String> + use<>, Failure> {
     let owners: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT account FROM organisations.members WHERE organisation = $1 AND role = $2",
     )
@@ -742,9 +757,19 @@ async fn tell_owners(
     .bind(ROLE_OWNER)
     .fetch_all(&mut **tx)
     .await?;
-    let events = owners.iter().map(|owner| WebsiteUnproven {
+    Ok(owners.into_iter().map(|owner| hex(&owner)))
+}
+
+/// Tells each owner that the hub found no code at the website, or with `ended`
+/// that the verification ended.
+async fn tell_owners(
+    tx: &mut Transaction<'_, Postgres>,
+    org: &[u8],
+    ended: bool,
+) -> Result<(), Failure> {
+    let events = owners(tx, org).await?.map(|account| WebsiteUnproven {
         organisation: hex(org),
-        account: hex(owner),
+        account,
         ended,
     });
     publish_all(tx, &events.collect::<Vec<_>>())

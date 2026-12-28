@@ -14,11 +14,12 @@ use ws_core::{
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, DataGiven, Delivery,
     DeviceRevoked, Event, ExportError, ExportFuture, ExportSink, Followed, FormerOwnerLogin,
     HandlerError, KeyShared, MarkedAsAd, MessagesWarned, MonthlyChange, MonthlySupportChanged,
-    OrganisationKeyChanged, OrganisationRemoved, PayoutFailed, PictureRemoved, PostAreaRemoved,
-    PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectNamed,
-    ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved, RemovalFell, ReportDecided,
-    RequestRemoved, ShareOffered, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription,
-    SupportReceived, SupportWentBack, SuspensionEnded, WebsiteUnproven, parse_hex,
+    OrganisationKeyChanged, OrganisationRemoved, PageKind, PayoutFailed, PictureRemoved,
+    PostAreaRemoved, PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved,
+    ProjectAnnounced, ProjectNamed, ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved,
+    RemovalFell, ReportDecided, RequestRemoved, ShareOffered, StoryEnded, StoryMentionChanged,
+    StoryRemoved, Subscription, SupportReceived, SupportWentBack, SuspensionEnded, TakenOffPage,
+    WebsiteTaken, WebsiteUnproven, parse_hex,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -133,6 +134,26 @@ impl Notice for WebsiteUnproven {
         };
         let organisation = parse_hex(self.organisation.as_bytes())?;
         Some((account(&self.account)?, subject(organisation)))
+    }
+}
+
+impl Notice for WebsiteTaken {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let organisation = parse_hex(self.organisation.as_bytes())?;
+        Some((account(&self.account)?, Subject::WebsiteTaken(organisation)))
+    }
+}
+
+impl Notice for TakenOffPage {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let subject = match (self.of, self.is_story) {
+            (PageKind::Organisation, false) => Subject::PostOffOrganisation,
+            (PageKind::Project, false) => Subject::PostOffProject,
+            (PageKind::Project, true) => Subject::StoryOffProject,
+            (PageKind::Person, _) | (PageKind::Organisation, true) => return None,
+        };
+        let both = parse_hex(format!("{}{}", self.content_id, self.page).as_bytes())?;
+        Some((account(&self.account)?, subject(both)))
     }
 }
 

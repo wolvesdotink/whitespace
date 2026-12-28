@@ -3811,7 +3811,8 @@ export interface paths {
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `project_removed`, `request_removed`,
          *     `picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
-         *     `suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`,
+         *     `suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`,
+         *     `post_off_organisation`, `post_off_project`, `story_off_project`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
          *     `project_owned`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,
@@ -7508,6 +7509,32 @@ export interface components {
             kind: "verification_ended";
             /** @description The organisation's id, 32 lowercase hex digits. */
             organisation: string;
+        } | {
+            /** @enum {string} */
+            kind: "website_taken";
+            /** @description The id of the caller's organisation, 32 lowercase hex digits. */
+            organisation: string;
+        } | {
+            /** @enum {string} */
+            kind: "post_off_organisation";
+            /** @description The organisation's id, 32 lowercase hex digits. */
+            organisation: string;
+            /** @description The post's id, 66 lowercase hex digits. */
+            post_id: string;
+        } | {
+            /** @enum {string} */
+            kind: "post_off_project";
+            /** @description The post's id, 66 lowercase hex digits. */
+            post_id: string;
+            /** @description The project's id, 32 lowercase hex digits. */
+            project: string;
+        } | {
+            /** @enum {string} */
+            kind: "story_off_project";
+            /** @description The project's id, 32 lowercase hex digits. */
+            project: string;
+            /** @description The story's id, 66 lowercase hex digits. */
+            story_id: string;
         };
         /** @description The share a member read and accepts. */
         AcceptInput: {

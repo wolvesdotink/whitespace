@@ -4,7 +4,7 @@ use crate::common;
 
 use axum::http::StatusCode;
 use common::{Site, TestBlockCheck, TestStanding, account, hex};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_collaborations::RequestRecords;
 use ws_core::{CollaborationRequests, RequestPlace, parse_hex};
@@ -331,10 +331,13 @@ async fn a_block_or_a_closing_hides_a_request_from_the_one_asked_alone(pool: PgP
     }
     assert_eq!(site.list(2, "sent").await, [row(&ids[1], "open")]);
     let exported = site.export(account(5)).await;
+    let kinds: Vec<_> = exported.iter().map(|record| &record["kind"]).collect();
+    let received = json!("request_received");
+    let ended = json!("request_ended");
     assert_eq!(
-        exported.len(),
-        4,
-        "the setting and three requests: {exported:?}"
+        kinds[1..],
+        [&received, &received, &received, &ended, &ended],
+        "{exported:?}"
     );
     TestBlockCheck::unblock(&site.pool).await;
     let reply = site.answer(5, &ids[1], "accept").await;
@@ -377,6 +380,13 @@ async fn what_ended_stays_to_be_read_for_60_days_and_never_says_why(pool: PgPool
         });
         assert_eq!(*request, expected);
     }
+    // The export says as much, and no word more.
+    let exported = async || {
+        let records = site.export(account(7)).await.into_iter();
+        let ended = records.filter(|record| record["kind"] == "request_ended");
+        Value::from_iter(ended.map(|record| record["data"].clone()))
+    };
+    assert_eq!(exported().await, requests);
     let pages = site.follow(account(7), "/requests/ended", "requests", "id");
     let newest_first: Vec<_> = ids[..4].iter().rev().cloned().collect();
     assert_eq!(pages.await, newest_first);
@@ -387,7 +397,7 @@ async fn what_ended_stays_to_be_read_for_60_days_and_never_says_why(pool: PgPool
     assert_eq!(ended().await.as_array().unwrap().len(), 4);
     site.run(&["UPDATE collaborations.requests SET sent_at = sent_at - interval '1 day'"])
         .await;
-    assert_eq!(ended().await, json!([]));
+    assert_eq!((ended().await, exported().await), (json!([]), json!([])));
 }
 
 #[sqlx::test(migrations = false)]

@@ -206,6 +206,11 @@ it("opens an image alone with its description, turns to the others there, and le
   await fireEvent.press(viewer.getByRole("button", { name: en["image.previous"] }));
   expect(viewer.getByRole("img", { name: "Step 5." })).toBeOnTheScreen();
   expect(viewer.getByText("Step 5.")).toBeOnTheScreen();
+  const picture = () => viewer.getByTestId("photo-viewer-swipe");
+  await swipe(picture(), -60);
+  expect(viewer.getByRole("img", { name: "Step 1." })).toBeOnTheScreen();
+  await swipe(picture(), 60);
+  expect(viewer.getByRole("img", { name: "Step 5." })).toBeOnTheScreen();
   await fireEvent.press(viewer.getByRole("button", { name: en["image.close"] }));
   expect(screen.queryByTestId("photo-viewer")).toBeNull();
   expect(screen.getByText("Image 5 of 5")).toBeOnTheScreen();

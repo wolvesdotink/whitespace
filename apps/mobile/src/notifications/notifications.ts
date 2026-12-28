@@ -27,10 +27,11 @@ import {
   organisationDecisionsHref,
   organisationDevicesHref,
   organisationHref,
+  organisationPageHref,
   organisationProjectsHref,
   organisationReportsHref,
 } from "../organisations/routes";
-import { commentsHref, storiesHref } from "../people/routes";
+import { commentsHref, postPagesHref, storiesHref } from "../people/routes";
 import { PROJECTS_PATH, projectHref } from "../projects/routes";
 import type { AccountApi, Notification, Outcome, Post } from "../session/controller";
 import { type Byline, inBatches } from "../state/accountStores";
@@ -175,7 +176,7 @@ type EntryWords = {
 /**
  * The words of one kind, with the members of it this version knows: `kind`
  * and one id, or those of which `id` names the one for the links. A link that
- * needs the id gets it, with the reader's account, or with the member that
+ * needs the id gets it, with the reader's account, or for a person with the member that
  * `organisation` names in its place.
  * `since` names the member that holds the day of the sentence.
  */
@@ -709,6 +710,56 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
     },
   ],
   [
+    "website_taken",
+    {
+      members: new Set(["kind", "organisation"]),
+      sentence: "notifications.websiteTaken",
+      links: [{ label: "notifications.openOrganisation", href: (id) => organisationHref(id) }],
+    },
+  ],
+  // The page is its link, as for every other page: its name would be one more
+  // read for each, and the hub gives none of a private project the author left.
+  [
+    "post_off_organisation",
+    {
+      members: new Set(["kind", "post_id", "organisation"]),
+      id: "post_id",
+      organisation: "organisation",
+      sentence: "notifications.postOffOrganisation",
+      links: [
+        { label: "places.title", href: (post) => postPagesHref(post) },
+        {
+          label: "notifications.openOrganisation",
+          href: (_, organisation) => organisationPageHref(organisation),
+        },
+      ],
+    },
+  ],
+  [
+    "post_off_project",
+    {
+      members: new Set(["kind", "post_id", "project"]),
+      id: "post_id",
+      organisation: "project",
+      sentence: "notifications.postOffProject",
+      links: [
+        { label: "places.title", href: (post) => postPagesHref(post) },
+        { label: "notifications.openProject", href: (_, project) => projectHref(project) },
+      ],
+      voice: { sentence: "notifications.voice.postOffProject", links: VOICE_PROJECTS },
+    },
+  ],
+  [
+    "story_off_project",
+    {
+      members: new Set(["kind", "story_id", "project"]),
+      id: "project",
+      sentence: "notifications.storyOffProject",
+      links: [{ label: "notifications.openProject", href: (project) => projectHref(project) }],
+      voice: { sentence: "notifications.voice.storyOffProject", links: VOICE_PROJECTS },
+    },
+  ],
+  [
     "project_invited",
     {
       members: new Set(["kind", "project"]),
@@ -803,7 +854,7 @@ export function notificationSentence(
       ? words.members.has(member) && member !== words.since
       : member === words.id,
   )?.[1];
-  const by = words.organisation === undefined ? account : values.get(words.organisation);
+  const by = voice || words.organisation === undefined ? account : values.get(words.organisation);
   if (typeof id !== "string" || id === "" || typeof by !== "string") return UNKNOWN;
   const said = voice ? words.voice : words;
   if (said === undefined) return UNKNOWN;

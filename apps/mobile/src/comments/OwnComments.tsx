@@ -11,6 +11,7 @@ import { PostMenu } from "../profile/PostMenu";
 import type { AccountApi, OwnComments as Own, OwnComment } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
+import { isBlocked, onceUnblocked } from "../state/afterBlock";
 import { REASONS } from "../statements/sentences";
 import { type ActionResult, CommentAction } from "./CommentAction";
 
@@ -122,11 +123,11 @@ export function useOwnComments(
   /** The ids that waited for review or a moderator when the hub last answered, to a read or to a send. */
   const waited = useRef<readonly string[]>([]);
   const doReload = useCallback(
-    async (quiet: boolean) => {
+    async function read(quiet: boolean): Promise<readonly OwnComment[] | null> {
       reads.current += 1;
-      const read = reads.current;
+      const turn = reads.current;
       const answer = await api.readOwnComments(post, signal);
-      if (read !== reads.current || signal.aborted) return null;
+      if (turn !== reads.current || signal.aborted) return null;
       if (answer.ok) {
         const kept = () => answer.value.comments.filter(({ id }) => !deleted.current.has(id));
         let comments = kept();
@@ -139,7 +140,7 @@ export function useOwnComments(
             .filter((id) => !listed.includes(id))
             .map(async (id) => ({ id, answer: await api.readPublishedComment(id, signal) })),
         );
-        if (read !== reads.current || signal.aborted) return null;
+        if (turn !== reads.current || signal.aborted) return null;
         // One can be deleted while the hub is asked.
         comments = kept();
         const reviewed = comments.filter(
@@ -169,6 +170,11 @@ export function useOwnComments(
         return comments;
       }
       if (!quiet) setState({ kind: "error", problem: answer.problem });
+      if (isBlocked(answer)) {
+        onceUnblocked(() => {
+          if (turn === reads.current && !signal.aborted) void read(quiet);
+        });
+      }
       return null;
     },
     [api, post, signal, onReviewed, announcer],
