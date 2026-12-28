@@ -29,6 +29,8 @@ test("a person has this browser keep their stories, finds one after a reload, an
   await page.getByRole("button", { name: text("keptStories.on") }).click();
   await expect(now).toHaveText(text("keptStories.nowOn"));
 
+  // With reduced motion a story waits, so none ends while the test goes on.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await openApp(page);
   await openProfile(page);
   await openStoryWriter(page);

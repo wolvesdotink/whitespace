@@ -68,6 +68,8 @@ test("an organisation pays for a month, a post and a story count for it, both pa
     signedInAccount(vera, newProfile("Vera Viewer")),
     secondAccount(newContext, newProfile("Ada Author")),
   ]);
+  // With reduced motion a story waits, so none ends while the test goes on.
+  for (const one of [vera, ada]) await one.emulateMedia({ reducedMotion: "reduce" });
   // Ada asks the organisation of Vera, which accepts.
   const { organisation: org, request } = await acceptedRequest(
     stack,

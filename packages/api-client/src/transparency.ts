@@ -3,7 +3,7 @@
 
 /** The kinds that name a category, a rule or a reason after a prefix. */
 const NAMED =
-  /^(illegal|guideline|removed_guideline|warned_guideline|rephrase|held|content|not_removed)_(.+)$/;
+  /^(illegal|guideline|(?:removed|topic_removed|area_removed|warned)_guideline|rephrase|held|content|not_removed)_(.+)$/;
 
 /** A tally's kinds, the largest first, each apart from the category, rule or reason it names. */
 export function kindsOf(kinds: Readonly<Record<string, number>>) {

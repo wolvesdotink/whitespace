@@ -295,6 +295,30 @@ pub fn database_url(pool: &sqlx::PgPool) -> String {
     format!("{server}/{database}{query}")
 }
 
+/// Runs `first` up to its write to `table`, which the test holds, then
+/// `second` until it waits too, and lets both finish.
+pub async fn while_under_way<A, B>(
+    pool: &PgPool,
+    table: &str,
+    first: impl Future<Output = A>,
+    second: impl Future<Output = B>,
+) -> (A, B) {
+    let mut held = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    let lock = sqlx::AssertSqlSafe(format!("LOCK TABLE {table} IN EXCLUSIVE MODE"));
+    let locked = sqlx::query(lock).execute(&mut *held).await;
+    locked.unwrap_or_else(|err| panic!("{err}"));
+    let second = async {
+        lock_waiters(pool, 1).await;
+        second.await
+    };
+    let release = async {
+        lock_waiters(pool, 2).await;
+        held.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    };
+    let (first, second, ()) = tokio::join!(first, second, release);
+    (first, second)
+}
+
 /// Waits until `count` backends in this test's database wait for a lock.
 pub async fn lock_waiters(pool: &PgPool, count: i64) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);

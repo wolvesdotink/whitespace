@@ -29,7 +29,9 @@ const NUMBERS: components["schemas"]["TransparencyNumbers"] = {
   decisions: tally(
     51,
     {
-      warned_guideline_harassment: 31,
+      warned_guideline_harassment: 20,
+      topic_removed_guideline_other: 6,
+      area_removed_guideline_privacy: 5,
       warned_illegal: 15,
       marked_as_ad_guideline_unlabelled_ad: 5,
     },
@@ -105,6 +107,8 @@ it("tells the newest year in words, and another one a press away", async () => {
     "Warned for messages against the guidelines: Harassment",
     "Warned for messages against the law",
     "Marked as advertising",
+    "Only the topic taken off, as against the guidelines: Something else",
+    "Only the place taken off, as against the guidelines: Privacy",
   ])
     expect(decisions.getByText(outcome)).toBeOnTheScreen();
   const complaints = await part("complaints");
