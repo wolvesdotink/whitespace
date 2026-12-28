@@ -68,7 +68,9 @@ use ws_ffi::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-pub use copy::{CleanCopy, CopyState, remove_left_copies};
+pub use copy::{
+    CleanCopy, CopyState, close_picked, hold_picked, remove_left_copies, remove_picker_copy,
+};
 pub use player::PieceServer;
 
 uniffi::setup_scaffolding!();

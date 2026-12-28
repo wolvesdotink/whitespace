@@ -77,6 +77,7 @@ Collected means for Apple that it reaches the hub and stays there longer than th
 | To Google alone, on Android, while notifications are on: the app's version and up to 30 days on which it was opened, from Firebase | Not on an iPhone | App activity: app interactions |
 | To Google alone, on Android 13 and below: that the app asks for a passkey, with its host and the handle. The system there leaves that to Google Play services | Not on an iPhone | Personal info: user IDs |
 | Photos of posts and stories | User content: photos or videos | Photos and videos: photos |
+| Videos and sound of posts, in a build with `EXPO_PUBLIC_RECORDINGS=on` | User content: photos or videos, audio data | Photos and videos: videos. Audio: voice or sound recordings, music files |
 | Posts, comments, stories, bio, reports, projects | User content: other user content | App activity: other user-generated content |
 | Follows, blocks, likes | Contacts (Apple counts a social graph here); usage data: product interaction | App activity: app interactions |
 | The words of a search. The hub answers and keeps none of them | Not collected: Apple leaves out what serves only the request | App activity: in-app search history, marked "processed ephemerally" |
@@ -141,8 +142,10 @@ Sexueller Missbrauch und sexuelle Ausbeutung von Kindern haben auf Whitespace ke
 | Notifications, asked by the system after "Turn on notifications" | The system's own text; the app may add none | The same |
 | Photos. Never asked, but Apple refuses an upload without the text, since the picker's code could ask | Whitespace takes only the photos you pick, and never needs to see the others. | Whitespace nimmt nur die Fotos, die du auswählst, und braucht die anderen nie zu sehen. |
 | Camera, asked by the system after "Take a photo" and the app's own sentence | Whitespace opens the camera when you take a photo for a post or a story, and gets only that photo. | Whitespace öffnet die Kamera, wenn du ein Foto für einen Beitrag oder eine Story aufnimmst, und bekommt nur dieses Foto. |
+| Camera, in a build with `EXPO_PUBLIC_RECORDINGS=on`, also asked after "Record a video" | Whitespace opens the camera when you take a photo for a post or a story, or record a video for a post, and gets only what you take there and keep. | Whitespace öffnet die Kamera, wenn du ein Foto für einen Beitrag oder eine Story oder ein Video für einen Beitrag aufnimmst, und bekommt nur, was du dort aufnimmst und behältst. |
+| Microphone, in such a build and on an iPhone alone: asked by the system as its camera opens for a video, after the app's own sentence | The microphone is for the sound of a video that you record for a post. | Das Mikrofon ist für den Ton eines Videos, das du für einen Beitrag aufnimmst. |
 
-Microphone, contacts, location and tracking: never asked, and no text. The texts are in the message catalogues (`permission.photos`, `permission.camera`). The Android app asks for notifications and the camera alone.
+Contacts, location and tracking: never asked, and no text. Without `EXPO_PUBLIC_RECORDINGS=on` the same holds for the microphone. The texts are in the message catalogues (`permission.photos`, `permission.camera`, `permission.cameraAndFilm`, `permission.microphone`). The Android app asks for notifications and the camera alone, in every build: its camera app records the sound of a video itself.
 
 ## Apple's reasons for system calls
 

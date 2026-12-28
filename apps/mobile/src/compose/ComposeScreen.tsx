@@ -1,7 +1,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Notice, Panel, PillButton, Text, TextField, useTheme, webElement } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { Platform, View } from "react-native";
@@ -131,7 +131,7 @@ export function refusalText(
     case "duplicate":
       return intl.formatMessage({ id: "compose.refused.duplicate" }, { name });
     case "recording":
-      return recordingRefusalText(intl, name, refusal.why, use);
+      return recordingRefusalText(intl, name, refusal.why, use, refusal.size);
   }
 }
 
@@ -354,6 +354,14 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   const editable = publishing.kind === "open" || publishing.kind === "published";
   const making = photos.some((photo) => photo.copy.kind === "making");
   const copying = recording?.copy.kind === "making";
+  // Leaving the screen lets the phone sleep, and what runs goes on while it does not.
+  const isAtWork =
+    copying ||
+    publishing.kind === "sending" ||
+    (publishing.kind === "waiting" && publishing.reason === "scan_pending");
+  const stayAwake =
+    useIsFocused() && recording !== null && isAtWork ? api.recordings?.stayAwake : undefined;
+  useEffect(() => stayAwake?.(), [stayAwake]);
   const drawing = recording?.copy.kind === "ready" && recording.copy.drawing;
   const words = recording === null ? null : wordsProblem(recording);
   const maxPhotos = recording === null ? MAX_PHOTOS : MAX_PHOTOS - 1;
@@ -533,7 +541,9 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
     const picked = await choose().finally(() => {
       picking.current = false;
     });
-    if (picked === null) return;
+    if (picked !== null) addRecording(picked);
+  };
+  const addRecording = (picked: PickedRecording) => {
     void draft.addRecording(picked);
     setFocusNext("recording:card");
   };
@@ -652,6 +662,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   const held = heldMessage(publishing, state.pending, part !== undefined);
   const kit = api.photos;
   const recordingKit = api.recordings;
+  const pickFile = recordingKit?.pickFile;
 
   // What is happening now, said where the person looks when it matters:
   // right above the buttons that act on it, which stay in view. It takes
@@ -890,7 +901,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
                     camera={kit.camera}
                     use={part === undefined ? "post" : null}
                     disabled={photos.length >= maxPhotos}
-                    onPhoto={(photo) => void add([photo])}
+                    onTaken={(photo) => void add([photo])}
                     buttonRef={focusRef("camera")}
                   />
                 )}
@@ -912,18 +923,27 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
               <PillButton
                 ref={focusRef("addRecording")}
                 testID="compose-add-recording"
-                label={intl.formatMessage({ id: "compose.recording.add" })}
+                label={intl.formatMessage({
+                  id: pickFile === undefined ? "compose.recording.add" : "storyWriter.addVideo",
+                })}
                 disabled={photos.length >= MAX_PHOTOS}
                 onPress={() => void pickRecording(() => recordingKit.pick("post"))}
               />
-              {recordingKit.film !== undefined && (
+              {pickFile !== undefined && (
                 <PillButton
-                  ref={focusRef("film")}
-                  label={intl.formatMessage({ id: "compose.recording.film" })}
+                  label={intl.formatMessage({ id: "compose.recording.addFile" })}
                   disabled={photos.length >= MAX_PHOTOS}
-                  onPress={() =>
-                    void pickRecording(async () => (await recordingKit.film?.()) ?? null)
-                  }
+                  onPress={() => void pickRecording(() => pickFile("post"))}
+                />
+              )}
+              {recordingKit.film !== undefined && (
+                <CameraStep
+                  takes="video"
+                  camera={recordingKit.film}
+                  use={part === undefined ? "post" : null}
+                  disabled={photos.length >= MAX_PHOTOS}
+                  onTaken={addRecording}
+                  buttonRef={focusRef("film")}
                 />
               )}
             </View>

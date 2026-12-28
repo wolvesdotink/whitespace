@@ -1,11 +1,12 @@
-//! The C symbols that hand over the storage keys and the folder. The
+//! The C symbols that hand over the storage keys and the folder, and on
+//! Android a file that a person picked. The
 //! generated bindings leave them out, but a script that uses the player
 //! directly can still call them: see "What a script in the app reaches" in
 //! `packages/crypto/README.md`.
 
 #![expect(
     unsafe_code,
-    reason = "Swift and Kotlin call unmangled symbols, and Swift passes pointers"
+    reason = "Swift and Kotlin call unmangled symbols, Swift passes pointers, and Kotlin gives away the number of an open file"
 )]
 
 /// Swift's entry. Returns whether it took the keys.
@@ -52,6 +53,34 @@ pub extern "system" fn Java_ink_wolves_whitespace_vault_VaultModule_open<'local>
         };
         crate::unlock(device, root, folder.try_to_string(env)?.into());
         Ok(true)
+    })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// Kotlin's entry, `PickedFileModule.hold`. Takes the open file with the
+/// number `file` over from Kotlin, and answers its name for `CleanCopy`.
+///
+/// # Safety
+///
+/// `file` is the number of an open file that nothing else owns or closes, as
+/// `ParcelFileDescriptor.detachFd` gives one away, or below 0.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_ink_wolves_whitespace_vault_PickedFileModule_hold<'local>(
+    mut env: jni::EnvUnowned<'local>,
+    _module: jni::objects::JObject<'local>,
+    file: jni::sys::jint,
+) -> jni::objects::JString<'local> {
+    use std::os::fd::FromRawFd;
+    env.with_env(|env| -> jni::errors::Result<_> {
+        if file < 0 {
+            return Err(jni::errors::Error::NullPtr("no open file"));
+        }
+        // SAFETY: it is no error number, and the caller keeps the contract
+        // above. So this `File` is its only owner, also if what follows fails.
+        let name = crate::hold_picked(unsafe { std::fs::File::from_raw_fd(file) });
+        env.new_string(&name)
+            .inspect_err(|_| crate::close_picked(&name))
     })
     .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }

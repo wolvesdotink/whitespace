@@ -30,6 +30,8 @@ export type Words = {
   readonly partnership?: OwnPartnership | null;
   /** How many photos were with the text. They are not kept. */
   readonly photos: number;
+  /** Whether a video or a sound was. It is not kept either. */
+  readonly recording?: boolean;
   /** While a send is not settled: whether the hub may have it. */
   readonly sent: "no" | "maybe" | null;
 };
@@ -46,7 +48,7 @@ export const NO_WORDS: Words = { text: "", paidPartnership: false, photos: 0, se
 export type Kept = Readonly<Record<string, Words>>;
 
 /** What the last run of the app did not finish. */
-type CutOff = Pick<Words, "sent" | "photos"> & { readonly name: "post" | "story" };
+type CutOff = Pick<Words, "sent" | "photos" | "recording"> & { readonly name: "post" | "story" };
 
 function wordsIn(value: unknown): Words {
   const {
@@ -60,6 +62,7 @@ function wordsIn(value: unknown): Words {
     voice,
     partnership,
     photos,
+    recording,
     sent,
   }: Partial<Record<keyof Words, unknown>> = Object(value);
   const { id, name }: Partial<Record<keyof OwnPartnership, unknown>> = Object(partnership);
@@ -79,6 +82,7 @@ function wordsIn(value: unknown): Words {
     voice: typeof voice === "string" ? voice : null,
     partnership: typeof id === "string" && typeof name === "string" ? { id, name } : null,
     photos: typeof photos === "number" ? photos : 0,
+    recording: recording === true,
     sent: sent === "no" || sent === "maybe" ? sent : null,
   };
 }
@@ -111,10 +115,16 @@ export class KeptWords {
     this.#storage = storage;
     this.#all = storage?.read() ?? {};
     this.#cutOff = (["post", "story"] as const)
-      .map((name) => ({ name, sent: this.read(name).sent, photos: this.read(name).photos }))
-      .filter(({ sent, photos }) => sent !== null || photos > 0);
+      .map((name) => {
+        const { sent, photos, recording = false } = this.read(name);
+        return { name, sent, photos, recording };
+      })
+      .filter(({ sent, photos, recording }) => sent !== null || photos > 0 || recording);
     for (const { name } of this.#cutOff) {
-      this.#all = { ...this.#all, [name]: { ...this.read(name), sent: null, photos: 0 } };
+      this.#all = {
+        ...this.#all,
+        [name]: { ...this.read(name), sent: null, photos: 0, recording: false },
+      };
     }
     this.start();
   }
@@ -163,8 +173,8 @@ export class KeptWords {
    */
   keep(name: string, words: Words): void {
     const { [name]: before, ...others } = this.#all;
-    const { text, photos, sent } = words;
-    const empty = text.trim() === "" && photos === 0 && sent === null;
+    const { text, photos, recording = false, sent } = words;
+    const empty = text.trim() === "" && photos === 0 && !recording && sent === null;
     if (empty && before === undefined) return;
     this.#all = empty ? others : { ...others, [name]: words };
     // The person sent it again.
@@ -172,6 +182,7 @@ export class KeptWords {
     const same =
       before?.sent === sent &&
       before.photos === photos &&
+      (before.recording ?? false) === recording &&
       before.voice === words.voice &&
       before.partnership?.id === words.partnership?.id;
     if (this.#stale || empty || !same) this.#write();
@@ -200,9 +211,13 @@ export class KeptWords {
     this.#forget();
     if (this.#front === null) return;
     const all = { ...this.#all };
-    for (const { name, sent, photos } of this.#cutOff) {
+    for (const { name, sent, photos, recording } of this.#cutOff) {
       const words = this.read(name);
-      all[name] = { ...words, sent, photos: words.photos || photos };
+      const files = {
+        photos: words.photos || photos,
+        recording: words.recording || recording === true,
+      };
+      all[name] = { ...words, sent, ...files };
     }
     this.#stale = this.#storage?.write(this.#blocked ? {} : all) === false;
   }

@@ -23,11 +23,19 @@ export const webRecordings = (
   stories,
   pick: async (use) => (await pickFiles(ACCEPT[use], false))[0] ?? null,
   ...(takesFromCamera() && {
-    film: async () => (await pickFiles("video/*", false, true))[0] ?? null,
+    film: {
+      isSystem: true,
+      asks: async () => false,
+      open: async () => {
+        const [taken] = await pickFiles("video/*", false, true);
+        return taken === undefined ? { kind: "closed" } : { kind: "taken", taken };
+      },
+      left: async () => null,
+    },
   }),
   copy: async (source, use, signal, onProgress) => {
     // How every MP4, MOV and M4A file starts.
-    if ((await source.slice(4, 8).text()) !== "ftyp") return "format";
+    if (!(source instanceof Blob) || (await source.slice(4, 8).text()) !== "ftyp") return "format";
     const { copySound, copyVideo } = await load();
     const video = await copyVideo(crypto, source, MAX_SECONDS[use], { signal, onProgress });
     const made =

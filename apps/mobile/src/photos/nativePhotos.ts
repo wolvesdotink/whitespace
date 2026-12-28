@@ -12,6 +12,7 @@ import {
   getCameraPermissionsAsync,
   getPendingResultAsync,
   type ImagePickerAsset,
+  type ImagePickerOptions,
   launchCameraAsync,
   launchImageLibraryAsync,
   requestCameraPermissionsAsync,
@@ -19,9 +20,15 @@ import {
 } from "expo-image-picker";
 import { Platform } from "react-native";
 import type { KeyValue } from "../stories/opened";
-import { type Camera, SHOT_NAME } from "./camera";
+import { type Camera, type CameraUse, SHOT_NAME } from "./camera";
 import { PICK_MAX_BYTES, PUBLISH_QUALITY, sniff, withoutMetadata } from "./plan";
-import { type FileBytes, inMemory, type PhotoEncoder, type PickedPhoto } from "./prepare";
+import {
+  type EncodedPhoto,
+  type FileBytes,
+  inMemory,
+  type PhotoEncoder,
+  type PickedPhoto,
+} from "./prepare";
 
 const FOLDER = "whitespace-images";
 
@@ -134,49 +141,86 @@ export async function nativePickPhotos(multiple = true): Promise<readonly Picked
   });
 }
 
-/** Says for whom the camera is open, so that a photo from before the system ended the app finds its way. */
-const CAMERA_FOR = "whitespace.cameraFor";
+type Shown = Pick<ImagePickerAsset, "uri" | "width" | "height">;
 
-function shotOf({ uri, width, height }: ImagePickerAsset): PickedPhoto {
+function shotOf({ uri, width, height }: Shown): PickedPhoto {
   return { name: SHOT_NAME, blob: onDisk(new File(uri), { width, height }) };
 }
 
+/** What the package of the picker says of the camera of an ended run. */
+async function answered(): Promise<Shown | null> {
+  const result = await getPendingResultAsync().catch(() => null);
+  return (result !== null && "assets" in result ? result.assets?.[0] : undefined) ?? null;
+}
+
 /**
- * The phone's own camera app. The app asks for the permission before it
- * opens. The photo comes as a file in the cache folder, like a picked one.
- * Android may end the app while the camera is open, and hands the photo to
- * its next run. That run must then not empty the folder at its start.
+ * The video that Android's camera app wrote for a run that ended meanwhile.
+ * The package never gives it out: React Native drops the camera's answer if it
+ * comes before the script runs. It writes no other video that lasts beyond a
+ * run, and an empty file is what is there before the person films.
  */
-export function nativeCamera(values: KeyValue): { camera: Camera; mayHoldPhoto: boolean } {
-  let isFor = values.getItem(CAMERA_FOR);
-  values.removeItem(CAMERA_FOR);
-  const mayHoldPhoto = isFor !== null;
-  const camera: Camera = {
-    isSystem: true,
-    asks: async () => !(await getCameraPermissionsAsync()).granted,
-    open: async (use) => {
-      if (!(await requestCameraPermissionsAsync()).granted) return { kind: "refused" };
-      if (use !== null) values.setItem(CAMERA_FOR, use);
-      try {
-        const { assets } = await launchCameraAsync({ mediaTypes: ["images"] });
-        const [asset] = assets ?? [];
-        return asset === undefined ? { kind: "closed" } : { kind: "photo", photo: shotOf(asset) };
-      } catch {
-        // A simulator has no camera, and some tablets have none.
-        return { kind: "none" };
-      } finally {
-        values.removeItem(CAMERA_FOR);
-      }
-    },
-    left: async (use) => {
-      if (isFor !== use) return null;
-      isFor = null;
-      const result = await getPendingResultAsync().catch(() => null);
-      const asset = result !== null && "assets" in result ? result.assets?.[0] : undefined;
-      return asset === undefined ? null : shotOf(asset);
-    },
+export async function filmed(): Promise<Shown | null> {
+  const folder = new Directory(Paths.cache, "ImagePicker");
+  if (Platform.OS !== "android" || !folder.exists) return null;
+  const video = folder.list().find((file) => file.uri.endsWith(".mp4") && (file.size ?? 0) > 0);
+  return video === undefined ? null : { uri: video.uri, width: 0, height: 0 };
+}
+
+/**
+ * The phone's own camera app. Android may end the app while it is open, and
+ * `lookUp` finds what it took in the next run. So `key` says in `values` for whom it is
+ * open, and a run that finds something there must not empty the picker's
+ * folder at its start.
+ */
+export function systemCamera(values: KeyValue, key: string, lookUp = answered) {
+  let isFor = values.getItem(key);
+  values.removeItem(key);
+  const pending = () => {
+    isFor = null;
+    return lookUp();
   };
-  return { camera, mayHoldPhoto };
+  /** What it takes belongs to `account`, if one is given: what another one left goes to `drop`. */
+  const cameraOf = <Taken>(
+    options: (use: CameraUse | null) => ImagePickerOptions,
+    takenOf: (asset: Shown) => Taken,
+    account = "",
+    drop?: (left: Taken) => void,
+  ): Camera<Taken> => {
+    if (isFor !== null && !isFor.endsWith(` ${account}`)) {
+      void pending().then((asset) => asset !== null && drop?.(takenOf(asset)));
+    }
+    return {
+      isSystem: true,
+      asks: async () => !(await getCameraPermissionsAsync()).granted,
+      open: async (use) => {
+        if (!(await requestCameraPermissionsAsync()).granted) return { kind: "refused" };
+        if (use !== null) values.setItem(key, `${use} ${account}`);
+        try {
+          const [asset] = (await launchCameraAsync(options(use))).assets ?? [];
+          return asset === undefined
+            ? { kind: "closed" }
+            : { kind: "taken", taken: takenOf(asset) };
+        } catch {
+          // A simulator has no camera, and some tablets have none.
+          return { kind: "none" };
+        } finally {
+          values.removeItem(key);
+        }
+      },
+      left: async (use) => {
+        if (isFor !== `${use} ${account}`) return null;
+        const asset = await pending();
+        return asset === null ? null : takenOf(asset);
+      },
+    };
+  };
+  return { cameraOf, mayHold: isFor !== null };
+}
+
+/** The camera for photos, which come as files in the cache folder, like picked ones. */
+export function nativeCamera(values: KeyValue): { camera: Camera; mayHoldPhoto: boolean } {
+  const { cameraOf, mayHold } = systemCamera(values, "whitespace.cameraFor");
+  return { camera: cameraOf(() => ({ mediaTypes: ["images"] }), shotOf), mayHoldPhoto: mayHold };
 }
 
 /**
@@ -211,6 +255,22 @@ async function overWhite(image: ImageRef): Promise<ImageRef> {
   }
 }
 
+/** `image` as a JPEG without anything the encoder adds to the picture, or `null` if none can be read. */
+export async function asJpeg(image: ImageRef): Promise<EncodedPhoto | null> {
+  const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: PUBLISH_QUALITY });
+  const shown = new File(saved.uri);
+  // The bytes stay in memory: what is hashed is what is sent, whatever
+  // happens to the file, which only the preview draws.
+  const release = () => discard(shown);
+  const bytes = await shown.bytes().then(withoutMetadata, () => null);
+  const { width, height } = saved;
+  if (bytes === null) {
+    release();
+    return null;
+  }
+  return { blob: inMemory(bytes), width, height, uri: shown.uri, release };
+}
+
 /**
  * Writes the copy with the platform's JPEG encoder from the pixels of a
  * bitmap, which has no place for the source's metadata, and drops what the
@@ -237,18 +297,7 @@ export const nativePhotoEncoder: PhotoEncoder = async (source, mediaType, crop) 
     bitmaps.push(cropped);
     const copy = await overWhite(cropped);
     bitmaps.push(copy);
-    const saved = await copy.saveAsync({ format: SaveFormat.JPEG, compress: PUBLISH_QUALITY });
-    const shown = new File(saved.uri);
-    // The bytes stay in memory: what is hashed is what is sent, whatever
-    // happens to the file, which only the preview draws.
-    const release = () => discard(shown);
-    const bytes = await shown.bytes().then(withoutMetadata, () => null);
-    const { width, height } = saved;
-    if (bytes === null) {
-      release();
-      return null;
-    }
-    return { blob: inMemory(bytes), width, height, uri: shown.uri, release };
+    return await asJpeg(copy);
   } catch {
     return null;
   } finally {

@@ -9,12 +9,13 @@
 //! hash of every piece as it was written, and gives out no byte of a piece
 //! that is another one by now.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
@@ -28,6 +29,38 @@ static HELD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 fn held() -> MutexGuard<'static, BTreeSet<String>> {
     HELD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The picked files that Android's entry handed over, by their names here.
+static PICKED: Mutex<BTreeMap<String, File>> = Mutex::new(BTreeMap::new());
+
+fn picked() -> MutexGuard<'static, BTreeMap<String, File>> {
+    PICKED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps an open file that a person picked until [`close_picked`], and
+/// answers the name under which [`CleanCopy::start`] finds it. Android gives
+/// the app no path to such a file, and may refuse to open it a second time.
+/// Not in the UniFFI interface.
+pub fn hold_picked(file: File) -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = format!("picked:{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    picked().insert(name.clone(), file);
+    name
+}
+
+/// Closes the picked file `name`. A copy that reads it goes on.
+#[uniffi::export]
+pub fn close_picked(name: &str) {
+    picked().remove(name);
+}
+
+fn open_source(source: &str) -> std::io::Result<File> {
+    match picked().get(source) {
+        // Both share one position, and `read_at` uses none.
+        Some(file) => file.try_clone(),
+        None => File::open(source),
+    }
 }
 
 /// How far a copy is.
@@ -73,15 +106,11 @@ struct State {
 
 #[uniffi::export]
 impl CleanCopy {
-    /// Begins the copy of the file `source` in `folder`, which exists and
-    /// holds nothing else. `max_duration_secs` is the longest a video may
-    /// last, or `None` for the sound of the file alone.
+    /// Begins the copy of `source`, a path or the name of a picked file, in
+    /// `folder`, which exists and holds nothing else. `max_duration_secs` is
+    /// the longest a video may last, or `None` for the sound of the file alone.
     #[uniffi::constructor]
-    pub fn start(
-        source: String,
-        folder: &str,
-        max_duration_secs: Option<u32>,
-    ) -> Result<Arc<Self>> {
+    pub fn start(source: &str, folder: &str, max_duration_secs: Option<u32>) -> Result<Arc<Self>> {
         let random = ws_crypto::random_bytes::<16>()?;
         let digits: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
         // A player on iOS goes by the ending.
@@ -91,10 +120,11 @@ impl CleanCopy {
             name,
             state: Mutex::default(),
         });
+        let source = open_source(source);
         held().insert(shared.name.clone());
         let copy = Arc::new(Self(Arc::clone(&shared)));
         thread::Builder::new()
-            .spawn(move || shared.copy(Path::new(&source), max_duration_secs))
+            .spawn(move || shared.copy(source, max_duration_secs))
             .map_err(|error| {
                 held().remove(&copy.0.name);
                 failed(error)
@@ -169,6 +199,20 @@ pub fn remove_left_copies(folder: &str) -> Result<()> {
     ended
 }
 
+/// Deletes the file at `path` if it lies in one of `folders` once every link
+/// is followed, as the copy does that a picker made for the app. Any other
+/// file may be the person's own and stays.
+#[uniffi::export]
+pub fn remove_picker_copy(path: &str, folders: &[String]) {
+    let Ok(path) = fs::canonicalize(path) else {
+        return;
+    };
+    let within = |folder| fs::canonicalize(folder).is_ok_and(|folder| path.starts_with(folder));
+    if folders.iter().any(within) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 fn is_ours(name: &str) -> bool {
     let hexadecimal = |byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
     name.strip_suffix(".mp4")
@@ -194,14 +238,14 @@ impl Shared {
         held().remove(&self.name);
     }
 
-    fn copy(&self, source: &Path, max_duration_secs: Option<u32>) {
+    fn copy(&self, source: std::io::Result<File>, max_duration_secs: Option<u32>) {
         let target = OpenOptions::new()
             .read(true)
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(&self.path);
-        self.write(File::open(source), target, max_duration_secs);
+        self.write(source, target, max_duration_secs);
     }
 
     fn write(
@@ -212,6 +256,10 @@ impl Shared {
     ) {
         let work = || {
             let source = source.map_err(|_| CopyRefusal::Unreadable)?;
+            // How every MP4, MOV and M4A file starts. Another file is not a damaged one.
+            if read_at(&source, 4, 4).is_some_and(|kind| kind != b"ftyp") {
+                return Err(CopyRefusal::NoVideoTrack);
+            }
             let files = Files {
                 shared: self,
                 length: source

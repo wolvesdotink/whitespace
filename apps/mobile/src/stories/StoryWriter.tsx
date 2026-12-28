@@ -22,7 +22,7 @@ import { projectStoriesHref, storiesHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { CameraStep } from "../photos/CameraStep";
 import type { PreparedPhoto } from "../photos/prepare";
-import { MAX_SECONDS, type PickedRecording } from "../recordings/prepare";
+import { MAX_SECONDS } from "../recordings/prepare";
 import { type AccountApi, constructText } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -209,8 +209,8 @@ export function StoryWriter({
     const [file] = (await kit?.pick(false)) ?? [];
     if (file !== undefined) await storyDraft.addPhoto(file);
   };
-  const pickVideo = async (choose: () => Promise<PickedRecording | null>) => {
-    const file = await choose();
+  const pickVideo = async () => {
+    const file = (await videos?.pick("story")) ?? null;
     if (file !== null) void storyDraft.addVideo(file);
   };
 
@@ -514,7 +514,7 @@ export function StoryWriter({
                   camera={kit.camera}
                   use={part === undefined ? "story" : null}
                   disabled={sending}
-                  onPhoto={(shot) => void storyDraft.addPhoto(shot)}
+                  onTaken={(shot) => void storyDraft.addPhoto(shot)}
                   buttonRef={null}
                 />
               )}
@@ -524,16 +524,17 @@ export function StoryWriter({
                   testID="story-add-video"
                   label={intl.formatMessage({ id: "storyWriter.addVideo" })}
                   disabled={sending}
-                  onPress={() => void pick(() => pickVideo(() => videos.pick("story")))}
+                  onPress={() => void pick(pickVideo)}
                 />
               )}
               {photo === null && videos?.film !== undefined && (
-                <PillButton
-                  label={intl.formatMessage({ id: "compose.recording.film" })}
+                <CameraStep
+                  takes="video"
+                  camera={videos.film}
+                  use={part === undefined ? "story" : null}
                   disabled={sending}
-                  onPress={() =>
-                    void pick(() => pickVideo(async () => (await videos.film?.()) ?? null))
-                  }
+                  onTaken={(film) => void storyDraft.addVideo(film)}
+                  buttonRef={null}
                 />
               )}
             </View>

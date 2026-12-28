@@ -127,13 +127,13 @@ describe("the browser's file picker", () => {
       configurable: true,
       value: "",
     });
-    const filming = kit().film?.();
+    const filming = kit().film?.open("post");
     Reflect.deleteProperty(HTMLInputElement.prototype, "capture");
     const input = document.querySelector<HTMLInputElement>('input[type="file"]');
     expect(input?.accept).toBe("video/*");
     expect(input?.getAttribute("capture")).toBe("environment");
     input?.dispatchEvent(new Event("cancel"));
-    expect(await filming).toBeNull();
+    expect(await filming).toEqual({ kind: "closed" });
   });
 
   it("offers the types the composer decodes, more than one at once, and answers the files", async () => {

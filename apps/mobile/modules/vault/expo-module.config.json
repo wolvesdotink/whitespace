@@ -7,7 +7,8 @@
       "ink.wolves.whitespace.vault.SaveFileModule",
       "ink.wolves.whitespace.vault.SwitcherModule",
       "ink.wolves.whitespace.vault.PhraseKeyboardModule",
-      "ink.wolves.whitespace.vault.WhiteModule"
+      "ink.wolves.whitespace.vault.WhiteModule",
+      "ink.wolves.whitespace.vault.PickedFileModule"
     ]
   }
 }

@@ -76,9 +76,14 @@ it("gives a phone the texts that the hub names, in en", () => {
 it.each(["en", "de"] as const)(
   "writes every message of the phone, and no other, in %s",
   (language) => {
-    const { ios, android } = appConfig({ config: {} }).locales[language];
-    const { "Localizable.strings": push, ...permissions } = ios;
-    const written = [android, push, permissions].flatMap((texts) => Object.values(texts));
+    // With and without the videos, which change what the camera is for.
+    const written = ["", "on"].flatMap((EXPO_PUBLIC_RECORDINGS) => {
+      Object.assign(process.env, { EXPO_PUBLIC_RECORDINGS });
+      const { ios, android } = appConfig({ config: {} }).locales[language];
+      const { "Localizable.strings": push, ...permissions } = ios;
+      return [android, push, permissions].flatMap((texts) => Object.values(texts));
+    });
+    Reflect.deleteProperty(process.env, "EXPO_PUBLIC_RECORDINGS");
     const file = `../../../../packages/i18n/messages/phone/${language}.json`;
     expect(new Set(written)).toEqual(new Set(Object.values(jest.requireActual(file))));
   },

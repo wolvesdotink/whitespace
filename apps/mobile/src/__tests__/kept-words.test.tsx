@@ -10,6 +10,7 @@ import { Activity } from "react";
 import { Text } from "react-native";
 import { type CommentMode, useCommentMode } from "../comments/CommentWriter";
 import { AccountNotices } from "../devices/AccountNotices";
+import type { RecordingKit } from "../recordings/prepare";
 import { ReportsScreen } from "../reports/ReportsScreen";
 import type { AccountApi } from "../session/controller";
 import type { SessionEnvironment } from "../session/environment-types";
@@ -29,12 +30,19 @@ import { environmentFor, newDevice, startedController } from "../testing/session
 const en = MESSAGES.en;
 
 /** A run of the app on what the run with the storage `before` left on the phone when it ended. */
-function start(before = memoryStorage(), more: Parameters<typeof memoryApi>[0] = {}) {
+function start(
+  before = memoryStorage(),
+  more: Parameters<typeof memoryApi>[0] = {},
+  recordings?: RecordingKit,
+) {
   const KEY = "whitespace.unsentWords";
   const storage = memoryStorage();
   storage.setItem(KEY, before.getItem(KEY) ?? "null");
   const kept = storedWords(storage).of(OWN);
-  const memory = memoryApi({ ...world(), ...more }, { kept, photos: memoryPhotos().kit });
+  const memory = memoryApi(
+    { ...world(), ...more },
+    { kept, photos: memoryPhotos().kit, ...(recordings && { recordings }) },
+  );
   return { memory, storage, ...storesFor(memory.api) };
 }
 
@@ -108,7 +116,9 @@ it.each<[string, PublishStep, "no" | "maybe"]>([
     // Writing on is no answer to the notice: the next start says it again.
     await act(async () => next.draft.setText("On its way!"));
     await turn("background");
-    expect(start(next.storage).kept.getSnapshot()).toEqual([{ name: "post", sent, photos: 1 }]);
+    expect(start(next.storage).kept.getSnapshot()).toMatchObject([
+      { name: "post", sent, photos: 1 },
+    ]);
     await fireEvent.press(screen.getByRole("button", { name: en["cutOff.open"] }));
     expect(screen.getByText("composer")).toBeOnTheScreen();
     expect(start(next.storage).kept.getSnapshot()).toEqual([]);
@@ -153,6 +163,19 @@ describe("while the person writes", () => {
     rest();
     expect(first.storage.getItem("whitespace.unsentWords")).toBeNull();
   });
+});
+
+it("brings the words of a post back without its video, and says so", async () => {
+  const never = () => new Promise<null>(() => {});
+  const kit = { stories: false, pick: never, copy: never, poster: never };
+  const first = start(memoryStorage(), {}, kit);
+  first.draft.setText("The sea");
+  void first.draft.addRecording({ name: "sea.mp4", blob: new Blob(["sea"]) });
+  await turn("background");
+  const next = start(first.storage);
+  await notices(next);
+  expect(await screen.findByText(en["cutOff.recording"])).toBeOnTheScreen();
+  expect(next.draft.getSnapshot()).toMatchObject({ text: "The sea", recording: null });
 });
 
 it("keeps nothing of a post and a story that went out behind other apps", async () => {

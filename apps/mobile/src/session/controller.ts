@@ -4658,7 +4658,7 @@ export class SessionController {
             ...(env.camera !== undefined && { camera: env.camera }),
           },
         }),
-      ...(env.recordings !== undefined && { recordings: env.recordings(crypto) }),
+      ...(env.recordings !== undefined && { recordings: env.recordings(crypto, account) }),
       readImage: (image, signal, gate) =>
         readThrough(image, signal, {
           addresses: image.addresses,

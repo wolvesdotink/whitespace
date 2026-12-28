@@ -24,6 +24,18 @@ const uniffiIsDebug =
 // Public interface members begin here.
 
 /**
+ * Closes the picked file `name`. A copy that reads it goes on.
+ */
+export function closePicked(name: string): void {uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_native_fn_func_close_picked(
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+
+/**
  * Deletes the rows of every device. All are gone with the renaming of their
  * folder, so an end in between leaves no part of them to open.
  */
@@ -241,6 +253,21 @@ export function removeLeftCopies(folder: string): void /*throws*/ {uniffiCaller.
             /*liftError:*/ FfiConverterTypeFailure__as_error.lift.bind(FfiConverterTypeFailure__as_error),
             /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_native_fn_func_remove_left_copies(
         FfiConverterString.lower(folder, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+
+/**
+ * Deletes the file at `path` if it lies in one of `folders` once every link
+ * is followed, as the copy does that a picker made for the app. Any other
+ * file may be the person's own and stays.
+ */
+export function removePickerCopy(path: string, folders: Array<string>): void {uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_native_fn_func_remove_picker_copy(
+        FfiConverterString.lower(path, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(folders, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
@@ -579,9 +606,9 @@ private constructor(pointer: UniffiHandle) {
 
     
 /**
- * Begins the copy of the file `source` in `folder`, which exists and
- * holds nothing else. `max_duration_secs` is the longest a video may
- * last, or `None` for the sound of the file alone.
+ * Begins the copy of `source`, a path or the name of a picked file, in
+ * `folder`, which exists and holds nothing else. `max_duration_secs` is
+ * the longest a video may last, or `None` for the sound of the file alone.
  */
     static start(source: string, folder: string, maxDurationSecs: number | undefined): CleanCopyLike /*throws*/ {
     return FfiConverterTypeCleanCopy.lift(uniffiCaller.rustCallWithError(
@@ -1135,6 +1162,9 @@ function uniffiEnsureInitialized() {
     if (bindingsContractVersion !== scaffoldingContractVersion) {
         throw new UniffiInternalError.ContractVersionMismatch(scaffoldingContractVersion, bindingsContractVersion);
     }
+    if (nativeModule().uniffi_ws_native_checksum_func_close_picked() !== 16966) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_close_picked");
+    }
     if (nativeModule().uniffi_ws_native_checksum_func_erase_rows() !== 17283) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_erase_rows");
     }
@@ -1174,6 +1204,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_native_checksum_func_remove_left_copies() !== 33535) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_remove_left_copies");
     }
+    if (nativeModule().uniffi_ws_native_checksum_func_remove_picker_copy() !== 14222) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_remove_picker_copy");
+    }
     if (nativeModule().uniffi_ws_native_checksum_func_row_names() !== 36175) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_row_names");
     }
@@ -1195,7 +1228,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_native_checksum_func_write_rows() !== 48860) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_write_rows");
     }
-    if (nativeModule().uniffi_ws_native_checksum_constructor_cleancopy_start() !== 2576) {
+    if (nativeModule().uniffi_ws_native_checksum_constructor_cleancopy_start() !== 16032) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_constructor_cleancopy_start");
     }
     if (nativeModule().uniffi_ws_native_checksum_method_cleancopy_path() !== 26892) {

@@ -1,6 +1,8 @@
 {
   "permission.photos": "Whitespace nimmt nur die Fotos, die du auswählst, und braucht die anderen nie zu sehen.",
   "permission.camera": "Whitespace öffnet die Kamera, wenn du ein Foto für einen Beitrag oder eine Story aufnimmst, und bekommt nur dieses Foto.",
+  "permission.cameraAndFilm": "Whitespace öffnet die Kamera, wenn du ein Foto für einen Beitrag oder eine Story oder ein Video für einen Beitrag aufnimmst, und bekommt nur, was du dort aufnimmst und behältst.",
+  "permission.microphone": "Das Mikrofon ist für den Ton eines Videos, das du für einen Beitrag aufnimmst.",
   "push.heading": "Erfahren, wenn sich jemand anmeldet",
   "push.title": "Bitte prüfe dein Konto",
   "push.body": "Öffne Whitespace, um zu sehen, was sich geändert hat.",

@@ -49,7 +49,7 @@ One task owns each upload, writes its bytes and ends it in time, so there is no 
 - **An older hub:** a newer one says `parts: true` beside the grant. Without it the web app sends the whole object, and a phone says that it cannot send it.
 - **Somebody's own computer:** the app sends a video to the hub's storage first, in parts as any other, and the hub sends it on. That second way stays one request between two servers. Photos go to the computer directly and stay one request too. An updated `ws-node` takes parts anyway, with the same code, and nobody asks it to.
 - **Photos, attachments and backups** stay one request: a second try costs little.
-- **Phones** have no composer for a video yet. The upload is ready: a part is 4 MiB read into memory, so it needs no file upload by the system. In the background it stops, and goes on if the person is back within ten minutes. Expo's `fetch` refuses a redirect on both systems, as its source says.
+- **Phones** read a part of 4 MiB into memory, so they need no file upload by the system. The screen of the composer stays on meanwhile. In the background the upload stops, and goes on if the person is back within ten minutes. Expo's `fetch` refuses a redirect on both systems, as its source says.
 
 ## What the person sees
 
