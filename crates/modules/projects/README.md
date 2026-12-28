@@ -85,7 +85,7 @@ Whoever was a member before there was a price was promised 7 days, and gets them
 
 A moderator's decision can remove the page of a public project. Until every such decision is reversed, only members read the page and the list of members, nobody new follows the project, and to everyone else it answers as an unknown id. As `ws_core::PublishedPages`, `PlaceRecords` withholds and restores the page for the moderation module, and names its owner. Who followed it still does once it is back. A member reads the case ids in `removed_by_cases` meanwhile, and `is_private` is true. The owner and admins can still invite, and the invitation shows the name a moderator removed; the app opens projects only once that is decided (step 16 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md)).
 
-No hub publishes a project before step 16 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md): without `ws_core::ProjectsOpen` in its state, the `PUT` refuses everybody with 403 `projects_closed`.
+No hub is open for it: without `ws_core::ProjectsOpen` in its state, the `PUT` refuses everybody with 403 `projects_closed`.
 
 A device that signed in less than 14 days ago announces nothing, archives no project and hands none over, and the owner leaves an archived one from no such device: 403 `device_too_new`, from the identity module. It can call off.
 
@@ -170,4 +170,4 @@ The `projects` section of the account export lists the account's memberships: th
 
 ## Not here yet
 
-Bringing an archived project back; naming other members of an organisation to act for it in a project; a notification of a removal; a picture and links; the phone app. Support to a project and how its money is divided are in the [payments module](../payments/README.md).
+Bringing an archived project back; naming other members of an organisation to act for it in a project; a notification of a removal. Support to a project and how its money is divided are in the [payments module](../payments/README.md).

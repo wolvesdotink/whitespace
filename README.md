@@ -4,7 +4,7 @@
 
 Whitespace is a social platform for photos, videos, audio, text and stories. Posting is free and there are no ads. People, organisations and projects can work together and can receive support. People and organisations pay each other for collaborations and partnerships through the platform, and a commission at cost on that money and on support covers its running costs.
 
-The full product and architecture plan is in [docs/PLAN.md](docs/PLAN.md).
+The full product and architecture plan is in [docs/PLAN.md](docs/PLAN.md). [Before Whitespace opens](docs/before-opening.md) lists what a person has to do first, in order.
 
 ## Repository layout
 
@@ -13,6 +13,7 @@ apps/
   mobile      Expo app for iOS, Android and web
   admin       Web app for staff: a device's staff key, and the sections its roles allow
 packages/
+  api-client  The typed client of the hub's API, generated from api/openapi.json
   crypto      Client core for the web and Node: ws-ffi as WebAssembly with a typed API
   i18n        Translation layer: message files, locale helpers
   ui          Design system: tokens, themes, icons, logo, primitives
@@ -30,26 +31,36 @@ crates/       Rust library crates
   ws-app      Module list; passes on the process setup of ws-process under its old names
   ws-process  Process setup the binaries share: settings, logging, the database pool, shutdown signals, version and host
   ws-ffi      Client core behind one interface for bindings: account keys, signed requests, posts, post verification, clean copies of video and sound
+  ws-native   The library of the phone app: the interface of ws-ffi through UniFFI, and the device's sealed storage
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      MLS with the pure post-quantum suite through OpenMLS: signer, leaf and commit checks, a group as the hub sees it, the conversations of a device
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
-  ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints, previews and smaller versions
+  ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints, previews, fingerprints and smaller versions
   ws-video    Reads untrusted MP4 and QuickTime files for the hub and the client core, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
   ws-fetch    HTTPS to addresses that strangers name: the guarded fetcher, the process that confines it, the hub's check of a storage node, a node's client for its hub, the push to a browser's push service, and the clients for Apple's and Google's
   ws-web-push Wakes a browser through its maker's push service
   ws-phone-push Wakes the phone app through the push services of Apple and Google
+  ws-reviewer-http Asks a language model for the review of a comment
+  ws-transcode-http What the hub and the service that converts videos say to each other
+  ws-shield   Asks a list of known pictures of child abuse about the fingerprint of a picture
+  ws-hetzner  Reads the servers and volumes at the hosting provider for ws-ops, and reboots a server
   ws-stripe   Asks Stripe for what the payments module needs
+  ws-storage-http The HTTP binding of the storage protocol for a storage provider
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
+  ws-s3       The storage backend for a bucket at an S3-compatible service, for ws-node
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
     profiles  The public face of an account: handle, display name, bio, links, title and legal notice
     social    The follow graph, blocks and likes of posts and stories: who follows whom, who blocks whom, who likes what, and each account's own counts
-    posts     Text posts: publishing, reading, deleting, a creator's posts and the following feed
+    media     Upload grants, media manifests and their leases on the hub's hosted storage
+    posts     Posts with text, images, video and sound: publishing, reading, deleting, a creator's posts and the following feed
     directory The key directory: hub key certificates and signed key standings, root key statements and provider entries
     costs     Usage metering per account and day, and the cost ledger: what the platform paid per month, for everyone
     comments  Signed comments under posts: their review, the writer's own view and each post's published list
     staff     The people who run the platform: their staff keys, roles and permissions, and the check of staff requests
-    stories   Text stories: publishing, an account's live stories until each ends, the followed accounts with one, deleting
+    stories   Stories, each a text card, an image or a video: publishing, an account's live stories until each ends, the followed accounts with one, deleting
+    organisations Organisations and their members
+    projects  Projects and their members
     moderation Reports of posts, comments, stories, profiles, organisations, projects and messages, the cases moderators work on and their decisions
     notifications Each account's list of what was done to it or decided about it, and the push that wakes its devices
     messaging MLS key packages, the commits and messages of encrypted groups, the queue of each device
@@ -58,7 +69,8 @@ crates/       Rust library crates
 api/          OpenAPI documents of the hub and of ws-ops, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
-  protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md, posts.md, comments.md, collaborations.md, stories.md, directory.md, staff.md, moderation.md
+  protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md, posts.md, comments.md, collaborations.md, stories.md, directory.md, messaging.md, staff.md, moderation.md
+fuzz/         Fuzz targets for the parsers of bytes from strangers: see fuzz/README.md
 infra/        The servers of the hosted platform, declared with OpenTofu for Hetzner Cloud: see infra/README.md
 deploy/       Packs a release and sets up, updates, backs up and restores the servers: see docs/deploy.md
 assets/       Logo and other static files
@@ -66,8 +78,6 @@ Cargo.toml    Cargo workspace root
 package.json  pnpm workspace root
 compose.yaml  Postgres for local development
 ```
-
-The plan adds more shared packages under `packages/`.
 
 ## Build and test
 
@@ -594,7 +604,7 @@ For a person who lost their keys, `ws-api --export-account` and `ws-api --delete
 
 [docs/data-export-and-deletion.md](docs/data-export-and-deletion.md) says what an export holds, what a deletion removes and what stays. A deletion removes the account's media records too, and the hub's own storage provider stops serving the account's objects at once and removes their bytes at its next sweep, unless another account holds the same bytes.
 
-The hub assigns account ids, so an account is created in two steps: reserve an id, then send a certificate signed over that id. A new device key signs the request that brings its own certificate, so no one can claim a device key they saw in flight for another account. The answers to the unsigned routes name only what the request carried, and the lookup the account of a root key, which anyone who knows the account can read from the key directory. The whole list of an account's keys, with when each was recorded, comes only from the signed `GET`. The owners and admins of an organisation read part of it, for the devices that can receive its voice key, and the key directory answers for the keys of an account with their certificates, whose time the device itself set. There is no email verification yet. The module docs (`cargo doc -p ws-identity --open`) give the reasons for each choice of signer, and `api/openapi.json` describes every request and response.
+The hub assigns account ids, so an account is created in two steps: reserve an id, then send a certificate signed over that id. A new device key signs the request that brings its own certificate, so no one can claim a device key they saw in flight for another account. The answers to the unsigned routes name only what the request carried, and the lookup the account of a root key, which anyone who knows the account can read from the key directory. The whole list of an account's keys, with when each was recorded, comes only from the signed `GET`. The owners and admins of an organisation read part of it, for the devices that can receive its voice key, and the key directory answers for the keys of an account with their certificates, whose time the device itself set. The hub asks for no email address. The module docs (`cargo doc -p ws-identity --open`) give the reasons for each choice of signer, and `api/openapi.json` describes every request and response.
 
 Errors are problem details with a `code` member, the error code of section 16 of the protocol or one of the API codes `key_in_use`, `root_key_in_use`, `revoked`, `unknown_account`, `account_exists`, `not_approved`, `terms_not_current`, `sign_up_closed`, `invitation_unknown`, `invitation_over`, `organisation_not_found` and `not_a_recipient`. Format errors get 400. A refused request signature gets 401 with `WWW-Authenticate: Whitespace-Signature`. A wrong signer, account or signature in the body gets 403, and so does a new account the hub is not open to, a certificate that is not valid yet 422, an unknown account 404, and a conflict with recorded keys 409.
 
@@ -608,7 +618,7 @@ curl -X POST http://127.0.0.1:8080/identity/reservations \
   -d "{\"root_key\": \"$ROOT_KEY\"}"
 ```
 
-The other routes need certificates and signatures made with ML-DSA, which no command line tool makes yet. The tests in `crates/modules/identity/tests` walk through every route, with helpers that build each structure, and are the quickest way to see a full flow.
+The other routes need certificates and signatures in the formats of the protocol, which no command line tool makes. The tests in `crates/modules/identity/tests` walk through every route, with helpers that build each structure, and are the quickest way to see a full flow.
 
 ## Profiles
 
@@ -656,7 +666,7 @@ Counts and lists are visible to their own account and to nobody else, the number
 
 ## Posts
 
-The posts module in `crates/modules/posts` publishes, serves and deletes text posts by [the post protocol](docs/protocol/posts.md), in the Postgres schema `posts`.
+The posts module in `crates/modules/posts` publishes, serves and deletes posts with text, images, video and sound by [the post protocol](docs/protocol/posts.md), in the Postgres schema `posts`.
 
 | Route | Signed | Does |
 |---|---|---|
@@ -720,7 +730,7 @@ The hub checks a comment as it checks a post, signs a comment record with the hu
 
 ## Stories
 
-The stories module in `crates/modules/stories` publishes, serves and deletes text stories by [the stories protocol](docs/protocol/stories.md), in the Postgres schema `stories`.
+The stories module in `crates/modules/stories` publishes, serves and deletes stories, each a text card, an image or a video, by [the stories protocol](docs/protocol/stories.md), in the Postgres schema `stories`.
 
 | Route | Signed | Does |
 |---|---|---|
@@ -735,7 +745,7 @@ The stories module in `crates/modules/stories` publishes, serves and deletes tex
 | `POST /stories/views` | yes | Counts a view of each story the caller's device showed, 1 to 50 at once. The hub keeps the numbers, not who viewed |
 | `GET /stories/views` | yes | How often live stories of the caller were viewed, for an organisation its editors, admins and owners |
 
-The hub checks a story by section 10 with its own clock as the publication time, and signs the publication record of posts with the hub media key in the same transaction. A story ends 24 hours after that time: from then on no route but the owner's own export serves it or its record, and a task of `ws-worker` removes its row at its next round, every five minutes. The answer carries the signed directory answers a viewer needs, as for posts, and no count. Image stories are refused until the hub checks their media. `crates/modules/stories/README.md` lists each decision and why.
+The hub checks a story by section 10 with its own clock as the publication time, and signs the publication record of posts with the hub media key in the same transaction. A story ends 24 hours after that time: from then on no route but the owner's own export serves it or its record, and a task of `ws-worker` removes its row at its next round, every five minutes. The answer carries the signed directory answers a viewer needs, as for posts, and no count. A video story is taken only where the operator turned it on (`WS_API_VIDEO_STORIES`). `crates/modules/stories/README.md` lists each decision and why.
 
 ## Costs
 
@@ -780,7 +790,7 @@ The service `ws-ops` (`bins/ws-ops`) checks staff requests with the same verifie
 
 ## Moderation
 
-The moderation module in `crates/modules/moderation` holds reports and the cases they open, in the Postgres schema `moderation`. A person, with an account or without one, reports a published post, a comment anyone can see under one, a live story, a profile or an organisation's public page, as illegal or against the guideline, by [moderation requests](docs/protocol/moderation.md); a report of illegal content is a notice of article 16 of the Digital Services Act. Each post, comment and story has at most one open case, which every report of it joins, and a profile or an organisation one for each set of words it was reported with. A moderator's removal withholds it, and its author or writer reads the statement of reasons.
+The moderation module in `crates/modules/moderation` holds reports and the cases they open, in the Postgres schema `moderation`. A person, with an account or without one, reports a published post, a comment anyone can see under one, a live story, a profile, or the public page of an organisation or a project, as illegal or against the guideline, by [moderation requests](docs/protocol/moderation.md); a report of illegal content is a notice of article 16 of the Digital Services Act. Each post, comment and story has at most one open case, which every report of it joins, and a profile, an organisation or a project one for each set of words it was reported with. A moderator's removal withholds it, and its author or writer reads the statement of reasons.
 
 | Route | Signed | Does |
 |---|---|---|
@@ -822,7 +832,7 @@ No route tells anyone but a moderator that a post or a comment was reported, by 
 
 ## Notifications
 
-The notifications module in `crates/modules/notifications` keeps, for each account, a list of things that happened which the account should know of, in the Postgres schema `notifications`. One kind says that a moderator's decision removed one of the account's posts and points to the case, whose statement of reasons the author reads at `GET /moderation/statements`; the other says that a moderator decided the case of one of the account's reports and points to the report, whose decision the reporter reads at `GET /moderation/reports`. Five kinds say what other accounts did: others commented under a post, one notification for a post however many comments it gets, somebody follows the account, an organisation invited it, a project invited it, and it became the owner of a project. Two say what became of a comment of the account: the review did not publish it, or a moderator decided the appeal. The list leaves these out once that no longer stands.
+The notifications module in `crates/modules/notifications` keeps, for each account, a list of things that happened which the account should know of, in the Postgres schema `notifications`. They are decisions of moderators about the account, its content, its reports and its complaints, what other accounts did, such as a comment, a follow, an invitation or a request to work together, and what became of the account's own comments and payments. What other accounts did leaves the list once it no longer stands.
 
 | Route | Signed | Does |
 |---|---|---|
@@ -870,7 +880,7 @@ A member sees the organisations it belongs to, and every signed-in person the pa
 
 ## Projects
 
-The projects module in `crates/modules/projects` keeps projects and their members, in the Postgres schema `projects`. A project is work that people and organisations do together. A new project is private: only its members see its page, its members and its posts. Its owner can publish it, on no hub yet.
+The projects module in `crates/modules/projects` keeps projects and their members, in the Postgres schema `projects`. A project is work that people and organisations do together. A new project is private: only its members see its page, its members and its posts. Its owner can publish it once the hub is open for that, which no hub is: nothing but a change of the code opens it (`ws_core::ProjectsOpen`).
 
 | Route | Signed | Does |
 |---|---|---|
@@ -896,7 +906,7 @@ An organisation owns and joins projects through its owners and admins, who name 
 
 ## Collaborations
 
-The collaborations module in `crates/modules/collaborations` keeps requests to a person or an organisation to work together, in the Postgres schema `collaborations`. Both sides of an accepted one write terms and sign them, in the format of the [collaborations protocol](docs/protocol/collaborations.md). It also keeps the directory of people who are open to work together, which a person joins by choice. It follows [decision 0011](docs/decisions/0011-collaborations.md), of which everything with a price comes later. See its [README](crates/modules/collaborations/README.md).
+The collaborations module in `crates/modules/collaborations` keeps requests to a person or an organisation to work together, in the Postgres schema `collaborations`. Both sides of an accepted one write terms and sign them, in the format of the [collaborations protocol](docs/protocol/collaborations.md). It also keeps the directory of people who are open to work together, which a person joins by choice. It follows [decision 0011](docs/decisions/0011-collaborations.md), of which paid work and partnerships are built and open on no hub: nothing but a change of the code opens them (`ws_core::PaidWorkOpen`). See its [README](crates/modules/collaborations/README.md).
 
 | Route | Signed | Does |
 | --- | --- | --- |

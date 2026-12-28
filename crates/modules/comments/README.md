@@ -286,10 +286,8 @@ Comments of others on the account's posts are not in its export: they are their 
 
 ## Not here yet
 
-- The reviewer service and its HTTP adapter, the guideline, the prompt and the test corpus.
 - A moderator's view of comments that no case names.
 - Comments on stories, and likes of comments.
-- Comments in the app. Signing and verifying them is in `crates/ws-ffi` and `packages/crypto`.
 - Bounds that only the rate limit sets today: no maximum of comments per post or of comments per writer under one post. A writer can keep 20 comments in 10 minutes coming under one post for as long as it likes, and every one is reviewed. The reviewer's spend is bounded per account (see "What this gives"), not in all.
 - A bound on everyone's wait while reviews hang. Today the number of accounts bounds it: each hanging review costs a slot for the 30-second timeout, a worker has 10 slots, so enough accounts at the cap of 20 comments that the reviewer hangs on use up the reviewer's time, and every comment then waits. An attacker with fewer than thousands of accounts needs a text the reviewer hangs on: comments that fail at once cost a round only its queries, and one worker answers several hundred such calls a second. With honest comments every 10 seconds and accounts whose 20 comments all hang and stay waiting, one worker gives the waits below, where q is the time a round's queries take. The rows for 1 and 10 accounts are bounds the README derives; those for 100 and 500 come from a model of one worker, not from a hub:
 

@@ -16,7 +16,7 @@ pub trait MediaProcessor: Send + Sync {
 
 - `inspect` checks that the bytes are a well-formed image of the declared type, within the limits, without metadata the hub refuses. It decodes every frame to do so. `ImageInfo` gives the stored size, the EXIF orientation and the shown size, alpha, the frame count, the colour model, bit depth and whether there is an ICC profile, and which accepted metadata is present.
 - `derive` does the same and returns the display hints, the preview and the fingerprints.
-- `renditions` does the same with a JPEG and returns its smaller versions, see "Smaller versions". Nothing calls it yet.
+- `renditions` does the same with a JPEG and returns its smaller versions, see "Smaller versions". The media module calls it after the post is out.
 
 `RustProcessor` implements it on pure Rust decoders. [Decision record 0003](../../docs/decisions/0003-image-library.md) says why, and what would make us change. `ImageType` mirrors the image codes of storage section 7.1, so the crate does not depend on `ws-protocol`.
 
@@ -495,5 +495,4 @@ This software is based in part on the work of the Independent JPEG Group. `jpeg-
 - **Process isolation of the decoder.** The decoders run in the caller's process, so a decoder bug that escapes the limits takes the worker with it. A separate process with a seccomp sandbox and memory limits would contain it, and would also make a C decoder for AVIF and HEIC acceptable.
 - **Reading WebP bitstreams to their end.** Slack inside them passes. Closing it needs our own pass over the VP8 and VP8L bitstreams, or a decoder that reports how far it read.
 - **Smaller versions in WebP or AVIF**, and of a photo that is no JPEG: see decision 26.
-- **Video.** Inspection, poster frames and HLS for the video block.
 - **Colour management**, see decisions 9 and 20.

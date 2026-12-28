@@ -1344,7 +1344,7 @@ Each step is small enough for one change and states what it needs from the ones 
 7. **The app's messaging core.** Needs: step 6. In two halves:
 
    1. **The client.** Done. `Messages` in `packages/crypto` runs the messenger through `ws-ffi` on the web, where it is a WebAssembly module that loads with the first conversation, and on phones: it publishes key packages, reads the queue, starts and ends conversations, sends and reads text, and follows the devices that the directory lists. Its README says where the state and its key are, what two tabs do, and what a sign-out erases. A device that lost its place in a conversation asks to be added again, and the devices of the members do that (section 7.7); until then what somebody writes there shows as sent. A block between the two ends nothing (section 7.2): the hub takes no message until an unblock.
-   2. **The screens.** Done, for text between two people, behind the constant `MESSAGES_OFFERED` of the app, which stays off until step 12. `apps/mobile/README.md` says what a person sees, how often the app reads its queue, and what it says of a message the hub took or did not take. The hub can wake a device for a message (`crates/modules/notifications/README.md`).
+   2. **The screens.** Done, for text between two people, behind the constant `MESSAGES_OFFERED` of the app, which stays off until the owner opens messages. `apps/mobile/README.md` says what a person sees, how often the app reads its queue, and what it says of a message the hub took or did not take. The hub can wake a device for a message (`crates/modules/notifications/README.md`).
 
 8. **Groups.** Groups of three or more, up to 100 leaves. Needs: step 6. In parts:
 

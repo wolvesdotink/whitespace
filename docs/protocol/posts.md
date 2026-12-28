@@ -52,7 +52,7 @@ A post with images is made in these steps.
 4. The app sends both to the hub, and asks it to publish the post in a signed request. The hub verifies both, runs the publish gate of storage section 8 for the manifest, checks the rules of section 12, publishes the post, and signs a publication record for it with the hub media key (section 12.4).
 5. A viewer gets the publication record, the post, the manifest and the derivations from the hub. It verifies the record, then the post, then the manifest against both, by section 11, and shows each image only through its block.
 
-A post with a video or a recording is made the same way. The composer uploads a clean copy of the file and, for a video, a poster image; both are originals of the manifest, and the block names both. A recording may have a cover image in the same way. A viewer plays the HLS objects of a derivation that the hub signed for the original (storage section 9). The hub publishes these posts by the checks of section 12.1; the app has no composer for them yet.
+A post with a video or a recording is made the same way. The composer uploads a clean copy of the file and, for a video, a poster image; both are originals of the manifest, and the block names both. A recording may have a cover image in the same way. A viewer plays the HLS objects of a derivation that the hub signed for the original (storage section 9). The hub publishes these posts by the checks of section 12.1. The web app has a composer for them, behind a switch of its build.
 
 A post with text only has no manifest. The composer signs it, the hub checks and publishes it and signs its record, and a viewer verifies both by section 11.
 

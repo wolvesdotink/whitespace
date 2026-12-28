@@ -113,7 +113,7 @@ An owner's device shares the root key with another owner in the same way, always
 
 Rejected:
 
-- An MLS group for each organisation. The app has no MLS binding yet **[code]**. MLS could replace the sharing later, and readers would see no difference.
+- An MLS group for each organisation. The app had no MLS binding when this was decided. MLS could replace the sharing later, and readers would see no difference.
 - MLS key packages as receiving keys. They are used once and belong to another protocol.
 
 **What a person notices:** a new editor cannot post in the voice until an owner or admin has opened the app. The app says so.
@@ -301,7 +301,7 @@ What later steps rely on:
 
 - A route that writes calls `acting_account` first on its transaction, one that also touches other accounts `acting_account_on`, and one that reads `reading_account`. All answer 404 `organisation_not_found` to everybody without the role.
 - A post whose account is the organisation's needs nothing more: its cases, statements, complaints and rows are the organisation's, and so is `post_commented`. `followed` is never stored for one.
-- Step 18 shows the organisation's list of posts in the app, which does not read it yet, its statements and its notifications. **Built** for the statements and the notifications. Step 20 exports the list. The export holds the statements too. A person's export says which removals name them as an owner.
+- Step 18 shows the organisation's list of posts in the app, its statements and its notifications. **Built.** Step 20 exports the list. The export holds the statements too. A person's export says which removals name them as an owner.
 
 ### Export and deletion
 
@@ -402,33 +402,33 @@ Followers of an organisation are counted for its members, and followers of a pro
 
 Each step is one pull request of at most about 600 lines with its tests. The sizes are estimates. The order is the order of merging.
 
-Two switches keep the early steps safe on `main`. The website check and the public page of an organisation exist already, so an organisation can be verified before it has a voice. Setting up a voice key, publishing in a voice, attaching and following an organisation therefore stay behind a switch of the hub that is off until step 18. Publishing a project stays behind another, off until step 16.
+Two switches keep the early steps safe on `main`. The website check and the public page of an organisation exist already, so an organisation can be verified before it has a voice. Setting up a voice key, publishing in a voice, attaching and following an organisation therefore stay behind a switch of the hub, `VoicesOpen`. Publishing a project stays behind another, `ProjectsOpen`. Steps 16 and 18 are built, and both are still off on every hub.
 
 | Step | What | Needs | Lines |
 |---|---|---|---|
 | 1 | Protocol text. Types and test vectors for the receiving key and the share. **Built**: identity section 20 | | 600 |
 | 2 | Identity: account kind, the refusals for organisations, the trait that reserves, approves, revokes and ends. `AccountCount` counts people. **Built**: `OrganisationAccounts` in `ws-core`, which step 3 calls | 1 | 550 |
-| 3 | Organisations: owner routes for keys, `ActsFor`, closing ends the account. **Built**: the routes refuse everybody until step 18 | 2 | 550 |
-| 4 | Receiving keys and stored shares, and a read that names the current voice key, which an owner needs to replace it. **Built**: see "The keys of an organisation" in the README of the identity module, which keeps the shares. The hub does not tell an owner that a key is due for rotation. Step 15 needs that, and the hub no longer knows who held a share that it deleted | 1, 3 | 850 |
+| 3 | Organisations: owner routes for keys, `ActsFor`, closing ends the account. **Built**: the routes refuse everybody while `VoicesOpen` is off | 2 | 550 |
+| 4 | Receiving keys and stored shares, and a read that names the current voice key, which an owner needs to replace it. **Built**: see "The keys of an organisation" in the README of the identity module, which keeps the shares. The hub tells an owner since when a key is due for rotation | 1, 3 | 850 |
 | 5 | Media: grants, manifests, usage and upload target for an organisation. **Built**: see "Media" in section 2 | 3 | 400 |
 | 6 | Moderation and notifications: statements, complaints and rows for an organisation. **Built**: `acting_account` and `reading_account` in `ws-core` read the query parameter `organisation` for every later step | 3 | 500 |
 | 7 | Comments and likes: who acts as the post's author, who sees counts, and blocks for the organisation. **Built** | 3 | 350 |
 | 8 | Posts in the voice: role check, `published_by`, member's erasure and export. **Built**: see "Posts" in section 2 | 5, 6, 7 | 600 |
 | 9 | Stories in the voice. **Built**: see "Stories" in section 2 | 8 | 450 |
-| 10 | Social: follow public pages only, the kind of page, follower count for members. **Built**: `Pages` in `ws-core`, which organisations implement, behind the switch until step 18, and which step 13 implements for projects | 3 | 350 |
+| 10 | Social: follow public pages only, the kind of page, follower count for members. **Built**: `Pages` in `ws-core`, which organisations implement, behind `VoicesOpen`, and which step 13 implements for projects | 3 | 350 |
 | 11 | Posts: the three columns, and every read of section 3 with its rule, the explore sample and the answer to comments and likes included. **Built**: a post in a private project is read by its author alone, on every way in; step 14 adds its members | 8 | 550 |
-| 11b | Posts: attaching and detaching after the publication, and the author's own list. **Built**: the routes refuse everybody until step 18, for a project until step 16. See "Where a post shows" in the posts README | 11 | 500 |
+| 11b | Posts: attaching and detaching after the publication, and the author's own list. **Built**: the routes refuse everybody while `VoicesOpen` is off, for a project while `ProjectsOpen` is. See "Where a post shows" in the posts README | 11 | 500 |
 | 12 | Posts: the feed's new reads and the measurement. **Built**: a followed page costs one or two short index reads for each batch, and posts off the timeline cost their followers nothing. See "Reading the feed" | 10, 11 | 400 |
-| 13 | Projects: publishing a project, its public page, who may post, following it. **Built**: publishing refuses everybody until step 16. `ProjectPlaces::may_post` in `ws-core` serves steps 11b and 14 | 10 | 600 |
+| 13 | Projects: publishing a project, its public page, who may post, following it. **Built**: publishing refuses everybody while `ProjectsOpen` is off. `ProjectPlaces::may_post` in `ws-core` serves steps 11b and 14 | 10 | 600 |
 | 13b | Projects: organisations as owners and members, invited and accepting through the people who act for them, and their erasure, which passes on what they owned. **Built**: every route of projects takes the parameter `organisation` from its owners and admins, see "Organisations" in the projects README. | 3, 13 | 500 |
 | 14 | Posts in a project, also those an organisation that is a member publishes there in its voice, for a private one to its present members only, with their comments and likes, and naming the pages when publishing. **Built**: see "Where a post shows" in the posts README. 14b, 14c and 14d complete it | 11b, 12, 13, 13b | 500 |
 | 14b | Posts: which of them go public with a private project, see section 3. **Built** | 14 | 500 |
 | 14c | Comments: those sent in a private project stay with its members, see section 3. **Built** | 14b | 150 |
 | 14d | Stories in a project, also in the voice of an organisation that is a member, for a private one to its present members only, and blocks in the row of stories. **Built**: see "A story in a project" in section 3 | 9, 14 | 500 |
-| 15 | App: key setup, sharing, the prompts for a new member and for a rotation, and a way for a recipient to say that a share did not open | 4 | 600 |
+| 15 | App: key setup, sharing, the prompts for a new member and for a rotation, and a way for a recipient to say that a share did not open. **Built** | 4 | 600 |
 | 16 | App: project pages, attach, detach, follow, words for `page_not_found`, the notification and the statement of a removed page, and whether a push tells of an announcement. **Built**: the public pages with their posts, following them, announcing a project and calling it off, and that a moderator removed the page. **Opens projects to users**, once it is decided whether invitations to a project or an organisation, which show its name, stop while its page is removed (question 11), and the app refuses a post in a feed or on a page if it is of neither an account it asked for nor a page the hub names for it, as section 11 of `docs/protocol/posts.md` asks, and a way to one post of a private project, which `GET /posts/{post_id}` does not serve | 14c, 14d | 600 |
 | 17 | Organisations: a member hides their membership. **Built**: the public page names its members and a profile its organisations, see "Who sees what" in the organisations README. If question 2 is answered with yes, the check looks for the key's code | 3 | 300 |
-| 18 | App: posting as the organisation. **Opens the voice to users** | 9, 12, 13b, 15, 16, 17 | 600 |
+| 18 | App: posting as the organisation. **Built**, behind a switch of the build. **Opens the voice to users** once the hub and its worker set `VoicesOpen` | 9, 12, 13b, 15, 16, 17 | 600 |
 | 18b | Projects: an organisation names other members of its own to act for it in one project, as the plan says. Until then its owners and admins do | 13b, 18 | 300 |
 | 19a | `root-change-core`: type code 24, the chain with it, the vectors. Then `root-change-client`: the client core and its bindings. **Built**: identity section 20.6, directory section 8.7 | 18 | 700 |
 | 19b | `root-change-hub`: the route for both, the website with the new code, the notification, races, the places kept free for replacements and the limit on voice keys | 17, 19a | 450 |
@@ -460,11 +460,11 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Export and deletion by the operator without a signature | Answered as for an unknown account | |
 | Root key and key standing in the directory | Shown. A reader needs them to verify a post | |
 
-Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which no hub puts into its state. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Following an organisation and the routes of step 4 ask for the same switch. The other routes that act for an organisation do not: they answer 404 because no organisation has an account. Step 18 sets it, in the hub and in `ws-worker`: without it the worker does not see the pages of organisations, and would send a push for a mention by one whose page is not public. The routes stay shut although a voice key alone can publish nothing, because an account is for good: until steps 15 and 19, its root key can neither be passed on nor replaced, and an organisation set up too early could only be closed.
+Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which no hub puts into its state. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Following an organisation and the routes of step 4 ask for the same switch. The other routes that act for an organisation do not: they answer 404 because no organisation has an account. Step 18 sets it, in the hub and in `ws-worker`: without it the worker does not see the pages of organisations, and would send a push for a mention by one whose page is not public. The routes stay shut although a voice key alone can publish nothing, because an account is for good: until step 19 a lost or stolen root key cannot be replaced, and an organisation that lost its own could only be closed.
 
 ### Publishing a project
 
-A project has a switch of its own, `ProjectsOpen` of `ws-core`, which no hub puts into its state. Without it, publishing refuses everybody with `projects_closed`, and as no project is public, nobody reads or follows one they are not in. Step 16 sets it. Rejected: `VoicesOpen` for both, because projects open before the voice.
+A project has a switch of its own, `ProjectsOpen` of `ws-core`, which no hub puts into its state. Without it, publishing refuses everybody with `projects_closed`, and as no project is public, nobody reads or follows one they are not in. Rejected: `VoicesOpen` for both, because projects open before the voice.
 
 The plan lists everyone in a public project with their role, so nobody in one can be left out, unlike a member of an organisation (step 17). A member's choice is to be in the project or not. So publishing takes effect 7 days after the owner decided it. The hub tells every member at once, the owner too, whose stolen phone may have announced it, and whoever joins later when they join, and an invitation says it too. Telling is an entry in the app's list, without a push: every push says that somebody signed in and leads to the devices, so one for this needs words and a target of its own in the push worker and both phone apps, which step 16 decides about, since a week is short for somebody who does not open the app. Whoever does not want to be named leaves before. The owner can call it off until then, and archiving does. A project that is public stays so, and an archived one still answers as public. Rejected: publishing at once and telling the members afterwards, when their names were out. Rejected: asking each member, with which one who does not answer holds up the others.
 
@@ -477,7 +477,7 @@ Moderators can take the page of a project down, as step 16 needs. Built after st
 - The owner is notified, and whoever owns the project at the time reads the statement and complains, also an admin who took it over since. No decision suspends anybody for a page.
 - `PublishedPages` in `ws-core` serves organisations and projects. Rejected: a second trait with the same six questions.
 
-Step 16 adds in the app: reporting a project's page, the words for the notification `project_removed`, the statement in `project_statements`, and that a member reads on the page that it was removed, which `GET /projects/{id}` does not say yet. The owners and admins of an organisation that owns a project read its statement and contest it (step 13b).
+Step 16 adds in the app: reporting a project's page, the words for the notification `project_removed`, the statement in `project_statements`, and that a member reads on the page that it was removed (`removed_by_cases` of `GET /projects/{id}`). The owners and admins of an organisation that owns a project read its statement and contest it (step 13b).
 
 ### Devices that are new
 

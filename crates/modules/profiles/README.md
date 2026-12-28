@@ -102,7 +102,7 @@ A write for an account that was deleted answers 410 `account_deleted`. Every rea
 
   A refused character answers `invalid_characters`. `src/fields.rs` gives the sources of each context.
 - **Grapheme clusters** may hold at most 16 code points each, so one "character" cannot stack hundreds of marks. The longest emoji sequences have 10.
-- **Times.** `created_at` and `updated_at`, which a change of any field moves, also of the goal or of whether others see it. No avatar yet: it arrives with hosted storage as a new nullable column and a new member of the views, and becomes a field that a removal can name.
+- **Times.** `created_at` and `updated_at`, which a change of any field moves, also of the goal or of whether others see it.
 - **No counts.** No table, type, event or response of this module has a follower, following, like or post count. `tests/no_counts.rs` checks every name, and the SQL in the source for count aggregates and count-like names, with or without `AS`. The scan reads tokens and skips SQL comments and string constants. It does not parse SQL, so a count under another name, such as `sum(1)` with a neutral alias, is for review to catch. A count whose result never leaves the module needs an `internal count:` comment with the reason, and an entry in the test's allowed list. It is empty today.
 
 ## Decisions
@@ -182,5 +182,4 @@ The module adds the section `profiles` to the account export of the identity mod
 
 ## Not here yet
 
-- Avatars, following, verification and blocking.
-- Search does not yet match inside a bio, transliterate across scripts, suggest while typing, or use a search engine beside Postgres. Search of posts, topics, places, organisations and projects is in later modules. The `SearchIndex` trait comes with the second search implementation.
+- Search does not yet match inside a bio, transliterate across scripts, suggest while typing, or use a search engine beside Postgres. Posts, organisations and projects are searched in their own modules. The `SearchIndex` trait comes with the second search implementation.
