@@ -751,6 +751,25 @@ class ViewerState extends Owned implements wasm.ViewerState {
     return run(verify).map((made) => owned({ ...made, size: Number(made.size) }));
   }
 
+  verifySharedDerivation(
+    ...given: Given<Parameters<wasm.ViewerState["verifySharedDerivation"]>>
+  ): wasm.DerivedObject[] {
+    const [media, mediaAt, standings, account, original, isSound, derivation, at] = given;
+    const [manifestAt, now] = [BigInt(mediaAt), BigInt(at)];
+    const verify = () =>
+      this.#state.verifySharedDerivation(
+        media,
+        manifestAt,
+        standings,
+        account,
+        original,
+        isSound,
+        derivation,
+        now,
+      );
+    return run(verify).map((made) => owned({ ...made, size: Number(made.size) }));
+  }
+
   verifyDerivation(
     ...given: Given<Parameters<wasm.ViewerState["verifyDerivation"]>>
   ): wasm.DerivedObject[] {

@@ -19,6 +19,8 @@ export type ReservationBody = Schemas["ReservationRequest"];
 export type NewAccountBody = Schemas["NewAccount"];
 export type NewCertificateBody = Schemas["NewCertificate"];
 export type NewPostBody = Schemas["NewPost"];
+/** What a draft that the members of an organisation share holds, as the hub keeps it. */
+export type SharedDraftContent = Schemas["DraftContent"];
 export type NewCommentBody = Schemas["NewComment"];
 export type NewStoryBody = Schemas["NewStory"];
 export type NewManifestBody = Schemas["NewManifest"];
@@ -2849,6 +2851,36 @@ export class ViewerState {
         input.account,
         receivedAt,
         fromHex(original),
+        derivation,
+        now,
+      ),
+    );
+    return derivedObjects(made);
+  }
+
+  /**
+   * Verifies the derivation the hub signed for `original`, hex, the video or,
+   * with `isSound`, the recording of a draft that the members of the
+   * organisation `account` share. Nobody signed that draft, so this verifies
+   * its upload list alone: that the organisation listed the file. Which of its
+   * files the draft shows is the hub's word (storage protocol section 9.2).
+   * Pin the root key of `account` first.
+   */
+  verifySharedDerivation(
+    input: Required<Pick<GivenDraft, "manifest" | "standings" | "account">>,
+    { original, isSound }: { readonly original: string; readonly isSound: boolean },
+    derivation: Uint8Array,
+  ): readonly DerivedObject[] {
+    const manifestAt = unixSeconds(input.manifest.receivedAt);
+    const now = this.#now();
+    const made = call(() =>
+      this.#state.verifySharedDerivation(
+        input.manifest.envelope,
+        manifestAt,
+        [...input.standings],
+        input.account,
+        fromHex(original),
+        isSound,
         derivation,
         now,
       ),

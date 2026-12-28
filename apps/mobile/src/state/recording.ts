@@ -27,7 +27,7 @@ export type DraftRecording = {
   /** Whether the person ticked that they may publish the file. It leaves with the file, and no request carries it. */
   readonly rights: boolean;
   /** The picture beside a sound, with its description as typed; `null` without one, and for a video. */
-  readonly cover: { readonly uri: string; readonly altText: string } | null;
+  readonly cover: (Pick<PreparedPhoto, "uri" | "contentId"> & { readonly altText: string }) | null;
   /** The copy to publish, and the video's picture; `null` for sound. */
   readonly copy:
     | { readonly kind: "making"; readonly percent: number }
@@ -41,7 +41,7 @@ export type DraftRecording = {
         readonly hiddenStart: boolean;
         /** Where the screen plays the copy, until it leaves the draft: an address in this page, or for one that this device does not have as its draft plays. */
         readonly open: PostRecording["open"];
-        readonly poster: Pick<Poster, "uri" | "width" | "height"> | null;
+        readonly poster: Pick<Poster, "uri" | "contentId" | "width" | "height"> | null;
         /** Whether the video gets another picture or the sound a cover, which publishing waits for. */
         readonly drawing: boolean;
       };
@@ -194,7 +194,7 @@ export class RecordingFiles {
     const cover = video ? null : loaded;
     this.#files = { copy: file, poster, cover };
     show({
-      ...{ ...begun, cover: cover && { uri: cover.uri, altText } },
+      ...{ ...begun, cover: cover && { uri: cover.uri, contentId: cover.contentId, altText } },
       copy: { kind: "ready", ...file, hiddenStart: false, open, poster, drawing: false },
     });
     return video || picture === null || cover !== null;
@@ -268,7 +268,8 @@ export class RecordingFiles {
       return { kind: "duplicate" };
     }
     this.#files = { ...files, cover: made.photo };
-    edit({ ...next, cover: { uri: made.photo.uri, altText: "" } });
+    const { uri, contentId } = made.photo;
+    edit({ ...next, cover: { uri, contentId, altText: "" } });
     say("compose.recording.coverReady");
     return null;
   }
@@ -294,6 +295,12 @@ export class RecordingFiles {
   /** The content id of the copy, once it is ready. */
   get contentId(): string | undefined {
     return this.#files?.copy.contentId;
+  }
+
+  /** The content ids of the files, once they are ready. */
+  get contentIds(): readonly string[] {
+    const { copy, poster, cover } = this.#files ?? {};
+    return [copy, poster, cover].flatMap((file) => file?.contentId ?? []);
   }
 
   /** The file with this content id, if it is one of these. */

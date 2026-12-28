@@ -4327,8 +4327,9 @@ export interface paths {
         };
         /**
          * Read a shared draft.
-         * @description Any member reads it, with where its photos are. The draft is unsigned: it is
-         *     what the hub holds, and a member who publishes it signs what they see.
+         * @description Any member reads it, with where its files are and what plays its video or its
+         *     sound. The draft is unsigned: it is what the hub holds, and a member who
+         *     publishes it signs what they see.
          */
         get: operations["get_draft"];
         /**
@@ -4339,7 +4340,7 @@ export interface paths {
          *     version it replaces. If another one stands, nothing changes, and the caller
          *     reads it with `GET`. A repeat of a save that the hub took answers 200.
          *
-         *     The photos lie in an upload list that an editor, admin or owner registered for
+         *     The files lie in an upload list that an editor, admin or owner registered for
          *     the organisation. It stays for as long as the draft names it.
          */
         put: operations["save_draft"];
@@ -10590,21 +10591,29 @@ export interface components {
             /** @description The language of the text, as in a post, or null. */
             language?: string | null;
             /**
-             * @description The upload list of the organisation that holds the photos and no other
-             *     file, as its manifest id of 66 lowercase hex digits. Null without photos.
+             * @description The upload list of the organisation that holds the files of the photos and of
+             *     the recording and no other, as its manifest id of 66 lowercase hex digits. Null
+             *     without files.
              */
             manifest?: string | null;
             /** @description Whether the post would carry the label for paid partnerships. */
             paid_partnership: boolean;
-            /** @description The photos in their order, at most 32 with the text counted as one. */
+            /**
+             * @description The photos in their order, at most 32 with the text and the recording
+             *     counted as one each.
+             */
             photos: components["schemas"]["DraftPhoto"][];
+            recording?: components["schemas"]["DraftRecording"] | null;
             /**
              * @description The text, by the rules and the limit of a post. It can be empty in a draft
-             *     with photos.
+             *     with photos or a recording.
              */
             text: string;
         };
-        /** @description The file of a photo of a draft. */
+        /**
+         * @description A file of a draft: a photo, the video or the sound, or the picture that stands
+         *     for one.
+         */
         DraftFile: {
             /** @description Where to fetch it. Empty while no provider has it. */
             locations: components["schemas"]["LocationView"][];
@@ -10613,7 +10622,7 @@ export interface components {
             /** @description The content id, 66 lowercase hex digits. Check the bytes against it. */
             original: string;
             /**
-             * @description Whether a decision took the photo off the platform. A post with it is
+             * @description Whether a decision took the file off the platform. A post with it is
              *     refused.
              */
             removed: boolean;
@@ -10649,6 +10658,77 @@ export interface components {
              *     the draft names it as an original.
              */
             original: string;
+        };
+        /** @description What a viewer verifies the video or the sound of a draft with, and plays it from. */
+        DraftPlayback: {
+            /** @description What the hub derived from the file. */
+            derivation: components["schemas"]["DerivationView"];
+            /**
+             * @description The certificates (structure type 48) of the hub keys that signed the derivation
+             *     and the standing, in base64url without padding.
+             */
+            hub_key_certificates: string[];
+            /**
+             * @description The standing of the key that signed the list (structure type 49 of
+             *     docs/protocol/directory.md), in base64url without padding.
+             */
+            key_standings: string[];
+            /**
+             * @description The upload list of the draft, signed with the organisation's key, in base64url
+             *     without padding (section 8 of docs/protocol/storage.md).
+             */
+            manifest: string;
+            /**
+             * Format: int64
+             * @description When the hub received the list, in seconds since the Unix epoch.
+             */
+            manifest_received_at: number;
+        };
+        /**
+         * @description The video or the sound of a shared draft, as its block in a post states it
+         *     (sections 8.6 and 8.7 of docs/protocol/posts.md). Its files are originals of the
+         *     upload list, each named by its content id of 66 lowercase hex digits.
+         */
+        DraftRecording: {
+            /** @description The description for people who do not see it. Empty without one. */
+            alt_text: string;
+            /**
+             * Format: int32
+             * @description How long it plays.
+             */
+            duration_ms: number;
+            /**
+             * Format: int32
+             * @description How high it is shown, in pixels.
+             */
+            height: number;
+            /** @enum {string} */
+            kind: "video";
+            /** @description The file. */
+            original: string;
+            /** @description The picture that stands for it until it plays. */
+            poster: string;
+            /**
+             * Format: int32
+             * @description How wide it is shown, in pixels.
+             */
+            width: number;
+        } | {
+            /** @description The picture beside it, or null. */
+            cover?: string | null;
+            /** @description The description of the picture. Empty without one. */
+            cover_alt_text: string;
+            /**
+             * Format: int32
+             * @description How long it plays.
+             */
+            duration_ms: number;
+            /** @enum {string} */
+            kind: "sound";
+            /** @description The file. */
+            original: string;
+            /** @description The title. */
+            title: string;
         };
         /**
          * @description Why a monthly support ended, as its giver reads it.
@@ -15296,6 +15376,8 @@ export interface components {
              * @description How many photos it has.
              */
             photos: number;
+            /** @description `video` or `sound` if it has one, otherwise null. */
+            recording?: string | null;
             /**
              * Format: int64
              * @description Seconds since the Unix epoch when somebody saved it last.
@@ -15326,10 +15408,11 @@ export interface components {
              *     saves it again.
              */
             ends_at: number;
-            /** @description The files of its photos. One is absent that the hub does not serve. */
+            /** @description Its files. One is absent that the hub does not serve. */
             files: components["schemas"]["DraftFile"][];
             /** @description The id, 32 lowercase hex digits. */
             id: string;
+            playback?: components["schemas"]["DraftPlayback"] | null;
             /**
              * Format: int64
              * @description Seconds since the Unix epoch when somebody saved this version.

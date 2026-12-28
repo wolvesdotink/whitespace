@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use support::{Boundary, CommentAnswers, Fixture, MAX_JS_TIME, NOW, Recordings, unhex};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_ffi::{BlockKind, ErrorCode, RootKey, ViewerState};
-use ws_protocol::ContentId;
+use ws_protocol::{AccountId, ContentId};
 
 fn code<T: core::fmt::Debug>(result: ws_ffi::Result<T>) -> ErrorCode {
     result.unwrap_err().code()
@@ -607,10 +607,32 @@ fn a_derivation_says_what_to_play_only_for_its_own_original_and_signer() {
             NOW,
         )
     };
+    // The same upload list, as the hub serves it with a draft that nobody signed.
+    let play_shared = |of: AccountId, original: ContentId, is_sound: bool, derivation: &[u8]| {
+        state.verify_shared_derivation(
+            r.published.manifest.as_ref().unwrap(),
+            NOW,
+            vec![r.published.standing.clone()],
+            of.as_bytes(),
+            &original.to_bytes(),
+            is_sound,
+            derivation,
+            NOW,
+        )
+    };
+    let author = Fixture::build().account;
     let [of_video, of_audio, _] = &r.derivations;
     let objects = [play(r.video, of_video), play(r.audio, of_audio)].map(Result::unwrap);
     let of_drafts = [play_draft(r.video, of_video), play_draft(r.audio, of_audio)];
     assert_eq!(of_drafts.map(Result::unwrap), objects);
+    let shared = [(r.video, false, of_video), (r.audio, true, of_audio)];
+    let shared = shared.map(|(original, is_sound, of)| play_shared(author, original, is_sound, of));
+    assert_eq!(shared.map(Result::unwrap), objects);
+    let stranger = AccountId::from_bytes([9; 16]);
+    let of_a_stranger = play_shared(stranger, r.video, false, of_video);
+    assert_eq!(code(of_a_stranger), ErrorCode::WrongAccount);
+    let as_sound = play_shared(author, r.video, true, of_video);
+    assert_eq!(code(as_sound), ErrorCode::MediaMismatch);
     // Two segments and two playlists of each, after the poster.
     let listed = objects.iter().flatten().map(|object| {
         assert!(object.locations.is_empty());
@@ -644,6 +666,15 @@ fn a_derivation_says_what_to_play_only_for_its_own_original_and_signer() {
     ] {
         assert_eq!(code(play(original, derivation)), expected, "{what}");
         assert_eq!(code(play_draft(original, derivation)), expected, "{what}");
+        let shared = code(play_shared(author, original, false, derivation));
+        // No block of a post named the poster, so the list alone says what it is.
+        let is_poster = original == poster;
+        let expected = if is_poster {
+            ErrorCode::MediaMismatch
+        } else {
+            expected
+        };
+        assert_eq!(shared, expected, "{what}");
     }
 }
 

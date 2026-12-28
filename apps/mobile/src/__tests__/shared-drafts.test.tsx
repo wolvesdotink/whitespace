@@ -3,20 +3,31 @@
 
 import type { ApiClient } from "@whitespace/api-client";
 import type { KeyKind } from "@whitespace/crypto";
+import type { RecordingRead } from "@whitespace/crypto/feed";
 import { MESSAGES } from "@whitespace/i18n";
 import { router, useLocalSearchParams } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Alert, Text } from "react-native";
 import type { ImageRead } from "../images/read";
 import type { Role } from "../organisations/api";
-import { type SharedDraft, sharedDraftsApi } from "../organisations/drafts";
-import { organisationDraftHref } from "../organisations/routes";
+import { type SharedDraft, type SharedFiles, sharedDraftsApi } from "../organisations/drafts";
+import { organisationDraftHref, organisationDraftsHref } from "../organisations/routes";
 import { SharedDraftForm } from "../organisations/SharedDraftForm";
 import { SharedDraftScreen, SharedDraftsScreen } from "../organisations/SharedDraftsScreen";
+import type { RecordingKit } from "../recordings/prepare";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
+import type { RecordingWay } from "../state/images";
 import { inSentence } from "../testing/fixtures";
-import { memoryApi, NOT_ASKED, OWN, photo, profileOf, textPost } from "../testing/memoryApi";
+import {
+  memoryApi,
+  NOT_ASKED,
+  OWN,
+  photo,
+  profileOf,
+  textPost,
+  videoOf,
+} from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { renderScreens } from "../testing/screens";
 
@@ -37,6 +48,7 @@ function saved(text: string, version: number, by: string | null = MIRA, photos =
   const savedAt = 1_800_000_000;
   return {
     ...{ id: DRAFT, version, list: photos === 0 ? null : `list-${version}` },
+    files: images.map(({ original }) => original),
     ...{ savedBy: by, savedAt, endsAt: savedAt + 184 * DAY },
     shows: {
       ...{ id: `${DRAFT}/${version}`, kind: "text", author: NORTH, publishedAt: savedAt },
@@ -52,6 +64,25 @@ function saved(text: string, version: number, by: string | null = MIRA, photos =
               ...{ provider: "b".repeat(64), signer: "" },
               blocks: images.map(({ original }) => ({ imageOriginal: original, aspectRatio: 1 })),
             },
+    },
+  };
+}
+
+/** The same with a video, which this device verified unless `isAltered`. */
+function filmed(version: number, isAltered = false, poster = "poster-film"): SharedDraft {
+  const { shows, ...draft } = saved("Dawn", version);
+  const file = { recordingOriginal: "film", recordingSize: 4, durationMs: 5000 };
+  const film = { ...videoOf("film", "A boat."), picture: photo(poster, 9 / 16, "A boat.") };
+  const open = { account: NORTH, read: async () => PLAYS };
+  return {
+    ...{ ...draft, list: `list-${version}`, files: ["film", poster] },
+    shows: {
+      ...shows,
+      parts: [{ kind: "recording", recording: { ...film, open } }, ...shows.parts],
+      held: {
+        ...{ provider: "b".repeat(64), signer: "" },
+        blocks: isAltered ? [] : [{ imageOriginal: poster, aspectRatio: null, ...file }],
+      },
     },
   };
 }
@@ -99,7 +130,7 @@ async function open(
         ],
       ]),
     },
-    { photos: memoryPhotos().kit, decodeImage: DECODES },
+    { photos: memoryPhotos().kit, decodeImage: DECODES, recordings: RECORDINGS },
   );
   const read = async () =>
     ({ ok: true, value: { ...NOT_ASKED, damaged: [], exists: true, held } }) as const;
@@ -120,6 +151,19 @@ async function open(
   return { api, memory, drafts, forms: storesFor(api).partDrafts };
 }
 
+const PLAYS: RecordingRead = { kind: "ready", versions: [] as never, load: jest.fn(), peaks: null };
+const NO_WAY: RecordingWay = {
+  ...{ gate: async () => null, isRelayed: () => false },
+  ...{ notRelayed: () => {}, relayIsOff: () => {} },
+};
+const RECORDINGS: RecordingKit = {
+  ...{ stories: false, pick: async () => ({ name: "sea.m4a", blob: new Blob(["sea"]) }) },
+  copy: async () => ({
+    ...{ contentId: "sea", blob: new Blob(["sea"]), uri: "sea", release: () => {} },
+    ...{ size: 3, durationMillis: 1000, picture: null, hiddenStart: false },
+  }),
+  poster: async () => null,
+};
 const DECODES = async (bytes: Uint8Array) => {
   return { uri: "memory:drawn", width: 100, height: 100, bytes: bytes.length, release: () => {} };
 };
@@ -129,7 +173,7 @@ const FORM = `/organisation-draft-form/${NORTH}?draft=${DRAFT}`;
 const NEW = `/organisation-draft-form/${NORTH}`;
 
 const press = async (name: string, role: "button" | "link" = "button") =>
-  fireEvent.press(await screen.findByRole(role, { name }));
+  await fireEvent.press(await screen.findByRole(role, { name }));
 const text = () => screen.findByTestId("compose-text");
 const write = async (words: string) => fireEvent.changeText(await text(), words);
 const sent = ({ memory }: Awaited<ReturnType<typeof open>>, what = "PUT") =>
@@ -208,6 +252,7 @@ it("says why this device cannot post the draft, and saves it all the same", asyn
   // Nor can it list photos for the organisation.
   expect(screen.getByTestId("no-photos")).toBeOnTheScreen();
   expect(screen.queryByTestId("compose-add-photos")).toBeNull();
+  expect(screen.queryByTestId("compose-add-recording")).toBeNull();
   expect(screen.getByText(en["sharedDrafts.emptyText"])).toBeOnTheScreen();
   await write("Dusk");
   await press(en["sharedDrafts.save"]);
@@ -247,7 +292,7 @@ describe("when somebody else saved the draft meanwhile", () => {
   it("asks before their version takes the own photos and descriptions away", async () => {
     const opened = await open(FORM, { draft: saved("Dawn", 3, MIRA, 1) });
     await waitFor(async () => expect(await text()).toHaveProp("value", "Dawn"));
-    fireEvent.changeText(await screen.findByDisplayValue("The door."), "The red door.");
+    await fireEvent.changeText(await screen.findByDisplayValue("The door."), "The red door.");
     opened.drafts.set(DRAFT, saved("Noon", 4, MIRA, 1));
     await press(en["sharedDrafts.save"]);
     await press(en["sharedDrafts.takeTheirs"]);
@@ -344,27 +389,69 @@ it("says so until the draft is saved without them, also after another pick", asy
   expect(screen.queryByTestId("draft-missing")).toBeNull();
 });
 
+/** The draft as the app reads it from these answers of the hub, one after the other. */
+async function readFrom(
+  answers: readonly { readonly files: readonly object[]; readonly [more: string]: unknown }[],
+  verify: SharedFiles["verify"] = async () => "altered",
+) {
+  const photos = ["door", "lake"].map((original) => ({ original, aspect_ratio: 1, alt_text: "" }));
+  const recording = { kind: "sound", original: "bells", duration_ms: 900, title: "Bells" };
+  const words = { text: "", language: null, paid_partnership: false };
+  const content = { ...words, photos, recording, manifest: "list" };
+  const saved = { id: DRAFT, version: 1, saved_by: null, saved_at: 1, ends_at: 2 };
+  const queue = answers.map((answer) => ({ ok: true, data: { ...saved, content, ...answer } }));
+  const hub = { get: async () => queue.shift() } as unknown as ApiClient;
+  const addresses = async () => ({ ok: true, value: async () => [] }) as const;
+  const answer = await sharedDraftsApi(hub, { addresses, verify }).read(NORTH, DRAFT);
+  if (!answer.ok) throw new Error("the draft does not read");
+  return answer.value;
+}
+const fileOf = (original: string, locations: readonly object[] = [], removed = false) =>
+  ({ original, size: 1, media_type: "image/jpeg", locations, removed }) as const;
+
 it("finds the photos of a draft at their provider, also once the hub lost the first", async () => {
-  const file = (original: string, locations: readonly object[]) =>
-    ({ original, size: 1, media_type: "image/jpeg", locations, removed: false }) as const;
   const at = { provider_id: "b".repeat(64), base_url: "https://b.example" };
-  const read = async (files: readonly object[]) => {
-    const photos = ["door", "lake"].map((original) => ({
-      original,
-      aspect_ratio: 1,
-      alt_text: "",
-    }));
-    const content = { text: "", language: null, paid_partnership: false, photos, manifest: "list" };
-    const data = { id: DRAFT, version: 1, content, files, saved_by: null, saved_at: 1, ends_at: 2 };
-    const hub = { get: async () => ({ ok: true, data }) } as unknown as ApiClient;
-    const drafts = sharedDraftsApi(hub, async () => ({ ok: true, value: async () => [] }));
-    const answer = await drafts.read(NORTH, DRAFT);
-    return answer.ok ? answer.value.shows : null;
-  };
-  const shown = await read([file("door", []), file("lake", [at])]);
-  expect(shown?.held?.provider).toBe(at.provider_id);
+  const shown = await readFrom([{ files: [fileOf("door"), fileOf("lake", [at])] }]);
+  expect(shown.shows.held?.provider).toBe(at.provider_id);
   // A hub without storage names no file, and the form still says which photos are missing.
-  expect((await read([]))?.held?.blocks).toHaveLength(2);
+  expect((await readFrom([{ files: [] }])).shows.held?.blocks).toHaveLength(2);
+});
+
+it("plays the sound of a draft, and gives it to a form, only once it verified", async () => {
+  const files = [fileOf("bells")];
+  const playback = { derivation: { delisted: [] } };
+  const verify = jest.fn<ReturnType<SharedFiles["verify"]>, Parameters<SharedFiles["verify"]>>();
+  const again = async (answer: Parameters<typeof readFrom>[0][number], verified = true) => {
+    verify.mockResolvedValue(verified ? async () => PLAYS : "altered");
+    const { parts, held } = (await readFrom([{ files, playback }, answer], verify)).shows;
+    const open = parts[0]?.kind === "recording" ? parts[0].recording.open : "";
+    if (typeof open === "string" || !("read" in open)) throw new Error("nothing to play");
+    const lists = held?.blocks.some(({ recordingOriginal }) => recordingOriginal === "bells");
+    return { lists, read: await open.read(new AbortController().signal, NO_WAY) };
+  };
+  expect(await again({ files, playback })).toEqual({ lists: true, read: PLAYS });
+  expect(verify.mock.calls[0]).toEqual([NORTH, { original: "bells", isSound: true }, playback]);
+  const failed = (failure: string) => ({ kind: "failed", failure });
+  expect(await again({ files, playback }, false)).toEqual({
+    lists: false,
+    read: failed("altered"),
+  });
+  // What the hub says as the person presses play counts.
+  const gone = failed("removed");
+  expect((await again({ files: [fileOf("bells", [], true)], playback })).read).toEqual(gone);
+  const delisted = { derivation: { delisted: ["piece"] } };
+  expect((await again({ files, playback: delisted })).read).toEqual(gone);
+  const { parts, held } = (await readFrom([{ files, playback: delisted }], verify)).shows;
+  expect(parts[0]).toMatchObject({ recording: { removed: true } });
+  expect(held?.blocks.some(({ recordingOriginal }) => recordingOriginal === "bells")).toBe(false);
+  const content = { photos: [], recording: null, text: "Dusk" };
+  expect((await again({ files, playback, content })).read).toEqual(gone);
+  // Another try helps neither without the poster nor without a list that the hub takes.
+  const film = { ...content, recording: { kind: "video", original: "bells", poster: "still" } };
+  const still = fileOf("still", [], true);
+  const read = { files: [...files, still], playback: null, content: film };
+  expect((await again(read)).read).toEqual(gone);
+  expect((await again({ files: [], playback: null })).read).toEqual(failed("missing"));
 });
 
 it("keeps what the person wrote of a draft that somebody deleted, and makes it a new one", async () => {
@@ -424,4 +511,80 @@ it("opens no form for a member who may not write", async () => {
   await open(FORM, { role: "member", draft: saved("Dawn", 3) });
   expect(await screen.findByText(en["organisations.error.role"])).toBeOnTheScreen();
   expect(screen.queryByTestId("compose-text")).toBeNull();
+});
+
+it("saves another text beside a video that somebody else added, and posts it once the person ticks", async () => {
+  const opened = await open(FORM, { draft: filmed(3) });
+  expect(await screen.findByTestId("compose-recording-words")).toHaveProp("value", "A boat.");
+  await write("Dusk");
+  // Whoever changes the text says nothing about the file.
+  expect(screen.getByTestId("ticks-to-post")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: POST_AS })).toBeDisabled();
+  await press(en["sharedDrafts.save"]);
+  await waitFor(() => expect(opened.drafts.get(DRAFT)?.version).toBe(4));
+  expect(sent(opened)).toEqual([`PUT ${AT}/${DRAFT} replaces 3 list list-3`]);
+  expect(sent(opened, "POST /v1/uploads")).toEqual([]);
+
+  await press(en["sharedDrafts.edit"], "link");
+  await fireEvent.press(await screen.findByTestId("compose-recording-rights"));
+  await press(POST_AS);
+  expect(await screen.findByText("page of the organisation")).toBeOnTheScreen();
+  expect(opened.memory.world.posts.get(NORTH)?.[0]).toMatchObject({
+    parts: [{ kind: "recording", recording: { original: "film" } }, { text: "Dusk" }],
+  });
+});
+
+it("saves a sound whose cover a moderator took down with a list of the files that stay", async () => {
+  const cover = { cover: "tower", cover_alt_text: "A tower." };
+  const recording = { kind: "sound", original: "bells", duration_ms: 900, title: "Bells" };
+  const words = { text: "Dawn", language: null, paid_partnership: false, photos: [] };
+  const content = { ...words, recording: { ...recording, ...cover }, manifest: "list-1" };
+  const at = { provider_id: "b".repeat(64), base_url: "https://b.example" };
+  const files = [fileOf("bells", [at]), fileOf("tower", [], true)];
+  const answer = { files, playback: { derivation: { delisted: [] } }, content };
+  const opened = await open(FORM, {
+    draft: await readFrom([answer], async () => async () => PLAYS),
+  });
+  expect(await screen.findByTestId("compose-recording-words")).toHaveProp("value", "Bells");
+  await write("Dusk");
+  await press(en["sharedDrafts.save"]);
+  // The hub refuses the old list, which names the cover too.
+  await waitFor(() => expect(sent(opened)).toEqual([`PUT ${AT}/${DRAFT} replaces 1 list null`]));
+});
+
+it("takes over no video that this device could not verify, and says what a save loses", async () => {
+  await open(FORM, { draft: filmed(3, true) });
+  expect(await screen.findByTestId("draft-missing")).toHaveTextContent(
+    /^The video or the sound .* gone for everyone/,
+  );
+  expect(screen.queryByTestId("compose-recording")).toBeNull();
+});
+
+it.each([
+  ["words", "A red boat.", filmed(4)],
+  ["picture", "A boat.", filmed(4, false, "another-poster")],
+])("asks before the other version takes away the %s of a video", async (_, words, theirs) => {
+  const opened = await open(FORM, { draft: filmed(3) });
+  await fireEvent.changeText(await screen.findByTestId("compose-recording-words"), words);
+  await write("Dusk");
+  opened.drafts.set(DRAFT, theirs);
+  await press(en["sharedDrafts.save"]);
+  await screen.findByTestId("draft-theirs");
+  await press(en["sharedDrafts.takeTheirs"]);
+  expect(screen.getByText(en["sharedDrafts.takeConfirm"])).toBeOnTheScreen();
+});
+
+it("uploads a sound that the person adds, and the list names it", async () => {
+  const opened = await open(NEW);
+  await press(en["compose.recording.add"]);
+  await fireEvent.changeText(await screen.findByTestId("compose-recording-words"), "The sea");
+  // It goes to the other members, so the person says first that it may.
+  expect(await screen.findByText(en["compose.blocked.rights"])).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: en["sharedDrafts.save"] })).toBeDisabled();
+  await fireEvent.press(screen.getByTestId("compose-recording-rights"));
+  await press(en["sharedDrafts.save"]);
+  expect(await screen.findByTestId("shared-draft-page")).toBeOnTheScreen();
+  expect(sent(opened, "POST /v1/uploads")).toEqual(["POST /v1/uploads sea"]);
+  await act(async () => router.replace(organisationDraftsHref(NORTH)));
+  expect(await screen.findByText(/A sound recording\./)).toBeOnTheScreen();
 });

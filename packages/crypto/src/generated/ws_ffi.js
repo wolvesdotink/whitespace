@@ -5409,6 +5409,51 @@ export class ViewerState {
         return v4;
     }
     /**
+     * Verifies the derivation of a video or a recording of a draft that the
+     * members of an organisation share.
+     * @param {Uint8Array | number[]} manifest
+     * @param {number} manifest_received_at
+     * @param {Uint8Array[]} standings
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} original
+     * @param {boolean} is_sound
+     * @param {Uint8Array | number[]} derivation
+     * @param {number} system_time
+     * @returns {DerivedObject[]}
+     */
+    verifySharedDerivation(manifest, manifest_received_at, standings, account, original, is_sound, derivation, system_time) {
+        const val6 = +manifest_received_at;
+        const val7 = +is_sound;
+        const val8 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4;
+        try {
+            ptr0 = passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArrayJsValueToWasm0(standings, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passArray8ToWasm0(original, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+            ptr4 = passArray8ToWasm0(derivation, wasm.__wbindgen_malloc);
+            len4 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__externref_drop_slice(ptr1, len1); wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifySharedDerivation(this.__wbg_ptr, ptr0, len0, val6, ptr1, len1, ptr2, len2, ptr3, len3, val7, ptr4, len4, val8);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v9 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v9;
+    }
+    /**
      * When the hub recorded the device key, if the key standing answer says
      * that it acts for the account.
      * @param {Uint8Array | number[]} account

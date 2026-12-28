@@ -39,6 +39,7 @@ import type {
   NewPostBody,
   PostDraft,
   Session,
+  SharedDraftContent,
   UnixSeconds,
   WhitespaceCrypto,
 } from "./core.ts";
@@ -481,6 +482,26 @@ function originalsOf(block: PendingBlock): Original[] {
 
 function originals(blocks: readonly PendingBlock[]): Original[] {
   return blocks.flatMap(originalsOf);
+}
+
+/** The video or the sound of `block` as a shared draft holds it, or null for another block. */
+function sharedRecording(block: PendingBlock): SharedDraftContent["recording"] {
+  switch (block.kind) {
+    case "text":
+    case "image":
+      return null;
+    case "video": {
+      const { contentId, width, height, durationMillis, poster, altText } = block.video;
+      const file = { original: contentId, width, height, duration_ms: durationMillis };
+      return { kind: "video", ...file, poster, alt_text: altText ?? "" };
+    }
+    case "sound": {
+      const { contentId, durationMillis, title, cover } = block.sound;
+      const file = { original: contentId, duration_ms: durationMillis, title };
+      const beside = { cover: cover?.contentId ?? null, cover_alt_text: cover?.altText ?? "" };
+      return { kind: "sound", ...file, ...beside };
+    }
+  }
 }
 
 /** Whether two lists name the same originals with the same sizes and types. */
@@ -2112,7 +2133,7 @@ class Run {
     const { blocks, language, paidPartnership, organisation, manifest } = this.pending;
     const { signal } = this.#o;
     const photos = blocks.flatMap((block) => (block.kind === "image" ? [block.image] : []));
-    const named = photos.length === 0 ? null : (list ?? manifest?.id ?? null);
+    const named = originals(blocks).length === 0 ? null : (list ?? manifest?.id ?? null);
     const answer = await this.#o.client.put("/organisations/{id}/drafts/{draft}", {
       path: { id: organisation ?? "", draft: id },
       body: {
@@ -2125,6 +2146,7 @@ class Run {
             aspect_ratio: aspectRatio,
             alt_text: altText,
           })),
+          recording: blocks.map(sharedRecording).find((one) => one !== null) ?? null,
           manifest: named,
         },
         ...(version !== null && { replaces: version }),

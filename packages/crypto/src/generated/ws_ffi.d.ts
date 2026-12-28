@@ -1540,6 +1540,11 @@ export class ViewerState {
      */
     verifyProviderEntry(provider: Uint8Array | number[], envelope: Uint8Array | number[], system_time: number): string[];
     /**
+     * Verifies the derivation of a video or a recording of a draft that the
+     * members of an organisation share.
+     */
+    verifySharedDerivation(manifest: Uint8Array | number[], manifest_received_at: number, standings: Uint8Array[], account: Uint8Array | number[], original: Uint8Array | number[], is_sound: boolean, derivation: Uint8Array | number[], system_time: number): DerivedObject[];
+    /**
      * When the hub recorded the device key, if the key standing answer says
      * that it acts for the account.
      */
@@ -2000,6 +2005,7 @@ export interface InitOutput {
     readonly viewerstate_verifyOwnComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly viewerstate_verifySharedDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
     readonly viewerstate_verifyStanding: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly viewerstate_verifyStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyStoryDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => [number, number, number, number];

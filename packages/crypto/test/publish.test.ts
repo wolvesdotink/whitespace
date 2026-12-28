@@ -234,39 +234,40 @@ test("every upload goes to the provider with no credentials, referrer or redirec
   }
 });
 
+const tone = picture(3);
+const film = new Blob([picture(4, 900).slice()]);
+const cover = picture(5);
+const recordings = async (covered = true): Promise<PostDraft> => ({
+  blocks: [
+    {
+      kind: "video",
+      video: {
+        contentId: crypto.contentId(new Uint8Array(await film.arrayBuffer())),
+        size: film.size,
+        width: 1280,
+        height: 720,
+        durationMillis: 1500,
+        altText: "A harbour.",
+        poster: crypto.contentId(first),
+        posterSize: first.length,
+      },
+    },
+    {
+      kind: "sound",
+      sound: {
+        contentId: crypto.contentId(tone),
+        size: tone.length,
+        durationMillis: 900,
+        title: "Bells",
+        ...(covered && {
+          cover: { contentId: crypto.contentId(cover), size: cover.length, altText: "A tower." },
+        }),
+      },
+    },
+  ],
+});
+
 describe("a video and a sound", () => {
-  const tone = picture(3);
-  const film = new Blob([picture(4, 900).slice()]);
-  const cover = picture(5);
-  const recordings = async (covered = true): Promise<PostDraft> => ({
-    blocks: [
-      {
-        kind: "video",
-        video: {
-          contentId: crypto.contentId(new Uint8Array(await film.arrayBuffer())),
-          size: film.size,
-          width: 1280,
-          height: 720,
-          durationMillis: 1500,
-          altText: "A harbour.",
-          poster: crypto.contentId(first),
-          posterSize: first.length,
-        },
-      },
-      {
-        kind: "sound",
-        sound: {
-          contentId: crypto.contentId(tone),
-          size: tone.length,
-          durationMillis: 900,
-          title: "Bells",
-          ...(covered && {
-            cover: { contentId: crypto.contentId(cover), size: cover.length, altText: "A tower." },
-          }),
-        },
-      },
-    ],
-  });
   const uploads = (world: World) => world.sent("POST provider:/v1/uploads");
 
   test("the file goes as it lies on the disk, and nothing goes twice while the hub checks it", async () => {
@@ -1498,6 +1499,7 @@ describe("a shared draft", () => {
       language: "en",
       paid_partnership: false,
       photos: [photo(first), photo(second)],
+      recording: null,
       manifest: list,
     };
     expect(world.drafts).toEqual([
@@ -1505,6 +1507,43 @@ describe("a shared draft", () => {
     ]);
     expect(world.posts.size).toBe(0);
     expect(saved.every(({ post }) => post === null)).toBe(true);
+  });
+
+  test("holds a video with its poster, or a sound with its cover", async () => {
+    const { world, run } = harness([first, tone, cover], now, film, voice);
+    const [video, sound] = (await recordings()).blocks;
+    for (const block of [video, sound]) {
+      if (block === undefined) throw new Error("no recording");
+      expect(await run(prepared({ blocks: [block], organisation, shared }))).toMatchObject({
+        kind: "saved",
+      });
+    }
+    const id = (bytes: Uint8Array) => crypto.contentIdText(bytes);
+    const [ofVideo, ofSound] = world.manifests.keys();
+    const file = id(new Uint8Array(await film.arrayBuffer()));
+    const lengths = { width: 1280, height: 720, duration_ms: 1500 };
+    const beside = { cover: id(cover), cover_alt_text: "A tower." };
+    const contents = world.drafts.map(({ body }) => (body as { content: unknown }).content);
+    expect(contents).toMatchObject([
+      {
+        photos: [],
+        manifest: ofVideo,
+        recording: {
+          ...{ kind: "video", original: file, ...lengths },
+          ...{ poster: id(first), alt_text: "A harbour." },
+        },
+      },
+      {
+        manifest: ofSound,
+        recording: {
+          kind: "sound",
+          original: id(tone),
+          duration_ms: 900,
+          title: "Bells",
+          ...beside,
+        },
+      },
+    ]);
   });
 
   test("names the list it has while its photos stay, without a key of the organisation", async () => {

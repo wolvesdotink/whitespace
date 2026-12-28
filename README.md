@@ -895,7 +895,7 @@ The organisations module in `crates/modules/organisations` keeps organisations a
 | `GET /organisations/{id}/shown-members` | yes | The members that a public page shows (everyone who is signed in) |
 | `GET /organisations/of/{account}` | yes | The organisations with a public page that a person shows on their profile |
 | `GET /organisations/{id}/drafts` | yes | The drafts of posts that the members of an organisation share, for its members |
-| `GET /organisations/{id}/drafts/{draft}` | yes | One of them, with where its photos are |
+| `GET /organisations/{id}/drafts/{draft}` | yes | One of them, with where its files are and what plays its video or its sound |
 | `PUT /organisations/{id}/drafts/{draft}` | yes | An editor, admin or owner saves a draft in the version they read, or a new one |
 | `DELETE /organisations/{id}/drafts/{draft}` | yes | An editor, admin or owner deletes a draft in the version they read |
 | `PUT /organisations/{id}/membership` | yes | A member hides their membership, or shows it again |

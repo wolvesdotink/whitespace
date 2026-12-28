@@ -15,7 +15,8 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome } from "../session/controller";
 import { messageOf, pageRefusal } from "../session/problems";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
-import type { DraftStore } from "../state/draft";
+import type { Draft, DraftPhoto, DraftStore } from "../state/draft";
+import type { DraftRecording } from "../state/recording";
 import type { Organisation } from "./api";
 import { CopyButton } from "./CopyButton";
 import type { SharedDraft } from "./drafts";
@@ -33,7 +34,7 @@ type Read = {
   readonly page: Organisation;
   /** Whether the account can post it as the organisation, or why not. */
   readonly speaker: Outcome<Speaker>;
-  /** Whether this device can sign a list of photos for the organisation. */
+  /** Whether this device can sign a list of files for the organisation. */
   readonly signs: boolean;
   /** What the hub holds: `null` for a new draft, `"gone"` where it has none. */
   readonly draft: SharedDraft | "gone" | null;
@@ -134,7 +135,7 @@ function Writer({
   const intl = useIntl();
   const router = useRouter();
   const store = useMemo(() => formOf(api, { organisation, id }), [api, organisation, id]);
-  const { publishing, text, photos } = useSnapshot(store);
+  const { publishing, text, photos, recording } = useSnapshot(store);
   const { version } = store.shared;
   const problem =
     publishing.kind === "open" && publishing.problem?.at === "screen"
@@ -194,15 +195,7 @@ function Writer({
           key={theirs.version}
           {...{ api, theirs }}
           // Of the own form only the text can stay on the page.
-          losesPhotos={photos.some(({ copy, altText }) =>
-            theirs.shows.parts.every(
-              (part) =>
-                part.kind !== "image" ||
-                copy.kind !== "ready" ||
-                part.image.original !== copy.contentId ||
-                part.image.altText !== altText,
-            ),
-          )}
+          losesFiles={losesFiles({ photos, recording }, theirs)}
           bylines={read.bylines}
           onTake={() => {
             void store.take(theirs, storesFor(api).loadPicture);
@@ -271,6 +264,36 @@ function Framed({ testID, children }: { testID: string; children: ReactNode }) {
   );
 }
 
+/** Whether what the form holds beside its text is not in `theirs`. */
+function losesFiles(
+  { photos, recording }: Pick<Draft, "photos" | "recording">,
+  theirs: SharedDraft,
+) {
+  const { parts } = theirs.shows;
+  const hasPhoto = ({ copy, altText }: DraftPhoto) =>
+    parts.some(
+      (part) =>
+        part.kind === "image" &&
+        copy.kind === "ready" &&
+        part.image.original === copy.contentId &&
+        part.image.altText === altText,
+    );
+  const hasRecording = ({ copy, words, cover }: DraftRecording) =>
+    parts.some((part) => {
+      if (part.kind !== "recording" || copy.kind !== "ready") return false;
+      const { original, medium, title, altText, picture } = part.recording;
+      if (original !== copy.contentId) return false;
+      const isVideo = medium === "video";
+      const beside = isVideo ? copy.poster : cover;
+      const shown = typeof picture === "string" ? null : picture;
+      return (
+        (shown?.original ?? null) === (beside?.contentId ?? null) &&
+        (isVideo ? altText === words : title === words && altText === (cover?.altText ?? ""))
+      );
+    });
+  return !photos.every(hasPhoto) || (recording !== null && !hasRecording(recording));
+}
+
 const textOf = ({ shows }: SharedDraft) =>
   shows.parts.flatMap((part) => (part.kind === "text" ? part.text : [])).join("\n\n");
 
@@ -278,14 +301,14 @@ const textOf = ({ shows }: SharedDraft) =>
 function Theirs({
   api,
   theirs,
-  losesPhotos,
+  losesFiles,
   bylines,
   onTake,
   onKeep,
 }: {
   api: AccountApi;
   theirs: SharedDraft;
-  losesPhotos: boolean;
+  losesFiles: boolean;
   bylines: ReadonlyMap<string, Byline>;
   onTake: () => void;
   onKeep: () => void;
@@ -327,7 +350,7 @@ function Theirs({
           <PillButton
             ref={take.trigger}
             label={intl.formatMessage({ id: "sharedDrafts.takeTheirs" })}
-            onPress={losesPhotos ? take.ask : onTake}
+            onPress={losesFiles ? take.ask : onTake}
           />
         </View>
       )}
