@@ -551,6 +551,22 @@ impl ContentCases for Cases {
     fn told<'a>(&'a self, conn: &'a mut PgConnection, case_id: [u8; 16]) -> LookupFuture<'a, bool> {
         Box::pin(async move { Ok(store::told(conn, case_id).await?) })
     }
+
+    fn story_removed<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story: &'a ContentId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move { Ok(store::story_removed(conn, story).await?) })
+    }
+
+    fn removed_for_good<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        content: &'a ContentId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move { Ok(store::removed_for_good(conn, content).await?) })
+    }
 }
 
 /// Those of `ids` that a case still needs as the sealed photo of a reported

@@ -218,6 +218,11 @@ impl Module for Collaborations {
                 "shown parts",
                 include_str!("../migrations/0021_shown_parts.sql"),
             ),
+            Migration::new(
+                22,
+                "stories of parts",
+                include_str!("../migrations/0022_stories_of_parts.sql"),
+            ),
         ]
     }
 

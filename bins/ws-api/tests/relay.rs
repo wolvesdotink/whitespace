@@ -124,6 +124,11 @@ async fn what_the_relay_does_not_serve_looks_like_nothing(pool: PgPool) {
              SELECT content_id FROM media.manifest_objects",
             "DELETE FROM media.delisted",
         ),
+        (
+            "INSERT INTO media.known_images (content_id, state, list, category, exact)
+             SELECT content_id, 'match', 'test list', 'test', true FROM media.manifest_objects",
+            "DELETE FROM media.known_images",
+        ),
     ] {
         run(&pool, change).await;
         let reply = relayed(&setup, &posts[0], first).await;

@@ -449,7 +449,7 @@ pub fn state(
         .with_connected_nodes(MediaRecords)
         .with_page_pictures(MediaRecords)
         .with_manifest_users(ws_stories::ChainedManifestUsers::new(
-            ws_collaborations::DraftManifests(ws_posts::PostsManifests),
+            ws_collaborations::DraftManifests(ws_posts::PostsManifests, ws_moderation::Cases),
             IdentityDirectory::new(),
         ))
         .with_published_posts(ws_app::published_posts())
@@ -461,7 +461,7 @@ pub fn state(
         )))
         .with_content_cases(ws_moderation::Cases)
         .with_media_delisting(Delister(ws_stories::ChainedManifestUsers::new(
-            ws_collaborations::DraftManifests(ws_posts::PostsManifests),
+            ws_collaborations::DraftManifests(ws_posts::PostsManifests, ws_moderation::Cases),
             IdentityDirectory::new(),
         )))
         .with_derivation_signer(media_key.clone())

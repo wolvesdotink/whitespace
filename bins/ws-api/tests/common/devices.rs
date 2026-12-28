@@ -337,7 +337,7 @@ impl Setup {
             .with_page_pictures(ws_media::MediaRecords)
             .with_message_attachments(ws_media::MediaRecords)
             .with_manifest_users(ws_stories::ChainedManifestUsers::new(
-                ws_collaborations::DraftManifests(ws_posts::PostsManifests),
+                ws_collaborations::DraftManifests(ws_posts::PostsManifests, ws_moderation::Cases),
                 ws_identity::IdentityDirectory::with_clock(clock.clone()),
             ))
             .with_published_posts(ws_app::published_posts())
@@ -354,7 +354,7 @@ impl Setup {
             .with_staff_verifier(ws_staff::StaffVerifier::new(audience))
             .with_staff_log(ws_staff::Log)
             .with_media_delisting(ws_media::Delister(ws_stories::ChainedManifestUsers::new(
-                ws_collaborations::DraftManifests(ws_posts::PostsManifests),
+                ws_collaborations::DraftManifests(ws_posts::PostsManifests, ws_moderation::Cases),
                 ws_identity::IdentityDirectory::with_clock(clock.clone()),
             )))
             .with_derivation_signer(media_key.clone())

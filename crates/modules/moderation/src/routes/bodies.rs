@@ -1133,7 +1133,8 @@ pub struct DecisionView {
     /// Whether the decision withheld the content: true for a removal of
     /// content the hub still held, false for no action, for a removal of
     /// content its author or the account deletion had removed before, for
-    /// one of a story that had ended, and for one of a profile whose named
+    /// one of a story that had ended, unless the draft that it ran has media,
+    /// and for one of a profile whose named
     /// fields all said other words by then. A removal that withheld nothing
     /// delisted nothing either.
     pub withheld: bool,

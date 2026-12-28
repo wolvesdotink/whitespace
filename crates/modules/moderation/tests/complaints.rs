@@ -10,6 +10,7 @@ use common::{
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use ws_core::ContentCases;
 use ws_protocol::{AccountId, ContentId};
 
 #[sqlx::test(migrations = false)]
@@ -140,6 +141,36 @@ async fn decision_read(site: &Site, by: AccountId, report: &Value) -> Value {
     let list = own_list(site, by, "reports").await;
     let entry = list.iter().find(|r| r["report_id"] == report["report_id"]);
     entry.map_or(Value::Null, |r| r["decision"].clone())
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_removal_is_for_good_once_the_complaint_of_its_author_is_upheld(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (author, ada) = (account(1), account(10));
+    for (name, outcome) in [("one", "upheld"), ("two", "reversed")] {
+        let removed = post(name);
+        site.publish(removed, author).await;
+        let (_, report) = site.report(ada, &guideline(removed)).await;
+        let case = site.first_case().await;
+        site.decide(&case, "staff moderate", &removal()).await;
+        let is_final = async || {
+            let mut conn = site.pool.acquire().await.unwrap();
+            let asked = ws_moderation::Cases.removed_for_good(&mut conn, &removed);
+            asked.await.unwrap()
+        };
+        let decide = async |by, mut of: Value, outcome| {
+            of["explanation"] = json!("I disagree.");
+            let (_, complaint) = site.complain(by, &of).await;
+            assert!(!is_final().await, "a complaint is open");
+            let id = complaint["complaint_id"].as_str().unwrap();
+            let decided = decide_complaint(&site, id, "staff second", outcome, "So.").await;
+            assert_eq!(decided.0, StatusCode::CREATED, "{}", decided.1);
+        };
+        decide(ada, json!({"report_id": report["report_id"]}), "upheld").await;
+        assert!(!is_final().await, "the author can still contest it");
+        decide(author, json!({ "case_id": case }), outcome).await;
+        assert_eq!(is_final().await, outcome == "upheld", "{outcome}");
+    }
 }
 
 #[sqlx::test(migrations = false)]

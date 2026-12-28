@@ -8,8 +8,9 @@ use super::*;
 use crate::relay::Source;
 
 /// Where the photo `photo` of `manifest_id` is, if it is at a node the hub may
-/// ask: not one the node lost or the hub delisted, and nothing at the hosted
-/// provider, which viewers reach themselves. Locks nothing.
+/// ask: not one the node lost, the hub delisted or nobody gets
+/// ([`withheld`](crate::withheld)), and nothing at the hosted provider, which
+/// viewers reach themselves. Locks nothing.
 pub(crate) async fn source(
     conn: &mut PgConnection,
     manifest_id: &ContentId,
@@ -31,6 +32,9 @@ pub(crate) async fn source(
     let Some((size, media_type, provider, base_url)) = row else {
         return Ok(None);
     };
+    if crate::withheld(conn, *photo).await? {
+        return Ok(None);
+    }
     let media_type = u16::try_from(media_type).ok();
     let media_type = media_type.and_then(|code| MediaType::from_code(code).ok());
     let media_type = media_type.ok_or(Failure::Internal("a media type out of range"))?;

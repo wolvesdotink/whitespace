@@ -2776,7 +2776,9 @@ export interface paths {
          *     project with `picture` in `fields` removes the picture and leaves the page. A removal of content its author or the account deletion
          *     removed before, of a story that ended, or of fields that say other words
          *     than the case is about still decides the case, and answers `withheld`
-         *     false: nothing is withheld or delisted.
+         *     false: nothing is withheld or delisted. A story that was a part of a
+         *     collaboration withholds the photo or video of its draft too, also after its
+         *     end: then `withheld` is true.
          *
          *     `topic_removed` takes the `topic` off a post, by a rule of the guidelines, and
          *     leaves the post: it answers `withheld` false, warns nobody and does nothing
@@ -9293,7 +9295,8 @@ export interface components {
              * @description Whether the decision withheld the content: true for a removal of
              *     content the hub still held, false for no action, for a removal of
              *     content its author or the account deletion had removed before, for
-             *     one of a story that had ended, and for one of a profile whose named
+             *     one of a story that had ended, unless the draft that it ran has media,
+             *     and for one of a profile whose named
              *     fields all said other words by then. A removal that withheld nothing
              *     delisted nothing either.
              */
