@@ -11407,6 +11407,12 @@ export interface components {
              */
             draft?: string | null;
             /**
+             * @description Whether the author was told that only the members of `project` read the
+             *     story. Then a project that went public meanwhile refuses it with
+             *     `project_public`.
+             */
+            members_only?: boolean;
+            /**
              * @description For a story signed with a mention, its opening (section 7.6 of
              *     docs/protocol/stories.md): the 16 bytes of the mentioned account's id
              *     and the 32 of the opening key, in base64url without padding.
@@ -12571,6 +12577,13 @@ export interface components {
         };
         /** @description Where a post shows. */
         PostPlaces: {
+            /**
+             * @description Whether the author was told that only the members of `project` read the
+             *     post there. Then a project that went public meanwhile refuses it with
+             *     `project_public`, also one that the post is in already, unless the request
+             *     shows the post nowhere new.
+             */
+            members_only?: boolean;
             /** @description Whether the post is on its author's timeline. */
             on_timeline: boolean;
             /**
@@ -29498,7 +29511,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `project_opens_later`: the post is a part with a price, and its project is public only from the time in `until` on. `partnership_not_running`: no paid month runs in `partnership`, or the author does not deliver in it. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
+            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `project_public`: `pages` says `members_only`, and the project is public or goes public with this paid part. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `project_opens_later`: the post is a part with a price, and its project is public only from the time in `until` on. `partnership_not_running`: no paid month runs in `partnership`, or the author does not deliver in it. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -29902,7 +29915,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `page_not_public`: the website of the organisation is not verified, a moderator removed its page, or none of its owners has an open account. Or the post is a part with a price, the side that paid can still object, and not everybody reads this project. `project_opens_later`: the same for the project of the collaboration, which is public only from the time in `until` on. */
+            /** @description `page_not_public`: the website of the organisation is not verified, a moderator removed its page, or none of its owners has an open account. Or the post is a part with a price, the side that paid can still object, and not everybody reads this project. `project_public`: the body says `members_only`, the project is public, and the request shows the post where it did not before. `project_opens_later`: the same for the project of the collaboration, which is public only from the time in `until` on. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -33985,7 +33998,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not on the list of members of the private project the story is for, or in a block with whoever publishes. The answer does not say which. `draft_not_approved`: the other side of the collaboration did not approve `draft`, the story shows something else, or the story is a draft itself. `project_opens_later`: the story is a part with a price, and its project is public only from the time in `until` on. `partnership_not_running`: no paid month runs in `partnership`, or the story's account does not deliver in it. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
+            /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `project_public`: the body says `members_only`, and the project is public or goes public with this paid part. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not on the list of members of the private project the story is for, or in a block with whoever publishes. The answer does not say which. `draft_not_approved`: the other side of the collaboration did not approve `draft`, the story shows something else, or the story is a draft itself. `project_opens_later`: the story is a part with a price, and its project is public only from the time in `until` on. `partnership_not_running`: no paid month runs in `partnership`, or the story's account does not deliver in it. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

@@ -45,6 +45,7 @@ pub(crate) enum Code {
     StoryIdMismatch,
     StoryDeleted,
     PageNotPublic,
+    ProjectPublic,
     MentionRefused,
     DraftNotApproved,
     ProjectOpensLater,
@@ -91,6 +92,7 @@ impl Code {
             Self::StoryIdMismatch => "story_id_mismatch",
             Self::StoryDeleted => "story_deleted",
             Self::PageNotPublic => "page_not_public",
+            Self::ProjectPublic => "project_public",
             Self::MentionRefused => "mention_refused",
             Self::DraftNotApproved => "draft_not_approved",
             Self::ProjectOpensLater => "project_opens_later",
@@ -141,6 +143,7 @@ impl Code {
             | Self::MediaNotScanned
             | Self::StoryDeleted
             | Self::PageNotPublic
+            | Self::ProjectPublic
             | Self::MentionRefused
             | Self::DraftNotApproved
             | Self::ProjectOpensLater

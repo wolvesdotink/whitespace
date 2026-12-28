@@ -37,7 +37,7 @@ use crate::store::{self, Outcome, Served};
 
 /// The largest body the module reads: the JSON of a publication with the
 /// largest envelope the protocol allows, in base64url, and room for the
-/// project, the opening of a mention and the member names.
+/// project and who reads it, the opening of a mention, the draft and the member names.
 pub const BODY_LIMIT_BYTES: usize = MAX_ENVELOPE_LEN
     .div_ceil(3)
     .saturating_mul(4)
@@ -276,6 +276,8 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
                            deleted and is never published again. `page_not_public`: the website \
                            of the organisation the story names is not verified, a moderator \
                            removed its page, or none of its owners has an open account. \
+                           `project_public`: the body says `members_only`, and the project is \
+                           public or goes public with this paid part. \
                            `mention_refused`: the story cannot mention this account, which \
                            is the story's own, no person with an open account, not on the \
                            list of members of the private project the story is for, or in a block with whoever \
@@ -344,10 +346,15 @@ async fn put_story(
     nothing_else(!signed.query_pairs().is_empty(), &[])?;
     let body: NewStory = serde_json::from_slice(signed.body()).map_err(|_| {
         malformed(
-            "The body is not a JSON object with only a story, a project, a mention, a draft \
-             and a partnership.",
+            "The body is not a JSON object with only a story, a project and who reads it, a \
+             mention, a draft and a partnership.",
         )
     })?;
+    if body.members_only && body.project.is_none() {
+        return Err(malformed(
+            "members_only is about a project, and the body names none.",
+        ));
+    }
     let project = body
         .project
         .map(|id| path_account(Ok(Path(id))))
@@ -397,6 +404,7 @@ async fn put_story(
         &story,
         store::Beside {
             project,
+            members_only: body.members_only,
             mention: mention.as_ref(),
             draft: draft.as_ref(),
             partnership: partnership.as_ref(),
@@ -431,6 +439,7 @@ pub(crate) async fn check_draft(
     };
     let beside = store::Beside {
         project: None,
+        members_only: false,
         mention,
         draft: None,
         partnership: None,

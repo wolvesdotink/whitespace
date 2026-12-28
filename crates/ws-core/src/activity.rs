@@ -518,6 +518,14 @@ pub trait ProjectPlaces: Any + Send + Sync + 'static {
         project: &'a [u8; 16],
     ) -> LookupFuture<'a, bool>;
 
+    /// Whether only its members read `project` at this moment, and not when the
+    /// caller's transaction began. The caller holds the project's lock.
+    fn is_private<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, bool>;
+
     /// Whether `person` is an admin or the owner of `project`, also of an
     /// archived one. Locks as [`may_post`](Self::may_post).
     fn manages<'a>(

@@ -177,14 +177,23 @@ export type PostPlaces = {
   readonly onTimeline: boolean;
 };
 
-const placesBody = ({ organisation, project, onTimeline }: PostPlaces) => ({
+/**
+ * Where a request asks to show a post. `membersOnly` says that the app told the
+ * person that only the members of the project see it there. The hub then refuses
+ * a project that went public meanwhile.
+ */
+export type AskedPlaces = PostPlaces & { readonly membersOnly?: true };
+
+const placesBody = ({ organisation, project, onTimeline, membersOnly }: AskedPlaces) => ({
   organisation,
   project,
   on_timeline: onTimeline,
+  ...(membersOnly && { members_only: true }),
 });
 
 /** The pages of a new post, or null for one on its author's profile alone: a hub without pages takes no other. */
-export const pagesOf = (places: PostPlaces) => (onProfileAlone(places) ? null : placesBody(places));
+export const pagesOf = (places: AskedPlaces) =>
+  onProfileAlone(places) ? null : placesBody(places);
 
 /** Whether a post shows where every post did before there were pages. */
 export const onProfileAlone = ({ organisation, project, onTimeline }: PostPlaces) =>
@@ -575,7 +584,7 @@ export type ComposedPost = {
   /** The video or the sound, which comes first in the post, or `null`. */
   readonly recording: ComposedRecording | null;
   /** Where it shows from its publication on. */
-  readonly places: PostPlaces;
+  readonly places: AskedPlaces;
   /** Whose comments it takes from its publication on. */
   readonly commentsFrom: CommentsFrom;
   /** What it is about from its publication on, or `null` for no topic. */
@@ -1210,7 +1219,7 @@ export interface AccountApi extends BlocksApi {
   /** Picking a video or a sound and writing its copy, where the platform can and the build offers it. */
   readonly recordings?: RecordingKit;
   /** Says where one of the account's posts shows from now on, and nowhere else. Doing it twice is safe. */
-  placePost(postId: string, places: PostPlaces): Promise<Outcome<null>>;
+  placePost(postId: string, places: AskedPlaces): Promise<Outcome<null>>;
   /**
    * Says what one of the account's posts is about, or with `organisation` one
    * in its voice. Doing it twice is safe.

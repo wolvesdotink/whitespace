@@ -3344,6 +3344,87 @@ async fn a_role_that_ends_while_a_request_waits_places_nothing(pool: PgPool) {
     }
 }
 
+/// Whoever wrote for the members of a project publishes nothing for everybody,
+/// also if the project goes public while the request waits for it.
+#[sqlx::test(migrations = false)]
+async fn what_was_meant_for_members_does_not_go_to_a_public_project(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let project = project(&site, "02").await;
+    let old = post_of(setup, owner, owner).await;
+    let story = story_by(setup, owner, owner, "Moss.");
+    let (new, envelope) = post_by(setup, owner, owner, "Moss.");
+    let mut new_body: Value = serde_json::from_str(&envelope).unwrap();
+    let there = json!({"organisation": null, "project": project, "on_timeline": false});
+    new_body["pages"] = there.clone();
+    let mut asked = [
+        (new, new_body),
+        (format!("/posts/{old}/pages"), there),
+        (
+            format!("/stories/{}", stories::id(&story)),
+            json!({"story": b64(&story), "project": project}),
+        ),
+    ];
+    for (path, body) in &mut asked {
+        run(&pool, PRIVATE).await;
+        let before = body.clone();
+        let is_new_post = body.get("post").is_some();
+        let says = if is_new_post {
+            &mut body["pages"]
+        } else {
+            &mut *body
+        };
+        says["members_only"] = json!(true);
+        let request = setup.signed(owner, "PUT", path, &body.to_string());
+        let mut other = begin_write(&pool).await.unwrap();
+        let lock = "SELECT id FROM projects.projects FOR UPDATE";
+        sqlx::query(lock).execute(&mut *other).await.unwrap();
+        let (reply, ()) = tokio::join!(setup.send(request), async {
+            lock_waiters(&pool, 1).await;
+            let public = "UPDATE projects.projects SET public_at = clock_timestamp()";
+            sqlx::query(public).execute(&mut *other).await.unwrap();
+            other.commit().await.unwrap();
+        });
+        refused(&reply, 409, "project_public");
+        // Once more, and now for everybody.
+        let sent = tell(setup, owner, "PUT", path, &before).await;
+        let done = [StatusCode::CREATED, StatusCode::NO_CONTENT];
+        assert!(done.contains(&sent.status), "{path}: {:?}", sent.body);
+    }
+}
+
+/// So a post that is in the project already shows nowhere new, neither where the
+/// move adds it nor in the project that its author left before it went public.
+#[sqlx::test(migrations = false)]
+async fn a_move_meant_for_members_shows_nothing_more_once_the_project_is_public(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let project = project(&site, "02").await;
+    let (org, _) = organisation(setup, owner).await;
+    verify(setup, &org).await;
+    let post = post_of(setup, owner, owner).await;
+    place(setup, owner, &post, [None, Some(&project)], false).await;
+    let path = format!("/posts/{post}/pages");
+    let single = format!("/posts/{post}");
+    let moves = async |organisation: Option<&str>, on_timeline: bool| {
+        let body = json!({"organisation": organisation, "project": project,
+                          "on_timeline": on_timeline, "members_only": true});
+        tell(setup, owner, "PUT", &path, &body).await
+    };
+    let org = id(&org);
+    run(&pool, PUBLIC).await;
+    worked(&moves(None, false).await);
+    refused(&moves(None, true).await, 409, "project_public");
+    refused(&moves(Some(&org), false).await, 409, "project_public");
+    run(&pool, LEFT_BEHIND).await;
+    refused(&moves(None, false).await, 409, "project_public");
+    let read = setup.send(get(&single)).await;
+    assert_eq!(read.status, StatusCode::NOT_FOUND);
+    // While only the members read it, it shows to nobody else wherever it is.
+    run(&pool, PRIVATE).await;
+    worked(&moves(Some(&org), true).await);
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_highlight_is_a_person_s_own_and_stands_on_no_page(pool: PgPool) {
     let site = moderated(pool).await;
@@ -8756,6 +8837,10 @@ async fn a_story_runs_as_a_paid_part_while_its_money_is_there(pool: PgPool) {
         stories::ids(&till.site.setup.send(get(&page)).await.json()),
         [""; 0]
     );
+    // This part takes the project public itself.
+    let promised = json!({"draft": draft, "project": project, "members_only": true});
+    let promised = stories::put_with(&till.site.setup, &till.site.reporter, &runs, promised).await;
+    refused(&promised, 409, "project_public");
     let live = publish(&till).await;
     assert_eq!(live.status, StatusCode::CREATED, "{:?}", live.body);
     let everyone = stories::ids(&till.site.setup.send(get(&page)).await.json());

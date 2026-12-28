@@ -524,6 +524,7 @@
   "places.saved": "The app saved where your post shows.",
   "places.error.member": "The post was not put there: you are no member of that page any more, or the project is archived.",
   "places.error.public": "The page of this organisation or project is not public now, so this post cannot go there.",
+  "places.error.nowPublic": "Nothing has changed: the project is public now, so everyone would see the post there. Choose it again if you want that.",
   "places.error.opensLater": "This project becomes public on {date, date, long}, and a paid part can only go there from then on.",
   "compose.alsoProfile": "The post also shows on your profile. Once it is posted, its menu there changes where it shows.",
   "compose.error.noMember": "The post is not published: you are no member of the page you chose any more, or the project is archived. Choose another one or none.",

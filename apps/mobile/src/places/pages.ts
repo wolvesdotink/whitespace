@@ -1,5 +1,5 @@
 import { isPublic } from "../organisations/api";
-import type { AccountApi, Outcome, Post, PostPlaces } from "../session/controller";
+import type { AccountApi, AskedPlaces, Outcome, Post } from "../session/controller";
 import { type PageKind, pageRefusal } from "../session/problems";
 
 /** An organisation or project, as the choice of where a post shows needs it. */
@@ -62,10 +62,11 @@ export function readByOf({ places, readers }: Extract<Post, { kind: "text" }>) {
 export const placesOf = (
   { organisation, project }: ChosenPages,
   onTimeline: boolean,
-): PostPlaces => ({
+): AskedPlaces => ({
   organisation: organisation?.id ?? null,
   project: project?.id ?? null,
   onTimeline,
+  ...(project?.readers === "members" && { membersOnly: true }),
 });
 
 /**

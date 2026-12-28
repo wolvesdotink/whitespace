@@ -8,7 +8,7 @@ import { ComposeScreen } from "../compose/ComposeScreen";
 import { PostPlacesScreen } from "../places/PostPlacesScreen";
 import { ProjectPostsScreen } from "../places/ProjectPostsScreen";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
-import type { AccountApi, Post, PostPlaces } from "../session/controller";
+import type { AccountApi, AskedPlaces, Post, PostPlaces } from "../session/controller";
 import type { AccountValue } from "../session/deviceValue";
 import { storesFor } from "../state/accountStores";
 import { type Kept, NO_WORDS, storedWords } from "../state/keptWords";
@@ -64,7 +64,7 @@ const save = () => press(en["places.save"]);
 const meaning = (kind: "organisation" | "project") => screen.findByTestId(`meaning-${kind}`);
 const sent = ({ memory }: ReturnType<typeof hub>) =>
   memory.requests.filter((request) => request.startsWith("PUT"));
-const put = (places: PostPlaces) => `PUT /posts/${POST}/pages ${JSON.stringify(places)}`;
+const put = (places: AskedPlaces) => `PUT /posts/${POST}/pages ${JSON.stringify(places)}`;
 
 it.each([
   [PROFILE, "everyone", null, { comments: 1, likers: 1 }],
@@ -176,7 +176,7 @@ it.each([
       await press("Night Shift");
       await meaning("project");
     },
-    { ...PROFILE, project: SHIFT },
+    { ...PROFILE, project: SHIFT, membersOnly: true as const },
   ],
   [
     "the profile",
@@ -340,26 +340,15 @@ describe("a new post", () => {
     );
     expect(screen.queryByText(en["compose.alsoProfile"])).toBeNull();
     await fireEvent.press(post());
-    const pages = { organisation: null, project: SHIFT, on_timeline: false };
+    const pages = {
+      organisation: null,
+      project: SHIFT,
+      on_timeline: false,
+      members_only: true,
+    };
     await waitFor(() => expect(sent(world)).toEqual([published("post-1", pages)]));
     // The next one is for everyone again, unless the person says so.
     expect(storesFor(world.memory.api).draft.getSnapshot().pages.project).toBeNull();
-  });
-
-  it("asks again when its project went public after the person chose it", async () => {
-    const world = hub();
-    await compose(world);
-    await press(en["places.changeProject"]);
-    await press("Night Shift");
-    await meaning("project");
-    Object.assign(world.shift, { isPublic: true, publicAt: null });
-    await fireEvent.press(post());
-    expect(await screen.findByText(en["compose.error.nowPublic"])).toBeOnTheScreen();
-    expect(await meaning("project")).toHaveTextContent(/Everyone sees/);
-    expect(sent(world)).toEqual([]);
-    await fireEvent.press(post());
-    const pages = { organisation: null, project: SHIFT, on_timeline: true };
-    await waitFor(() => expect(sent(world)).toEqual([published("post-1", pages)]));
   });
 
   it("for a project that a paid part takes public says that this comes without another notice", async () => {
