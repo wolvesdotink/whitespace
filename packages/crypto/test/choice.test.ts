@@ -6,7 +6,16 @@ import type { Playback, Versions } from "../src/playback.ts";
 const version = (width: number, height: number, bandwidth: number): Playback => {
   const object = { contentId: "", size: 1, locations: [], playlist: false };
   const segments = [{ object, start: 0, end: 6 }] as const;
-  return { codecs: "", start: 0, init: object, width, height, bandwidth, segments };
+  return {
+    codecs: "",
+    start: 0,
+    init: object,
+    playlist: object,
+    width,
+    height,
+    bandwidth,
+    segments,
+  };
 };
 const versions: Versions = [
   version(640, 360, 0.9e6),

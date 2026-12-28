@@ -3104,6 +3104,7 @@
   "collaborations.draft.described": "Description of picture {number}: {text}",
   "collaborations.draft.undescribed": "Picture {number} has no description.",
   "collaborations.draft.notWhole": "This app cannot show all of the draft, so it cannot be approved here.",
+  "collaborations.draft.notPlayedYet": "This app cannot play the video or the sound of this draft yet, so it cannot be approved here. Open it in the browser to see all of it and to answer. No answer in time still counts as a yes.",
   "collaborations.draft.notShown": "This part of the draft is not shown here.",
   "collaborations.draft.notLoaded": "You can approve this draft once every picture in it has loaded.",
   "collaborations.draft.notNamed": "You can approve this draft once this page shows whom it mentions.",

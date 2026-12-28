@@ -27,7 +27,7 @@ import { SinglePost } from "../page/Timeline";
 import { personByline } from "../people/PeopleList";
 import { commentsHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
-import { PLAYS } from "../player/RecordingPlayer";
+import { PLAYS, PLAYS_STORIES } from "../player/media";
 import type { Project } from "../projects/api";
 import { type AccountApi, constructText, type Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
@@ -231,10 +231,15 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
       ? null
       : postItem(read, intl, { ...(byline !== undefined && { byline }) }, missing);
   // Nobody says yes to what this app cannot show. `Answer` waits for the photos and the name.
-  const isWhole =
+  const isUnplayed =
     read?.kind === "text"
-      ? read.parts.every(({ kind }) => kind !== "unsupported" && (PLAYS || kind !== "recording"))
-      : story !== null && story.content !== null && (PLAYS || story.content.kind !== "video");
+      ? !PLAYS && read.parts.some(({ kind }) => kind === "recording")
+      : !PLAYS_STORIES && story?.content?.kind === "video";
+  const isWhole =
+    !isUnplayed &&
+    (read?.kind === "text"
+      ? read.parts.every(({ kind }) => kind !== "unsupported")
+      : story !== null && story.content !== null);
   // The hub forgot the name with the account, and a story without it is another one.
   const isNameGone = story?.shows.hasMention === true && story.shows.mentioned === null;
   const mentioned = story?.shows.mentioned ?? null;
@@ -291,7 +296,14 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
         <Text>{intl.formatMessage({ id: "collaborations.draft.nameGone" })}</Text>
       )}
       {read !== null && read.kind !== "unverified" && !isWhole && (
-        <Text>{intl.formatMessage({ id: "collaborations.draft.notWhole" })}</Text>
+        <Text>
+          {intl.formatMessage({
+            id:
+              isUnplayed && !isOwn
+                ? "collaborations.draft.notPlayedYet"
+                : "collaborations.draft.notWhole",
+          })}
+        </Text>
       )}
       {read === null && (
         <PillButton

@@ -1,15 +1,18 @@
-// The player of the web build: a video or a recording of a post in the page.
+// The player of a post: a video or a recording in the page. What shows and
+// plays it is `media.tsx` in a browser and `media.native.tsx` on a phone.
 
-import { attach } from "@whitespace/crypto/feed";
 import type { MessageId } from "@whitespace/i18n";
 import { Photo } from "@whitespace/ui";
-import { Player, type PlayerFailure, type PlayerProps } from "@whitespace/ui/player";
+import type { PlayerProps } from "@whitespace/ui/player";
+import type { PlayerFailure } from "@whitespace/ui/player-controls";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { useIntl } from "react-intl";
 import type { FocusTarget } from "../components/focus";
 import { NodeQuestion } from "../page/NodeQuestion";
 import { PostPhoto, usePhotoMaxHeight, Wanted } from "../page/PostImages";
+import { UnsupportedCard } from "../page/UnsupportedCard";
 import type { ImageState, ImageStore } from "../state/images";
+import { attach, attachKept, PLAYS, Player } from "./media";
 import type { PostRecording } from "./read";
 
 const FAILURES: Record<PlayerFailure, MessageId> = {
@@ -20,9 +23,6 @@ const FAILURES: Record<PlayerFailure, MessageId> = {
   signed_in_only: "recording.failed.signedInOnly",
   platform: "recording.failed.platform",
 };
-
-/** Whether this build plays videos and sounds. */
-export const PLAYS = true;
 
 type Refused = { readonly state: ImageState; readonly relayed: boolean };
 
@@ -42,40 +42,21 @@ export type RecordingPlayerProps = {
   testID?: string;
 };
 
-/** Plays a file of this device by `play`, which gets an address in this page for as long as it is attached. */
-function attachKept(
-  file: () => Promise<Blob | null>,
-  play: (address: string) => () => void,
-  failed: () => void,
-): () => void {
-  let ended = false;
-  let end = () => {};
-  void file()
-    .catch(() => null)
-    .then((blob) => {
-      if (ended) return;
-      if (blob === null) return failed();
-      const address = URL.createObjectURL(blob);
-      const detach = play(address);
-      end = () => {
-        detach();
-        URL.revokeObjectURL(address);
-      };
-    });
-  return () => {
-    ended = true;
-    end();
-  };
-}
-
 /**
  * A video or a recording in its post, or the video of a story. Until a
  * person presses play, or `drive` says so, only the picture is fetched. Once
  * its post is no longer near, it neither plays nor loads.
  * What lies on somebody's own computer comes through the hub's relay. Where
- * the hub has none, or the relay fails, play asks before it goes there.
+ * the hub has none, or the relay fails, play asks before it goes there. A
+ * build without a player shows the card of a block it cannot show.
  */
-export function RecordingPlayer({
+export function RecordingPlayer(props: RecordingPlayerProps) {
+  const intl = useIntl();
+  if (PLAYS) return <Playing {...props} />;
+  return <UnsupportedCard text={intl.formatMessage({ id: "timeline.unsupported" })} />;
+}
+
+function Playing({
   recording,
   store,
   near,

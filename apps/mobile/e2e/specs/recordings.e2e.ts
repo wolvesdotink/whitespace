@@ -185,13 +185,13 @@ test("a sound shows its peaks behind its slider, and a video a plain bar", async
   await playFirst(video);
   await expect.poll(async () => (await media(video)).ended).toBe(true);
   const peaksOf = (player: Locator) =>
-    player.locator("div:has(> input[type=range])").locator("svg");
+    // Decoration, which no screen reader hears of.
+    player.locator("div:has(> input[type=range]) > [aria-hidden=true] svg");
   await expect(peaksOf(video)).toHaveCount(0);
 
   await button(sound, "recording.play").click();
   await expect.poll(async () => (await media(sound)).ended).toBe(true);
   await expect(peaksOf(sound)).toBeVisible();
-  await expect(peaksOf(sound)).toHaveAttribute("aria-hidden", "true");
   const slider = sound.getByRole("slider", { name: text("recording.position"), exact: true });
   const now = await at(sound);
   await page.keyboard.press("Tab");
