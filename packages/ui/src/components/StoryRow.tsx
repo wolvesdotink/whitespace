@@ -48,7 +48,13 @@ export function StoryRow({ items, onOpen, label, add, more, testID }: StoryRowPr
       testID={testID}
       horizontal
       showsHorizontalScrollIndicator={false}
-      contentContainerStyle={{ gap: theme.space.xs, alignItems: "center" }}
+      // The row clips what sticks out: room for a focus ring, which moves nothing.
+      style={{ margin: -theme.space.xs }}
+      contentContainerStyle={{
+        padding: theme.space.xs,
+        gap: theme.space.xs,
+        alignItems: "center",
+      }}
     >
       {add !== undefined && (
         <StoryRing

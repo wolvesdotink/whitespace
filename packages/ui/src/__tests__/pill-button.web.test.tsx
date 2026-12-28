@@ -5,6 +5,7 @@
 import { act, type ReactNode } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { PillButton } from "../components/PillButton";
+import { OwnWords } from "../components/Text";
 import { PHONE_METRICS } from "../test-utils";
 import { ThemeProvider } from "../theme/ThemeProvider";
 
@@ -184,4 +185,24 @@ test("a pill that is off with a describing text stays in the tab order, says it 
   expect(pill.getAttribute("aria-disabled")).toBe("true");
   await click(pill);
   expect(onPress).not.toHaveBeenCalled();
+});
+
+it("breaks a long word of our own with a hyphen, and never one of a name", async () => {
+  const labels = ["Selbstverletzung", "Hafenkulturverein"] as const;
+  const own = new Set<string>([labels[0]]);
+  const hyphens: string[] = [];
+  for (const label of labels) {
+    const pill = await show(
+      <OwnWords value={own}>
+        <PillButton testID="pill" label={label} onPress={jest.fn()} />
+      </OwnWords>,
+    );
+    const words = Array.from(pill.querySelectorAll("div")).find(
+      ({ childElementCount }) => childElementCount === 0,
+    );
+    hyphens.push(words ? getComputedStyle(words).getPropertyValue("hyphens") : "no words");
+    await act(async () => root?.unmount());
+    container?.remove();
+  }
+  expect(hyphens).toEqual(["auto", ""]);
 });

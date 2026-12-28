@@ -28,7 +28,7 @@ export {
   type TabBarProps,
   tabHitFlex,
 } from "./components/TabBar";
-export { Text, type TextProps, type TextTone } from "./components/Text";
+export { OwnWords, Text, type TextProps, type TextTone } from "./components/Text";
 export {
   TextCard,
   type TextCardProps,
