@@ -11,6 +11,10 @@ it.each([
   [`${WEB}/post-comments/${POST}`, `/post-comments/${POST}`],
   [`${WEB}/organisation-page/${"c".repeat(32)}`, `/organisation-page/${"c".repeat(32)}`],
   [`${WEB}/project-page/${"c".repeat(32)}`, `/project-page/${"c".repeat(32)}`],
+  [
+    `${WEB}/account-stories/${"c".repeat(32)}?story=${POST}`,
+    `/account-stories/${"c".repeat(32)}?story=${POST}`,
+  ],
   [`${WEB}/u/../delete-account`, null],
   [`${WEB}/u/%2e%2e/export-data`, null],
   [`${WEB}/u/a%2F..%2F..%2Frecovery-phrase`, null],

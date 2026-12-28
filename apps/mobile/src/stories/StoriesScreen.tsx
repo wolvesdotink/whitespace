@@ -30,6 +30,7 @@ import { publishedByHref, reportStoryHref, storyLikersHref } from "../people/rou
 import { useLeave } from "../people/useLeave";
 import { type AccountApi, isAccountId, type Story } from "../session/controller";
 import type { Problem } from "../session/problems";
+import { ShareButton } from "../share/ShareButton";
 import { readByline, storesFor, useSnapshot } from "../state/accountStores";
 import { highlightOf } from "../state/highlights";
 import { OwnViews } from "../views/OwnViews";
@@ -104,10 +105,13 @@ export function StoriesScreen({
   api,
   account,
   role = null,
+  first,
 }: {
   api: AccountApi;
   account: string;
   role?: Role | null;
+  /** The story to begin with, by id, instead of the oldest. */
+  first?: string;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -129,7 +133,7 @@ export function StoriesScreen({
   const [read, setRead] = useState<Read>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   // The story the person went to; `null` shows the first.
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(first ?? null);
   const next = useRef<ComponentRef<typeof Pressable>>(null);
   const close = useRef<ComponentRef<typeof Pressable>>(null);
   const start = useRef<FocusTarget>(null);
@@ -318,6 +322,17 @@ export function StoriesScreen({
 
   const isHighlight = own && story !== undefined && highlightOf(story, row.items) !== undefined;
 
+  // The shared story ended, or it was deleted or removed: another one shows in its place.
+  const sentGone =
+    first !== undefined &&
+    read.kind === "ready" &&
+    !read.unsupported.includes(first) &&
+    all.every(({ id }) => id !== first);
+
+  const share = story !== undefined && (
+    <ShareButton story={story.id} account={account} onAsk={() => setPlaying(false)} />
+  );
+
   const name = read.kind === "ready" ? read.name : null;
   let body: React.ReactElement | null;
   switch (read.kind) {
@@ -432,6 +447,13 @@ export function StoriesScreen({
             text={intl.formatMessage({ id: "stories.notKept" })}
           />
         )}
+        {sentGone && index === 0 && (
+          <Notice
+            testID="stories-sent-gone"
+            size="caption"
+            text={intl.formatMessage({ id: "stories.sentGone" }, { name: isolate(read.name) })}
+          />
+        )}
         {body}
         {answering && chosen !== null && name !== null && (
           <StoryAnswer
@@ -461,6 +483,7 @@ export function StoriesScreen({
                   label={intl.formatMessage({ id: "storyLikers.open" })}
                   onPress={() => router.push(storyLikersHref(story.id))}
                 />
+                {share}
                 <View style={{ maxWidth: "100%", justifyContent: "center" }}>
                   <KeepStep
                     key={`keep-${story.id}`}
@@ -521,6 +544,7 @@ export function StoriesScreen({
               mention={story.mentioned === api.account}
               onAsk={() => setPlaying(false)}
             />
+            {share}
           </View>
         )}
       </FieldScroll>

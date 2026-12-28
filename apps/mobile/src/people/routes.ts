@@ -92,6 +92,11 @@ export function reportProfileHref(account: string): Href {
   return { pathname: "/report/profile/[account]", params: { account } };
 }
 
+/** The live stories of an account, beginning with the one that somebody shares. */
+export function sharedStoryHref(account: string, story: string): Href {
+  return { pathname: "/account-stories/[account]", params: { account, story } };
+}
+
 /** The live stories of an account, by id. `role` is the account's own in that organisation. */
 export function storiesHref(account: string, role: Role | null = null): Href {
   return {

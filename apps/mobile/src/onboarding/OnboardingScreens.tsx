@@ -190,7 +190,17 @@ export function Welcome({
         {ended !== undefined && (
           <Text testID="welcome-ended">{intl.formatMessage({ id: endedMessage(ended) })}</Text>
         )}
-        {pageNeedsAccount !== null && <Text>{intl.formatMessage({ id: pageNeedsAccount })}</Text>}
+        {pageNeedsAccount !== null && (
+          <Text>{intl.formatMessage({ id: pageNeedsAccount.say })}</Text>
+        )}
+        {pageNeedsAccount?.report && (
+          <View style={{ alignItems: "flex-start" }}>
+            <PillButton
+              label={intl.formatMessage({ id: "visitor.report" })}
+              {...linkTo(pageNeedsAccount.report)}
+            />
+          </View>
+        )}
         <Text>{intl.formatMessage({ id: "welcome.body" })}</Text>
         <Text tone="muted">{intl.formatMessage({ id: "welcome.keys" })}</Text>
         {closed && <Text>{intl.formatMessage({ id: "welcome.closed" })}</Text>}
