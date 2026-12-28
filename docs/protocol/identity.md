@@ -612,7 +612,7 @@ Verifying, with the root key the verifier expects to be replaced, the account an
 5. The hub clock is more than 86400 seconds plus the skew after signed at: `expired`. So an envelope that a device kept and the person gave up cannot take effect later. It is more than 300 seconds before signed at: `not_yet_valid`. A change dated after C would verify for nobody.
 6. It records the envelope and the time C by the hub clock, makes the new root key the account's, writes down the revocations that are due, records the change as the revocation, at R = C, of every device key that does not go on and has none yet, and drops the other waiting ones.
 
-A person with openers sends their next list with the change, and the hub checks and records it in the same step (section 21.6). The request can also carry the first backup key statement of the new root key (messaging section 11.2), which the hub checks and records in this step too.
+A person with openers sends their next list with the change, and the hub checks and records it in the same step (section 21.6). The request can also carry the first backup key statement of the new root key (messaging section 11.2), which the hub checks and records in this step too, and it carries the backup keys of the earlier root keys (section 21.8).
 
 The change takes effect at C, with no delay. A key revoked before keeps its first revocation and its R (section 9.4). The hub MUST keep every change until it deletes the account.
 
@@ -1056,6 +1056,8 @@ The file `crates/ws-protocol/tests/vectors/identity-openers-v1.json` holds the v
 
 The file `crates/ws-protocol/tests/vectors/identity-approval-v1.json` holds the vectors of section 22: the `secret`, the `audience`, the `account`, the `root_key` and the seeds of the new device's two keys, and an exchange for each direction with its `code`, `box_name`, `offer` and `answer`, what is inside the answer, and for an `S` code the `nonce` and the `digits`. Sealing is randomized, so the reference tests keep the stored messages while they still open.
 
+The file `crates/ws-protocol/tests/vectors/identity-earlier-backups-v1.json` holds the vectors of section 21.8. `keys` gives each root key's seed with the seed of its backup key pair. Each of the `cases` has the `sealed` bytes, the `root_key` and the `account` that the device knows, and what it gets: the seeds, or the error. The stored bytes are kept as in the file before.
+
 The command that regenerates `identity-v1.json` is in its `regenerate` member:
 
 ```sh
@@ -1392,6 +1394,33 @@ A request ends after 7 days, for the hub and for the devices, because whoever ag
 Anybody who knows the hash of an opener's public key gets the answer of section 21.5: the account, the copy, which they cannot open, and the whole list with the names, days and credential ids of its openers. The hash comes from the opener's secret, and the hub, whoever reads its database and the account's devices know it.
 
 What a hub sees: how many openers an account has, their kinds, names, days and credential ids, and when each is used to sign in.
+
+### 21.8 The backup keys of earlier root keys
+
+The root secret also gives the key to which the account's devices seal their backups (messaging section 11.2). After a root key change every backup is still sealed to the key before. The device that makes the change has both root secrets in this moment, and seals each index anew once the hub recorded the change (messaging section 11.3). If it stops halfway, no opener gives the earlier root secret any more. So the change also brings the earlier backup keys, sealed for the new root key:
+
+| Offset | Field | Type | Rule |
+|---|---|---|---|
+| 0 | version | `u8` | 1 |
+| 1 | account | `bytes[16]` | the account id |
+| 17 | root key | `bytes[32]` | the key id of the new root key |
+| 49 | sealed seeds | the rest | XChaCha20-Poly1305: nonce, ciphertext, tag, with bytes 0 to 48 as associated data |
+
+The plaintext is 1 to 32 seeds of 64 bytes, each the `backup_seed` of messaging section 11.2: that of the root key before the new one, then those that the device opened from the copy for that one, newest first. No seed stands twice. 32 is the most root key changes of an account. The sealing key is BLAKE3 `derive_key` with the context `whitespace/identity/v1/earlier-backups` over the 32 bytes of the new root secret. It has no signature: only who has the root secret can make one that opens.
+
+Parsing: another version gives `unknown_version`; missing bytes, no seed and a part of one `malformed`; more than 32 `over_limit`. Opening, with the root key and the account that the device knows: `wrong_account`, `wrong_signer` for another root key, and `bad_signature` if it does not open.
+
+**What a device does.** Before a root key change it reads the copy that the hub has and opens it. It seals the seed of the root key that it replaces first, then those it opened, without duplicates and at most 31 of them, the oldest of which go first. So whoever had the root secret before cannot keep the owner from replacing it with a copy that is full. If the hub has a copy that does not open, the device tells the person that older backups may be lost, and seals the seed of the root key that it replaces alone. That is always possible, so a copy that does not open never stands in the way of a change. An opener at hand gives the root secret, and with it the copy, so any later touch can seal anew what is left. A device MUST wipe the seeds with the root secret. Once no index of the account is sealed to an earlier key any more, it tells the hub to delete the copy.
+
+**What the hub does.** It reads the open part, checks the account and the new root key, and refuses more seeds than this change has root keys before it, `over_limit`: one for the first change, two for the second. Their number follows from the length. Then it records the copy in the same step as the change. It MUST refuse a change without one, `earlier_backups_missing`, if it holds one: the seeds in it would be lost. It hands the copy to the account's devices only, and deletes it with the account, or when a device that is not new (section 9.7) says so and names the root key that the copy is for. So a device that finished late deletes no copy of a later change. After the deletion only the earlier root secret itself opens a backup that no device sealed anew. For a person who does not have it any more, that backup is lost.
+
+Decisions:
+
+- **The seeds of the backup keys, not the earlier root secrets.** Whoever opens the copy reads old backups and can sign nothing with it. Rejected: the shares of the old root secret, one for each opener, which would need a route, an end and a mark of their own.
+- **The device says when it can go.** Rejected: the hub looks whether an index is still sealed to an earlier key. The indexes belong to another module, and a device that is about to write one could not be seen.
+- **It is in no export.** Nobody can open it without the root secret, which the export never has, and the person's backups are not in the export either.
+
+A thief who has the root secret can bring a copy with false seeds. The hub cannot see that. They could as well delete the backups.
 
 ## 22. Approval by a device that is signed in
 
