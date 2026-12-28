@@ -122,6 +122,27 @@ it("says that a story may be published only once a run of it had no answer", asy
   expect(store.getSnapshot().unanswered).toBe(true);
 });
 
+it("counts its runs anew if each brings some bytes and then breaks off", async () => {
+  const { store, memory, time, publish } = setup();
+  await store.addPhoto(hill);
+  memory.imageStorySteps(LOST, LOST, LOST);
+  const arrived = [40, 80, 80];
+  const run = memory.api.publishImageStory;
+  memory.api.publishImageStory = (options) => {
+    const heldBytes = arrived.shift() ?? 0;
+    options.onProgress({ stage: "uploading", held: 0, total: 1, heldBytes, totalBytes: 120 });
+    return run(options);
+  };
+  void publish();
+  await flush();
+  const waits: (number | undefined)[] = [];
+  for (let step = 1; step <= 3; step += 1) {
+    waits.push(time.pending()[0]);
+    await time.advance(waits.at(-1) ?? 0);
+  }
+  expect(waits).toEqual([5_000, 5_000, 10_000]);
+});
+
 it("stops trying by itself after five runs, and a press starts the count again", async () => {
   const { store, memory, time, publish, said } = setup();
   await store.addPhoto(hill);

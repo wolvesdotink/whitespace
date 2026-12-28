@@ -130,13 +130,13 @@ Versions do not negotiate inside a request: there is no header that asks for ano
 
 The app also runs in a browser, which uploads to providers and downloads from them across origins. So every provider MUST support cross-origin requests as follows.
 
-Preflights. A provider MUST answer a CORS preflight, an `OPTIONS` request with `Access-Control-Request-Method`. An upload preflight is one for `POST /v1/uploads`. An object preflight is one for `GET` or `HEAD` of `/v1/objects/{content id}`. A browser sends an object preflight for a range that is not a single `bytes=first-` or `bytes=first-last` range, such as a suffix range.
+Preflights. A provider MUST answer a CORS preflight, an `OPTIONS` request with `Access-Control-Request-Method`. An upload preflight is one for `POST /v1/uploads`, or for `HEAD` or `DELETE` of it at a provider that takes uploads in parts. An object preflight is one for `GET` or `HEAD` of `/v1/objects/{content id}`. A browser sends an object preflight for a range that is not a single `bytes=first-` or `bytes=first-last` range, such as a suffix range.
 
-Browser clients MUST use Fetch credentials mode `omit` for provider requests. For an upload preflight, return `Access-Control-Allow-Headers: Whitespace-Grant, Content-Type`. For an object preflight requesting `Range`, return `Access-Control-Allow-Headers: Range` for any syntactically valid content id, regardless of whether it is served. Both preflights return 204 without checking credentials or a grant.
+Browser clients MUST use Fetch credentials mode `omit` for provider requests. For an upload preflight, return `Access-Control-Allow-Headers: Whitespace-Grant, Content-Type`, and `Whitespace-Upload-Offset` too if the provider takes uploads in parts (section 5.8). For an object preflight requesting `Range`, return `Access-Control-Allow-Headers: Range` for any syntactically valid content id, regardless of whether it is served. Both preflights return 204 without checking credentials or a grant.
 
 Each preflight answer also carries `Access-Control-Allow-Origin: *` and `Access-Control-Allow-Methods` naming the methods of the path. It MAY carry `Access-Control-Max-Age: 600`. That does not conflict with the `Cache-Control: no-store` of the object endpoint (section 8.5): a browser keeps preflight results in its CORS preflight cache, which is separate from the HTTP cache, and `Cache-Control` governs only the HTTP cache.
 
-Answers. A provider MUST send `Access-Control-Allow-Origin: *` on every answer of the upload, object and description endpoints, error answers included, so that the app can read the status and the problem body. This holds for every request the server dispatches to one of these endpoints. An answer to malformed HTTP that the server rejects before dispatch need not carry these headers (section 9); a browser does not send such requests, and sees a network error if it gets such an answer. On every answer of the object endpoint it also sends `Access-Control-Expose-Headers: Content-Range, Accept-Ranges, ETag, Retry-After`, and on every answer of the upload endpoint `Access-Control-Expose-Headers: Retry-After`. `Content-Length` and `Content-Type` are readable without it.
+Answers. A provider MUST send `Access-Control-Allow-Origin: *` on every answer of the upload, object and description endpoints, error answers included, so that the app can read the status and the problem body. This holds for every request the server dispatches to one of these endpoints. An answer to malformed HTTP that the server rejects before dispatch need not carry these headers (section 9); a browser does not send such requests, and sees a network error if it gets such an answer. On every answer of the object endpoint it also sends `Access-Control-Expose-Headers: Content-Range, Accept-Ranges, ETag, Retry-After`, and on every answer of the upload endpoint `Access-Control-Expose-Headers: Retry-After`, with `Whitespace-Upload-Offset` if it takes uploads in parts. `Content-Length` and `Content-Type` are readable without it.
 
 Uploads from a browser. A browser client sends the object as a body of fixed size, such as a `Blob`, and lets the user agent write the framing headers: the user agent sets `Content-Length` from the body, and a browser cannot send `Expect`. So a provider MUST NOT require `Expect: 100-continue` of any client, and a browser client does not set `Content-Length` itself: the header the user agent writes meets section 5.2.
 
@@ -159,7 +159,7 @@ The attacker can read, change, replay, delay and drop every message between any 
 | Request | Authenticated by | What a network attacker can do |
 |---|---|---|
 | provider description | nothing | Forge the limits, so that the hub issues grants that the provider refuses with `too_large`, or a client gives up on the provider. Forge the version list, see section 3.3. It cannot make a client trust the provider for anything, because nothing in the protocol rests on the description. |
-| upload | the grant | Read the grant and the object bytes, which belong to a post that is not published yet; media is public once published, and storage section 4 does not protect the confidentiality of media. A reader of the grant, here or from a log, learns the account, the device key id, the content id, the size and the media type, and can probe and fetch the object by its content id during the upload hold, before the post is published. It cannot upload other bytes with the grant. Replay the upload: the provider refuses the copy with `grant_in_use`, or accepts it in place of a failed original, which stores the same bytes. A slow upload can reserve a stolen grant first and cause the app to get `grant_in_use`. If the object remains unavailable, the app requests a new grant under section 5.5. Change the bytes: the provider refuses them with `hash_mismatch`. Change the answer: a forged failure makes the app retry and find the object present (section 5.5); a forged success is caught when the hub fetches the object (storage section 8). |
+| upload | the grant | Read the grant and the object bytes, which belong to a post that is not published yet; media is public once published, and storage section 4 does not protect the confidentiality of media. A reader of the grant, here or from a log, learns the account, the device key id, the content id, the size and the media type, and can probe and fetch the object by its content id during the upload hold, before the post is published. It cannot upload other bytes with the grant. Replay the upload: the provider refuses the copy with `grant_in_use`, or accepts it in place of a failed original, which stores the same bytes. A slow upload can reserve a stolen grant first and cause the app to get `grant_in_use`. If the object remains unavailable, the app requests a new grant under section 5.5. End an upload in parts, or add wrong bytes to it (section 5.8). Change the bytes: the provider refuses them with `hash_mismatch`. Change the answer: a forged failure makes the app retry and find the object present (section 5.5); a forged success is caught when the hub fetches the object (storage section 8). |
 | lease batch | each lease | Replay a batch: the provider refuses leases past their delivery window and repeats the others without effect (storage section 10.4). Drop or delay it: the hub sends it again, and objects fail toward deletion. Forge an acknowledgement in the answer: storage section 10.5 covers it. Change, swap or replace refusals, also with an older answer of the same length: refusals are not signed, so the hub treats them as hints and sends the leases again (section 6.4). |
 | download | nothing | See which content ids each address fetches. Change the bytes or any header: the viewer detects it by storage section 5.3 and tries another location. Forge a 404: the viewer tries another location. |
 | delist page | the hub grant key | Withhold or delay pages, or replay an earlier page for the same provider and cursor, which delays delistings and does nothing else (section 7.3). Forge an error answer: the provider treats it as a failed poll and retries the same cursor (section 7.1). It cannot add, remove or skip an entry, move the provider's cursor back, or pass off a page for another provider or another cursor. |
@@ -182,21 +182,21 @@ Anyone can send any request to a provider. A provider is protected as follows:
 
 ## 5. Upload
 
-### 5.1 Decision: one request per upload
+### 5.1 Decision: one request, or parts
 
-An upload is one HTTP request that carries the whole object. A failed upload starts again from the first byte.
+An upload is one HTTP request that carries the whole object. Every provider takes that, and a failed one starts again from the first byte. A provider MAY also take an object in parts, and keep what arrived while it waits for the next one (section 5.8).
 
-Why:
+Why both:
 
-- It is what storage section 10.3 describes. A reservation belongs to one upload, and a failed upload releases it at once, so that the app can retry with the same grant. A resumable upload needs a reservation and its staged bytes to outlive the connection. That needs rules the storage protocol does not have: how long an abandoned reservation is kept, who may resume it, and how a resumed upload proves it is the same one without a signature.
-- The grant already bounds the damage of a lost upload: the app retries with the same grant while it is valid.
-- Most objects are small. Photos are a few MiB, and video reaches viewers as HLS segments of at most 32 MiB (storage section 5.4).
+- Most objects are small. Photos are a few MiB, and a second try costs little. One request is the least a provider has to do.
+- A video of up to 4 GiB over an unstable link may never arrive in one request. With parts, a broken connection costs seconds.
+- Parts need no new right and no change to a grant. The grant is the proof that a part belongs to the upload, as it is for a whole object.
 
-Cost: a large original over a slow or unstable link may never finish. An upload must complete before its grant's validity ends, at most 3900 seconds after it was issued (storage section 10.3). At 8 Mbit/s that is about 3.6 GiB, at 1 Mbit/s about 465 MiB, whether or not uploads can resume. Section 14 lists this as an open question.
+Either way an upload must complete before its grant's validity ends, at most 3900 seconds after it was issued (storage section 10.3). At 8 Mbit/s that is about 3.6 GiB, at 1 Mbit/s about 465 MiB. Section 14 lists this as an open question.
 
 Rejected alternatives:
 
-- Resumable uploads, as in the resumable uploads draft of the IETF HTTP working group. Rejected for version 1 for the reasons above. A later version can add them when the storage protocol says how a reservation survives a connection.
+- The resumable uploads draft of the IETF HTTP working group, and tus. Both give each upload an address of its own, which is a second right to it beside the grant.
 - A chunked upload of separate objects, with a list object that names them. It changes what a content id names for originals, which every manifest relies on.
 
 ### 5.2 The request
@@ -249,7 +249,8 @@ The answer does not say whether this upload's bytes became the stored copy or th
 | `Content-Length` differs from the grant's size, or the bytes have another size | 422 | `size_mismatch` |
 | the bytes have another hash | 422 | `hash_mismatch` |
 | the content id is delisted, before the first byte or at step 2 | 403 | `delisted` |
-| a record exists for the grant id | 409 | `grant_in_use` |
+| a record exists for the grant id, or a later request took an upload in parts | 409 | `grant_in_use` |
+| a part starts at another offset than the one reached (section 5.8) | 409 | `offset_mismatch` |
 | the upload is over a limit of the provider at the reservation, or attaching the bytes at step 2 would give an account a charge over its byte limit (section 10) | 429 | `rate_limited`, with `Retry-After` |
 | the reservation was removed while the upload ran | 409 | `reservation_lost` |
 | the completion deadline passed at step 1 or step 2 | 403 | `expired` |
@@ -258,7 +259,7 @@ The answer does not say whether this upload's bytes became the stored copy or th
 
 ### 5.5 Dropped connections and retries
 
-If the connection ends before the body has ended, the transfer ended early (storage section 10.3): the provider discards the staged bytes and releases the reservation. It sends no answer, since there is no one to receive it. The grant is usable again once the release has run.
+If the connection ends before the body has ended, the transfer ended early (storage section 10.3): the provider discards the staged bytes and releases the reservation. It sends no answer, since there is no one to receive it. The grant is usable again once the release has run. An upload in parts waits instead (section 5.8).
 
 If the connection ends after the body has ended and before the answer arrived, the client cannot tell what happened. The provider finishes the steps it started, and the upload may have completed. So a client that got no answer:
 
@@ -301,6 +302,33 @@ Why:
 The grant's account and device key fields still let a provider account for storage and audit uploads (storage section 10.3).
 
 Rejected alternative: require a signed request whose audience is the provider id (identity section 10.2). It is possible: the audience rule already allows it. It protects nothing the grant does not, at the cost above.
+
+### 5.8 Uploads in parts
+
+A provider MAY implement this section. One that does names `Whitespace-Upload-Offset` in the `Access-Control-Allow-Headers` of its upload preflight (section 3.4). A client sends parts only to a provider that it knows to take them: another one refuses the first part with `size_mismatch`, or stores the object if that part is all of it.
+
+Every request goes to `{base}/v1/uploads` with the same `Whitespace-Grant` value. `Whitespace-Upload-Offset` is a count of bytes in decimal digits: in a request the place of its first byte in the object, in an answer the bytes that the provider has.
+
+| Request | What it does | Answer |
+|---|---|---|
+| `POST` with the offset, `Content-Length` and the bytes from there | begins the upload at offset 0, or goes on with it | `202` with the new offset, or `204` once the object is stored |
+| `HEAD` | asks how far the upload is | `204` with the offset, 0 if there is none |
+| `DELETE` | gives the upload up | `204`, also if there is none |
+
+What the provider does:
+
+1. A part passes steps 1 to 3 of section 5.3. The first one also passes step 4, without the check of its length, and reserves the grant's whole size. The part with the last byte ends the upload, with steps 6 and 7.
+2. **One request at a time.** A `POST` with an offset, a `HEAD` or a `DELETE` takes the upload from the request before it, also if that one still sends. The provider ends the write that request is in, writes none of its later bytes, and only then acts on the new request. The older request gets `409 grant_in_use`. If the write does not end in time, the new one gets `503 unavailable`.
+3. **Bytes count, not requests.** What arrived of a part that broke off stays. A part at another offset than the one reached gets `409 offset_mismatch`, and one that is empty or longer than what is missing gets `422 size_mismatch`. The provider writes nothing of either.
+4. **An answer with an offset** says that the upload is still there, whatever its status, and where to go on. `offset_mismatch` with 0 says that there is none. The offset changes with each part, so every answer of the upload endpoint carries `Cache-Control: no-store`.
+5. **Waiting.** Between two requests the upload keeps its reservation and its staged bytes, and counts against the account. A provider SHOULD wait 10 minutes after the last byte that arrived. A request that brings none, such as a `HEAD`, does not begin that time anew. No upload waits past the completion deadline: from then on a part gets `403 expired` without an offset, and `HEAD` gives 0. A provider MAY limit how many uploads wait, and lets go of the longest waiting one first, but SHOULD NOT let go of one for another within 15 seconds: it is only between two parts. It then discards the upload as one that ended early (storage section 10.3), as it does after `DELETE`, after a failure of its storage, and for an upload without a byte.
+6. A `POST` without the offset is a whole upload. While an upload in parts under its grant exists, it gets `409 grant_in_use`.
+
+A lost last answer. The provider has the object, and the grant has a completed record. If the client sends its last part again, no new upload begins: it gets `offset_mismatch` with 0, or `grant_in_use` if that part began at offset 0. `HEAD` gives 0. So a client that sent the last byte and finds nothing asks for the object itself, as in step 3 of section 5.5, before it begins again.
+
+The bytes are the client's claim until the end: a thief with the grant can end an upload, or add wrong bytes to it. The hash over the whole object finds them (`hash_mismatch`), and the app begins again. Nobody can read an unfinished upload.
+
+Decision: the provider need not keep an unfinished upload over a restart. Rejected: a promise to, which needs staged bytes that open again and a second read of them for the hash.
 
 ## 6. Leases
 
@@ -626,7 +654,7 @@ Codes of storage section 18, as a provider sends them:
 | `wrong_provider` | 403 | a grant for another provider |
 | `delisted` | 403 | an upload of a delisted content id |
 | `not_found` | 404 | an object the provider does not serve (section 8.4), or a path it does not know |
-| `grant_in_use` | 409 | an upload whose grant id has a record (storage section 10.3, step 4) |
+| `grant_in_use` | 409 | an upload whose grant id has a record (storage section 10.3, step 4), or a request that a later one with the same grant ended (section 5.8) |
 | `reservation_lost` | 409 | an upload whose reservation was removed while it ran |
 | `storage_full` | none | Inside a 200 lease batch answer, a per-lease refusal when accepting the lease would exceed the account's byte limit. |
 | `range_not_satisfiable` | 416 | on `GET` only, after the object was found servable: a range that starts at or after the end of the object, or `bytes=-0` at a provider that implements suffix ranges (section 8.2) |
@@ -642,6 +670,7 @@ Codes of this document:
 | `unknown_protocol_version` | 404 | a path under a protocol version the provider does not speak |
 | `method_not_allowed` | 405 | a method the path does not take; the answer carries `Allow` |
 | `request_timeout` | 408 | an upload that sent no byte for too long (section 5.6) |
+| `offset_mismatch` | 409 | a part of an upload that starts at another offset than the one reached; the answer carries the right one (section 5.8) |
 | `length_required` | 411 | an upload without `Content-Length` |
 | `precondition_failed` | 412 | on the object endpoint, an `If-Match` header that names no entity tag of the object (RFC 9110 section 13.1.1) |
 | `too_large` | 413 | an upload above the provider's max object size, a lease batch body above 8659044 bytes, or a valid lease batch with more leases than the provider's max lease batch (section 6.1) |
@@ -728,7 +757,7 @@ The vectors cover the bodies, not the behaviour of a provider. The conformance s
 
 This section is informative. It says what the provider in this repository does today, and what is still open.
 
-`crates/ws-storage` implements storage sections 10.3 to 17 without HTTP. `crates/ws-storage-http` serves this binding over it: an axum router with every endpoint, a connection loop, and the delist poller of section 7.1. `bins/ws-conformance` tests any implementation of this binding over HTTP, including the reference provider: its checks cover the description (3.2, 3.3), uploads and their refusals (5, 5.3, 5.4), leases and their acknowledgements (6, 6.3), downloads with ranges, conditionals and headers (8, 8.1, 8.2, 8.3, 8.4), CORS preflights and answer headers (3.4) and error responses (9).
+`crates/ws-storage` implements storage sections 10.3 to 17 without HTTP. `crates/ws-storage-http` serves this binding over it: an axum router with every endpoint, a connection loop, and the delist poller of section 7.1. `bins/ws-conformance` tests any implementation of this binding over HTTP, including the reference provider: its checks cover the description (3.2, 3.3), uploads and their refusals (5, 5.3, 5.4), leases and their acknowledgements (6, 6.3), downloads with ranges, conditionals and headers (8, 8.1, 8.2, 8.3, 8.4), CORS preflights and answer headers (3.4), uploads in parts where the provider takes them (5.8) and error responses (9).
 
 What the provider does that this binding relies on:
 
@@ -749,6 +778,7 @@ What the adapter adds:
 - The order of checks of sections 5.3 and 6.1, the answers of section 9, CORS (section 3.4), conditional requests and ranges (section 8.2), and `HEAD` answers with the headers of the `GET` (section 8.1).
 - Ending an active download when its object stops being live, also while its client reads nothing: the download's end signal first records a request to end the download, which the adapter reads under the lock that every write to the transport holds each time it admits a write, flush or shutdown. It then takes that lock and marks the connection aborted, before the provider's step goes on, and the connection loop drops the connection. So once the request is recorded, the adapter admits no write, flush or shutdown of the connection; a call it admitted before runs to completion first. The download stays stoppable until the transport has taken its last byte, also after the HTTP server dropped the body with the last chunk still in its own buffer. A host that runs the router in a server of its own must do the same, as the crate documentation says.
 - Limits on connections, uploads, downloads and lease batches at once, a total deadline for a lease body, and a write-idle deadline for downloads that counts only while bytes wait for the transport, so a slow storage read never ends a download whose client keeps reading (section 10). Each overload answers `unavailable` with `Retry-After` where an answer is still possible.
+- Uploads in parts (section 5.8), in the memory of the process: the open staged generation and the hash so far. One waits 10 minutes after its last byte; at most 2 of one account and 32 in all wait at once, counted once they have waited 15 seconds. A restart loses them.
 - A deadline for each delist poll, whatever the source of pages, and the alert of storage section 16.3 also while a poll is outstanding.
 - Answers before dispatch, as section 9 allows: HTTP that the connection loop cannot parse gets the empty `400`, `414` or `431` of the HTTP server, without CORS headers, and the connection closes. A client that does not send its header section within the header read timeout loses its connection without an answer. A connection over the connection limit gets `503 unavailable` with a problem body, `Retry-After` and `Access-Control-Allow-Origin: *`, unless 64 such refusals already wait for their clients; it is then closed without an answer.
 
@@ -765,7 +795,7 @@ What is still open:
 
 These are undecided. None of them blocks version 1 of this binding.
 
-1. Large uploads on slow links. An upload must finish within its grant's validity, at most 3900 seconds after it was issued (section 5.1). At 1 Mbit/s that is about 465 MiB, far below the 4 GiB limit for originals. Raising it needs a longer grant lifetime or resumable uploads, and resumable uploads need the storage protocol to say how a reservation survives a connection. Storage section 20, question 14, covers the lifetime.
+1. Large uploads on slow links. An upload must finish within its grant's validity, at most 3900 seconds after it was issued (section 5.1). At 1 Mbit/s that is about 465 MiB, far below the 4 GiB limit for originals. Parts (section 5.8) do not raise it: that needs a longer grant lifetime. Storage section 20, question 14, covers the lifetime.
 2. Relisting. Version 1 cannot undo a delisting at a provider, and a delisted content id can never be stored there again (section 7.1). A relisting would need its own entry in the list and a change to storage section 16.
 3. Provider authentication. The provider identity key signs only connection statements (storage section 6.7), so the description is unauthenticated and anyone can read any provider's delist list (sections 3.2 and 7.4). A signed description, and polls signed by the provider identity key with the hub as audience, would close both, and the hub SHOULD then require signed polls. A signed poll needs a form of the signed request of identity section 10 for a signer that has no account and no certificate. A provider could still read its own list. Storage section 20, question 7, asks for the same key to sign receipts.
 4. How the hub pushes delistings to viewers that hold cached objects, instead of waiting for the next fetch (section 7.2).

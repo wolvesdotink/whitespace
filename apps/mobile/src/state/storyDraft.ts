@@ -10,6 +10,7 @@ import type {
   SignedStory,
   StoryWords,
 } from "@whitespace/crypto";
+import type { MessageId } from "@whitespace/i18n";
 import type { OwnPartnership } from "../collaborations/partners";
 import type { Speaker } from "../compose/voices";
 import { PUBLISH_TYPE } from "../photos/plan";
@@ -38,6 +39,7 @@ import {
 import { KeptWords } from "./keptWords";
 import { type DraftRecording, RecordingFiles, recordingReady, takeBack } from "./recording";
 import { type Keeping, StoryArchive } from "./storyArchive";
+import { type Upload, UploadReport } from "./uploadReport";
 
 /** Nothing runs. `problem` is why the last send ended without the hub's yes, until the story changes. */
 type Open = { readonly kind: "open"; readonly problem: Problem | null };
@@ -50,6 +52,8 @@ type Sending = {
   readonly kind: "sending";
   readonly checking: boolean;
   readonly progress: PublishProgress | null;
+  /** The upload of a video, while it lasts. */
+  readonly upload: Upload | null;
 };
 /** A run stopped and can go on unchanged, as in the composer. */
 type Waiting = Extract<Publishing, { kind: "waiting" }>;
@@ -154,7 +158,7 @@ type MediaStory = PhotoStory | VideoStory;
 export type StoryDraft = TextStory | MediaStory;
 
 const OPEN: Open = { kind: "open", problem: null };
-const SENDING: Sending = { kind: "sending", checking: false, progress: null };
+const SENDING: Sending = { kind: "sending", checking: false, progress: null, upload: null };
 
 const EMPTY: TextStory = {
   kind: "text",
@@ -302,6 +306,8 @@ export class StoryDraftStore {
   /** Ends the wait for the next run of a story with media, which then does not start. */
   #endWait: () => void = () => {};
   readonly #recording: RecordingFiles;
+  /** Follows the runs of one story. */
+  #report = new UploadReport(() => {}, false);
   #part: PartToDeliver | null;
 
   constructor(
@@ -528,8 +534,8 @@ export class StoryDraftStore {
     const draft = this.#draft;
     if (!this.#open() || draft.kind === "text") return;
     if (draft.kind === "video" && draft.resumable !== null) {
-      const { uploads } = draft.resumable;
-      const run = { uploads, organisation: this.#organisationOf(draft) };
+      const { uploads, provider } = draft.resumable;
+      const run = { uploads, provider, organisation: this.#organisationOf(draft) };
       takeBack(this.#api, this.#recording, draft.recording, run);
     }
     this.#release(draft);
@@ -671,18 +677,28 @@ export class StoryDraftStore {
    */
   async #publishMedia(language: string | null): Promise<Keeping | null> {
     this.#endWait();
+    if (this.#draft.status.kind === "open") {
+      const say = (id: MessageId) => this.#announcer.say(id);
+      this.#report = new UploadReport(say, this.#draft.kind === "video");
+    }
+    const report = this.#report;
     let streak = 0;
     let checking = false;
     for (;;) {
       const draft = this.#draft;
       if (draft.kind === "text") return null;
       const show = (progress: PublishProgress | null) =>
-        this.#set({ ...draft, status: { kind: "sending", checking, progress } });
+        this.#set({
+          ...draft,
+          status: { kind: "sending", checking, progress, upload: report.upload },
+        });
       show(null);
       const abort = new AbortController();
       this.#abort = abort;
       const ended = await this.#run(draft, language, abort.signal, (progress) => {
-        if (!abort.signal.aborted) show(progress);
+        if (abort.signal.aborted) return;
+        if (report.told(progress)) streak = 0;
+        show(progress);
       });
       // An answer that was read as the person stopped starts no other run.
       const stopped = abort.signal.aborted && ended.kind === "retry";
@@ -727,7 +743,7 @@ export class StoryDraftStore {
             if (!checking) this.#announcer.say("compose.wait.scan");
             checking = true;
             const next = afterRun(draft, answer.resumable, false);
-            this.#set({ ...next, status: { kind: "sending", checking, progress: null } });
+            this.#set({ ...next, status: { ...SENDING, checking } });
             if (!(await this.#waited((answer.after ?? 5) * 1000))) return null;
             break;
           }
@@ -737,10 +753,12 @@ export class StoryDraftStore {
           const dueAt = wait === null ? null : this.#clock.now() + wait;
           this.#set({
             ...afterRun(draft, answer.resumable, lostAnswer(answer.reason)),
-            status: { kind: "waiting", reason: answer.reason, dueAt },
+            status: { kind: "waiting", reason: answer.reason, dueAt, upload: report.upload },
           });
           if (wait === null) this.#announcer.say("compose.wait.stopped");
-          else if (streak === 1) this.#announcer.say("storyWriter.paused");
+          else if (streak === 1 && !report.pause(answer.reason)) {
+            this.#announcer.say("storyWriter.paused");
+          }
           if (wait === null || !(await this.#waited(wait))) return null;
         }
       }

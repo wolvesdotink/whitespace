@@ -341,7 +341,7 @@ Decision: the hints stay apart from the signed facts, named as the hub's. Reject
 
 `publishPost` uploads each original under a grant of `POST /media/grants` to the base URL the grant names, with the headers `Whitespace-Grant` and `Content-Type: application/octet-stream`. The bytes come from the app through `bytes(contentId)` and are hashed again before they go, so a file changed on disk ends in `bytes_changed`, not in a manifest that names other bytes.
 
-The clean copy of a video or of a file of sound can be 1 GiB, so it goes to `fetch` as the `Blob` it is and is never whole in memory. Its content id was made while it was written, and the provider checks what arrives. An upload that broke off starts again from its first byte (binding section 5.1), so it gets a new grant with all its time.
+The clean copy of a video or of a file of sound can be 1 GiB, so it goes to `fetch` as the `Blob` it is and is never whole in memory. Its content id was made while it was written, and the provider checks what arrives. If the grant says `parts`, it goes in parts of 4 MiB (binding section 5.8): after a cut the upload asks how far it came and goes on from there under the same grant, at once while bytes arrive and otherwise in the next run. Without `parts`, or once the provider let go of what it had, it starts again from its first byte, so it gets a new grant with all its time. Photos, attachments and backups go in one request: a second try of them costs little. `dropUpload` gives up what the provider holds of an unfinished upload, for a file that the person took out of the draft; without it the bytes go ten minutes after the last one.
 
 Each answer and the result it gives. "Fake" names a test of `test/publish.test.ts` against the fake hub of `test/world.ts`, "real" one of `test/limits.hub.test.ts` or `test/media.hub.test.ts` against `ws-api`'s test hub and its hosted provider. Codes the hub answers come back typed: `mediaProblemCodes` and `postProblemCodes` of `@whitespace/api-client`.
 
@@ -362,6 +362,9 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | `POST /media/grants` | a grant that has already expired by the device clock | `refused`, `device_clock`, naming the original. At most one more grant per original and run, so a clock far ahead of the hub's never loops | fake |
 | upload | 204 | held | fake; real |
 | upload | no answer | `HEAD`: 200 is held, otherwise `retry`, `network` (binding section 5.5) | fake; real (a body cut in half) |
+| a part of an upload | 202 with the offset reached | the next part from there | fake |
+| a part of an upload | no answer | `HEAD /v1/uploads`: more bytes than before go on from there; a 429 or 503 is `retry` with its `Retry-After`; otherwise the object is asked for as above | fake; real (from a page in Chromium) |
+| a part of an upload | 409 `offset_mismatch` | with another offset than 0 on from there, or `retry`, `unexpected` if that is no further; with 0 `HEAD` of the object: 200 is held, 404 a new grant | fake |
 | upload | 409 `grant_in_use` | `HEAD`: 200 is held; 404 counts a round and gives `retry`, `upload_running`; the third round asks for a new grant | fake; real (a grant used twice) |
 | upload | 429 `rate_limited`, 503 `unavailable` | `retry` with `Retry-After`, at most until the grant expires and at most 300 | fake; real (from a page in Chromium) |
 | upload | 409 `reservation_lost`, 408 `request_timeout`, 500 `provider_failure`, other 5xx | `retry`, `unavailable` | fake |
@@ -420,7 +423,7 @@ A provider that sends a byte every 29 seconds holds one attempt that long at mos
 
 Decision: this package owns the HTTP code of media: the grant, the upload, the registration, the publication, the abandon and the download. Each request is a step of `PendingPost` or of a download check, and the envelopes, content ids and checks it sends and verifies are this package's. Rejected: a package of its own over `@whitespace/crypto` and `@whitespace/api-client`, which would split one state machine and its tests across two packages and export the internals each step needs.
 
-Decision: progress is counted per original, not per byte. Rejected: byte progress of the upload body, which `fetch` does not report.
+Decision: progress counts what a provider said it has: whole originals, and the parts of a video or a sound. Rejected: byte progress of the upload body, which `fetch` does not report.
 
 Decision: the manifest of a post is its own report of a video or a file of sound: the hub starts the check at the first registration. Rejected: `PUT` and `GET /media/scans`, two more requests and a state of their own, which only a story needs, because its manifest may not be older than 300 seconds.
 
@@ -484,7 +487,7 @@ Decision: the client assumes that the hub runs with the default request timeout,
 
 #### The state machine
 
-Each original: `needs_grant`, `granted` (with `sent` once an upload under it may have reached the provider, and the rounds of `grant_in_use`), `held`; before `held`, `altered` counts the uploads the provider found changed. The manifest: none, signed (with `sentAt`), registered. The post: none, signed (with `sentAt`). Beside them, the retired manifests, each with its envelope, `registered` and `sentAt`, and `abandoned`.
+Each original: `needs_grant`, `granted` (with `sent` once an upload under it may have reached the provider, the rounds of `grant_in_use`, and for an upload in parts the bytes `reached`), `held`; before `held`, `altered` counts the uploads the provider found changed. The manifest: none, signed (with `sentAt`), registered. The post: none, signed (with `sentAt`). Beside them, the retired manifests, each with its envelope, `registered` and `sentAt`, and `abandoned`.
 
 | Request | Sent when | Answer | Lost answer |
 |---|---|---|---|
@@ -492,7 +495,8 @@ Each original: `needs_grant`, `granted` (with `sent` once an upload under it may
 | `DELETE /media/manifests/{manifest_id}` | then, for each retired manifest registered, or sent 641 seconds or more before | 204 or `manifest_not_found`: removed from `retired` | `retry`, the manifest stays retired |
 | `POST /media/grants` | an original is `needs_grant` | `granted`, `sent` false. A grant that has already expired by the device clock: `device_clock` | `retry`; the next run asks again, and an unused grant expires |
 | `POST {base}/v1/uploads` | `granted`, after `sent` is stored | 204: `held`. See "Upload and download" for the other codes | `HEAD` at once: 200 is `held`, otherwise `retry` with `sent` kept |
-| `HEAD {base}/v1/objects/{id}` | `granted` with `sent` | 200: `held`. 404: upload. 429 and 503: `retry` with the `Retry-After` seconds | `retry` |
+| `HEAD {base}/v1/uploads` | `granted` with `sent` and `parts`, for a video or a sound | more than 0: the next part from there, `reached` stored. 0: the object is asked for, below | `retry` |
+| `HEAD {base}/v1/objects/{id}` | `granted` with `sent` | 200: `held`. 404: upload, and for a video or a sound `needs_grant`. 429 and 503: `retry` with the `Retry-After` seconds | `retry` |
 | `PUT /media/manifests/{manifest_id}` | all `held`, the manifest signed and stored, after `sentAt` is stored | 200 or 201: registered, `sentAt` null. `manifest_deleted`: `abandoned`, nothing new is signed. Any answer below 500: `sentAt` put back | `retry`, `sentAt` kept; the next run sends the same manifest |
 | `PUT /posts/{post_id}` | registered (or no images), the post signed and stored, after `sentAt` is stored | 200 or 201: `published`. A refusal: by `postAnswers`, below; any answer below 500 puts `sentAt` back | `retry`, `sentAt` kept; the next run sends the same post |
 | `GET /posts/{post_id}` | by `abandonPost`, if a post is signed | 200: `published`. 404 `post_not_found`: a text post sent without an answer is `in_flight` while the answer's `Date` is before `sentAt` + 371, and `retry` if the answer has no `Date` to read; otherwise go on | `retry` |

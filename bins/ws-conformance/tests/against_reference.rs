@@ -201,6 +201,7 @@ const FAULTS: &[Fault] = &[
         &[
             "upload under a valid grant",
             "second upload of the same bytes converges",
+            "upload in parts",
             "download returns the uploaded bytes",
             "download headers",
             "HEAD gives the headers of the GET",
@@ -257,6 +258,29 @@ const FAULTS: &[Fault] = &[
             }
         },
         &["upload refused: body shorter than grant size"],
+    ),
+    (
+        "takes a part at another offset",
+        |x| {
+            if x.refuses("offset_mismatch") {
+                x.accept();
+            }
+        },
+        &["upload in parts"],
+    ),
+    (
+        "takes no uploads in parts, and says so",
+        |x| {
+            if x.is(Method::OPTIONS, "/v1/uploads", 204) {
+                x.set(
+                    "access-control-allow-headers",
+                    "Whitespace-Grant, Content-Type",
+                );
+            } else if x.asked.contains_key("whitespace-upload-offset") {
+                x.status = StatusCode::UNPROCESSABLE_ENTITY;
+            }
+        },
+        &[],
     ),
     (
         "takes other bytes than the grant names",
@@ -323,6 +347,7 @@ const FAULTS: &[Fault] = &[
             }
         },
         &[
+            "upload in parts",
             "download returns the uploaded bytes",
             "download headers",
             "HEAD gives the headers of the GET",

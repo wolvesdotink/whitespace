@@ -1,4 +1,3 @@
-import type { PublishProgress } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import { Notice, Panel, PillButton, Text, TextField, useTheme, webElement } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
@@ -14,7 +13,6 @@ import { ActionScreen } from "../components/ActionScreen";
 import { Choice } from "../components/Choice";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { formatBytes } from "../footprint/format";
 import { isolate } from "../i18n/isolate";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
@@ -38,6 +36,7 @@ import {
   type PendingKind,
   type PickRefusal,
 } from "../state/draft";
+import { isCut } from "../state/uploadReport";
 import { TopicChoice } from "../topics/TopicChoice";
 import { TOPIC_NAMES } from "../topics/topics";
 import { AdvertisingChoice } from "./AdvertisingChoice";
@@ -48,6 +47,7 @@ import { RecordingDraft, recordingRefusalText, wordsProblem } from "./RecordingD
 import type { ComposeProblem, PhotoFault } from "./refusals";
 import { altRoomOf, deviceLanguages, roomOf } from "./rules";
 import { useStanding } from "./standing";
+import { UploadBar } from "./UploadBar";
 import { VoiceChoice } from "./VoiceChoice";
 import { languagesOf } from "./voices";
 
@@ -74,22 +74,22 @@ const FAULTS: Record<PhotoFault, MessageId> = {
   shape: "compose.photo.fault.shape",
 };
 
-/** How much is left to send, while a video or a sound uploads. */
-export function recordingUpload(intl: IntlShape, progress: PublishProgress): string {
-  const size = formatBytes(intl, BigInt(progress.totalBytes - progress.heldBytes));
-  return intl.formatMessage({ id: "compose.progress.recording" }, { size });
-}
-
 /** Why a post or a story waits, and when the app tries again, if by itself. */
 export function WaitingStatus({
   reason,
   dueAt,
+  upload,
 }: Omit<Extract<Draft["publishing"], { kind: "waiting" }>, "kind">) {
   const intl = useIntl();
   const theme = useTheme();
   return (
     <View testID="compose-waiting" style={{ gap: theme.space.xs }}>
-      <Text>{intl.formatMessage({ id: WAIT_REASONS[reason] })}</Text>
+      {upload !== null && <UploadBar upload={upload} />}
+      <Text>
+        {intl.formatMessage({
+          id: isCut(reason, upload) ? "compose.upload.gone" : WAIT_REASONS[reason],
+        })}
+      </Text>
       <Text tone="muted">
         {dueAt === null
           ? intl.formatMessage({ id: "compose.wait.stopped" })
@@ -639,7 +639,8 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
       break;
   }
 
-  const progress = publishing.kind === "sending" ? publishing.progress : null;
+  const { progress, upload } =
+    publishing.kind === "sending" ? publishing : { progress: null, upload: null };
   const held = heldMessage(publishing, state.pending, part !== undefined);
   const kit = api.photos;
   // Nobody can play the recording of a draft yet, so nobody could approve it.
@@ -696,6 +697,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
           </View>
         </View>
       )}
+      {upload !== null && <UploadBar upload={upload} />}
       {publishing.kind === "sending" && (
         // Not live: the store says once that the post is on its way, and
         // a line read at each upload would talk over the person. Before
@@ -703,8 +705,8 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
         <Text testID="compose-progress" tone="muted">
           {publishing.checking && progress?.stage !== "publishing"
             ? intl.formatMessage({ id: "compose.wait.scan" })
-            : progress?.stage === "uploading" && recording !== null
-              ? recordingUpload(intl, progress)
+            : upload !== null
+              ? intl.formatMessage({ id: "compose.progress.recording" })
               : progress?.stage === "uploading"
                 ? intl.formatMessage(
                     { id: "compose.progress.uploading" },

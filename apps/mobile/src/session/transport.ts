@@ -43,6 +43,14 @@ export function uploadTimeout(bytes: number): number {
   return 30_000 + Math.min(Math.ceil((bytes / (8 * 1024)) * 1000), 4_200_000);
 }
 
+/**
+ * How long one part of a video or a file of sound may take. A line that
+ * carries nothing any more, as after a change from Wi-Fi to mobile data, can
+ * look alive for much longer. A part cut off here costs nothing: what arrived
+ * of it stays, and the upload goes on from there.
+ */
+export const PART_TIMEOUT_MS = 120_000;
+
 /** The size of a request body, where it is bytes. */
 function bodySize(body: RequestInit["body"]): number {
   if (body instanceof Blob) return body.size;
@@ -50,14 +58,17 @@ function bodySize(body: RequestInit["body"]): number {
   return 0;
 }
 
-/** The time limit of one request: longer for the publication of a post, the check of a website or of a person's own computer, a photo through the relay, an upload and the account export. */
+/** The time limit of one request: longer for the publication of a post, the check of a website or of a person's own computer, a photo through the relay, an upload, a part of one and the account export. */
 export function timeoutOf(input: string, init: RequestInit): number {
   const path = input.split(/[?#]/, 1)[0] ?? "";
   const method = init.method?.toUpperCase();
   if (method === "PUT" && /\/posts\/[^/]+$/.test(path)) return PUBLISH_TIMEOUT_MS;
   if (method === "POST" && /\/(website\/check|media\/nodes)$/.test(path)) return PUBLISH_TIMEOUT_MS;
   if (method === "GET" && /\/media\/relay(-for-members)?\//.test(path)) return PUBLISH_TIMEOUT_MS;
-  if (method === "POST" && /\/v1\/uploads$/.test(path)) return uploadTimeout(bodySize(init.body));
+  if (method === "POST" && /\/v1\/uploads$/.test(path)) {
+    const part = new Headers(init.headers).has("Whitespace-Upload-Offset");
+    return part ? PART_TIMEOUT_MS : uploadTimeout(bodySize(init.body));
+  }
   if (method === "POST" && /\/identity\/accounts\/[^/]+\/export$/.test(path)) {
     return EXPORT_TIMEOUT_MS;
   }

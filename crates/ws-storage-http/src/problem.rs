@@ -27,7 +27,7 @@ pub fn status_of(code: &str) -> StatusCode {
         "not_found" | "unknown_protocol_version" => StatusCode::NOT_FOUND,
         "method_not_allowed" => StatusCode::METHOD_NOT_ALLOWED,
         "request_timeout" => StatusCode::REQUEST_TIMEOUT,
-        "grant_in_use" | "reservation_lost" => StatusCode::CONFLICT,
+        "grant_in_use" | "reservation_lost" | "offset_mismatch" => StatusCode::CONFLICT,
         "length_required" => StatusCode::LENGTH_REQUIRED,
         "too_large" => StatusCode::PAYLOAD_TOO_LARGE,
         "unsupported_media_type" => StatusCode::UNSUPPORTED_MEDIA_TYPE,

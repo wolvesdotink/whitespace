@@ -150,6 +150,9 @@ pub struct GrantView {
     pub base_url: String,
     /// Whether `provider_id` is the account's own storage node.
     pub own_node: bool,
+    /// Whether that provider takes the object in parts (section 5.8 of
+    /// docs/protocol/storage-http.md).
+    pub parts: bool,
     /// When the grant stops being valid, by the hub clock, in seconds since
     /// the Unix epoch.
     pub expires_at: u64,
@@ -478,6 +481,8 @@ async fn post_grant(
                 .as_bytes(),
         ),
         own_node: issued.provider != hosted.provider_id(),
+        // A node may be older than the parts.
+        parts: issued.provider == hosted.provider_id(),
         base_url: node
             .filter(|node| node.provider == issued.provider)
             .map_or_else(|| hosted.base_url().to_owned(), |node| node.base_url),

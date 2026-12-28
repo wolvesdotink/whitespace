@@ -656,18 +656,24 @@ async fn the_storage_routes_keep_their_own_cors(pool: PgPool) {
         .send(preflight(
             "POST",
             "/hosted-storage/v1/uploads",
-            "whitespace-grant, content-type",
+            "whitespace-grant, content-type, whitespace-upload-offset",
         ))
         .await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
     assert_cors_check_passes(&reply);
-    assert_eq!(reply.header("access-control-allow-methods"), "POST");
+    assert_eq!(
+        reply.header("access-control-allow-methods"),
+        "POST, HEAD, DELETE"
+    );
     assert_eq!(
         reply.header("access-control-allow-headers"),
-        "Whitespace-Grant, Content-Type"
+        "Whitespace-Grant, Content-Type, Whitespace-Upload-Offset"
     );
     assert_eq!(reply.header("access-control-max-age"), "600");
-    assert_eq!(reply.header("access-control-expose-headers"), "Retry-After");
+    assert_eq!(
+        reply.header("access-control-expose-headers"),
+        "Retry-After, Whitespace-Upload-Offset"
+    );
 
     // An object answer exposes the binding's headers, not the API's.
     let object = format!("/hosted-storage/v1/objects/{}", "a".repeat(52));

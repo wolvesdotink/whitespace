@@ -28,7 +28,12 @@ import {
   unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { POST_SETTLED_SECS } from "../src/publish.ts";
+import {
+  type GrantProvider,
+  OriginalUpload,
+  POST_SETTLED_SECS,
+  type UploadState,
+} from "../src/publish.ts";
 import { Drafts } from "./drafts.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
 import { exifLocation, png } from "./png.ts";
@@ -353,6 +358,55 @@ test("an image with location metadata is refused, naming the object", async () =
     kind: "refused",
     refusal: { code: "image_location_metadata", objects: [crypto.contentIdText(image)] },
   });
+});
+
+test("a video goes up in parts of 4 MiB, and goes on from the middle of one after a cut", async () => {
+  const { client } = await newAccount();
+  const mib = 1 << 20;
+  const film = new Uint8Array(9 * mib).map((_, i) => (i * 31 + (i >> 12)) % 251);
+  const id = crypto.contentIdText(film);
+  const parts: [from: number, status: number][] = [];
+  const upload = async (input: string, init: RequestInit) => {
+    const from = new Headers(init.headers).get("Whitespace-Upload-Offset");
+    if (from === null || !(init.body instanceof Blob)) return fetch(input, init);
+    // Of the second part one MiB arrives, and no answer comes back.
+    const cut = parts.length === 1;
+    const response = await fetch(input, cut ? { ...init, body: init.body.slice(0, mib) } : init);
+    parts.push([Number(from) / mib, response.status]);
+    if (cut) throw new TypeError("the connection broke");
+    return response;
+  };
+  let state: UploadState = { step: "needs_grant", altered: 0 };
+  let provider: GrantProvider | null = null;
+  const run = new OriginalUpload({
+    crypto,
+    client,
+    fetch: upload,
+    clock: systemClock,
+    contentId: id,
+    size: film.length,
+    mediaType: "video/mp4",
+    bytes: async () => new Blob([film]),
+    state: () => state,
+    setState: async (next) => {
+      state = next;
+    },
+    provider: () => provider,
+    setProvider: async (next) => {
+      provider = next;
+    },
+  });
+  expect(await run.run()).toBeNull();
+  expect(parts).toEqual([
+    [0, 202],
+    [4, 202],
+    [5, 204],
+  ]);
+  // The provider checked the content id over all parts before it stored the object.
+  const object = await fetch(`${running().url}/hosted-storage/v1/objects/${id}`, {
+    method: "HEAD",
+  });
+  expect(object.headers.get("Content-Length")).toBe(String(film.length));
 });
 
 test("an abandoned post leaves no manifest at the hub", async () => {
