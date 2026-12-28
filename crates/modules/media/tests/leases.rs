@@ -448,6 +448,7 @@ async fn a_lower_term_after_a_restart_defers_the_renewal(pool: PgPool) {
         .assert_status(StatusCode::CREATED);
     let until = START + long;
     let due = until - long / 2 - RENEW_MARGIN_SECS;
+    site.name_manifest(&ContentId::of(&envelope), true).await;
     drop(site);
 
     // The restart, with the shortest term.

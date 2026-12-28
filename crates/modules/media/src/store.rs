@@ -407,6 +407,7 @@ pub(crate) mod previews;
 pub(crate) mod publish;
 pub(crate) mod relay;
 pub(crate) mod renditions;
+pub(crate) mod unposted;
 mod video;
 
 use std::sync::Arc;
@@ -2155,8 +2156,8 @@ async fn record(
     let account = manifest.account();
     sqlx::query(
         "INSERT INTO media.manifests (manifest_id, account, signer_key_id, received_at,
-                                      expires_at, envelope)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+                                      expires_at, envelope, ask_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $4 + $7)",
     )
     .bind(id)
     .bind(&account.as_bytes()[..])
@@ -2164,6 +2165,7 @@ async fn record(
     .bind(db_time(received_at)?)
     .bind(manifest.expires_at().map(db_time).transpose()?)
     .bind(signed.as_bytes())
+    .bind(db_time(UnixTime::from_secs(unposted::UNPOSTED_SECS))?)
     .execute(&mut **tx)
     .await?;
     for (position, entry) in manifest.objects().iter().enumerate() {
@@ -2737,6 +2739,8 @@ pub struct RenewReport {
     /// Leases that failed to renew this time. Each is tried again after a
     /// backoff.
     pub failed: u32,
+    /// Manifests deleted because nobody published with them in seven days.
+    pub unposted: u32,
     /// Rows of expired grants removed.
     pub grants_reclaimed: u64,
 }

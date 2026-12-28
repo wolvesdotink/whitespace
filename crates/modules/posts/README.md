@@ -85,7 +85,7 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `bad_signature` | 403 | The post's or the manifest's signature does not verify |
 | `wrong_account` | 403 | The post names another account than the request, which is no organisation the caller may publish for, or the manifest another account than the post |
 | `not_yet_valid` | 422 | The post's or the manifest's created at is more than 300 seconds after the hub clock |
-| `manifest_mismatch` | 409 | The hub holds no manifest of the id the post names: it never accepted one, or its account deleted it |
+| `manifest_mismatch` | 409 | The hub holds no manifest of the id the post names: it never accepted one, its account deleted it, or the hub did because nobody published with it for seven days |
 | `expired` | 422 | The manifest's expiry, plus 300 seconds, has passed |
 | `expiring_manifest` | 422 | The manifest is a story's, with an expiry |
 | `unknown_source` | 422 | A block names no original of the manifest |

@@ -1069,11 +1069,16 @@ async fn a_late_renewal_finds_the_photo_and_until_then_nobody_is_served_it(pool:
     // finds the object live again and not yet charged to its account.
     let wren = world.site.creator(account(2), 2).await;
     world.upload(&wren, &bytes).await;
+    let theirs = wren.manifest(&[&bytes]);
     world
         .site
-        .register(&wren, &wren.manifest(&[&bytes]))
+        .register(&wren, &theirs)
         .await
         .assert_status(StatusCode::CREATED);
+    for envelope in [&envelope, &theirs] {
+        let posted = ContentId::of(envelope);
+        world.site.name_manifest(&posted, true).await;
+    }
     let mut ends = START + TERM;
     for (case, late, restart, max_stored_bytes) in [
         ("within the skew", 299, true, 1_000_000),

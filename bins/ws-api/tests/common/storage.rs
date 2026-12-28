@@ -131,6 +131,17 @@ pub async fn upload_and_register(
         .to_text()
 }
 
+/// Has the hub ask now who needs each manifest, and returns how many it deleted
+/// because nobody does.
+pub async fn delete_unposted(setup: &Setup) -> u32 {
+    sqlx::query("UPDATE media.manifests SET ask_at = 0")
+        .execute(setup.state.pool())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let report = ws_media::renew_leases(&setup.state).await;
+    report.unwrap_or_else(|err| panic!("{err}")).unposted
+}
+
 /// Uploads `bytes` under `grant`.
 pub async fn upload(setup: &Setup, grant: &str, bytes: &[u8]) {
     let envelope = URL_SAFE_NO_PAD

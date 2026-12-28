@@ -1980,8 +1980,8 @@ class Run {
         continue;
       }
       if (error instanceof ApiProblem && error.is("manifest_deleted")) {
-        // Only the account deletes its manifests: the draft was
-        // abandoned. Nothing new is signed for it.
+        // The draft was abandoned, or it waited for seven days and the hub
+        // deleted what nobody published with. Nothing new is signed for it.
         await this.set({ abandoned: true });
         throw new Stop({ kind: "abandoned" });
       }
