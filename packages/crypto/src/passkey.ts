@@ -23,12 +23,14 @@ export type NewPasskey = {
 /**
  * Why there is no secret.
  *
- * - `unsupported`: this browser has no passkeys.
+ * - `unsupported`: this browser or phone has no passkeys, or none with a
+ *   secret, as an iPhone before iOS 18.
  * - `dismissed`: the person closed the sheet, waited too long, or has no
- *   passkey that fits. A browser does not say which.
+ *   passkey that fits. A browser and an iPhone do not say which.
  * - `already_there`: the provider has a passkey of this account.
  * - `no_secret`: the provider keeps the passkey and has no PRF.
- * - `failed`: anything else, such as a page on another host than the passkeys.
+ * - `failed`: anything else, such as a page on another host than the
+ *   passkeys, or a phone app that the host does not name.
  */
 export type PasskeyFailure = {
   readonly ok: false;
@@ -72,9 +74,9 @@ export function passkeyHost(webAppUrl: string | undefined): string {
 
 /** The passkeys of `host` in a browser. The page has to stand on that host or below it. */
 export function browserPasskeys(host: string): Passkeys {
-  return {
-    async create({ account, name, existing }) {
-      const made = await ask(() =>
+  return passkeysOf(
+    ({ account, name, existing }) =>
+      ask(() =>
         navigator.credentials.create({
           publicKey: {
             rp: { id: host, name: "Whitespace" },
@@ -91,11 +93,9 @@ export function browserPasskeys(host: string): Passkeys {
             extensions: { prf: { eval: { first: PRF_INPUT } } },
           },
         }),
-      );
-      return "reason" in made ? made : { ok: true, id: made.id, secret: made.secret };
-    },
-    async open(ids = []) {
-      const used = await ask(() =>
+      ),
+    (ids) =>
+      ask(() =>
         navigator.credentials.get({
           publicKey: {
             rpId: host,
@@ -105,7 +105,61 @@ export function browserPasskeys(host: string): Passkeys {
             extensions: { prf: { eval: { first: PRF_INPUT } } },
           },
         }),
-      );
+      ),
+  );
+}
+
+/** What a phone answers: an answer, or why there is none. */
+type PhoneAnswer = Answer | { readonly reason: PasskeyFailure["reason"] };
+
+/** The app's native module `WhitespacePasskey` (apps/mobile/modules/passkey). */
+export type PasskeyModule = {
+  create(
+    host: string,
+    account: Uint8Array,
+    name: string,
+    existing: readonly Uint8Array[],
+    input: Uint8Array,
+  ): Promise<PhoneAnswer>;
+  open(host: string, ids: readonly Uint8Array[], input: Uint8Array): Promise<PhoneAnswer>;
+};
+
+/** The passkeys of `host` in a phone app, which that host has to name in its two `.well-known` files. */
+export function nativePasskeys(module: PasskeyModule, host: string): Passkeys {
+  const answered = async (answer: Promise<PhoneAnswer>): Promise<Answer | PasskeyFailure> => {
+    try {
+      const got = await answer;
+      return "reason" in got
+        ? { ok: false, reason: got.reason }
+        : { ...got, secret: secretOf(got.secret) };
+    } catch {
+      return { ok: false, reason: "failed" };
+    }
+  };
+  return passkeysOf(
+    ({ account, name, existing }) =>
+      answered(module.create(host, bytesOf(account), name, existing.map(bytesOf), PRF_INPUT)),
+    (ids) => answered(module.open(host, ids.map(bytesOf), PRF_INPUT)),
+  );
+}
+
+type Answer = {
+  readonly id: Uint8Array;
+  readonly account: Uint8Array | null;
+  readonly secret: Uint8Array | null;
+};
+
+function passkeysOf(
+  create: (passkey: NewPasskey) => Promise<Answer | PasskeyFailure>,
+  open: (ids: readonly Uint8Array[]) => Promise<Answer | PasskeyFailure>,
+): Passkeys {
+  return {
+    async create(passkey) {
+      const made = await create(passkey);
+      return "reason" in made ? made : { ok: true, id: made.id, secret: made.secret };
+    },
+    async open(ids = []) {
+      const used = await open(ids);
       if ("reason" in used) return used;
       const { id, account, secret } = used;
       return secret === null
@@ -114,12 +168,6 @@ export function browserPasskeys(host: string): Passkeys {
     },
   };
 }
-
-type Answer = {
-  readonly id: Uint8Array;
-  readonly account: Uint8Array | null;
-  readonly secret: Uint8Array | null;
-};
 
 async function ask(show: () => Promise<Credential | null>): Promise<Answer | PasskeyFailure> {
   if (typeof PublicKeyCredential === "undefined") return { ok: false, reason: "unsupported" };

@@ -59,7 +59,7 @@ The phones trust only a file that the web app's own host serves. The hub's serve
 | `ANDROID_PACKAGE` | `ink.wolves.whitespace` |
 | `ANDROID_CERTS` | The SHA-256 fingerprints of the keys that sign the Android app, with commas between them and no spaces. Google signs what people install from the store, so its fingerprint from the Play Console has to be there. The upload key's fingerprint, which `release.sh` prints, is needed only for an `.apk` that was installed by hand |
 
-Without the lines of a phone, the address of its file answers 404, and links stay in the browser there. A part of them, or a value that cannot be right, stops `setup.sh` with the name of the setting. After a change, run `pack` and the commands after it as for a renewal in [docs/deploy.md](deploy.md), without `certify`.
+The same files let the app use the web app's passkeys. Without the lines of a phone, the address of its file answers 404, links stay in the browser there, and the app gets no passkey. A part of them, or a value that cannot be right, stops `setup.sh` with the name of the setting. After a change, run `pack` and the commands after it as for a renewal in [docs/deploy.md](deploy.md), without `certify`.
 
 Apple's servers fetch the first file and hand it to the phones, so it has to be reachable from the internet, and a change can take a day.
 
@@ -75,6 +75,7 @@ Collected means for Apple that it reaches the hub and stays there longer than th
 | Account id, handle, public keys | Identifiers: user ID | Personal info: user IDs |
 | The push address, once the person turned notifications on | Identifiers: device ID | Device or other IDs |
 | To Google alone, on Android, while notifications are on: the app's version and up to 30 days on which it was opened, from Firebase | Not on an iPhone | App activity: app interactions |
+| To Google alone, on Android 13 and below: that the app asks for a passkey, with its host and the handle. The system there leaves that to Google Play services | Not on an iPhone | Personal info: user IDs |
 | Photos of posts and stories | User content: photos or videos | Photos and videos: photos |
 | Posts, comments, stories, bio, reports, projects | User content: other user content | App activity: other user-generated content |
 | Follows, blocks, likes | Contacts (Apple counts a social graph here); usage data: product interaction | App activity: app interactions |
@@ -84,6 +85,8 @@ Collected means for Apple that it reaches the hub and stays there longer than th
 - **Not collected:** location (the app removes it from photos), the phone's address book, health, payments in this version, browsing, diagnostics.
 - **Google, encrypted in transit:** yes. **Deletion can be asked for:** yes, in the app and on the web.
 - **Google, shared with others:** no, for the operator's own servers and for the companies that work on its behalf. **Owner:** confirm it for the real setup: a photo can come from a storage node that another person runs, which then sees the reader's network address, and the comment review has to run on the operator's servers.
+- **What Google's libraries would report by themselves:** which of their calls the app makes, how long each takes and how it ends, to Google Play services. The app turns that off before each use of a passkey (`reportNothing` in [the passkey module](../apps/mobile/modules/passkey/README.md)). No library that came with passkeys has a sender of its own or an address of Google for figures. Those that Firebase brings start only with the notifications.
+- **A phone below Android 14 without Google's services** has no passkeys. The app gets the answer `unsupported`, and the screen that asks for a passkey offers an address or a key file instead. It must not end the app: try it on such a phone before a release.
 - **Network addresses:** the hub counts requests per address in memory and does not store it. **Owner:** what the hosting company logs.
 - The privacy statement at `/legal-texts/privacy` has to say the same. [What the operator must write](legal-texts.md) lists its contents.
 
@@ -278,7 +281,7 @@ Du musst mindestens 16 Jahre alt sein. Der Quellcode ist öffentlich.
 
 - The report of a profile from an account's page, and the operator's two commands for people who lost their 24 words, have to be in it: the texts above speak of both.
 - **Owner:** code of other contributors may go to the App Store only with their agreement. Its [text](../CONTRIBUTOR_AGREEMENT.md) is a draft that a lawyer has to read first.
-- **Owner, with a lawyer:** the Android app holds Google's Play services libraries, which `firebase-messaging` needs for pushes. They are not free software (Android Software Development Kit License). Whether they may go into one program with code under the AGPL is open, above all with code of other contributors.
+- **Owner, with a lawyer:** the Android app holds Google's Play services libraries, which `firebase-messaging` needs for pushes, and `androidx.credentials` for passkeys on Android 13 and below. They are not free software (Android Software Development Kit License). Whether they may go into one program with code under the AGPL is open, above all with code of other contributors.
 - **Owner:** the operator's five legal texts have to be on the hub, or the links above lead to a page that says there are none.
 - **Owner:** whether the operator is a trader under the EU's Digital Services Act. Both stores ask.
 
