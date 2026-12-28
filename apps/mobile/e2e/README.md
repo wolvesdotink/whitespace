@@ -251,9 +251,28 @@ When a spec finds an axe violation the app cannot fix in the same change, the ax
 - Every rate limit of the test hub is off unless a file sets one with `hubEnv`.
 - Service workers are blocked in every browser profile.
 
-## Pixel comparison later
+## The comparison of pictures
 
-The suite saves screenshots but compares none, because fonts and rendering differ between machines. To add baselines: run the suite in Playwright's container image of the same version (`mcr.microsoft.com/playwright:v<version>-noble`) locally and in CI, so both render alike; replace `shoot` calls you want to guard with `await expect(page).toHaveScreenshot(name)` with a small `maxDiffPixelRatio`; mask what changes on every run, such as the handle (`mask: [page.getByText(/@e2e_/)]`); create the baselines with `--update-snapshots` and commit them beside the specs.
+`pnpm --filter @whitespace/mobile test:pictures` draws the app's own screens over the worst-case content of `docs/PLAN.md` and compares each with its picture in `pictures/baselines/`. It needs no hub: `src/testing/memoryApi.ts` answers in its place, over the accounts, photos and posts in `pictures/world.ts`. `pictures/boards.tsx` says what each picture shows, with one board for the components that no screen on the others has. Each board is one long picture in three looks, which between them have both widths, both colour schemes, both directions and both languages.
+
+After a wanted change, renew the pictures, look at each that changed, and commit them with the change:
+
+```sh
+pnpm --filter @whitespace/mobile test:pictures --update-snapshots=changed
+git diff --stat -- apps/mobile/e2e/pictures/baselines
+```
+
+When a picture differs, `e2e/output/pictures/report` shows it beside its baseline, with the pixels that changed marked.
+
+| Decision | Choice | Rejected |
+| --- | --- | --- |
+| The same pixels on every machine | Playwright's own Chromium, which brings its font renderer, with `pictures/fonts.conf` in place of the machine's font settings. It names only the fonts in `pictures/fonts/`. Checked on Ubuntu and in a Debian container with other fonts: no pixel differed | Playwright's container image: 1 GB to download on every CI run, for the same pictures. Letting some pixels differ: a cut letter is a few pixels |
+| Other systems | The command stops on anything but Linux on x64 and says why | Baselines for each system: nobody would look at them all |
+| Where the page lives | `pictures/app` is a router root of its own, which `app.config.js` takes only with `WS_PICTURES` set. The browser suite refuses a build of the app that holds the fixtures (`holdsFixtures` in `harness/export.ts`) | A route in `src/app` behind a switch: the router puts each file of that folder in the bundle, switched on or not |
+| What it draws | The real screens over an account API in memory | Each component alone in each state: hundreds of small pictures, and none shows how the parts stand together |
+| The size of a letter's pixels | One pixel per point, so all pictures together stay under 2 MB in the repository | Two per point: more than twice the size, and a change of layout shows in either |
+
+The fonts hold only the letters that the fixtures use. A new letter shows as an empty box: cut the font down again with it (`python3 -m fontTools.subset`), from the version that `pictures/fonts/OFL.txt` names.
 
 ## Telemetry
 

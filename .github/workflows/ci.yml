@@ -468,6 +468,14 @@ jobs:
         env:
           PWTEST_SHARD_WEIGHTS: "28:28:24:20"
           EXPO_NO_TELEMETRY: "1"
+      # Here the browser is installed and Metro's cache is warm. On the last
+      # machine, which has the smallest share of the suite.
+      - name: Compare the pictures
+        if: ${{ matrix.part == 4 }}
+        timeout-minutes: 5
+        run: pnpm --filter @whitespace/mobile test:pictures
+        env:
+          EXPO_NO_TELEMETRY: "1"
       - name: Keep the screenshots, the report and the traces of failed tests
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -477,6 +485,7 @@ jobs:
             apps/mobile/e2e/output/screens
             apps/mobile/e2e/output/results
             apps/mobile/e2e/output/report
+            apps/mobile/e2e/output/pictures/report
           if-no-files-found: ignore
           retention-days: 14
 
