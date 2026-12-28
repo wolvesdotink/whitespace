@@ -43,6 +43,13 @@ export class PartDrafts<T, S extends Store<T, P>, P = PartToDeliver> {
   /** Whether the account opened the one under `key` since it signed in. */
   has = (key: string): boolean => this.#stores.has(key);
 
+  /** The keys under `prefix` whose draft holds what the hub does not have. */
+  unsentUnder(prefix: string): string[] {
+    return [...this.#stores].flatMap(([key, store]) =>
+      key.startsWith(prefix) && this.#unsent(store.getSnapshot()) !== "none" ? [key] : [],
+    );
+  }
+
   all = (): readonly S[] => [...this.#stores.values()];
 
   getSnapshot = (): Unsent => {

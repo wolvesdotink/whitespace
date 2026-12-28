@@ -57,6 +57,7 @@ import {
   type Terms,
 } from "../money/api";
 import { storedSeen } from "../notifications/seen";
+import type { SharedDraftsApi } from "../organisations/drafts";
 import { edits } from "../organisations/voiceMenu";
 import type { PostRecording } from "../player/read";
 import { type News, NO_PUSH, storedPushChoice } from "../push/push";
@@ -117,6 +118,7 @@ import type { Page } from "../state/pagedList";
 import { type KeyValue, storedOpened } from "../stories/opened";
 import type { VoiceApi } from "../voice/api";
 import { memoryCollaborations, type StoredRequests } from "./memoryCollaborations";
+import { memorySharedDrafts, type StoredDrafts } from "./memoryDrafts";
 import {
   memoryOrganisations,
   memoryProjects,
@@ -172,7 +174,11 @@ const NO_VOICE: VoiceApi = {
 };
 
 type Method = Exclude<
-  keyof AccountApi | keyof MoneyApi | keyof OwnCollaborationsApi | PagesMethod,
+  | keyof AccountApi
+  | keyof MoneyApi
+  | keyof OwnCollaborationsApi
+  | PagesMethod
+  | `sharedDrafts.${keyof SharedDraftsApi}`,
   | "account"
   | "hub"
   | "money"
@@ -183,6 +189,7 @@ type Method = Exclude<
   | "projects"
   | "voice"
   | "collaborations"
+  | "sharedDrafts"
   | "of"
   | "photos"
   | "recordings"
@@ -335,6 +342,8 @@ export type World = {
   replacements: Replacements;
   /** Every organisation on the hub, by id; the own account sees those it is a member of. */
   organisations: Map<string, StoredOrganisation>;
+  /** The drafts that the members of each organisation share. */
+  sharedDrafts: StoredDrafts;
   /** Every project, in the same way. */
   projects: Map<string, StoredProject>;
   /** The requests to work together of the own account, newest first. */
@@ -555,6 +564,7 @@ export function memoryApi(
     changedTerms: world.changedTerms ?? [],
     replacements: world.replacements ?? { kept: [], endedAt: null },
     organisations: world.organisations ?? new Map(),
+    sharedDrafts: world.sharedDrafts ?? new Map(),
     projects: world.projects ?? new Map(),
     collaborations: world.collaborations ?? { received: [], sent: [] },
     terms: world.terms ?? new Map(),
@@ -725,6 +735,12 @@ export function memoryApi(
     const times = { submitted_at: 1_800_000_000, answer_by: 1_800_259_200 };
     if (drafts?.some((held) => held.id === id) === false) drafts.unshift({ id, ...times });
   };
+  /** A block of a photo as a post shows it, and nothing of another block. */
+  const partOf = (block: PendingPost["blocks"][number]) => {
+    if (block.kind !== "image") return [];
+    const { contentId, width, height, altText } = block.image;
+    return [{ kind: "image" as const, image: photo(contentId, width / height, altText) }];
+  };
   const submitted = ({ request, number, part }: PartOfTerms) =>
     `POST /collaborations/requests/${request}/drafts ${number}/${part}`;
 
@@ -806,7 +822,9 @@ export function memoryApi(
       .map(publicly)
       .filter((post) => post.kind === "text" && !state.deleted.has(post.author))
       .sort((a, b) => publishedOf(b) - publishedOf(a));
+  const shared = memorySharedDrafts(state.sharedDrafts, { own: OWN, requests, queued });
   const api: AccountApi = {
+    sharedDrafts: shared.api,
     organisations: memoryOrganisations(state.organisations, { own: OWN, requests, queued, page }),
     voice: NO_VOICE,
     projects: memoryProjects(state.projects, { own: OWN, requests, queued, page }),
@@ -1700,6 +1718,7 @@ export function memoryApi(
         highlight: post.highlight ?? false,
         organisation: post.organisation,
         part: post.part ?? null,
+        shared: post.shared ?? null,
         partnership: post.partnership ?? null,
         provider: null,
         uploads: Object.fromEntries(
@@ -1784,6 +1803,22 @@ export function memoryApi(
       if (step?.kind === "retry" && pending.post === null) {
         return { kind: "retry", pending, reason: step.reason, after: step.after };
       }
+      const { shared: draft, organisation: by } = pending;
+      if (draft?.saves && by !== null) {
+        progress("publishing");
+        requests.push(
+          `PUT /organisations/${by}/drafts/${draft.id} replaces ${draft.version} list ${draft.list}`,
+        );
+        if (step?.kind === "refused") return refusal(step.code, [], null);
+        const parts = pending.blocks.flatMap((block): PostPart[] =>
+          block.kind === "text" ? [{ kind: "text" as const, text: block.text }] : partOf(block),
+        );
+        const saved = shared.save(by, draft, pending, parts);
+        if (typeof saved === "string") return refusal(saved, [], null);
+        if (step?.kind === "stored_then_lost")
+          return { kind: "retry", pending, reason: "network", after: null };
+        return { kind: "saved", pending, ...saved };
+      }
       if (pending.post === null) {
         signed += 1;
         const id = `post-${signed}`;
@@ -1818,26 +1853,32 @@ export function memoryApi(
         if (step.signed !== true && !(await next({ post: null }))) return { kind: "superseded" };
         return refusal(step.code, step.objects ?? [], step.block ?? null);
       }
+      const own = state.posts.get(author) ?? [];
+      const isNew = !own.some((existing) => existing.id === post.id);
+      const taken = isNew && draft && by !== null ? shared.refusal(by, draft) : null;
+      if (taken !== null) {
+        if (!(await next({ post: null }))) return { kind: "superseded" };
+        return refusal(taken, [], null);
+      }
+      if (draft && by !== null) shared.end(by, draft.id);
       // As the hub: a deleted id is never published again, and the same
       // signed post sent again is answered with the first record.
       if (deletedPosts.has(post.id)) return refusal("post_deleted", [], null);
-      const own = state.posts.get(author) ?? [];
-      if (!own.some((existing) => existing.id === post.id)) {
+      if (isNew) {
         const newest = Math.max(1_800_000_000, ...own.map(publishedOf)) + 60;
-        const parts = pending.blocks.flatMap((block) => {
-          if (block.kind === "text") return block.text;
+        const parts = pending.blocks.flatMap((block): Parameters<typeof imagePost>[2] => {
+          if (block.kind === "text") return [block.text];
           if (block.kind === "video") {
             const { contentId, altText = "", durationMillis } = block.video;
             const recording = videoOf(contentId, altText, durationMillis);
-            return { kind: "recording" as const, recording };
+            return [{ kind: "recording", recording }];
           }
-          if (block.kind !== "image") return [];
-          const { contentId, width, height, altText } = block.image;
-          return photo(contentId, width / height, altText);
+          return partOf(block).map(({ image }) => image);
         });
-        const { paidPartnership, topic, highlight } = pending;
+        const { language, paidPartnership, topic, highlight } = pending;
         const stored = {
           ...imagePost(post.id, author, parts, newest),
+          language,
           paidPartnership,
           topic,
           ...(highlight && { highlight }),

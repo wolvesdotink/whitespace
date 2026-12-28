@@ -22,6 +22,7 @@ import { type Change, ChangeNotice, useChange, useEntered } from "../members/use
 import { useRead, useReadOnReturn } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
+import type { SharedDraft } from "../organisations/drafts";
 import { postItem } from "../page/lists";
 import { SinglePost } from "../page/Timeline";
 import { personByline } from "../people/PeopleList";
@@ -96,8 +97,11 @@ async function readDraft(
   return read.ok ? { ok: true, value: { ...parts, of, draft, read: read.value, opens } } : read;
 }
 
+/** What a draft shows, also one that nobody signed. */
+type Shown = ApprovedDraft | SharedDraft["shows"];
+
 /** The photos of a draft, and the pictures of its videos and sounds. */
-const photosOf = (draft: ApprovedDraft): readonly PostImage[] =>
+const photosOf = (draft: Shown): readonly PostImage[] =>
   (draft.kind === "text" ? draft.parts : [draft.content]).flatMap((part) => {
     if (part?.kind === "image") return [part.image];
     const picture =
@@ -106,7 +110,7 @@ const photosOf = (draft: ApprovedDraft): readonly PostImage[] =>
   });
 
 /** What a draft holds that no reader sees and a screen reader uses: its language and its descriptions. */
-function unseenOf(draft: ApprovedDraft, intl: IntlShape) {
+export function unseenOf(draft: Shown, intl: IntlShape) {
   const { language } = draft.kind === "text" ? draft : draft.shows;
   const described = photosOf(draft).map(({ altText }) => altText);
   return [

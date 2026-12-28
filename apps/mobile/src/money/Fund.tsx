@@ -7,7 +7,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { useUnloadGuard } from "../compose/UnloadGuard";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
-import { newCreationKey } from "../members/CreateScreen";
+import { newCreationKey } from "../members/api";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { checkBio } from "../profile/rules";
 import type { AccountApi, Outcome } from "../session/controller";

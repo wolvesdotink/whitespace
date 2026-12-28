@@ -12,6 +12,7 @@ import type {
   PublishResult,
   RetryReason,
   SavePending,
+  SharedDraftOf,
 } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import type { Area } from "../areas/areas";
@@ -19,6 +20,8 @@ import type { HeldFiles } from "../collaborations/api";
 import type { OwnPartnership } from "../collaborations/partners";
 import { type ComposeProblem, type NamedPhoto, placeOf } from "../compose/refusals";
 import type { Speaker } from "../compose/voices";
+import { newCreationKey } from "../members/api";
+import type { SharedDraft } from "../organisations/drafts";
 import type {
   FileBytes,
   PhotoPrep,
@@ -29,7 +32,13 @@ import type {
 import { type ChosenPages, NO_PAGES, type PlacePage, placesOfNew } from "../places/pages";
 import type { PickedRecording, RecordingRefusal } from "../recordings/prepare";
 import type { AccountApi, CommentsFrom, ComposedPhoto } from "../session/controller";
-import { mayHaveArrived, type PageKind, type Problem, problemOf } from "../session/problems";
+import {
+  mayHaveArrived,
+  type PageKind,
+  type Problem,
+  problemOf,
+  sharedDraftRefusal,
+} from "../session/problems";
 import type { Topic } from "../topics/topics";
 import { KeptWords, type PageIds } from "./keptWords";
 import {
@@ -232,6 +241,8 @@ export type Draft = {
   readonly leftOut: number;
   readonly publishing: Publishing;
   readonly pending: PendingKind;
+  /** Whether the pending post is a shared draft to save, and no post. */
+  readonly saves: boolean;
 };
 
 /** The one pending post, with the compare and set of `SavePending` (`MemoryPendingStore`). */
@@ -244,8 +255,8 @@ export type PendingStore = {
 
 /** What the store tells the rest of the account's screens. */
 export type DraftEvents = {
-  /** The hub took a post. */
-  readonly published: () => void;
+  /** The hub took a post, or with `false` a draft of one. */
+  readonly published: (isPost: boolean) => void;
   /** The hub may hold a post this device sent: the own timeline should read again. */
   readonly mayHold: () => void;
   /** Says something to screen readers once. */
@@ -287,7 +298,10 @@ export function givenUp(pending: PendingKind): boolean {
   return pending === "abandoning" || pending === "abandoning_signed";
 }
 
-const EMPTY: Omit<Draft, "pending"> = {
+/** What the store reads from the pending post. */
+type Held = "pending" | "saves";
+
+const EMPTY: Omit<Draft, Held> = {
   text: "",
   language: undefined,
   paidPartnership: false,
@@ -338,11 +352,22 @@ export type PartToDeliver = PartOfTerms & {
   readonly isPaid: boolean;
 };
 
+/** The organisation whose members share the draft that a store writes. */
+export type DraftToShare = { readonly sharedBy: string };
+
+/** The shared draft as this device knows it. */
+type Shared = Pick<SharedDraftOf, "id" | "version" | "list"> & {
+  /** The content ids of the photos in `list`. */
+  readonly files: readonly string[];
+};
+
+const newShared = (): Shared => ({ id: newCreationKey(), version: null, list: null, files: [] });
+
 /** What a sign-out learns from giving up the pending post first. */
 export type SignOutGate = { readonly ok: true } | { readonly ok: false; readonly problem: Problem };
 
 export class DraftStore {
-  #draft: Draft = { ...EMPTY, pending: "none" };
+  #draft: Draft = { ...EMPTY, pending: "none", saves: false };
   readonly #listeners = new Set<() => void>();
   readonly #api: AccountApi;
   readonly #events: DraftEvents;
@@ -361,7 +386,10 @@ export class DraftStore {
   #last: string | null = null;
   /** The recording that a run asked for and that this device does not have. */
   #isGone = false;
-  #part: PartToDeliver | null;
+  #part: PartToDeliver | null = null;
+  /** The organisation whose shared draft this is, and that draft. */
+  #sharedBy: string | null = null;
+  #shared: Shared = newShared();
   /** The picked file of each photo, for a copy in another frame. Never uploaded. */
   readonly #sources = new Map<string, FileBytes>();
   /** The copy of each photo by key: the bytes `publishPost` asks for, and the address to free. */
@@ -389,8 +417,8 @@ export class DraftStore {
     pending: PendingStore,
     clock: DraftClock = platformClock,
     kept = new KeptWords(),
-    /** Set for a draft of a part, which the run submits. */
-    part: PartToDeliver | null = null,
+    /** Set for a draft of a part, which the run submits, and for a shared one. */
+    to: PartToDeliver | DraftToShare | null = null,
   ) {
     this.#api = api;
     this.#events = events;
@@ -398,7 +426,7 @@ export class DraftStore {
     this.#pending = pending;
     this.#clock = clock;
     this.#kept = kept;
-    this.#part = part;
+    if (to !== null) this.setPart(to);
     const words = kept.read("post");
     const { text, language, paidPartnership, pages: unread = EMPTY.unread } = words;
     const { commentsFrom = EMPTY.commentsFrom, topic = null, area = null } = words;
@@ -426,8 +454,58 @@ export class DraftStore {
   }
 
   /** Where the part stands now: a newer version of the terms can move it. */
-  setPart(part: PartToDeliver): void {
-    this.#part = part;
+  setPart(to: PartToDeliver | DraftToShare): void {
+    if ("sharedBy" in to) this.#sharedBy = to.sharedBy;
+    else this.#part = to;
+  }
+
+  /** The shared draft that the form goes on with: `version` is null until it is saved. */
+  get shared(): { readonly id: string; readonly version: number | null } {
+    return this.#shared;
+  }
+
+  /** Fills the form with `draft`, which another member may have saved, as `begin` does. */
+  async take({ id, version, list, shows }: SharedDraft, load: LoadPicture): Promise<void> {
+    const left = this.#pending.value;
+    // An upload list of the words that go is of no use. One that stays ends by itself.
+    if (left !== null) void this.#api.abandonPost({ pending: left, save: async () => true });
+    const files = shows.parts.flatMap((part) => (part.kind === "image" ? part.image.original : []));
+    this.#shared = { id, version, list, files };
+    await this.begin(shows, load);
+  }
+
+  /** Empties the form for a new shared draft. Only right after `beginsWith` said yes. */
+  renew(): void {
+    this.#clear();
+    this.#sent = null;
+    this.#held = null;
+    this.#shared = newShared();
+    this.#publishing(OPEN);
+  }
+
+  /** The refusals that stay after another pick: what of a shared draft did not load is missing until it is saved. */
+  #missing(): readonly PickRefusal[] {
+    if (this.#sharedBy === null) return [];
+    return this.#draft.refused.filter(({ refusal }) => refusal.kind === "not_loaded");
+  }
+
+  /** What the form holds goes in place of `version`, which somebody else saved, once it is saved. */
+  keepMine(version: number): void {
+    if (!this.#open()) return;
+    this.#shared = { ...this.#shared, version, list: null };
+    this.#edit({});
+  }
+
+  /** What the form holds is a draft of its own from now on, as when the hub has the one it was no more. */
+  asNew(): void {
+    if (!this.#open()) return;
+    this.#shared = newShared();
+    this.#edit({ refused: [] });
+  }
+
+  /** The organisation by which this account can post the shared draft, or null. No change of the person's. */
+  speaksAs(voice: Speaker | null): void {
+    if (this.#open()) this.#set({ ...this.#draft, voice });
   }
 
   /**
@@ -444,7 +522,10 @@ export class DraftStore {
    * `refused`. The person says of a video or a sound anew that they may publish it.
    * Only right after `beginsWith` said yes: it replaces what the form holds.
    */
-  async begin(last: LastDraft<"text">, load: LoadPicture): Promise<void> {
+  async begin(
+    last: Pick<LastDraft<"text">, "id" | "parts" | "language" | "paidPartnership" | "held">,
+    load: LoadPicture,
+  ): Promise<void> {
     const { id, parts, language, paidPartnership, held } = last;
     this.#clear();
     this.#last = id;
@@ -474,6 +555,8 @@ export class DraftStore {
         recording: this.#recording.contentId === undefined ? null : recording,
         refused: [...refused, { key, name: "", refusal: { kind: "not_loaded" } }],
       });
+      // Whoever comes back before they change anything gets another try.
+      if (this.#sharedBy !== null) this.#last = null;
     };
     await Promise.all([
       recording && settle("recording", this.#recording.takeOver(recording, load)),
@@ -503,7 +586,7 @@ export class DraftStore {
     return () => this.#listeners.delete(listener);
   };
 
-  #set(next: Omit<Draft, "pending">): void {
+  #set(next: Omit<Draft, Held>): void {
     const value = this.#pending.value;
     const pending: PendingKind =
       value === null
@@ -515,7 +598,7 @@ export class DraftStore {
           : value.post !== null
             ? "signed"
             : "unsigned";
-    this.#draft = { ...next, pending };
+    this.#draft = { ...next, pending, saves: value?.shared?.saves === true };
     const { text, language, paidPartnership, commentsFrom, topic, area } = next;
     const { publishing } = next;
     const pages = {
@@ -544,7 +627,7 @@ export class DraftStore {
   }
 
   /** The draft with a change of the person's: the last problem and "published" go. */
-  #edit(change: Partial<Omit<Draft, "pending" | "publishing">>): void {
+  #edit(change: Partial<Omit<Draft, Held | "publishing">>): void {
     this.#set({ ...this.#draft, ...change, publishing: OPEN });
   }
 
@@ -636,7 +719,7 @@ export class DraftStore {
     });
     this.#edit({
       photos: [...photos, ...added],
-      refused: [],
+      refused: this.#missing(),
       leftOut: picked.length - taken.length,
     });
     return Promise.all(added.map((photo) => this.#queueCopy(photo.key))).then(() => {});
@@ -692,7 +775,7 @@ export class DraftStore {
       void picked.blob.release?.();
       return;
     }
-    this.#edit({ refused: [], leftOut: 0 });
+    this.#edit({ refused: this.#missing(), leftOut: 0 });
     const refused = await this.#recording.make(picked, "post");
     if (refused === null) return;
     const { name, blob } = picked;
@@ -718,7 +801,7 @@ export class DraftStore {
 
   /** Makes the picked file the cover of the sound; one it cannot have joins `refused`. */
   async addCover({ name, blob }: PickedPhoto): Promise<void> {
-    if (this.#open()) this.#edit({ refused: [], leftOut: 0 });
+    if (this.#open()) this.#edit({ refused: this.#missing(), leftOut: 0 });
     const refusal = await this.#recording.chooseCover(blob, (contentId) =>
       this.#composed().some((photo) => photo.contentId === contentId),
     );
@@ -739,7 +822,7 @@ export class DraftStore {
 
   /** The organisation it is by, or `null` for the person. The terms say so for a part. */
   get organisation(): string | null {
-    return this.#part?.organisation ?? this.#draft.voice?.id ?? null;
+    return this.#part?.organisation ?? this.#sharedBy ?? this.#draft.voice?.id ?? null;
   }
 
   removeRecording(): void {
@@ -892,7 +975,25 @@ export class DraftStore {
    * what the provider holds of the photos that stay is not uploaded again.
    * Resolves `true` once the hub took the post.
    */
-  async publish(language: string | null): Promise<boolean> {
+  publish(language: string | null): Promise<boolean> {
+    return this.#send(language, false);
+  }
+
+  /** Saves the shared draft for the members in the same way, and publishes nothing. */
+  save(language: string | null): Promise<boolean> {
+    return this.#send(language, true);
+  }
+
+  /** The shared draft as a run takes it. The upload list counts again only while it has the same photos. */
+  #sharedOf(saves: boolean): SharedDraftOf | null {
+    if (this.#sharedBy === null) return null;
+    const { id, version, list, files } = this.#shared;
+    const now = this.#composed().map(({ contentId }) => contentId);
+    const isSame = now.length === files.length && now.every((one) => files.includes(one));
+    return { id, version, saves, list: saves && isSame ? list : null };
+  }
+
+  async #send(language: string | null, saves: boolean): Promise<boolean> {
     const { publishing } = this.#draft;
     switch (publishing.kind) {
       case "open":
@@ -918,6 +1019,7 @@ export class DraftStore {
             topic,
             organisation: this.organisation,
             part: this.#part,
+            shared: this.#sharedOf(saves),
             partnership: partnership?.id ?? null,
           },
           goesOn ? held : this.#sent,
@@ -953,7 +1055,7 @@ export class DraftStore {
 
   /** `pending` without an upload of what the provider holds since the last draft. */
   #withHeld(pending: PendingPost): PendingPost {
-    if (this.#held === null) return pending;
+    if (!this.#held?.provider) return pending;
     const held = heldUploads(this.#held);
     const uploads = Object.entries(pending.uploads).map(([id, one]) => [id, held[id] ?? one]);
     const provider = { id: this.#held.provider, baseUrl: "" };
@@ -1050,6 +1152,17 @@ export class DraftStore {
             ? (result.pending.post?.id ?? null)
             : null;
         return this.#published(null);
+      case "saved": {
+        const { pending, version, list } = result;
+        // The draft needs its upload list now, so no later run takes it back.
+        this.#sent = { ...pending, manifest: null, post: null };
+        this.#held = null;
+        const files = this.#composed().map(({ contentId }) => contentId);
+        this.#shared = { id: this.#shared.id, version, list, files };
+        this.#last = `${this.#shared.id}/${version}`;
+        this.#set({ ...this.#draft, refused: [] });
+        return this.#published(null);
+      }
       case "retry": {
         if (result.reason === "scan_pending") {
           const { publishing } = this.#draft;
@@ -1088,12 +1201,17 @@ export class DraftStore {
       }
       case "refused": {
         const { code, block, objects } = result.refusal;
-        const { pages, voice } = this.#draft;
+        const { pages, voice, saves } = this.#draft;
+        const ofShared = this.#sharedBy === null ? null : sharedDraftRefusal(code, saves);
+        // The next try uploads what the hub misses in the list of the draft.
+        if (code === "draft_photos_missing") this.#shared = { ...this.#shared, list: null };
         const problem: ComposeProblem = this.#isGone
           ? { at: "recording", refusal: "gone" }
-          : code === "project_public" && voice !== null
-            ? { at: "screen", problem: { kind: "voice", why: "now_public" } }
-            : placeOf(code, block, objects, this.#named());
+          : ofShared !== null
+            ? { at: "screen", problem: ofShared }
+            : code === "project_public" && voice !== null
+              ? { at: "screen", problem: { kind: "voice", why: "now_public" } }
+              : placeOf(code, block, objects, this.#named());
         if (code === "project_public" && pages.project !== null) {
           // What the form says of the project from now on, and the next press sends.
           const now = { readers: "everyone", publicAt: null, publicWithPart: false } as const;
@@ -1145,16 +1263,20 @@ export class DraftStore {
     for (const key of this.#sources.keys()) this.#forget(key);
     this.#making.clear();
     const { language, voice, unplaced } = this.#draft;
-    this.#set({ ...EMPTY, language: voice === null ? language : undefined, unplaced });
+    const kept = voice === null ? language : undefined;
+    // Who can post a shared draft stays so when the form begins with another version.
+    const by = this.#sharedBy === null ? null : voice;
+    this.#set({ ...EMPTY, language: kept, voice: by, unplaced });
   }
 
-  /** The hub took the post, or with `null` a draft of a part. Answers whether it also knows its place, if it has one. */
+  /** The hub took the post, or with `null` a draft of a part or a shared one. Answers whether it also knows its place, if it has one. */
   #published(post: string | null): Promise<boolean> {
     const { area, voice } = this.#draft;
-    if (this.#part === null) this.#clear();
-    else this.#pending.clear();
+    if (this.#part !== null || (post === null && this.#sharedBy !== null)) this.#pending.clear();
+    // The shared draft ended with the post, if it was one.
+    else this.renew();
     this.#publishing({ kind: "published" });
-    this.#events.published();
+    this.#events.published(post !== null);
     if (post === null || area === null) return Promise.resolve(true);
     const organisation = voice?.id ?? null;
     return this.#place({ post, organisation, area, problem: null, isUnsure: false }, area.id);

@@ -11,7 +11,7 @@ import { formatRate } from "../costs/format";
 import { isolate } from "../i18n/isolate";
 import { legalHref } from "../legal/routes";
 import { type LegalText, readLegalText } from "../legal/useLegalText";
-import { newCreationKey } from "../members/CreateScreen";
+import { newCreationKey } from "../members/api";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { HandleNotice } from "../people/HandleNotice";
 import { useLeave } from "../people/useLeave";

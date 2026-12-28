@@ -201,6 +201,14 @@ const WORDS = {
     published: "collaborations.draft.submitted",
     edit: "collaborations.draft.edit",
   },
+  shared: {
+    title: "sharedDrafts.write",
+    post: "sharedDrafts.save",
+    posting: "sharedDrafts.saving",
+    publishing: "sharedDrafts.saving",
+    published: "sharedDrafts.saved",
+    edit: "compose.edit",
+  },
 } as const satisfies Record<string, Record<string, MessageId>>;
 
 /** A draft for a part of a collaboration, which goes to the other side alone. */
@@ -212,6 +220,20 @@ export type PartToWrite = {
   readonly isPaid: boolean;
   /** Goes to the parts, also once the draft is submitted. */
   readonly leave: () => void;
+};
+
+/** A draft that the members of an organisation share. */
+export type SharedToWrite = {
+  readonly store: DraftStore;
+  /** Who reads it, and what another member did with it meanwhile. */
+  readonly about: ReactNode;
+  /** Whether another member's version waits for an answer. Until then nothing is saved or posted. */
+  readonly waits: boolean;
+  /** Whether this device can sign a list of photos for the organisation. Without that the text alone changes. */
+  readonly signs: boolean;
+  readonly leave: () => void;
+  /** Goes on once the hub has the draft. */
+  readonly saved: () => void;
 };
 
 /**
@@ -228,8 +250,19 @@ export type PartToWrite = {
  *
  * With `part` it writes a draft for that part. Who it is by is agreed, and
  * where it shows and who comments is decided once it is public.
+ *
+ * With `shared` it writes a draft of an organisation. The hub keeps its words,
+ * photos and label. What else a post has, the person chooses as they post it.
  */
-export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWrite }) {
+export function ComposeScreen({
+  api,
+  part,
+  shared,
+}: {
+  api: AccountApi;
+  part?: PartToWrite;
+  shared?: SharedToWrite;
+}) {
   const intl = useIntl();
   const router = useRouter();
   const theme = useTheme();
@@ -238,9 +271,20 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   const locales = useLocales();
   const maxHeight = usePhotoMaxHeight();
   const { draft: ownDraft, images } = storesFor(api);
-  const draft = part?.store ?? ownDraft;
-  const say = WORDS[part === undefined ? "post" : "part"];
+  const own = part ?? shared;
+  const draft = own?.store ?? ownDraft;
   const state = useSnapshot(draft);
+  // A shared draft is saved, and posted from here once the hub has a version of it.
+  const mayPost = state.voice !== null && draft.shared.version !== null;
+  /** Whether the form asks where the post shows and who comments. */
+  const chooses = part === undefined && (shared === undefined || mayPost);
+  const kindOfForm = part !== undefined ? "part" : shared !== undefined ? "shared" : "post";
+  // Once posted, the form has another draft, which has no version.
+  const isPost =
+    state.pending !== "none"
+      ? !state.saves
+      : state.publishing.kind === "published" && draft.shared.version === null;
+  const say = WORDS[kindOfForm === "shared" && isPost ? "post" : kindOfForm];
   const standing = useStanding(
     api,
     useCallback(() => draft.afterRefusal("account_suspended"), [draft]),
@@ -338,7 +382,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
     [locales],
   );
   const { voice, unreadVoice } = state;
-  const languages = languagesOf(voice, offered);
+  const languages = languagesOf(voice, offered, shared !== undefined);
   const language = state.language === undefined ? languages.usual : state.language;
   const room = roomOf(state.text);
   const { publishing, photos, recording, pages, unread, unplaced } = state;
@@ -348,7 +392,10 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   // A post by an organisation can be in a project beside its page. While it
   // is not read who the post is by, nothing says whose projects to offer.
   const kinds =
-    part !== undefined || state.partnership !== null || unreadVoice !== null
+    part !== undefined ||
+    (shared !== undefined && !mayPost) ||
+    state.partnership !== null ||
+    unreadVoice !== null
       ? []
       : PAGE_KINDS.filter((kind) => voice === null || kind === "project");
   const editable = publishing.kind === "open" || publishing.kind === "published";
@@ -376,27 +423,33 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
       ? "compose.blocked.account"
       : unplaced.some(({ problem }) => problem === null)
         ? "area.placing"
-        : nothing
-          ? api.recordings === undefined
-            ? "compose.blocked.empty"
-            : "compose.blocked.emptyAny"
-          : making
-            ? "compose.blocked.making"
-            : copying
-              ? "compose.blocked.recording"
-              : drawing
-                ? "compose.blocked.picture"
-                : room.kind === "over" || altOver
-                  ? "compose.blocked.over"
-                  : words === "title"
-                    ? "compose.blocked.title"
-                    : recording?.rights === false
-                      ? "compose.blocked.rights"
-                      : PAGE_KINDS.some((kind) => pickingPage[kind] || unread[kind] !== null)
-                        ? "compose.blocked.pages"
-                        : unreadVoice !== null
-                          ? "compose.blocked.voice"
-                          : null;
+        : shared?.waits
+          ? "sharedDrafts.blocked"
+          : nothing
+            ? shared !== undefined
+              ? shared.signs
+                ? "sharedDrafts.empty"
+                : "sharedDrafts.emptyText"
+              : api.recordings === undefined
+                ? "compose.blocked.empty"
+                : "compose.blocked.emptyAny"
+            : making
+              ? "compose.blocked.making"
+              : copying
+                ? "compose.blocked.recording"
+                : drawing
+                  ? "compose.blocked.picture"
+                  : room.kind === "over" || altOver
+                    ? "compose.blocked.over"
+                    : words === "title"
+                      ? "compose.blocked.title"
+                      : recording?.rights === false
+                        ? "compose.blocked.rights"
+                        : PAGE_KINDS.some((kind) => pickingPage[kind] || unread[kind] !== null)
+                          ? "compose.blocked.pages"
+                          : unreadVoice !== null
+                            ? "compose.blocked.voice"
+                            : null;
 
   // The rule of the README's "The composer by keyboard", the one place that
   // applies it, after every render: while the composer is on screen, the
@@ -503,7 +556,12 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
       : hidden && pages.project !== null
         ? membersPostsHref(pages.project.id, voice.id)
         : organisationPageHref(voice.id);
-  const show = part?.leave ?? (() => router.navigate(shown));
+  const show = () => {
+    if (part !== undefined) part.leave();
+    // A post leaves the form with a draft that nobody has saved yet.
+    else if (shared !== undefined && draft.shared.version !== null) shared.saved();
+    else router.navigate(shown);
+  };
   const send = async (sending: Promise<boolean>) => {
     const sent = await sending;
     // Whoever began the next post while the hub took the place stays with it.
@@ -511,6 +569,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
     if (sent && isDone && here.current) show();
   };
   const publish = () => send(draft.publish(language));
+  const save = () => send(draft.save(language));
   const tryNow = () => send(draft.tryNow());
   const add = (picked: readonly PickedPhoto[]) => {
     const before = draft.getSnapshot().photos.length;
@@ -584,17 +643,30 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
     case "open":
     case "published":
       actions = (
-        <PillButton
-          ref={focusRef("bar:post")}
-          variant="primary"
-          label={
-            voice === null
-              ? intl.formatMessage({ id: say.post })
-              : intl.formatMessage({ id: "compose.postAs" }, { name: isolate(voice.name) })
-          }
-          disabled={blocked !== null}
-          onPress={() => void publish()}
-        />
+        <>
+          {shared !== undefined && (
+            <PillButton
+              ref={focusRef("bar:save")}
+              variant={mayPost ? "outline" : "primary"}
+              label={intl.formatMessage({ id: "sharedDrafts.save" })}
+              disabled={blocked !== null}
+              onPress={() => void save()}
+            />
+          )}
+          {(shared === undefined || mayPost) && (
+            <PillButton
+              ref={focusRef("bar:post")}
+              variant="primary"
+              label={
+                voice === null
+                  ? intl.formatMessage({ id: say.post })
+                  : intl.formatMessage({ id: "compose.postAs" }, { name: isolate(voice.name) })
+              }
+              disabled={blocked !== null}
+              onPress={() => void publish()}
+            />
+          )}
+        </>
       );
       break;
     case "sending":
@@ -660,7 +732,16 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   const { progress, upload } =
     publishing.kind === "sending" ? publishing : { progress: null, upload: null };
   const held = heldMessage(publishing, state.pending, part !== undefined);
-  const kit = api.photos;
+  const kit = shared?.signs === false ? undefined : api.photos;
+  // Of a draft that others read, what did not load is lost for them too.
+  const missing =
+    shared === undefined
+      ? 0
+      : state.refused.filter(({ refusal }) => refusal.kind === "not_loaded").length;
+  const refusedPicks =
+    missing === 0
+      ? state.refused
+      : state.refused.filter(({ refusal }) => refusal.kind !== "not_loaded");
   const recordingKit = api.recordings;
   const pickFile = recordingKit?.pickFile;
 
@@ -670,6 +751,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   // leaves, so a screen reader reads what is happening.
   const statusShown =
     publishing.kind === "published" ||
+    missing > 0 ||
     unplaced.some(({ problem }) => problem !== null) ||
     publishing.kind === "sending" ||
     publishing.kind === "waiting" ||
@@ -685,7 +767,13 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
       // The browser's focus ring, set off from the text it surrounds.
       style={{ gap: theme.space.sm, outlineOffset: theme.space.xs }}
     >
-      {publishing.kind === "published" && (
+      {missing > 0 && (
+        <Notice
+          testID="draft-missing"
+          text={intl.formatMessage({ id: "sharedDrafts.missing" }, { photos: missing })}
+        />
+      )}
+      {publishing.kind === "published" && missing === 0 && (
         // Not live: the announcements say it once, on every screen.
         <Text>{intl.formatMessage({ id: say.published })}</Text>
       )}
@@ -746,7 +834,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   return (
     <ActionScreen
       testID="compose"
-      {...(part !== undefined && { back: part.leave })}
+      {...(own !== undefined && { back: own.leave })}
       endSpace={tabBar}
       scroll={scroll}
       actions={
@@ -758,11 +846,11 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
     >
       <Panel gap="lg">
         <Text variant="title" role="heading">
-          {intl.formatMessage({ id: say.title })}
+          {intl.formatMessage({ id: WORDS[kindOfForm].title })}
         </Text>
-        {part?.about}
+        {own?.about}
         {standing !== null && <ProblemNotice testID="compose-standing" problem={standing} />}
-        {part === undefined && (
+        {own === undefined && (
           <VoiceChoice
             api={api}
             voice={voice}
@@ -794,7 +882,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
           {...(hint !== undefined && { hint })}
           {...(fieldError !== undefined && { error: fieldError })}
         />
-        {(state.refused.length > 0 || state.leftOut > 0) && (
+        {(refusedPicks.length > 0 || state.leftOut > 0) && (
           // Above what the post holds, where a person looks after a pick,
           // however many photos there are. One calm alert for the whole pick,
           // at the size of help text, however many files it names. Each file's
@@ -804,7 +892,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
             testID="compose-refused"
             size="caption"
             text={[
-              ...state.refused.map((refused) => refusalText(intl, refused)),
+              ...refusedPicks.map((refused) => refusalText(intl, refused)),
               ...(state.leftOut > 0
                 ? [
                     intl.formatMessage(
@@ -883,6 +971,11 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
             />
           );
         })}
+        {shared?.signs === false && (
+          <Text testID="no-photos" variant="caption" tone="muted">
+            {intl.formatMessage({ id: "sharedDrafts.noPhotos" })}
+          </Text>
+        )}
         {kit !== undefined && (
           <View style={{ gap: theme.space.sm }}>
             {editable && (
@@ -899,7 +992,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
                 {kit.camera !== undefined && (
                   <CameraStep
                     camera={kit.camera}
-                    use={part === undefined ? "post" : null}
+                    use={own === undefined ? "post" : null}
                     disabled={photos.length >= maxPhotos}
                     onTaken={(photo) => void add([photo])}
                     buttonRef={focusRef("camera")}
@@ -917,7 +1010,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
             )}
           </View>
         )}
-        {recordingKit !== undefined && editable && recording === null && (
+        {recordingKit !== undefined && shared === undefined && editable && recording === null && (
           <View style={{ gap: theme.space.sm }}>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
               <PillButton
@@ -964,7 +1057,12 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
           buttonRef={focusRef("language")}
           blockRef={focusRef("languages")}
         />
-        {part === undefined && (
+        {shared !== undefined && mayPost && (
+          <Text variant="caption" tone="muted">
+            {intl.formatMessage({ id: "sharedDrafts.onlyPost" })}
+          </Text>
+        )}
+        {chooses && (
           <TopicChoice
             chosen={intl.formatMessage(
               { id: "topic.is" },
@@ -979,7 +1077,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
             blockRef={focusRef("topic")}
           />
         )}
-        {part === undefined && (
+        {chooses && (
           <AreaChoice
             api={api}
             chosen={intl.formatMessage(
@@ -996,7 +1094,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
             blockRef={focusRef("area")}
           />
         )}
-        {voice === null && unreadVoice === null && part === undefined && (
+        {voice === null && unreadVoice === null && own === undefined && (
           <PartnershipChoice
             api={api}
             partnership={state.partnership}
@@ -1036,7 +1134,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
             {intl.formatMessage({ id: "compose.alsoProfile" })}
           </Text>
         )}
-        {part === undefined && (
+        {chooses && (
           <Choice
             testID="compose-comments"
             chosen={intl.formatMessage(
