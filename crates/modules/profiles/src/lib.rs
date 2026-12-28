@@ -75,7 +75,10 @@
 //! legal notice or picture, they show the handle or nothing in its place. The owner reads each with its
 //! case in `removed_fields` and cannot save the value again. A reversal
 //! shows each value again that the profile still has, and holds a handle it
-//! no longer has for its owner for 30 days.
+//! no longer has for its owner for 30 days. While the owner may not know of a
+//! removal ([`ws_core::ContentCases::told`]), the profile reads to them as to
+//! everybody, the words of a goal as they wrote them, and saving the value again
+//! gets the ordinary answer.
 //!
 //! # Caching
 //!

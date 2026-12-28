@@ -37,7 +37,9 @@ pub(crate) async fn published(
 /// Every number of the UTC year `year`.
 ///
 /// All but the reviewer's verdicts are counted from the rows of what happened.
-/// An account deletion only takes the account off them. A change that deletes
+/// An account deletion only takes the account off them. A removal that an
+/// authority forbade to tell of counts in the year in which the hub told of it.
+/// A change that deletes
 /// such rows must first keep the numbers of their years.
 pub(crate) async fn numbers(
     conn: &mut PgConnection,
@@ -57,7 +59,8 @@ pub(crate) async fn numbers(
              SELECT d.*, d.decided_at - c.opened_at AS took,
                     EXISTS (SELECT FROM moderation.reports r WHERE r.case_id = c.case_id) AS reported
              FROM moderation.decisions d JOIN moderation.cases c USING (case_id), span
-             WHERE d.decided_at >= first AND d.decided_at < next
+             WHERE CASE WHEN d.silent THEN d.told_at ELSE d.decided_at END >= first
+               AND CASE WHEN d.silent THEN d.told_at ELSE d.decided_at END < next
          ), counted (tally, kind, took) AS (
              SELECT 'reports', ground || '_' || category, NULL::bigint
              FROM moderation.reports, span WHERE received_at >= first AND received_at < next

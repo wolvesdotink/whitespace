@@ -292,6 +292,40 @@ export class StaffClient {
   }
 
   /**
+   * `POST /moderation/orders/{order_id}/silence`: changes until when the
+   * authority forbids to tell the person, as its letter `body.reference` says.
+   * Said again, it changes nothing.
+   */
+  silenceOrder(
+    orderId: string,
+    body: components["schemas"]["NewSilence"],
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/orders/{order_id}/silence"> {
+    return this.#client.post("/moderation/orders/{order_id}/silence", {
+      path: { order_id: orderId },
+      body,
+      ...withSignal(signal),
+    });
+  }
+
+  /**
+   * `POST /moderation/orders/{order_id}/end`: says that the order no longer
+   * holds, so that what was removed for it alone is shown again. Said again, it
+   * changes nothing.
+   */
+  endOrder(
+    orderId: string,
+    body: components["schemas"]["NewOrderEnd"],
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/orders/{order_id}/end"> {
+    return this.#client.post("/moderation/orders/{order_id}/end", {
+      path: { order_id: orderId },
+      body,
+      ...withSignal(signal),
+    });
+  }
+
+  /**
    * `GET /moderation/cases/{case_id}`: one case with its reports and its
    * decision. The hub writes each read to the staff log as `case_read`.
    */

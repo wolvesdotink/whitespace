@@ -176,8 +176,8 @@ pub(super) async fn earlier(
            AND (c.case_id = $1
                 OR d.outcome IN ('removed', 'warned') AND NOT d.untold
                    AND coalesce(d.told_at, d.decided_at) <= p.opened_at
-                   AND NOT EXISTS (SELECT FROM moderation.complaints k
-                                   WHERE k.case_id = d.case_id AND k.outcome = 'reversed'))
+                   AND NOT EXISTS (SELECT FROM moderation.reversals k
+                                   WHERE k.case_id = d.case_id))
          ORDER BY coalesce(d.told_at, d.decided_at), d.case_id"
     ))
     .bind(&case_id[..])

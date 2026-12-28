@@ -558,7 +558,7 @@ This plan describes these as if they were there. No code does them.
 - **Storage nodes:** videos and sound on a node.
 - **Organisations and projects:** a new main key for an organisation that lost its own.
 - **Money:** invoices with VAT, the check of VAT IDs, and the report to the tax office.
-- **Orders of authorities:** keeping silent about one, naming it in the statement the person reads, and orders for information about a person.
+- **Orders of authorities:** orders for information about a person.
 - **Servers:** in the admin app their load, restarting a service, changing a pool, snapshots, the second operator and the plan of a change; the pipeline that applies one. No server has been rented.
 - **Tests:** flows on an emulator and a simulator, and a walk through the app on real phones, with their own recordings.
 

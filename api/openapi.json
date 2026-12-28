@@ -5073,7 +5073,7 @@
           "comments"
         ],
         "summary": "Read one of the caller's comments that a moderator removed.",
-        "description": "A comment a moderator's decision withholds answers as a deleted one on\nevery other route, its writer's included. Its writer reads it here, so\nthey can see which comment a statement of reasons at\n`GET /moderation/statements` names, with the case id it names. A\ncomment that is not withheld, one of another account and an id the hub\nnever received get the same 404.",
+        "description": "A comment a moderator's decision withholds answers as a deleted one on\nevery other route, its writer's included. Its writer reads it here, so\nthey can see which comment a statement of reasons at\n`GET /moderation/statements` names, with the case id it names. A\ncomment that is not withheld, one of another account, an id the hub\nnever received and one whose writer may not know of the decision yet get the\nsame 404.",
         "operationId": "get_withheld",
         "parameters": [
           {
@@ -13890,7 +13890,7 @@
           "moderation"
         ],
         "summary": "Let the author read a removal that says `matched`. Requires `manage_staff`.",
-        "description": "For when the police agree. The author gets a notification and the statement,\nand can complain. The hub does the same by itself 28 days after the decision.\nWrites `match_tell` to the staff log. Once they can read it, a repeat\nchanges nothing.",
+        "description": "For when the police agree. The author gets a notification and the statement,\nand can complain. The hub does the same by itself 28 days after the decision.\nWrites `match_tell` to the staff log. Once they can read it, a repeat\nchanges nothing. While an authority forbids to tell them, nobody can.",
         "operationId": "tell_author",
         "parameters": [
           {
@@ -13939,6 +13939,16 @@
           },
           "404": {
             "description": "`case_not_found`: no case with this id has a removal that says `matched`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`order_silent`: an authority forbids to tell the author.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15526,7 +15536,7 @@
           "moderation"
         ],
         "summary": "Enter an order of an authority against content. Requires `moderate`.",
-        "description": "The hub cannot tell whether the order is real: the entry and who made it\nare in `GET /moderation/orders` and, as `order_enter`, in the staff log.\nContent that is shown to people opens a case, or the order joins the open\none, by the check of a report. Content that a removal withholds has the case\nof that removal, and an order against terrorist content starts the keeping\nthere. An order removes nothing by itself: a moderator decides each case. The\nsame order again gets the first, and a case for each piece that had none or\nwhose removal a complaint reversed, if it is public now. A piece whose case\nwas decided otherwise keeps it: a new order opens another.",
+        "description": "The hub cannot tell whether the order is real: the entry and who made it\nare in `GET /moderation/orders` and, as `order_enter`, in the staff log.\nContent that is shown to people opens a case, or the order joins the open\none, by the check of a report. Content that a removal withholds has the case\nof that removal, and an order against terrorist content starts the keeping\nthere. An order removes nothing by itself: a moderator decides each case. The\nsame order again gets the first, and a case for each piece that had none or\nwhose removal a complaint reversed, if it is public now. A piece whose case\nwas decided otherwise keeps it: a new order opens another. With\n`silent_until` nobody but staff reads until then that the hub removed the\ncontent: to its author and to everybody it is not found, and a report of it is\nnot decided yet. The hub tells them by itself within the hour after that time.",
         "operationId": "enter_order",
         "requestBody": {
           "content": {
@@ -15600,7 +15610,7 @@
             }
           },
           "422": {
-            "description": "`invalid_order`: a member breaks a rule; `pointer` names it. At `/silent_until`: this version cannot keep silent towards the person.",
+            "description": "`invalid_order`: a member breaks a rule; `pointer` names it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15634,7 +15644,7 @@
           "moderation"
         ],
         "summary": "Say that the authority has the answer to an order, or that no authority\nordered this. Requires `moderate`.",
-        "description": "The hub sends nothing: a moderator sends the answer by mail and then says\nso. The staff log gets `order_answer`. Once it was said, by whomever, it\nchanges nothing. Somebody else than who entered the order can say\n`not_an_order` instead, also after an answer. It ends the keeping of what a\ndecision without `terrorist` removed, unless another order asks for it or an\nowner made it longer.",
+        "description": "The hub sends nothing: a moderator sends the answer by mail and then says\nso. The staff log gets `order_answer`. Once it was said, by whomever, it\nchanges nothing. Somebody else than who entered the order can say\n`not_an_order` instead, also after an answer. What was removed for this order\nalone is then shown again, as when it no longer holds, see\n`POST /moderation/orders/{order_id}/end`.",
         "operationId": "answer_order",
         "parameters": [
           {
@@ -15719,7 +15729,245 @@
             }
           },
           "422": {
-            "description": "`invalid_order` at `/not_an_order`: the signer entered the order.",
+            "description": "`invalid_order` at `/not_an_order`: the signer entered the order, or it ended.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: somebody decided a case of the order meanwhile, or entered another order for it. Send it again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/moderation/orders/{order_id}/end": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Say that an order no longer holds: the authority or a court withdrew it, or\nit was found to break the law. Requires `moderate`.",
+        "description": "What was removed for this order, and no other that holds, is shown again as\nafter a successful complaint: whatever withheld it, suspended its author or\nclosed their account is lifted, and media it delisted stays delisted. The hub\ntells the author, or later if it may not tell of the removal yet. What our own\ndecision removed before the order stays removed. The copy that the hub keeps of\nterrorist content goes, unless `keep` or another order asks for it. An open\ncase stays open, and is decided as if the order had not come. The staff log\ngets `order_end`. Once somebody said so, it changes nothing.",
+        "operationId": "end_order",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "description": "The order id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewOrderEnd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The order, with who said it first, why and when.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the order id does not parse, or the body is not JSON of this shape.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`order_not_found`: no order has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_order` at `/ended`: somebody said that no authority ordered this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: somebody decided a case of the order meanwhile, or entered another order for it. Send it again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/moderation/orders/{order_id}/silence": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Change until when an authority forbids to tell the person of its order.\nRequires `moderate`.",
+        "description": "For a new letter of the authority: it asks for more time, or it lets the hub\nspeak earlier, also today. The hub cannot tell whether there is one: the\nstaff log gets `order_silence`, and the order keeps the letter's reference. An\norder that said nothing of silence can get one until one of its cases is\ndecided. Once the silence is over and somebody was told, it has no other end.",
+        "operationId": "set_silence",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "description": "The order id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSilence"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The order with its new end, or with the same one if it had it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the order id does not parse, or the body is not JSON of this shape.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`order_not_found`: no order has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_order` at `/silent_until`: the time is before today or too late, the silence was made longer before, or it is over. At `/reference`: that is empty, too long or not one line.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16283,7 +16531,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_named`, `project_announced`, `project_part_expected`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_gone` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `removal_fell`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_named`, `project_announced`, `project_part_expected`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_gone` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -19418,7 +19666,7 @@
             }
           },
           "409": {
-            "description": "`legal_notice_missing`, `website_missing`, `website_changed`: it changed during the check, or `website_held`: the website is the caller's, and a moderator removed the page of an organisation verified with it.",
+            "description": "`legal_notice_missing`, `website_missing`, `website_changed`: it changed during the check, or `website_held`: the website is the caller's, and the hub verifies no organisation with it now.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24281,7 +24529,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The account's highlights, at most 50, newest first.",
+            "description": "All highlights of the account, newest first: 50, and more only if a removed one came back that its author had not been told of.",
             "content": {
               "application/json": {
                 "schema": {
@@ -25519,7 +25767,7 @@
             }
           },
           "409": {
-            "description": "`post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `project_public`: `pages` says `members_only`, and the project is public or goes public with this paid part. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `project_opens_later`: the post is a part with a price, and its project is public only from the time in `until` on. `partnership_not_running`: no paid month runs in `partnership`, or the author does not deliver in it. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
+            "description": "`post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `project_public`: `pages` says `members_only`, and the project is public or goes public with this paid part. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `project_opens_later`: the post is a part with a price, and its project is public only from the time in `until` on. `partnership_not_running`: no paid month runs in `partnership`, or the author does not deliver in it. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it, once they were told of the removal. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26744,7 +26992,7 @@
           "profiles"
         ],
         "summary": "Read your profile.",
-        "description": "The profile with what only its account sees: when it last changed,\nwhen the handle can change again, the handles held for the account, and\nthe fields a moderation decision removed, each with its case.",
+        "description": "The profile with what only its account sees: when it last changed,\nwhen the handle can change again, the handles held for the account, and\nthe fields a moderation decision removed, each with its case. What a\ndecision removed of which nobody may tell the account yet reads as for\neverybody: not at all.",
         "operationId": "get_own",
         "responses": {
           "200": {
@@ -34553,6 +34801,26 @@
           },
           {
             "type": "object",
+            "description": "A removal of the caller's content no longer holds, since the order of an\nauthority that it rested on does not. The statement with this `case_id`\nsays which order.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "removal_fell"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Others commented under one of the caller's posts: one notification\nfor the post, whose `id` and `made_at` are those of the newest\ncomment. The comments are at `GET /comments/by-post/{post_id}`.",
             "required": [
               "post_id",
@@ -39544,6 +39812,14 @@
             "type": "string",
             "description": "The moderator's explanation."
           },
+          "fell_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Since when the decision no longer holds because no order of an authority\ndoes that it rested on, in seconds since the Unix epoch. Absent for\nevery other decision, also for one that a complaint reversed."
+          },
           "fields": {
             "type": "array",
             "items": {
@@ -39613,6 +39889,10 @@
                 "type": "null"
               }
             ]
+          },
+          "silent": {
+            "type": "boolean",
+            "description": "Whether an authority forbids to tell of the decision, so that nobody can\nlet the author read it earlier. The reporters read nothing of it either,\nunless the order came after the decision. Absent when not."
           },
           "staff": {
             "type": "string",
@@ -42701,7 +42981,25 @@
               "null"
             ],
             "format": "int64",
-            "description": "Until when the authority forbids to tell the person. This version\ncannot keep silent and refuses it."
+            "description": "Until when the authority forbids to tell the person, in seconds since the\nUnix epoch: in the future, for `terrorist` at most 42 days after\n`received_at` and for `content` at most 184 days from now. Null for an\norder that says nothing of it. The same order entered again keeps the\ntime it has, and is refused with another."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewOrderEnd": {
+        "type": "object",
+        "description": "Why an order no longer holds.",
+        "required": [
+          "ended"
+        ],
+        "properties": {
+          "ended": {
+            "$ref": "#/components/schemas/OrderEnded",
+            "description": "Who ended it, and how."
+          },
+          "keep": {
+            "type": "boolean",
+            "description": "Whether the hub keeps its copy of terrorist content for the time it has:\nthe moderator holds the content to be against the rules all the same, and\nreports it once it is shown again."
           }
         },
         "additionalProperties": false
@@ -43061,6 +43359,26 @@
             "description": "The sign-out envelope, signed by the device key it revokes, in\nbase64url without padding."
           }
         }
+      },
+      "NewSilence": {
+        "type": "object",
+        "description": "A new end of the silence that an order demands.",
+        "required": [
+          "silent_until",
+          "reference"
+        ],
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "The authority's reference of the letter that says so: 1 to 200 characters\non one line."
+          },
+          "silent_until": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until when the authority forbids to tell the person, in seconds since the\nUnix epoch: today or later. A time that is over ends the silence now. A\nlater end than before lies for `terrorist` at most 42 days after that one,\nonce, and for `content` at most 184 days from now."
+          }
+        },
+        "additionalProperties": false
       },
       "NewStory": {
         "type": "object",
@@ -43556,6 +43874,14 @@
           "not_followed"
         ]
       },
+      "OrderEnded": {
+        "type": "string",
+        "description": "Why an order of an authority no longer holds.",
+        "enum": [
+          "withdrawn",
+          "violation_found"
+        ]
+      },
       "OrderKind": {
         "type": "string",
         "description": "What an order of an authority against content rests on.",
@@ -43621,6 +43947,32 @@
             },
             "description": "The content it names."
           },
+          "ended": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrderEnded",
+                "description": "Why the order no longer holds. Absent while it does."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ended_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When somebody said so, in seconds since the Unix epoch."
+          },
+          "ended_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who did: a staff id, 32 lowercase hex digits."
+          },
           "entered_at": {
             "type": "integer",
             "format": "int64",
@@ -43642,6 +43994,21 @@
             "type": "integer",
             "format": "int64",
             "description": "Its number, in the order of entry."
+          },
+          "silence_reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The authority's reference of the letter that changed that time last.\nAbsent while it is the one of the order itself."
+          },
+          "silent_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Until when the authority forbids to tell the person, in seconds since the\nUnix epoch, also once that is over. Absent if it does not."
           },
           "staff": {
             "type": "string",
@@ -43824,7 +44191,7 @@
       },
       "OrganisationView": {
         "type": "object",
-        "description": "One organisation: as a member sees it, or its public page, which leaves\nout `created_at`, `role` and `removed_by_cases`.",
+        "description": "One organisation: as a member sees it, or its public page, which leaves\nout `created_at`, `role`, `removed_by_cases` and `page_down`.",
         "required": [
           "id",
           "name",
@@ -43871,6 +44238,10 @@
           "name": {
             "type": "string",
             "description": "The name."
+          },
+          "page_down": {
+            "type": "boolean",
+            "description": "Whether the website is verified and still only members read the page,\nbecause a decision removed it. True also where `removed_by_cases` names\nno case, since the hub may not tell of one yet: then a client says that\nthe page is not public now, and no reason. Only for a member, and absent\nwhen not."
           },
           "picture": {
             "type": "string",
@@ -46136,6 +46507,10 @@
               }
             ]
           },
+          "page_down": {
+            "type": "boolean",
+            "description": "Whether the day in `public_at` came and still only members read the\nproject, because a decision removed the page. True also where\n`removed_by_cases` names no case, since the hub may not tell of one yet:\nthen a client says that the page is not public now, and no reason. Absent\nwhen not."
+          },
           "part_from": {
             "type": [
               "integer",
@@ -48050,6 +48425,8 @@
           "objection_decide",
           "order_enter",
           "order_answer",
+          "order_silence",
+          "order_end",
           "transparency_publish",
           "match_tell",
           "match_view",
@@ -48187,6 +48564,13 @@
             },
             "description": "For messages only: those the warning is about. Absent once the hub\nholds them no more, 184 days after the decision while no complaint is\nopen."
           },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatementOrder"
+            },
+            "description": "The orders of authorities against the content, the one entered first\nfirst: those the removal rests on, and any that came once it was removed.\nAbsent when there are none, or none that the hub may tell of."
+          },
           "organisation": {
             "oneOf": [
               {
@@ -48253,7 +48637,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "When a moderator reversed the decision on a complaint, in seconds\nsince the Unix epoch, or null while it stands. A reversed removal no\nlonger withholds the post; media it delisted stays delisted."
+            "description": "Since when the decision no longer holds, in seconds since the Unix\nepoch, or null while it stands: a moderator reversed it on a complaint,\nor no order of an authority holds any more that it rested on. A reversed\nremoval no longer withholds the content; media it delisted stays delisted."
           },
           "review": {
             "oneOf": [
@@ -48465,6 +48849,38 @@
           "text": {
             "type": "string",
             "description": "The text, exactly as sent, or the caption of the photo, which can be\nempty."
+          }
+        }
+      },
+      "StatementOrder": {
+        "type": "object",
+        "description": "An order of an authority, as the person reads it whose content it names.",
+        "required": [
+          "order"
+        ],
+        "properties": {
+          "ended": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrderEnded",
+                "description": "Why it no longer holds. Absent while it does."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ended_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Since when, in seconds since the Unix epoch."
+          },
+          "order": {
+            "$ref": "#/components/schemas/Order",
+            "description": "The order, with where it holds and how to contest it there."
           }
         }
       },

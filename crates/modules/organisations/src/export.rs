@@ -22,6 +22,7 @@ async fn write_organisation(
     org: &store::Organisation,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
+    let removed_by_cases = sink.told_among(conn, org.removed_by.clone()).await?;
     let data = json!({
         "name": org.name,
         "description": org.description,
@@ -29,7 +30,7 @@ async fn write_organisation(
         "website": org.website,
         "legal_notice": org.legal_notice,
         "verified_at": org.verified_at.map(|at| at.unix_timestamp()),
-        "removed_by_cases": org.removed_by.iter().map(|case| hex(case)).collect::<Vec<_>>(),
+        "removed_by_cases": removed_by_cases.iter().map(|case| hex(case)).collect::<Vec<_>>(),
     });
     sink.record("organisation", &data).await?;
     let mut after = None;

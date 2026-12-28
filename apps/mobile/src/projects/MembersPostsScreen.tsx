@@ -25,8 +25,7 @@ import { PROJECTS_PATH, projectPageHref } from "./routes";
 
 /**
  * What stands in a project that only its members read, newest first. The
- * posts of a public one are on its page. Once a moderator removed that page,
- * a post here can still be public elsewhere, and the hub does not say which
+ * posts of a public one are on its page. While that page is down, a post here can still be public elsewhere, and the hub does not say which
  * is. The timeline reports no view: the hub counts none of a post that not
  * everybody reads.
  */
@@ -47,9 +46,21 @@ export function MembersPostsScreen({
   );
   return (
     <Opening testID="members-posts" back={leave} read={read}>
-      {({ name, isPrivate, pageRemoved }) =>
+      {({ name, isPrivate, pageRemoved, pageDown }) =>
         isPrivate ? (
-          <Posts api={api} id={id} name={name} removed={pageRemoved} leave={leave} />
+          <Posts
+            api={api}
+            id={id}
+            name={name}
+            means={
+              pageRemoved
+                ? "membersPosts.removed"
+                : pageDown
+                  ? "membersPosts.down"
+                  : "membersPosts.means"
+            }
+            leave={leave}
+          />
         ) : (
           <Redirect href={projectPageHref(id)} />
         )
@@ -62,13 +73,14 @@ function Posts({
   api,
   id,
   name,
-  removed,
+  means,
   leave,
 }: {
   api: AccountApi;
   id: string;
   name: string;
-  removed: boolean;
+  /** Who sees the posts. */
+  means: "membersPosts.means" | "membersPosts.removed" | "membersPosts.down";
   leave: () => void;
 }) {
   const intl = useIntl();
@@ -78,7 +90,11 @@ function Posts({
   const start = useRef<FocusTarget>(null);
   // The posts live as long as the screen: nothing keeps them after it closes.
   const [list] = useState(() =>
-    entryList(api, (cursor) => api.readProjectPosts(id, cursor, !removed), blockStore),
+    entryList(
+      api,
+      (cursor) => api.readProjectPosts(id, cursor, means === "membersPosts.means"),
+      blockStore,
+    ),
   );
   useLeaveOut(blockStore, list, entryAuthor);
   useDropGone(likes, list, focused, start);
@@ -94,10 +110,7 @@ function Posts({
         header={
           <PageHeader
             name={intl.formatMessage({ id: "membersPosts.title" })}
-            description={intl.formatMessage(
-              { id: removed ? "membersPosts.removed" : "membersPosts.means" },
-              { name: isolate(name) },
-            )}
+            description={intl.formatMessage({ id: means }, { name: isolate(name) })}
           />
         }
         items={items}

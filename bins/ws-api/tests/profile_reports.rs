@@ -379,7 +379,7 @@ async fn a_reversal_shows_the_removed_words_only_while_the_owner_saved_no_others
 #[sqlx::test(migrations = false)]
 async fn the_words_of_a_goal_are_removed_and_come_back_like_a_bio(pool: PgPool) {
     let site = Site::start(pool.clone()).await;
-    let (owner, records) = (&site.owner, ProfileRecords::new());
+    let (owner, records) = (&site.owner, ProfileRecords::new(ws_moderation::Cases));
     let save = async |words, public| {
         let mut conn = pool.acquire().await.unwrap_or_else(|err| panic!("{err}"));
         let goal = Some((words, public));

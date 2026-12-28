@@ -58,6 +58,8 @@ const SENTENCES: Record<StaffAction, AdminMessageId> = {
   objection_decide: "log.action.objection_decide",
   order_enter: "log.action.order_enter",
   order_answer: "log.action.order_answer",
+  order_silence: "log.action.order_silence",
+  order_end: "log.action.order_end",
   transparency_publish: "log.action.transparency_publish",
   match_tell: "log.action.match_tell",
   match_view: "log.action.match_view",

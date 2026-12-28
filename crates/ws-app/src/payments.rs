@@ -159,7 +159,7 @@ impl Payments {
             provider: Arc::new(provider),
             rates: Arc::new(ws_costs::StoredRate),
             projects: Arc::new(ws_projects::MemberRecords),
-            goal_words: Arc::new(ws_profiles::ProfileRecords::new()),
+            goal_words: Arc::new(ws_profiles::ProfileRecords::new(ws_moderation::Cases)),
             onboarding_page: format!("{app}/from-provider/receiving"),
             support_page: format!("{app}/from-provider/support"),
             giver_cap: limits.giver_cap,

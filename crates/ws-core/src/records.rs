@@ -2021,6 +2021,30 @@ pub trait GoalWordRecords: Send + Sync + 'static {
     ) -> LookupFuture<'a, Result<(), GoalWordsRefused>>;
 }
 
+/// Those of `ids`, cases that withhold something, whose author may know of them,
+/// see [`ContentCases::told`]. None in an app without `cases`.
+///
+/// # Errors
+///
+/// Why the lookup failed, or that an id is not 16 bytes.
+pub async fn told_among(
+    cases: Option<&dyn ContentCases>,
+    conn: &mut PgConnection,
+    ids: Vec<Vec<u8>>,
+) -> Result<Vec<Vec<u8>>, LookupError> {
+    let mut told = Vec::new();
+    for id in ids {
+        let case_id = <[u8; 16]>::try_from(&id[..])
+            .map_err(|_| LookupError::Internal("a case id is not 16 bytes"))?;
+        if let Some(cases) = cases
+            && cases.told(conn, case_id).await?
+        {
+            told.push(id);
+        }
+    }
+    Ok(told)
+}
+
 /// Which posts, comments and stories a moderation case still needs, for the
 /// modules that own them: they keep one its author deleted, a comment that
 /// goes with its post and a story that ended for moderators alone while a
@@ -2081,8 +2105,12 @@ pub trait ContentCases: Any + Send + Sync + 'static {
     }
 
     /// Whether the author of content that the case `case_id` withholds may know
-    /// of the case: not while it waits for a decision. Until then only
-    /// `GET /moderation/held` tells them that the content waits. Locks nothing.
+    /// of the case: not while it waits for a decision, not for a time after a
+    /// removal of a known picture, and not while an authority forbids to tell
+    /// them. Of the first two only `GET /moderation/held` tells them that the
+    /// content waits, and of the last nothing: to them it is not found, as to
+    /// everybody, and what they do again gets the ordinary answer. So whatever
+    /// names a case to an author asks this first. Locks nothing.
     fn told<'a>(
         &'a self,
         _conn: &'a mut PgConnection,
@@ -2101,10 +2129,11 @@ pub trait ContentCases: Any + Send + Sync + 'static {
         Box::pin(async { Ok(false) })
     }
 
-    /// Whether nobody can bring back the post or story `content` any more, which a
+    /// Whether no person can bring back the post or story `content` any more, which a
     /// moderator removed: its author contested the removal, and it was upheld. An
     /// author contests a removal once and at any time, so none is final before
-    /// that, and the answer never becomes `false` again. Locks nothing.
+    /// that. The answer becomes `false` again only if the removal rested on an
+    /// order of an authority that ends. Locks nothing.
     fn removed_for_good<'a>(
         &'a self,
         _conn: &'a mut PgConnection,

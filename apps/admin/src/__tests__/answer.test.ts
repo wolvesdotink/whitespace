@@ -46,6 +46,7 @@ test("an order is due an answer once its cases are decided, and none if no autho
   expect(state([forged, removed])).toBe("due");
   expect(state([removed], { answered_at: at })).toBe("answered");
   expect(state([removed], { answered_at: at, not_an_order: true })).toBe("not_needed");
+  expect(state([removed], { ended: "withdrawn" })).toBe("over");
 });
 
 test("the answer about terrorist content fills the form for what was removed and the one for the rest", () => {

@@ -13,8 +13,8 @@ use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 use super::accounts::ERASE_BATCH;
 use super::moderation::keep;
 use super::{
-    Commenters, Own, State, account_deleted, begin, comment_not_found, lock_standing, lock_switch,
-    lock_switch_shared, not_taken, own_of, post_not_found,
+    Commenters, Own, State, account_deleted, before_withheld, begin, comment_not_found,
+    lock_standing, lock_switch, lock_switch_shared, not_taken, own_of, post_not_found,
 };
 use crate::error::{Code, Failure};
 use crate::text;
@@ -205,8 +205,17 @@ pub(crate) async fn send(
     };
     if let Some(earlier) = &earlier {
         // A withheld comment answers as a deleted one, as on every route
-        // but the writer's read of it.
-        if matches!(earlier.state, State::Deleted | State::Withheld) {
+        // but the writer's read of it, and as it was before while its writer may
+        // not know of the decision.
+        let before = match earlier.state {
+            State::Withheld => before_withheld(&mut tx, &comment_id).await?,
+            _ => None,
+        };
+        let told = match (&before, state.content_cases()) {
+            (Some(before), Some(cases)) => cases.told(&mut tx, before.case_id).await?,
+            _ => true,
+        };
+        if matches!(earlier.state, State::Deleted | State::Withheld) && told {
             return Err(Failure::refuse(
                 Code::CommentDeleted,
                 "The hub no longer holds this comment, and never accepts it again.",
@@ -215,6 +224,10 @@ pub(crate) async fn send(
         let held = own_of(&mut tx, account, &comment_id)
             .await?
             .ok_or(Failure::Internal("a comment the hub holds has no view"))?;
+        let held = match before {
+            Some(before) => before.of(held),
+            None => held,
+        };
         tx.commit().await?;
         return Ok(Sent::Existing(held));
     }

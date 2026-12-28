@@ -48,11 +48,13 @@ export type StoredOrganisation = StoredPage<OrganisationRole> & {
   website?: string;
   verifiedAt?: number;
   pageRemoved?: boolean;
+  pageDown?: boolean;
 };
 export type StoredProject = StoredPage<ProjectRole> & {
   /** Whether the day in `publicAt` came, and no moderator removed the page. */
   isPublic?: boolean;
   pageRemoved?: boolean;
+  pageDown?: boolean;
   /** Whom an organisation named to act for it there, by the organisation. */
   named?: Record<string, readonly string[]>;
 };
@@ -110,6 +112,7 @@ export function memoryOrganisations(
     website: stored.website ?? null,
     verifiedAt: stored.verifiedAt ?? null,
     pageRemoved: stored.pageRemoved === true,
+    pageDown: stored.pageRemoved === true || stored.pageDown === true,
     hidden: stored.members.some(({ account, hidden }) => account === hub.own && hidden === true),
   });
   /** Changes what the hub stores, also when only its answer is lost, as `change` below does. */
@@ -245,12 +248,14 @@ export function memoryProjects(
       links: stored?.links ?? [],
       picture: stored?.picture ?? null,
       archived: stored?.archived === true,
-      isPrivate: stored?.isPublic !== true || stored.pageRemoved === true,
+      isPrivate:
+        stored?.isPublic !== true || stored.pageRemoved === true || stored.pageDown === true,
       publicAt: stored?.publicAt ?? null,
       publicIsFinal: stored?.publicIsFinal === true,
       publicWithPart: stored?.publicWithPart === true,
       partFrom: stored?.partFrom ?? null,
       pageRemoved: stored?.pageRemoved === true,
+      pageDown: stored?.pageRemoved === true || stored?.pageDown === true,
     };
   };
   const publish = async (

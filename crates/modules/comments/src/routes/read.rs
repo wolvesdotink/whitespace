@@ -15,7 +15,7 @@ use super::parse::{
     COMMENT_ID, POST_ID, PathParam, mine_cursor, no_body, page_limit, path_id, pick, post_cursor,
     read_mine_cursor, read_post_cursor, unsigned_query,
 };
-use super::{directory, hub, posts, standing};
+use super::{cases, directory, hub, posts, standing};
 use crate::error::{Code, Failure};
 use crate::store::{self, Commenters, Listed, Own, Readers, Shown};
 use crate::text;
@@ -185,8 +185,9 @@ pub(super) async fn get_comment(
 /// every other route, its writer's included. Its writer reads it here, so
 /// they can see which comment a statement of reasons at
 /// `GET /moderation/statements` names, with the case id it names. A
-/// comment that is not withheld, one of another account and an id the hub
-/// never received get the same 404.
+/// comment that is not withheld, one of another account, an id the hub
+/// never received and one whose writer may not know of the decision yet get the
+/// same 404.
 #[utoipa::path(
     get,
     path = "/withheld/{comment_id}",
@@ -242,6 +243,7 @@ pub(super) async fn get_withheld(
     let (own, case_id) = store::read_withheld(
         state.pool(),
         standing(&state)?,
+        cases(&state)?,
         &signed.caller().account(),
         &comment_id,
     )

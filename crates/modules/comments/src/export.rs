@@ -48,6 +48,19 @@ async fn write(
         for comment in &comments {
             match comment {
                 Exported::Kept(own) => {
+                    let before = match own.state {
+                        store::State::Withheld => {
+                            store::before_withheld(conn, &own.comment_id).await
+                        }
+                        _ => Ok(None),
+                    };
+                    let mut own = own.clone();
+                    // In the state it had while its writer may not know more.
+                    if let Some(before) = before.map_err(export_error)?
+                        && !sink.told(conn, before.case_id).await?
+                    {
+                        own = before.of(own);
+                    }
                     let mut data = json!({
                         "comment_id": own.comment_id.to_text(),
                         "post_id": own.post_id.to_text(),

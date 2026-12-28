@@ -313,6 +313,11 @@ pub enum StaffAction {
     /// A moderator said that the authority has the answer to an order, or that
     /// no authority ordered it.
     OrderAnswer,
+    /// A moderator changed until when an authority forbids to tell the person of
+    /// its order.
+    OrderSilence,
+    /// A moderator said that an order of an authority no longer holds.
+    OrderEnd,
     /// An owner published the transparency numbers of a finished year.
     TransparencyPublish,
     /// An owner let the author of a removal read it, whose pictures are those
@@ -379,6 +384,8 @@ impl StaffAction {
         StaffAction::ObjectionDecide,
         StaffAction::OrderEnter,
         StaffAction::OrderAnswer,
+        StaffAction::OrderSilence,
+        StaffAction::OrderEnd,
         StaffAction::TransparencyPublish,
         StaffAction::MatchTell,
         StaffAction::MatchView,
@@ -434,6 +441,8 @@ impl StaffAction {
             StaffAction::ObjectionDecide => "objection_decide",
             StaffAction::OrderEnter => "order_enter",
             StaffAction::OrderAnswer => "order_answer",
+            StaffAction::OrderSilence => "order_silence",
+            StaffAction::OrderEnd => "order_end",
             StaffAction::TransparencyPublish => "transparency_publish",
             StaffAction::MatchTell => "match_tell",
             StaffAction::MatchView => "match_view",
@@ -538,6 +547,8 @@ impl StaffAction {
             | StaffAction::KeptExtend => Permission::ManageStaff,
             StaffAction::OrderEnter
             | StaffAction::OrderAnswer
+            | StaffAction::OrderSilence
+            | StaffAction::OrderEnd
             | StaffAction::CaseRead
             | StaffAction::MatchView
             | StaffAction::CaseDecide

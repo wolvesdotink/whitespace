@@ -11,7 +11,7 @@ use common::{
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_protocol::ContentId;
+use ws_protocol::{AccountId, ContentId};
 
 const RECEIVED: i64 = 1_767_225_600;
 
@@ -52,6 +52,35 @@ async fn answered(site: &Site, order: &Value, signature: &str) -> (StatusCode, V
     let path = format!("/moderation/orders/{id}/answer");
     let body = json!({"not_an_order": false}).to_string().into_bytes();
     site.send("POST", &path, signature, body).await
+}
+
+/// Says that `order` no longer holds, as `body` says why.
+async fn end(site: &Site, order: &Value, body: Value) -> (StatusCode, Value) {
+    let id = order["order_id"].as_str().unwrap_or_default();
+    let path = format!("/moderation/orders/{id}/end");
+    let body = body.to_string().into_bytes();
+    site.send("POST", &path, "staff second", body).await
+}
+
+/// Says that no authority gave `order`.
+async fn forged(site: &Site, order: &Value) -> (StatusCode, Value) {
+    let id = order["order_id"].as_str().unwrap_or_default();
+    let path = format!("/moderation/orders/{id}/answer");
+    let body = json!({"not_an_order": true}).to_string().into_bytes();
+    site.send("POST", &path, "staff second", body).await
+}
+
+/// The case ids and accounts of those told that a removal fell.
+async fn fallen(site: &Site) -> Vec<(String, AccountId)> {
+    site.published("removal_fell", "case_id", "account").await
+}
+
+/// The case that `order` gave the post `id`.
+fn case_of(order: &Value, id: ContentId) -> String {
+    let content = order["content"].as_array().into_iter().flatten();
+    let mut named = content.filter(|c| c["named"]["post_id"] == json!(id.to_text()));
+    let named = named.next().unwrap_or_else(|| panic!("{order}"));
+    named["case_id"].as_str().unwrap_or_default().to_owned()
 }
 
 /// Whether `order` says of each post what became of it, and names no other.
@@ -296,7 +325,20 @@ async fn a_report_of_ordered_content_is_not_unfounded_and_its_removal_lifts_what
         assert_eq!(status, StatusCode::CREATED, "{answer}");
     }
 
-    enter(&site, "staff moderate", &against("AO-1", &ids[..1], None)).await;
+    let (_, order) = enter(&site, "staff moderate", &against("AO-1", &ids[1..], None)).await;
+    site.report(account(11), &guideline(ids[1])).await;
+    end(&site, &order, json!({"ended": "withdrawn"})).await;
+    let path = format!("/moderation/cases/{}", case_of(&order, ids[1]));
+    let (_, case) = site.staff_get(&path, "staff moderate").await;
+    let record = &case["reports"][0]["reporter_record"];
+    assert!(record.is_object(), "no order holds: {case}");
+    let none = json!({"outcome": "no_action", "explanation": "A joke."});
+    let (status, answer) = site
+        .decide(&case_of(&order, ids[1]), "staff moderate", &none)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+
+    enter(&site, "staff moderate", &against("AO-2", &ids[..1], None)).await;
     let (_, received) = site.report(account(11), &guideline(ids[0])).await;
     let case_id = site.first_case().await;
     let path = format!("/moderation/cases/{case_id}");
@@ -387,14 +429,10 @@ async fn an_order_is_answered_once_after_its_cases_with_what_became_of_each_piec
         .unwrap();
     let reasoned = json!({"outcome": "no_action", "explanation": "Which one?",
                           "not_followed": "unclear"});
-    let case_of = |id: ContentId| {
-        let content = order["content"].as_array().into_iter().flatten();
-        let mut named = content.filter(|c| c["named"]["post_id"] == json!(id.to_text()));
-        let named = named.next().unwrap_or_else(|| panic!("{order}"));
-        named["case_id"].as_str().unwrap_or_default().to_owned()
-    };
     for (id, body) in [(removed, removal()), (kept, reasoned), (gone, removal())] {
-        let (status, answer) = site.decide(&case_of(id), "staff moderate", &body).await;
+        let (status, answer) = site
+            .decide(&case_of(&order, id), "staff moderate", &body)
+            .await;
         assert_eq!(status, StatusCode::CREATED, "{answer}");
     }
     let (status, first) = answered(&site, &order, "staff second").await;
@@ -558,4 +596,251 @@ async fn an_order_that_breaks_a_rule_records_nothing(pool: PgPool) {
     let (_, listed) = site.staff_get("/moderation/orders", "staff moderate").await;
     assert_eq!(listed["orders"], json!([]));
     assert!(site.queue().await.is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_was_removed_for_an_order_alone_is_shown_again_once_it_falls(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let names = ["before", "removed", "shared", "open"];
+    let ids = names.map(post);
+    let [before, removed, shared, open] = ids;
+    for (at, id) in (1..).zip(ids) {
+        site.publish(id, account(at)).await;
+    }
+    site.report(account(10), &illegal(before)).await;
+    let own = site.first_case().await;
+    site.decide(&own, "staff moderate", &removal()).await;
+    let body = against("AO-1", &ids, None);
+    let (_, first) = enter(&site, "staff moderate", &body).await;
+    let (_, second) = enter(&site, "staff moderate", &against("AO-2", &[shared], None)).await;
+    let [case, both] = [removed, shared].map(|id| case_of(&first, id));
+    for case in [&case, &both] {
+        let (status, answer) = site.decide(case, "staff moderate", &removal()).await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+    }
+    let stated = statements(&site, account(2)).await;
+    let orders = &stated[0]["orders"];
+    assert_eq!(orders[0]["order"], first["order"], "{stated:?}");
+    assert_eq!(
+        (orders.as_array().map(Vec::len), &orders[0]["ended"]),
+        (Some(1), &Value::Null)
+    );
+
+    let (status, ended) = end(&site, &first, json!({"ended": "withdrawn"})).await;
+    let expected = [
+        (before, "removed_before"),
+        (removed, "shown_again"),
+        (shared, "removed"),
+        (open, "undecided"),
+    ];
+    assert!(says(&ended, expected), "{status} {ended}");
+    let withheld = async |id| site.withheld(id).await.is_some();
+    assert_eq!(
+        (withheld(removed).await, withheld(shared).await),
+        (false, true)
+    );
+    assert!(
+        withheld(before).await,
+        "our own decision does not fall with an order"
+    );
+    assert_eq!(fallen(&site).await, [(case.clone(), account(2))]);
+    let stated = statements(&site, account(2)).await;
+    assert_eq!(stated[0]["reversed_at"], ended["ended_at"]);
+    assert_eq!(stated[0]["orders"][0]["ended"], "withdrawn");
+
+    // Said again it changes nothing, and entered again it opens nothing.
+    let again = end(&site, &first, json!({"ended": "violation_found"})).await;
+    assert_eq!(again, (StatusCode::OK, ended.clone()));
+    let again = enter(&site, "staff moderate", &body).await;
+    assert_eq!(again, (StatusCode::OK, ended));
+    let entries = site.logged().await;
+    let ends = entries
+        .iter()
+        .filter(|(_, action, _)| action == "order_end");
+    assert_eq!(ends.count(), 1);
+
+    // A moderator decides the open case as if the order had not come, so what
+    // they remove by our rules does not fall with one that comes later.
+    let ours = json!({"outcome": "removed", "ground": "guideline", "rule": "hate",
+                      "explanation": "An insult."});
+    let (status, answer) = site
+        .decide(&case_of(&first, open), "staff moderate", &ours)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    let (_, first) = end(&site, &first, json!({"ended": "withdrawn"})).await;
+    let expected = [
+        (before, "removed_before"),
+        (removed, "shown_again"),
+        (shared, "removed"),
+        (open, "removed_before"),
+    ];
+    assert!(says(&first, expected), "{first}");
+    let (_, third) = enter(&site, "staff moderate", &against("AO-3", &[open], None)).await;
+    let (_, ended) = end(&site, &third, json!({"ended": "withdrawn"})).await;
+    assert!(says(&ended, [(open, "removed_before")]), "{ended}");
+    assert!(withheld(open).await);
+    let stated = statements(&site, account(4)).await;
+    let orders = stated[0]["orders"].as_array().map(Vec::len);
+    assert_eq!(orders, Some(1), "the first was over before the decision");
+
+    end(&site, &second, json!({"ended": "violation_found"})).await;
+    assert!(!withheld(shared).await);
+    assert_eq!(fallen(&site).await.len(), 2);
+}
+
+/// The migration reads it from the times of what was decided before it.
+#[sqlx::test(migrations = false)]
+async fn what_was_removed_for_an_order_before_the_migration_falls_with_it_too(pool: PgPool) {
+    const MIGRATION: &str = include_str!("../migrations/0051_ended_orders.sql");
+    let site = Site::start(pool).await;
+    let ids = ["before", "removed", "open"].map(post);
+    let [before, removed, open] = ids;
+    for id in ids {
+        site.publish(id, account(1)).await;
+    }
+    site.report(account(10), &illegal(before)).await;
+    let own = site.first_case().await;
+    site.decide(&own, "staff moderate", &removal()).await;
+    let (_, order) = enter(&site, "staff moderate", &against("AO-1", &ids, None)).await;
+    site.decide(&case_of(&order, removed), "staff moderate", &removal())
+        .await;
+    let filled = MIGRATION
+        .split_inclusive(';')
+        .find(|part| part.contains("UPDATE ordered"));
+    let earlier = format!(
+        "SET LOCAL search_path TO moderation;
+         UPDATE orders SET entered_at = entered_at + 60;
+         UPDATE decisions d SET decided_at = decided_at + 120 FROM ordered n
+         WHERE n.case_id = d.case_id AND n.rests;
+         UPDATE ordered SET rests = NULL; {}",
+        filled.unwrap_or_default()
+    );
+    let mut tx = site.pool.begin().await.unwrap();
+    let earlier = sqlx::raw_sql(sqlx::AssertSqlSafe(earlier));
+    earlier.execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let (_, ended) = end(&site, &order, json!({"ended": "withdrawn"})).await;
+    let expected = [
+        (before, "removed_before"),
+        (removed, "shown_again"),
+        (open, "undecided"),
+    ];
+    assert!(says(&ended, expected), "{ended}");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_forged_order_takes_back_what_it_removed_and_the_author_reads_of_none(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let id = post("removed");
+    site.publish(id, account(1)).await;
+    let (_, order) = enter(&site, "staff moderate", &against("AO-1", &[id], None)).await;
+    let case_id = site.first_case().await;
+    site.decide(&case_id, "staff moderate", &removal()).await;
+    let (status, said) = forged(&site, &order).await;
+    assert!(says(&said, [(id, "shown_again")]), "{status} {said}");
+    assert_eq!(site.withheld(id).await, None);
+    assert_eq!(fallen(&site).await, [(case_id, account(1))]);
+    let stated = statements(&site, account(1)).await;
+    assert!(stated[0]["reversed_at"].is_i64(), "{stated:?}");
+    assert_eq!(stated[0]["orders"], Value::Null);
+    let (_, refused) = end(&site, &order, json!({"ended": "withdrawn"})).await;
+    assert_eq!(refused["pointer"], "/ended");
+
+    let (_, order) = enter(&site, "staff moderate", &against("AO-2", &[id], None)).await;
+    let decided = case_of(&order, id);
+    site.decide(&decided, "staff moderate", &removal()).await;
+    // The clock of the hub, which times a decision, can lead that of the database.
+    sqlx::query("UPDATE moderation.decisions SET decided_at = decided_at + 60")
+        .execute(&site.pool)
+        .await
+        .unwrap();
+    let (_, ended) = end(&site, &order, json!({"ended": "withdrawn"})).await;
+    assert!(says(&ended, [(id, "shown_again")]), "{ended}");
+    let (_, refused) = forged(&site, &order).await;
+    assert_eq!(refused["pointer"], "/not_an_order");
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_account_deleted_while_its_removal_falls_is_told_nothing(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let id = post("removed");
+    site.publish(id, account(1)).await;
+    let (_, order) = enter(&site, "staff moderate", &against("AO-1", &[id], None)).await;
+    let case_id = site.first_case().await;
+    site.decide(&case_id, "staff moderate", &removal()).await;
+    let mut deletion = site.pool.begin().await.unwrap();
+    sqlx::query("UPDATE moderation.cases SET author = NULL")
+        .execute(&mut *deletion)
+        .await
+        .unwrap();
+    let deleted = async {
+        let waits = "SELECT count(*) > 0 FROM pg_stat_activity
+                     WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        while !sqlx::query_scalar::<_, bool>(waits)
+            .fetch_one(&site.pool)
+            .await
+            .unwrap()
+        {
+            tokio::task::yield_now().await;
+        }
+        deletion.commit().await.unwrap();
+    };
+    let withdrawn = json!({"ended": "withdrawn"});
+    let (ended, ()) = tokio::join!(end(&site, &order, withdrawn), deleted);
+    assert!(says(&ended.1, [(id, "shown_again")]), "{ended:?}");
+    assert_eq!(fallen(&site).await, []);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_author_reads_of_an_order_and_its_end_only_once_its_silence_is_over(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let [told, silent] = ["told", "silent"].map(post);
+    for id in [told, silent] {
+        site.publish(id, account(1)).await;
+    }
+    let day = sqlx::query_scalar("SELECT floor(extract(epoch FROM now()))::bigint + 86400");
+    let day: i64 = day.fetch_one(&site.pool).await.unwrap();
+    enter(&site, "staff moderate", &against("AO-1", &[told], None)).await;
+    let case_id = site.first_case().await;
+    site.decide(&case_id, "staff moderate", &removal()).await;
+    let mut body = against("AO-2", &[told, silent], None);
+    body["silent_until"] = json!(day);
+    let (_, order) = enter(&site, "staff moderate", &body).await;
+    let case_id = case_of(&order, silent);
+    site.decide(&case_id, "staff moderate", &removal()).await;
+    let (status, ended) = end(&site, &order, json!({"ended": "withdrawn"})).await;
+    let expected = [(told, "removed_before"), (silent, "shown_again")];
+    assert!(says(&ended, expected), "{status} {ended}");
+    assert_eq!(site.withheld(silent).await, None);
+
+    let stated = statements(&site, account(1)).await;
+    let references = |statement: &Value| -> Vec<Value> {
+        let orders = statement["orders"].as_array().into_iter().flatten();
+        orders.map(|o| o["order"]["reference"].clone()).collect()
+    };
+    assert_eq!(stated.len(), 1);
+    assert_eq!(references(&stated[0]), ["AO-1"]);
+    assert_eq!(fallen(&site).await, []);
+    let events = site.events().await.len();
+
+    sqlx::query("UPDATE moderation.orders SET silent_until = 1")
+        .execute(&site.pool)
+        .await
+        .unwrap();
+    ws_moderation::clear_contacts_now(&site.state)
+        .await
+        .unwrap();
+    let stated = statements(&site, account(1)).await;
+    let of = |case: &str| stated.iter().find(|s| s["case_id"] == case).cloned();
+    let of = of(&case_id).unwrap_or_default();
+    assert_eq!(
+        (references(&of), of["reversed_at"].is_i64()),
+        (vec![json!("AO-2")], true)
+    );
+    assert_eq!(fallen(&site).await, [(case_id, account(1))]);
+    assert_eq!(
+        site.events().await.len(),
+        events,
+        "nobody hears of a removal that is over"
+    );
 }

@@ -170,6 +170,12 @@ async fn a_removal_is_for_good_once_the_complaint_of_its_author_is_upheld(pool: 
         assert!(!is_final().await, "the author can still contest it");
         decide(author, json!({ "case_id": case }), outcome).await;
         assert_eq!(is_final().await, outcome == "upheld", "{outcome}");
+        // An order that the removal rested on ended.
+        sqlx::query("UPDATE moderation.decisions SET fell_at = decided_at")
+            .execute(&site.pool)
+            .await
+            .unwrap();
+        assert!(!is_final().await, "{outcome}");
     }
 }
 

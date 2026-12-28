@@ -92,8 +92,8 @@ export async function readPlacePage(
   if (kind === "project") {
     const answer = await api.projects.read(id);
     if (answer.ok) {
-      const { name, archived, isPrivate, publicAt, publicWithPart, pageRemoved } = answer.value;
-      if (pageRemoved) return found(name, "nobody", !archived);
+      const { name, archived, isPrivate, publicAt, publicWithPart, pageDown } = answer.value;
+      if (pageDown) return found(name, "nobody", !archived);
       const page = found(
         name,
         isPrivate ? "members" : "everyone",

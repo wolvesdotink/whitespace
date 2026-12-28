@@ -251,7 +251,8 @@ pub use migrate::{Migration, migrate, migrate_core_through};
 pub use moderation::{
     AccountSuspended, CommentRemoved, ComplaintDecided, MarkedAsAd, MessagesWarned,
     OrganisationRemoved, PictureRemoved, PostAreaRemoved, PostRemoved, PostTopicRemoved,
-    ProfileRemoved, ProjectRemoved, ReportDecided, RequestRemoved, StoryRemoved, SuspensionEnded,
+    ProfileRemoved, ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, StoryRemoved,
+    SuspensionEnded,
 };
 pub use module::{AppState, Module, ModuleRegistry};
 pub use months::{MonthMoney, MonthsMoney, NextMonth, PaidMonth, PaidMonths};
@@ -285,6 +286,7 @@ pub use reading::{
     ReadingPass, SIGN_IN_REQUIRED, sign_in_required,
 };
 pub use record_signer::{DerivationSigner, FiguresSigner, HubRecordSigner};
+pub use records::told_among;
 pub use records::{
     AccountBlocked, AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY,
     BlockCheck, CommentLimit, CommentOf, CommentStanding, ConnectedNodes, ContentCases,

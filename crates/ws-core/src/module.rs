@@ -663,6 +663,11 @@ impl AppState {
         self.content_cases.as_deref()
     }
 
+    /// The same, for what outlives a borrow of the state.
+    pub fn shared_content_cases(&self) -> Option<Arc<dyn ContentCases>> {
+        self.content_cases.clone()
+    }
+
     /// The hub's delist list, if it is set.
     pub fn media_delisting(&self) -> Option<&dyn MediaDelisting> {
         self.media_delisting.as_deref()

@@ -75,7 +75,8 @@ pub(crate) enum Contested {
 /// Takes the complaint of `complainant` against the decision `contested`
 /// names, or finds their earlier complaint against it, and commits `tx`, which
 /// shows that the caller is or acts for them. A decision that is
-/// not the complainant's to contest is refused as one that does not exist.
+/// not the complainant's to contest, or that they may not read yet, is refused as
+/// one that does not exist.
 pub(crate) async fn complain(
     mut tx: Transaction<'static, Postgres>,
     standing: &dyn AccountStanding,
@@ -106,7 +107,7 @@ pub(crate) async fn complain(
             sqlx::query_scalar(
                 "SELECT d.case_id
                  FROM moderation.reports r JOIN moderation.decisions d USING (case_id)
-                 WHERE r.report_id = $1 AND r.reporter = $2",
+                 WHERE r.report_id = $1 AND r.reporter = $2 AND NOT d.silenced",
             )
             .bind(&report_id[..])
             .bind(&complainant.as_bytes()[..]),
@@ -135,7 +136,7 @@ pub(crate) async fn complain_with_code(
     let found = sqlx::query_scalar(
         "SELECT d.case_id
          FROM moderation.reports r JOIN moderation.decisions d USING (case_id)
-         WHERE r.code_digest = $1",
+         WHERE r.code_digest = $1 AND NOT d.silenced",
     )
     .bind(reporter.columns().1)
     .fetch_optional(&mut *tx)

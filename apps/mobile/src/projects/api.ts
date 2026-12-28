@@ -1,6 +1,7 @@
 import type { ApiClient } from "@whitespace/api-client";
 import {
   type Entry,
+  isDown,
   isPageId,
   isRemoved,
   managesPage,
@@ -37,6 +38,8 @@ export type Project = ProjectEntry &
     readonly partFrom: number | null;
     /** Whether a moderator's decision removed the public page, which then only members see. */
     readonly pageRemoved: boolean;
+    /** Whether it was public and only its members see it for now: always while `pageRemoved`. */
+    readonly pageDown: boolean;
   };
 /** What everyone who is signed in sees of a public project, apart from its members. */
 export type PublicProject = PublicWords & { readonly archived: boolean };
@@ -99,6 +102,7 @@ const pageOf = (sent: SentPage & SentEntry, role: Role): Project => ({
   publicWithPart: sent.public_with_part === true,
   partFrom: sent.part_from ?? null,
   pageRemoved: isRemoved(sent),
+  pageDown: isDown(sent),
 });
 
 /** The projects of `organisation`, for whoever acts for it. */

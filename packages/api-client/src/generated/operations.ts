@@ -1176,6 +1176,22 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/orders/{order_id}/end": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/moderation/orders/{order_id}/silence": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/moderation/reports": {
     "get": {
       "signed": true,

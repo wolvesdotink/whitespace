@@ -40,6 +40,7 @@ mod relay;
 mod request_reports;
 mod router;
 mod signed;
+mod silence;
 mod social;
 mod staff;
 mod stories;

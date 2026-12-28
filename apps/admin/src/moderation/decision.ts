@@ -11,6 +11,7 @@ import {
   knownCode,
   moderationProblemCodes,
 } from "@whitespace/api-client";
+import { systemClock } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { refusalOf } from "../staff/refusal";
 import {
@@ -112,6 +113,8 @@ export interface Draft {
   /** What orders of authorities name the content for, `terrorist` if one of several does, and why they are not followed. */
   readonly ordered: OrderView["order"]["kind"] | null;
   readonly notFollowed: NotFollowed | null;
+  /** Whether one of the orders forbids to tell the author, who would notice a measure beside the removal. */
+  readonly silent: boolean;
   /** The pictures of the content that a list of known pictures knows, and whether they are those it knows. */
   readonly known: readonly string[];
   readonly matched: boolean | null;
@@ -139,6 +142,7 @@ export const EMPTY_DRAFT: Draft = {
   outcome: null,
   ordered: null,
   notFollowed: null,
+  silent: false,
   known: [],
   matched: null,
   fields: [],
@@ -161,9 +165,13 @@ export const EMPTY_DRAFT: Draft = {
  * known pictures knows. The outcome stays for the
  * moderator to choose. A removal is one of illegal content by the legal basis
  * of the order that was entered last, and keeps the copy that an order against
- * terrorist content asks for.
+ * terrorist content asks for. `now` says which silence still runs.
  */
-export function draftFor(orders: readonly OrderView[], known: readonly string[] = []): Draft {
+export function draftFor(
+  orders: readonly OrderView[],
+  known: readonly string[] = [],
+  now: number = systemClock(),
+): Draft {
   const [last] = orders;
   if (last === undefined) return { ...EMPTY_DRAFT, known };
   const terrorist = orders.some(({ order }) => order.kind === "terrorist");
@@ -174,6 +182,7 @@ export function draftFor(orders: readonly OrderView[], known: readonly string[] 
     ground: "illegal",
     law: last.order.legal_basis,
     terrorist,
+    silent: orders.some(({ silent_until }) => (silent_until ?? 0) > now),
   };
 }
 
@@ -444,15 +453,18 @@ export function staysInternal(draft: Draft, content: Shown): boolean {
 }
 
 /**
- * Whether the form offers to delist the media of `content`, `ordered` by an
- * authority or not. Not for a comment, a profile, a page or a request, which have none,
+ * Whether the form offers to delist the media of `content`, which orders of
+ * authorities name as `by` says. Not for a comment, a profile, a page or a request, which have none,
  * nor for messages without a photo, nor for a post or a story the page knows to hold none, or to have ended or
  * gone: the hub then delists nothing. Not by an order against terrorist
- * content, which can turn out wrong. A part of a post this version cannot
+ * content, which can turn out wrong, nor by one that nobody may tell of. A part of a post this version cannot
  * show may be media.
  */
-export function offersDelisting(content: Shown, ordered: Draft["ordered"] = null): boolean {
-  if (takesNothing(content) || ordered === "terrorist") return false;
+export function offersDelisting(
+  content: Shown,
+  by: Pick<Draft, "ordered" | "silent"> = EMPTY_DRAFT,
+): boolean {
+  if (takesNothing(content) || by.ordered === "terrorist" || by.silent) return false;
   switch (content.kind) {
     case "post": {
       if (content.read?.kind !== "verified") return true;
@@ -475,10 +487,11 @@ export function offersDelisting(content: Shown, ordered: Draft["ordered"] = null
 }
 
 /** Whether `draft` takes the photos of the chosen messages off the platform and none of them has one. */
-function delistsNoPhoto({ ground, delist, messages, ordered }: Draft, content: Shown): boolean {
+function delistsNoPhoto(draft: Draft, content: Shown): boolean {
+  const { ground, delist, messages } = draft;
   if (content.kind !== "messages" || ground !== "illegal" || !delist) return false;
   const all = content.shown?.kind === "messages" ? content.shown.messages : [];
-  return offersDelisting(content, ordered) && !messages.some((place) => all[place]?.photo != null);
+  return offersDelisting(content, draft) && !messages.some((place) => all[place]?.photo != null);
 }
 
 /**
@@ -549,8 +562,8 @@ export function bodyOf(
   if (acts && ground === "guideline" && rule === null) fields.push("rule");
   const { closing } = draft;
   // A page names nobody the hub could suspend.
-  const sanction =
-    content.kind === "organisation" || content.kind === "project" ? null : draft.sanction;
+  const page = content.kind === "organisation" || content.kind === "project";
+  const sanction = page || draft.silent ? null : draft.sanction;
   const until = sanction === "suspend" ? suspensionEnd(draft.days, now) : null;
   if (acts) {
     if (sanction === "suspend" && until === null) fields.push("suspend_until");
@@ -592,7 +605,7 @@ export function bodyOf(
   const suspend = until === null ? {} : { suspend_until: until };
   const close = sanction === "close" && closing !== null ? { close_account: closing } : {};
   if (ground === "illegal") {
-    const delist = offersDelisting(content, draft.ordered) ? { delist_media: draft.delist } : {};
+    const delist = offersDelisting(content, draft) ? { delist_media: draft.delist } : {};
     const marked = draft.terrorist ? { terrorist: true } : {};
     return {
       ok: true,

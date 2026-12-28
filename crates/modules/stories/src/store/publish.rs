@@ -17,7 +17,7 @@ use ws_protocol::terms::PartKind;
 use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ObjectRole, UnixTime};
 
 use super::{
-    account_deleted, begin, lock_story, manifest_use, media_key_of, mention_changed,
+    account_deleted, begin, case_from_db, lock_story, manifest_use, media_key_of, mention_changed,
     page_not_found, paid, projects, time_from_db, time_to_db,
 };
 use crate::VideoStories;
@@ -151,8 +151,8 @@ fn cases(state: &AppState) -> Result<&dyn ContentCases, Failure> {
 }
 
 /// Whether its author deleted the story, the case that withholds it, when it was
-/// published, and its record.
-type EarlierRow = (bool, Option<Vec<u8>>, i64, Option<Vec<u8>>);
+/// published, its record, and whether it ended and that case keeps it.
+type EarlierRow = (bool, Option<Vec<u8>>, i64, Option<Vec<u8>>, bool);
 
 /// [`publish`] in the transaction of `conn`, which holds the story id's
 /// lock.
@@ -175,11 +175,12 @@ async fn decide(
     // refuses it with its code.
     let claimed = signed.unverified_content().ok();
     let manifest_id = claimed.as_ref().and_then(StoryContent::manifest);
-    // An ended story that only a case keeps is refused as one whose row is
-    // gone, or a retry would tell its author of a report. It ended, so the
-    // verification refuses it at any P after now.
+    // An ended story that only a case keeps is refused as one whose row is gone,
+    // or a retry would tell its author of a report, and so is one whose removal
+    // they may not know of. It ended, so the verification refuses it at any P
+    // after now.
     let row: Option<EarlierRow> = sqlx::query_as(concat!(
-        "SELECT deleted OR author_deleted, withheld_by, published_at, record
+        "SELECT deleted OR author_deleted, withheld_by, published_at, record, kept
          FROM stories.stories WHERE story_id = $1 AND ",
         author_sees!(),
     ))
@@ -187,13 +188,11 @@ async fn decide(
     .fetch_optional(&mut *conn)
     .await?;
     let earlier: Option<Earlier> = match row {
-        Some((deleted, Some(case), at, record)) => {
-            let case = <[u8; 16]>::try_from(case)
-                .map_err(|_| Failure::Internal("a stored case id is not 16 bytes"))?;
-            let told = cases(state)?.told(conn, case).await?;
-            Some((deleted || told, at, record))
+        Some((deleted, Some(case), at, record, kept)) => {
+            let told = cases(state)?.told(conn, case_from_db(&case)?).await?;
+            (told || !kept).then_some((deleted || told, at, record))
         }
-        Some((deleted, None, at, record)) => Some((deleted, at, record)),
+        Some((deleted, None, at, record, _)) => Some((deleted, at, record)),
         None => None,
     };
     if earlier.is_none()

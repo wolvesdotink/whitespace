@@ -13,13 +13,15 @@ type Piece = OrderView["content"][number];
 
 /**
  * Whether the authority has the answer to an order, or it is `due`. Not while
- * a case is `undecided`, and never for a mail that no authority wrote.
+ * a case is `undecided`, never for a mail that no authority wrote, and no more
+ * once the order is `over`.
  */
 export function answerStateOf(
-  view: Pick<OrderView, "answered_at" | "content" | "not_an_order">,
-): "answered" | "undecided" | "not_needed" | "due" {
+  view: Pick<OrderView, "answered_at" | "content" | "ended" | "not_an_order">,
+): "answered" | "undecided" | "not_needed" | "over" | "due" {
   if (view.not_an_order) return "not_needed";
   if (view.answered_at != null) return "answered";
+  if (view.ended != null) return "over";
   if (view.content.some(({ effect }) => effect === "undecided")) return "undecided";
   const forged = view.content.filter((piece) => piece.not_followed === "not_an_order");
   const left = view.content.filter(({ effect }) => effect !== "no_case");

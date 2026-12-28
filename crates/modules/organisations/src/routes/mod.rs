@@ -22,7 +22,7 @@ use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, AppState, BlockCheck, LimitClass, OrganisationAccounts, PathId, Problem,
     SignedRequest, created, hex, limited, no_query, open_to_suspended, page_query, parse_hex,
-    path_id, shown_pictures,
+    path_id, shown_pictures, told_among,
 };
 use ws_protocol::AccountId;
 
@@ -176,6 +176,14 @@ fn role(name: &str) -> Result<i16, Failure> {
 }
 
 async fn view(state: &AppState, org: store::Organisation) -> Result<OrganisationView, Failure> {
+    let page_down = org.role.is_some() && org.verified_at.is_some() && !org.removed_by.is_empty();
+    let removed_by_cases = match org.role {
+        Some(_) if !org.removed_by.is_empty() => {
+            let mut conn = state.pool().acquire().await?;
+            told_among(state.content_cases(), &mut conn, org.removed_by).await?
+        }
+        Some(_) | None => Vec::new(),
+    };
     Ok(OrganisationView {
         picture: picture(state, &org.id).await?,
         id: hex(&org.id),
@@ -187,10 +195,8 @@ async fn view(state: &AppState, org: store::Organisation) -> Result<Organisation
         website: org.website,
         legal_notice: org.legal_notice,
         created_at: org.role.map(|_| org.created_at.unix_timestamp()),
-        removed_by_cases: match org.role {
-            Some(_) => org.removed_by.iter().map(|case| hex(case)).collect(),
-            None => Vec::new(),
-        },
+        removed_by_cases: removed_by_cases.iter().map(|case| hex(case)).collect(),
+        page_down,
         role: org.role.map(|role| store::role_name(role).to_owned()),
         hidden: org.hidden,
     })

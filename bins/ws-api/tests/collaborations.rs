@@ -806,7 +806,7 @@ async fn the_directory_lists_who_can_act_and_has_a_profile(pool: PgPool) {
         legal_notice: None,
     };
     let mut tx = pool.begin().await.unwrap();
-    let profiles = ProfileRecords::new();
+    let profiles = ProfileRecords::new(ws_moderation::Cases);
     let withheld = profiles.withhold(&mut tx, &two, &words, &[ProfileField::Handle], [3; 16]);
     assert_eq!(withheld.await.unwrap(), [ProfileField::Handle]);
     tx.commit().await.unwrap();

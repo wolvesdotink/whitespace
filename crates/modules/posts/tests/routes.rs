@@ -295,7 +295,8 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
                 .unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(kept, (false, Some(vec![1; 16]), true));
     }
-    assert_eq!(site.events("posts.post_deleted").await, 0);
+    // Its likes and comments go as those of any deleted post.
+    assert_eq!(site.events("posts.post_deleted").await, 1);
     let deleted = quill.post("Deleted before the decision.");
     site.publish(&quill, &deleted)
         .await
@@ -419,6 +420,7 @@ async fn a_lifted_post_is_served_again_unless_its_author_deleted_it(pool: PgPool
     site.withheld(Some(quill.account), &deleted_id)
         .await
         .assert_status(StatusCode::OK);
+    assert_eq!(site.events("posts.post_deleted").await, 1);
 
     for _ in 0..2 {
         lift(&site, back_post, [1; 16]).await;

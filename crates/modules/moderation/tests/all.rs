@@ -11,5 +11,6 @@ mod open;
 mod orders;
 mod own;
 mod reports;
+mod silence;
 mod transparency;
 mod unfounded;

@@ -667,7 +667,11 @@ async fn get_story_publisher(
         return Err(malformed("The query names the organisation."));
     }
     let organisation = reading_account(&state, &signed, ActingRole::Admin).await?;
-    let found = store::publisher(state.pool(), &organisation, &story_id).await?;
+    let cases = wired(
+        state.content_cases(),
+        "the app cannot tell which stories a case needs",
+    )?;
+    let found = store::publisher(state.pool(), cases, &organisation, &story_id).await?;
     let person = found.ok_or(Failure::refuse(
         Code::StoryNotFound,
         "The organisation has no story with this id.",
