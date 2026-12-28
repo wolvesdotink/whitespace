@@ -41,7 +41,7 @@ import {
 } from "../testing/signedPosts";
 import type { Topic } from "../topics/topics";
 
-jest.mock("../members/offered", () => ({ PLACES_OFFERED: true }));
+jest.mock("../members/offered", () => ({ PLACES_OFFERED: true, VOICES_OFFERED: true }));
 
 const B = "b".repeat(32);
 const C = "c".repeat(32);
@@ -404,6 +404,35 @@ describe("posts of other accounts", () => {
       ok: true,
       value: { posts: [{ id: IMAGE_POST_ID, kind: "unverified" }] },
     });
+  });
+
+  it("name who paid beside their author's label, each organisation read once, and stay without a name that cannot be read", async () => {
+    const verify = ViewerState.prototype.verifyPost;
+    let paidPartnership = true;
+    jest.spyOn(ViewerState.prototype, "verifyPost").mockImplementation(function (
+      this: ViewerState,
+      input,
+    ) {
+      return { ...verify.call(this, input), paidPartnership };
+    });
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    const { posts, ...page } = signedPage({ entries: ["active", "image", "active"] });
+    const paid = [B, B, C];
+    hub.pages.set("feed", { ...page, posts: posts.map((p, at) => ({ ...p, paid_by: paid[at] })) });
+    const named = { id: B, name: "Studio North", website: "https://north.example" };
+    hub.queue("GET /organisations/{account}/page", { status: 200, body: named });
+    const payers = async () => {
+      const read = await api.readFeed(null);
+      return read.ok && read.value.posts.map((post) => post.kind === "text" && post.paidBy);
+    };
+    const payer = { id: B, name: "Studio North" };
+    expect(await payers()).toEqual([payer, payer, undefined]);
+    expect(hub.count("GET /organisations/{account}/page")).toBe(2);
+    // The hub cannot put a name on a post that its author did not label.
+    paidPartnership = false;
+    hub.queue("GET /organisations/{account}/page", { status: 200, body: named });
+    expect(await payers()).toEqual([undefined, undefined, undefined]);
   });
 
   it("keep the place of each run of blocks the app cannot show, and of a post of nothing else", async () => {

@@ -1,5 +1,7 @@
 import type { CollaborationTerms, TermsPart, TermsSide } from "@whitespace/crypto";
 import { graphemes } from "@whitespace/ui";
+import type { IntlShape } from "react-intl";
+import { centsOf, typed } from "../money/amount";
 import { constructText } from "../session/controller";
 import type { TermsInput } from "./api";
 import { samePart } from "./TermsText";
@@ -21,6 +23,8 @@ export const LIMITS = {
   note: 500,
   part: 500,
   parts: 10,
+  /** In euro cents. */
+  price: [1000, 200_000],
 } as const;
 
 export type PartDraft = Pick<TermsPart, "kind" | "by" | "shows"> & {
@@ -30,6 +34,8 @@ export type PartDraft = Pick<TermsPart, "kind" | "by" | "shows"> & {
   readonly days: string;
   /** The day that came of it, which stays when midnight passes. */
   readonly lastDay: number | null;
+  /** In euros, as typed. Says nothing in a part of the side that pays. */
+  readonly price: string;
 };
 
 /** A version of the terms while somebody writes it. Numbers are the text of their fields. */
@@ -38,6 +44,8 @@ export type TermsDraft = {
   readonly base: number;
   readonly title: string;
   readonly owner: TermsSide;
+  /** Who pays for the parts with a price, `null` if no side is an organisation. */
+  readonly payer: TermsSide | null;
   readonly answerDays: string;
   readonly changeRounds: string;
   readonly publicDays: string;
@@ -57,15 +65,27 @@ export const newPart = (key: number, by: TermsSide): PartDraft => ({
   shows: "",
   days: "",
   lastDay: null,
+  price: "",
 });
 
-/** A draft that begins with the words of `terms`, or with those of the request. */
-export function draftOf(terms: CollaborationTerms | null, title: string, side: TermsSide) {
+/**
+ * A draft that begins with the words of `terms`, or with those of the request.
+ * One of `payers`, the sides that are organisations, pays: the other side
+ * than the one that writes, if both can.
+ */
+export function draftOf(
+  terms: CollaborationTerms | null,
+  title: string,
+  side: TermsSide,
+  payers: readonly TermsSide[],
+  intl: IntlShape,
+) {
   const now = today();
   const draft: TermsDraft = {
     base: terms?.number ?? 0,
     title: terms?.title ?? title,
     owner: terms?.owner ?? "first",
+    payer: terms?.payment?.payer ?? payers.find((payer) => payer !== side) ?? payers[0] ?? null,
     answerDays: String(terms?.answerDays ?? 7),
     changeRounds: String(terms?.changeRounds ?? 2),
     publicDays: String(terms?.publicDays ?? 90),
@@ -76,6 +96,7 @@ export function draftOf(terms: CollaborationTerms | null, title: string, side: T
       ...part,
       key,
       days: part.lastDay < now ? "" : String(part.lastDay - now),
+      price: part.price === null ? "" : typed(intl, part.price),
     })) ?? [newPart(0, side)],
   };
   return draft;
@@ -96,10 +117,29 @@ export function numberIn(text: string, [least, most]: readonly [number, number])
 export const isTooLong = (text: string, most: number) =>
   graphemes(constructText(text)).length > most;
 
+/**
+ * What `payer` pays for the part, in euro cents: `null` without a price, and
+ * `undefined` while what is typed is none that the hub takes.
+ */
+export function priceOf(
+  { by, price }: Pick<PartDraft, "by" | "price">,
+  payer: TermsSide | null,
+): number | null | undefined {
+  if (payer === null || by === payer || price.trim() === "") return null;
+  const cents = centsOf(price);
+  const [least, most] = LIMITS.price;
+  return cents !== null && cents >= least && cents <= most ? cents : undefined;
+}
+
 /** Whether the last day of `part` has passed, and it is no part that `held`, the terms that hold, has as it is. */
-export function isLate({ lastDay, ...part }: PartDraft, held: CollaborationTerms | null): boolean {
+export function isLate(
+  { lastDay, ...part }: PartDraft,
+  payer: TermsSide | null,
+  held: CollaborationTerms | null,
+): boolean {
   if (lastDay === null || lastDay >= today()) return false;
-  const kept = { ...part, lastDay, shows: constructText(part.shows), price: null };
+  const price = priceOf(part, payer) ?? null;
+  const kept = { ...part, lastDay, shows: constructText(part.shows), price };
   return !held?.parts.some((other) => samePart(kept, other));
 }
 
@@ -126,9 +166,11 @@ export function inputOf(
   for (const part of draft.parts) {
     const { kind, by, shows, lastDay } = part;
     if (constructText(shows) === "" || isTooLong(shows, LIMITS.part)) return null;
-    if (lastDay === null || isLate(part, held)) return null;
-    parts.push({ kind, by, last_day: lastDay, shows });
+    const price = priceOf(part, draft.payer);
+    if (lastDay === null || price === undefined || isLate(part, draft.payer, held)) return null;
+    parts.push({ kind, by, last_day: lastDay, shows, ...(price !== null && { price }) });
   }
+  const isPaid = parts.some(({ price }) => price !== undefined);
   return {
     number,
     owner: held?.owner ?? draft.owner,
@@ -139,6 +181,21 @@ export function inputOf(
     title,
     agreed,
     parts,
+    ...(isPaid && { payer: draft.payer }),
     note,
   };
+}
+
+/**
+ * The prices in `terms`, in euro cents, that nobody finds in `input`: there
+ * that side gets no such price, or somebody else pays.
+ */
+export function pricesBeyond({ parts, payment }: CollaborationTerms, input: TermsInput): number[] {
+  const left = payment?.payer === input.payer ? [...input.parts] : [];
+  return parts.flatMap(({ by, price }) => {
+    if (price === null) return [];
+    const found = left.findIndex((part) => part.by === by && part.price === price);
+    if (found >= 0) left.splice(found, 1);
+    return found < 0 ? [price] : [];
+  });
 }

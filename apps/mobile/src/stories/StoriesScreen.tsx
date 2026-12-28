@@ -188,11 +188,7 @@ export function StoriesScreen({
   // The first story becomes the chosen one, so its end is noticed too. A
   // story that stopped on screen gives way to the next, and says so.
   const shownId = story?.id;
-  const adOf = (of: Story) => {
-    const id = advertisingOf(of);
-    return id === null ? null : intl.formatMessage({ id });
-  };
-  const advertising = story === undefined ? null : adOf(story);
+  const advertising = story === undefined ? null : advertisingOf(story, intl);
   // A story counts as opened once it is on screen: after the render that
   // drew it was committed. Only this device keeps that.
   useEffect(() => {
@@ -237,7 +233,7 @@ export function StoriesScreen({
     // At the first story Previous turns off, so its focus goes to Next.
     if (button && index + step === 0) focus(next.current);
     const ago = agoOf(api, target, intl);
-    const label = adOf(target);
+    const label = advertisingOf(target, intl);
     if (label !== null) {
       announcer.say("stories.shownAdvertising", { ago, label });
     } else announcer.say("stories.shown", { ago });
@@ -367,8 +363,7 @@ export function StoriesScreen({
           <StoryFrame
             key={`frame-${story.id}`}
             content={story.content}
-            paidPartnership={story.paidPartnership}
-            markedAsAd={story.markedAsAd}
+            advertised={story}
             {...(!answering && { onStep: go })}
             drive={{
               playing: !paused && !answering,

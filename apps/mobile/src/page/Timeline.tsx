@@ -43,6 +43,7 @@ import { RecordingPlayer } from "../player/RecordingPlayer";
 import type { PostRecording } from "../player/read";
 import type { ImageStore } from "../state/images";
 import type { PagePicture } from "../state/pictures";
+import { AdvertisingLabel } from "./AdvertisingLabel";
 import { controlBeside, feedMove } from "./feedKeys";
 import { useLatest } from "./LikeControl";
 import { PageAvatar } from "./PageAvatar";
@@ -70,6 +71,8 @@ export type TimelineItem =
       readonly date: string;
       /** What marks the post as advertising, on one that its author signed or the hub marked as that. */
       readonly advertising?: string;
+      /** The organisation that `advertising` names, whose page it leads to. */
+      readonly payer?: string;
       readonly byline?: TimelineByline;
       /** The post's own controls, such as its menu, at the end of its header. */
       readonly menu?: ReactElement;
@@ -86,6 +89,8 @@ export type TimelineItem =
       readonly blocks: readonly TimelineBlock[];
       readonly date: string;
       readonly advertising?: string;
+      /** The organisation that `advertising` names, whose page it leads to. */
+      readonly payer?: string;
       readonly byline?: TimelineByline;
       readonly menu?: ReactElement;
       readonly below?: ReactElement;
@@ -700,7 +705,7 @@ export function SinglePost({
 
 type HeaderItem = Pick<
   Extract<TimelineItem, { kind: "text" }>,
-  "byline" | "advertising" | "date" | "menu"
+  "byline" | "advertising" | "payer" | "date" | "menu"
 >;
 
 /**
@@ -722,9 +727,7 @@ function PostHeader({ item }: { item: HeaderItem }) {
       >
         <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           {item.advertising !== undefined && (
-            <Text variant="label" testID="advertising">
-              {item.advertising}
-            </Text>
+            <AdvertisingLabel text={item.advertising} payer={item.payer} testID="advertising" />
           )}
           <Text variant="caption" tone="muted" testID="post-date">
             {item.date}

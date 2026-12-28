@@ -42,6 +42,8 @@ export interface CasePostRead {
   readonly area?: components["schemas"]["AreaView"];
   /** Set for a verified post with the hub's mark of an advertisement that lacks its author's label. */
   readonly markedAsAd?: true;
+  /** The organisation that paid for a verified post, 32 hex digits, the hub's word. */
+  readonly paidBy?: string;
   /**
    * What a player may load for each video and recording of a verified post,
    * by the content id of its original: `altered` for a derivation that does
@@ -89,6 +91,8 @@ export type CaseStoryRead =
       readonly story: VerifiedStory | null;
       /** Whether it has the hub's mark of an advertisement that lacks its author's label. */
       readonly markedAsAd: boolean;
+      /** The organisation that paid for it, as for a post. */
+      readonly paidBy?: string;
       readonly delisted: readonly string[];
       /** What a player may load for a video story, as for a post. */
       readonly recordings: CasePostRead["recordings"];
@@ -328,6 +332,7 @@ export class StaffClient {
       topic,
       area,
       marked_as_ad,
+      paid_by,
       post,
       record,
       derivations = [],
@@ -355,6 +360,7 @@ export class StaffClient {
       ...(topic != null && { topic }),
       ...(area != null && { area }),
       ...(marked_as_ad === true && { markedAsAd: true }),
+      ...(paid_by != null && { paidBy: paid_by }),
     };
   }
 
@@ -473,7 +479,7 @@ export class StaffClient {
     });
     if (!answer.ok) return { ok: false, error: answer.error };
     const { state, story, record, manifest, mention, directory, delisted } = answer.data;
-    const { derivations = [], marked_as_ad: markedAsAd = false } = answer.data;
+    const { derivations = [], marked_as_ad: markedAsAd = false, paid_by: paidBy } = answer.data;
     const recordings = recordingsOf([], () => []);
     const unshown = { ok: true, state, story: null, markedAsAd, delisted, recordings } as const;
     if (story == null || record == null || author === null) return unshown;
@@ -495,11 +501,12 @@ export class StaffClient {
           ...(signed !== undefined && { manifest: signed }),
           ...(mention != null && { mention: fromBase64(mention) }),
         });
-        if (signed === undefined) return { ...unshown, story: verified };
+        const shown = { ...unshown, story: verified, ...(paidBy != null && { paidBy }) };
+        if (signed === undefined) return shown;
         const playable = recordingsOf(derivations, (_, derivation) =>
           viewer.verifyStoryDerivation({ ...input, manifest: signed }, derivation, true),
         );
-        return { ...unshown, story: verified, recordings: playable };
+        return { ...shown, recordings: playable };
       } catch (failure: unknown) {
         failed(author, failure);
         return unshown;

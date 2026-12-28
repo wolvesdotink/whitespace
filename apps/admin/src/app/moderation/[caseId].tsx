@@ -458,6 +458,7 @@ function CaseBody({
           topic={post.shown?.topic}
           area={post.shown?.area && areaName(post.shown.area, intl.locale)}
           markedAsAd={post.shown?.markedAsAd}
+          paidBy={post.shown?.paidBy}
           outdated={post.outdated}
           frames={frames}
           playing={{

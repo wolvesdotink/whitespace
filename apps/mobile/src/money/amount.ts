@@ -13,6 +13,13 @@ export function centsOf(text: string): number | null {
   return Number(units) * 100 + Number(`${tenths || 0}${cents || 0}`);
 }
 
+/** Euro cents as a person would type them, for a field that `centsOf` reads. */
+export const typed = (intl: IntlShape, cents: number) =>
+  intl.formatNumber(cents / 100, {
+    useGrouping: false,
+    minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
+  });
+
 /** Euro cents as a price in the reader's language. */
 export const euros = (intl: IntlShape, cents: number) => formatCurrency(intl, cents / 100, "EUR");
 

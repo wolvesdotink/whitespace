@@ -3,7 +3,6 @@
 use axum::http::StatusCode;
 use ws_core::RefusalCode;
 use ws_protocol::Error;
-use ws_protocol::post::PublishCode;
 
 /// Everything a route can fail with.
 pub(crate) type Failure = ws_core::Failure<Code>;
@@ -160,7 +159,7 @@ impl RefusalCode for Code {
             Self::DraftChanged => "draft_changed",
             Self::NoRoundsLeft => "no_rounds_left",
             Self::PartLive => "part_live",
-            Self::MissingPartnershipLabel => PublishCode::MissingPartnershipLabel.code(),
+            Self::MissingPartnershipLabel => "missing_partnership_label",
             Self::DraftUsed => "draft_used",
             Self::FiguresAgreed => "figures_agreed",
             Self::PageNotPublic => "page_not_public",

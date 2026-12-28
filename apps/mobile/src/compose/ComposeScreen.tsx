@@ -200,6 +200,8 @@ export type PartToWrite = {
   readonly store: DraftStore;
   /** What the part shows, and what becomes of the draft. */
   readonly about: ReactNode;
+  /** Whether it has a price. */
+  readonly isPaid: boolean;
   /** Goes to the parts, also once the draft is submitted. */
   readonly leave: () => void;
 };
@@ -796,6 +798,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
         <AdvertisingChoice
           words="compose"
           checked={state.paidPartnership}
+          isPaidPart={part?.isPaid === true}
           editable={editable}
           onChange={(paid) => draft.setPaidPartnership(paid)}
           blockRef={focusRef("advertising")}

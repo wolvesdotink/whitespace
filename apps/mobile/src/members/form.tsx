@@ -1,6 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
 import { PillButton, Text, useTheme } from "@whitespace/ui";
-import { useEffect, useRef } from "react";
+import { type Ref, useEffect, useRef } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { type FocusTarget, focus } from "../components/focus";
@@ -28,6 +28,7 @@ export function FormButtons({
   change,
   cancel,
   ready = true,
+  trigger = null,
 }: {
   label: string;
   send: () => void;
@@ -35,6 +36,8 @@ export function FormButtons({
   cancel: () => void;
   /** Whether there is something to send. */
   ready?: boolean;
+  /** The button that sends, where a question comes before it. */
+  trigger?: Ref<FocusTarget>;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -49,7 +52,7 @@ export function FormButtons({
         onPress={close}
         disabled={change.busy}
       />
-      <PillButton label={label} onPress={send} disabled={change.busy || !ready} />
+      <PillButton ref={trigger} label={label} onPress={send} disabled={change.busy || !ready} />
     </View>
   );
 }

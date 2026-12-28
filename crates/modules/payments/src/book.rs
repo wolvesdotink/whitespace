@@ -47,10 +47,11 @@ pub(crate) const TRANSFER_DELAY: i64 = 7 * 24 * 60 * 60;
 pub(crate) const GIVE_UP: i64 = 60 * 24 * 60 * 60 - TRANSFER_DELAY;
 
 /// The same for a part of signed terms that did not go live: 62 days after the
-/// charge.
+/// charge. The app says so in the sentences `collaborations.money.*`.
 const PART_LIVE_BY: i64 = 62 * 24 * 60 * 60 - TRANSFER_DELAY;
 
 /// For how many seconds after a part went live its money waits for an objection.
+/// The app repeats it in `MoneyOfPart.tsx` and in its sentences.
 const OBJECT_FOR: i64 = 7 * 24 * 60 * 60;
 
 /// How many seconds after its transfer was due the money of a part goes back

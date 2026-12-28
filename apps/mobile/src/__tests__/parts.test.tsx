@@ -14,7 +14,7 @@ import { DraftScreen } from "../collaborations/DraftScreen";
 import { PartDraftScreen } from "../collaborations/PartDraftScreen";
 import { PartsScreen } from "../collaborations/PartsScreen";
 import { storesFor } from "../state/accountStores";
-import { memoryApi, OWN, photo, profileOf } from "../testing/memoryApi";
+import { memoryApi, OWN, photo, profileOf, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -354,6 +354,45 @@ it("submits a story to the other side alone, and keeps it for another draft", as
   expect(partStories.getSnapshot()).toBe("none");
   expect(partStories.all()[0]?.getSnapshot().text).toBe("Half past two.");
 });
+
+it.each(["post", "story"] as const)(
+  "labels the %s of a part with a price, whatever the person does",
+  async (kind) => {
+    const memory = hub([[part("The loft at night.", { kind, price: 50_000 }), []]]);
+    const signed = [
+      jest.spyOn(memory.api, "preparePost"),
+      jest.spyOn(memory.api, "signStory"),
+    ] as const;
+    const refusal = { kind: "refused", code: "missing_partnership_label" } as const;
+    if (kind === "post") memory.publishSteps(refusal);
+    else memory.queue("publishStory", refused({ ...refusal, kind: "collaboration" }));
+    await open(memory);
+    const press = async (role: "link" | "button", name: string) =>
+      fireEvent.press(await screen.findByRole(role, { name }));
+    await press("link", en["collaborations.parts.write"]);
+    await fireEvent.changeText(
+      await screen.findByTestId(kind === "post" ? "compose-text" : "story-text"),
+      "Half past two.",
+    );
+    const label = screen.getByRole("checkbox", {
+      name: en[kind === "post" ? "compose.advertising" : "storyWriter.advertising"],
+    });
+    expect(label).toBeChecked();
+    expect(label).toBeDisabled();
+    expect(screen.getByText(/^This is ticked because the other side pays/)).toBeOnTheScreen();
+    await press("button", en["collaborations.draft.submit"]);
+    expect(await screen.findByText(en["collaborations.error.missingLabel"])).toBeOnTheScreen();
+    await press("button", en["collaborations.draft.submit"]);
+    await waitFor(async () => expect((await states())[0]).toHaveTextContent(/waits for an answer/));
+    // The one without the label is not sent again.
+    const [posts, stories] = signed.map(({ mock }) => mock.calls);
+    expect(
+      kind === "post"
+        ? posts?.map(([post]) => post)
+        : stories?.map(([, , paidPartnership]) => ({ paidPartnership })),
+    ).toMatchObject([{ paidPartnership: true }, { paidPartnership: true }]);
+  },
+);
 
 it("opens no form for a part whose draft waits", async () => {
   const memory = hub([[part("The loft at night."), [waiting]]]);

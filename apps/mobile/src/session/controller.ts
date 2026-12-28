@@ -88,10 +88,11 @@ import {
 import { MINIMUM_AGE } from "../legal/routes";
 import type { LegalText } from "../legal/useLegalText";
 import { isPageId, type MembershipsApi } from "../members/api";
-import { PLACES_OFFERED } from "../members/offered";
+import { PLACES_OFFERED, VOICES_OFFERED } from "../members/offered";
 import { type MoneyApi, moneyApi } from "../money/api";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
+import type { Payer } from "../page/advertising";
 import { PUBLISH_TYPE } from "../photos/plan";
 import {
   type FileBytes,
@@ -202,6 +203,8 @@ export type Post =
       readonly paidPartnership: boolean;
       /** Set where the hub marked it as advertising that lacks that label, which no signature covers (section 13.1). */
       readonly markedAsAd?: true;
+      /** Who paid for it, beside that label. The hub's word too. */
+      readonly paidBy?: Payer;
       /** What it is about, by the hub's word, which no signature covers. Left out or null for no topic the app knows. */
       readonly topic?: Topic | null;
       /** The place it is about, as its topic by the hub's word. Left out or null for none. */
@@ -504,6 +507,7 @@ export type Story = {
   readonly paidPartnership: boolean;
   /** As for a post: the hub's mark beside it. */
   readonly markedAsAd?: true;
+  readonly paidBy?: Payer;
   /** The account it mentions, or `null`, also once the name was taken out. */
   readonly mentioned: string | null;
   /** When the hub published it, from its signed record, in seconds since the Unix epoch. */
@@ -2636,7 +2640,7 @@ export class SessionController {
         if (live() && (await stored())) {
           await env.core.saveViewerState(env.store, viewer).catch(() => {});
         }
-        return { ok: true, value: posts };
+        return { ok: true, value: await withPayers(page, posts) };
       } catch (error: unknown) {
         return { ok: false, problem: problemOfThrown(error) };
       }
@@ -2685,8 +2689,18 @@ export class SessionController {
       }
     };
     /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
-    const verifyOthers = (page: PostsToVerify, list: string | null) =>
-      this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, mediaOf);
+    const verifyOthers = async (
+      page: PostsToVerify,
+      list: string | null,
+    ): Promise<Outcome<PostsPage>> => {
+      const of = { own: account, list };
+      const read = await this.#verifyOthers(env, crypto, hub, page, of, live, stored, mediaOf);
+      if (!read.ok) return read;
+      return {
+        ok: true,
+        value: { ...read.value, posts: await withPayers(page, read.value.posts) },
+      };
+    };
     /** One page of the posts under the id of an account, organisation or project, all by `author` unless null. */
     const readPostsAt = async (
       id: string,
@@ -2871,6 +2885,28 @@ export class SessionController {
     const voice = async (organisation: string) =>
       (await organisationKeys())?.voice(organisation) ?? null;
     const organisations = organisationsApi(hub);
+    /**
+     * What names the organisations with the ids `paid`, each read once. Without
+     * the name of one the label says enough. A visitor reads no organisations.
+     */
+    const payersOf: PayersOf = async (paid) => {
+      const payers = new Map<string, Payer>();
+      if (!VOICES_OFFERED || account === "") return payers;
+      const read = async (id: string) => {
+        const page = await organisations.readFound(id);
+        if (page.ok) payers.set(id, { id, name: page.value.name });
+      };
+      await Promise.all([...new Set(paid.filter(isAccountIdValue))].map(read));
+      return payers;
+    };
+    /** `posts`, which are those of `page` in its order, each with who paid for it. */
+    const withPayers = async (page: PostsToVerify, posts: readonly Post[]): Promise<Post[]> => {
+      const payers = await payersOf(page.posts.map((view) => view.paid_by));
+      return posts.map((post, at) => {
+        const paidBy = payers.get(page.posts[at]?.paid_by ?? "");
+        return post.kind === "text" && post.paidPartnership && paidBy ? { ...post, paidBy } : post;
+      });
+    };
     const readThrough = (
       image: PostImage,
       signal: AbortSignal,
@@ -3487,6 +3523,7 @@ export class SessionController {
           stored,
           lookupOf,
           gateOf,
+          payersOf,
         ),
       readStoryRow: async () => {
         const answer = await env.core.readFollowedStories({ client: hub });
@@ -4644,6 +4681,7 @@ export class SessionController {
     stored: () => Promise<boolean>,
     lookupOf: (viewer: ViewerState) => ProviderAddresses,
     gateOf: (gate: ImageGate) => ProviderGate,
+    payersOf: PayersOf,
   ): Promise<Outcome<AccountStories>> {
     const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
     if (!live() || !isAccountId(story)) return unexpected;
@@ -4658,6 +4696,7 @@ export class SessionController {
         signal,
       });
       if (!list.ok) return { ok: false, problem: problemOf(list.error) };
+      const payers = await payersOf(list.stories.map(({ paidBy }) => paidBy));
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const addresses = lookupOf(viewer);
       const stories = list.stories
@@ -4666,6 +4705,7 @@ export class SessionController {
           // The list of an account names none that a project shows.
           const kept = { addresses, shownBy: { id: shown.story.storyIdText, inProject: false } };
           const { displayHints: hints, playback } = shown;
+          const paidBy = payers.get(shown.paidBy ?? "");
           let storyContent: StoryContent;
           if (content.kind === "video") {
             if (playback === null) throw new Error("a video without what to play");
@@ -4698,6 +4738,7 @@ export class SessionController {
             language: shown.story.language,
             paidPartnership: shown.story.paidPartnership,
             ...(shown.markedAsAd && { markedAsAd: true }),
+            ...(shown.story.paidPartnership && paidBy && { paidBy }),
             mentioned: shown.story.mentioned,
             publishedAt: shown.story.publishedAt,
             expiresAt: shown.story.expiresAt,
@@ -5148,6 +5189,11 @@ type PostMedia = {
     gate: ImageGate,
   ) => Promise<RecordingRead>;
 };
+
+/** What names each of the organisations with these ids whose page can be read. */
+type PayersOf = (
+  paid: readonly (string | null | undefined)[],
+) => Promise<ReadonlyMap<string, Payer>>;
 
 /** Posts and the directory answers that verify them: a page, or one post as a page of one. */
 type PostsToVerify = Pick<PostPage, "posts" | "directory"> & Partial<Pick<PostPage, "next_cursor">>;

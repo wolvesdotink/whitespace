@@ -220,6 +220,7 @@ export function ReportedPost({
   topic,
   area,
   markedAsAd,
+  paidBy,
   outdated = false,
   frames,
   playing,
@@ -233,6 +234,8 @@ export function ReportedPost({
   /** The name of the place it is about. */
   area?: string | undefined;
   markedAsAd?: true | undefined;
+  /** The organisation that paid for it, by id. */
+  paidBy?: string | undefined;
   outdated?: boolean;
   frames: ImageFrames;
   /** What plays its videos and recordings. Without it they count as parts not shown. */
@@ -281,6 +284,9 @@ export function ReportedPost({
           <Text>
             {t("case.advertising", { kind: "post", marked: `${post.post.paidPartnership}` })}
           </Text>
+        )}
+        {paidBy !== undefined && (
+          <Text>{t("case.paid_by", { kind: "post", organisation: paidBy })}</Text>
         )}
         {markedAsAd && !outdated && <Text>{t("case.has_mark")}</Text>}
         {texts.length > 0 && (
@@ -605,6 +611,9 @@ export function ReportedStory({
             <Text>
               {t("case.advertising", { kind: "story", marked: `${shown.story.paidPartnership}` })}
             </Text>
+            {shown.paidBy !== undefined && (
+              <Text>{t("case.paid_by", { kind: "story", organisation: shown.paidBy })}</Text>
+            )}
             {shown.markedAsAd && !story.outdated && <Text>{t("case.has_mark")}</Text>}
             {shown.story.content.kind === "text" && (
               <Quoted label={t("case.story_text")} text={shown.story.content.text} />

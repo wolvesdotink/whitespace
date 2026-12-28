@@ -96,6 +96,23 @@ it.each([
   },
 );
 
+it("has a line and a column for agreed work in a year with some, and in no other", async () => {
+  const work = { ...march, work: 45_000 };
+  const later = { year: 2028, total: work, months: [{ month: 3, moved: work }] };
+  const saveFile = await open("de", answer([later, YEAR]));
+  const line = `${de["money.years.work"]}: 450,00\\s€`;
+  expect(await screen.findByTestId("year-2028")).toHaveTextContent(new RegExp(line));
+  expect(screen.getByTestId("year-2027")).not.toHaveTextContent(de["money.years.work"]);
+  for (const year of ["2028", "2027"])
+    await fireEvent.press(
+      screen.getByRole("button", { name: de["money.years.save"].replace("{year}", year) }),
+    );
+  const [paid, other] = saveFile.mock.calls.map(([{ bytes }]) => new TextDecoder().decode(bytes));
+  expect(paid).toContain(`"${de["money.years.received"]}";"${de["money.years.work"]}";`);
+  expect(paid).toContain(`"2028-03";"1234,56";"450,00";`);
+  expect(other).not.toContain(de["money.years.work"]);
+});
+
 it("stands nowhere before money came, and says when the hub did not answer", async () => {
   await open("en", answer([]));
   await screen.findByTestId("goal");

@@ -6,6 +6,11 @@ import { Linking, Platform } from "react-native";
  * the phone opened it.
  */
 export async function leaveFor(page: string): Promise<boolean> {
+  keep(PART, undefined);
+  return open(page);
+}
+
+async function open(page: string): Promise<boolean> {
   if (Platform.OS === "web") {
     window.location.assign(page);
     return true;
@@ -17,6 +22,25 @@ export async function leaveFor(page: string): Promise<boolean> {
 }
 
 const RECEIVER = "whitespace.receiving";
+const PART = "whitespace.paying";
+
+/** Keeps `value` in this tab until it closes, or with `undefined` drops it. */
+function keep(name: string, value: string | undefined) {
+  try {
+    if (value === undefined) globalThis.sessionStorage?.removeItem(name);
+    else globalThis.sessionStorage?.setItem(name, value);
+  } catch {
+    // A browser that keeps nothing shows the account's own page on the way back.
+  }
+}
+
+function kept(name: string): string | undefined {
+  try {
+    return globalThis.sessionStorage?.getItem(name) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Leaves to set up receiving money, for `organisation` or, without one, for
@@ -24,20 +48,30 @@ const RECEIVER = "whitespace.receiving";
  * so this tab keeps for whom it left until it leaves again or closes.
  */
 export function leaveToReceive(page: string, organisation?: string): Promise<boolean> {
-  try {
-    if (organisation === undefined) globalThis.sessionStorage?.removeItem(RECEIVER);
-    else globalThis.sessionStorage?.setItem(RECEIVER, organisation);
-  } catch {
-    // A browser that keeps nothing shows the account's own page on the way back.
-  }
+  keep(RECEIVER, organisation);
   return leaveFor(page);
 }
 
 /** The organisation this tab left for last, if it did. */
-export function leftFor(): string | undefined {
-  try {
-    return globalThis.sessionStorage?.getItem(RECEIVER) ?? undefined;
-  } catch {
-    return undefined;
-  }
+export const leftFor = () => kept(RECEIVER);
+
+/** A part of signed terms that an organisation pays for. */
+export type PaidPart = {
+  readonly organisation: string;
+  /** The request whose terms name it. */
+  readonly request: string;
+  /** Its place in the terms, from 0. */
+  readonly at: number;
+};
+
+/** Leaves to pay for `part`. The provider sends the browser back to the address for every payment. */
+export function leaveToPay(page: string, { organisation, request, at }: PaidPart) {
+  keep(PART, `${organisation}/${request}/${at}`);
+  return open(page);
+}
+
+/** The part this tab left to pay for, if it was the last payment it left for. */
+export function leftToPay(): PaidPart | undefined {
+  const [organisation, request, at] = kept(PART)?.split("/") ?? [];
+  return organisation && request ? { organisation, request, at: Number(at) } : undefined;
 }

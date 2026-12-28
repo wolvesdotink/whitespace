@@ -806,6 +806,12 @@ export function memoryApi(
         payment.of(OWN).write(id);
         return (await queued<string>("pay")) ?? { ok: false, problem: OFF };
       },
+      payPart: async (organisation, { request, version, index }) => {
+        requests.push(
+          `POST /payments/parts?organisation=${organisation} ${request} ${version} ${index}`,
+        );
+        return (await queued<string>("payPart")) ?? { ok: false, problem: OFF };
+      },
       readPayment: async (id) => {
         requests.push(`GET /payments/support/${id}`);
         return (await queued<GivenPayment | null>("readPayment")) ?? { ok: true, value: null };
