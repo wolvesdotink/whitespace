@@ -1,0 +1,7 @@
+appId: ink.wolves.whitespace
+---
+- tapOn:
+    id: tab-profile
+- extendedWaitUntil:
+    visible: "@${HANDLE}"
+    timeout: 30000

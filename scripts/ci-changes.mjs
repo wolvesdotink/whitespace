@@ -109,6 +109,7 @@ const OTHER_WORKFLOWS = new Set([
   ".github/workflows/ios.yml",
   ".github/workflows/ffmpeg.yml",
   ".github/workflows/fuzz.yml",
+  ".github/workflows/phone-flows.yml",
 ]);
 
 function matches(path, list) {

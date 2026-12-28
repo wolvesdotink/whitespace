@@ -1,0 +1,11 @@
+# The field turns off, says what is wrong and turns on again. Then the person
+# goes back into it.
+appId: ink.wolves.whitespace
+---
+- inputText: zoo zoo
+- tapOn: ${signIn_submit}
+- extendedWaitUntil:
+    visible: ${WRONG}
+    timeout: 20000
+- tapOn:
+    id: phrase
