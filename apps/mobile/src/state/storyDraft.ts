@@ -11,6 +11,7 @@ import type {
   StoryWords,
 } from "@whitespace/crypto";
 import type { Speaker } from "../compose/voices";
+import { PUBLISH_TYPE } from "../photos/plan";
 import type { PhotoPrep, PickedPhoto, PreparedPhoto } from "../photos/prepare";
 import type { PickedRecording } from "../recordings/prepare";
 import { type AccountApi, constructText, type MediaStoryOutcome } from "../session/controller";
@@ -514,11 +515,7 @@ export class StoryDraftStore {
   }
 
   /** Keeps a copy of the story `id`, which the hub took. An organisation's story is not the person's. */
-  async #keep(
-    id: string,
-    draft: TextStory | PhotoStory,
-    language: string | null,
-  ): Promise<Keeping> {
+  async #keep(id: string, draft: StoryDraft, language: string | null): Promise<Keeping> {
     const { paidPartnership, voice } = draft;
     if (voice !== null || this.#part !== null) return "off";
     const shared = { id, at: this.#api.storyTime(), language, paidPartnership };
@@ -526,17 +523,27 @@ export class StoryDraftStore {
       const text = constructText(draft.text);
       return this.#archive.keep({ ...shared, text, photo: null }, noPhoto);
     }
-    const { size, mediaType, blob } = draft.photo;
-    const words = { ...draft.words, text: constructText(draft.words.text) };
-    const photo = {
-      size,
-      mediaType,
-      altText: constructText(draft.altText),
-      words: words.text === "" ? null : words,
+    const over = { ...draft.words, text: constructText(draft.words.text) };
+    const words = over.text === "" ? null : over;
+    const story = { ...shared, text: "" };
+    const read = async (file: Pick<Blob, "arrayBuffer"> | undefined) => {
+      if (file === undefined) throw new Error("the draft let go of its file");
+      return new Uint8Array(await file.arrayBuffer());
     };
-    return this.#archive.keep(
-      { ...shared, text: "", photo },
-      async () => new Uint8Array(await blob.arrayBuffer()),
+    if (draft.kind === "photo") {
+      const { size, mediaType, blob } = draft.photo;
+      const photo = { size, mediaType, altText: constructText(draft.altText), words };
+      return this.#archive.keep({ ...story, photo }, () => read(blob));
+    }
+    const { poster, ...made } = this.#recording.composed(draft.recording) ?? { poster: null };
+    if (poster === null || !("contentId" in made)) return "failed";
+    const { contentId, size, durationMillis } = made;
+    const altText = constructText(made.words);
+    const photo = { size: poster.size, mediaType: PUBLISH_TYPE, altText, words };
+    const { width, height } = poster;
+    const video = { contentId, size, durationMillis, width, height };
+    return this.#archive.keep({ ...story, photo, video }, (part) =>
+      read(this.#recording.bytesOf(part === "video" ? contentId : poster.contentId)),
     );
   }
 
@@ -616,9 +623,8 @@ export class StoryDraftStore {
           this.#set({ ...draft, status: OPEN, resumable: null, submitted: true });
           return "off";
         case "published": {
-          const keeping =
-            draft.kind === "photo" ? await this.#keep(answer.storyId, draft, language) : "off";
-          // The end of the session released the photo.
+          const keeping = await this.#keep(answer.storyId, draft, language);
+          // The end of the session released the files.
           if (this.#stop.signal.aborted) return null;
           this.#release(draft);
           // The text was not published, so it stays. The label, the mention and the

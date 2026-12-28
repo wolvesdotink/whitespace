@@ -15,6 +15,8 @@ import { AskedStep } from "../stories/AskedStep";
 export function KeepStep({
   api,
   is = false,
+  video = false,
+  copied = false,
   words,
   mention = false,
   onAsk,
@@ -22,7 +24,11 @@ export function KeepStep({
 }: {
   api: AccountApi;
   is?: boolean;
-  /** Whether words lie over its photo, which then stand below it. */
+  /** Whether it is a video, whose sound and pictures somebody else can have rights to. */
+  video?: boolean;
+  /** Whether it is made of a copy on this device, which is sent again. */
+  copied?: boolean;
+  /** Whether words lie over its photo or video, which then stand below it. */
   words: boolean;
   mention?: boolean;
   onAsk?: () => void;
@@ -49,7 +55,16 @@ export function KeepStep({
       label={intl.formatMessage({ id: "highlights.keep" })}
       question={[
         intl.formatMessage({ id: "highlights.keepConfirm" }),
-        ...(words ? [intl.formatMessage({ id: "highlights.keepWords" })] : []),
+        ...(video ? [intl.formatMessage({ id: "highlights.keepRights" })] : []),
+        ...(video && copied ? [intl.formatMessage({ id: "highlights.keepSends" })] : []),
+        ...(words
+          ? [
+              intl.formatMessage(
+                { id: "highlights.keepWords" },
+                { kind: video ? "video" : "photo" },
+              ),
+            ]
+          : []),
         ...(mention ? [intl.formatMessage({ id: "highlights.keepMention" })] : []),
       ].join(" ")}
       {...(onAsk !== undefined && { onAsk })}

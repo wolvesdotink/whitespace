@@ -172,6 +172,18 @@ export async function openProfile(page: Page, locale: Locale = "en"): Promise<vo
   await expect(page.getByTestId("profile-header")).toBeVisible();
 }
 
+/**
+ * From the profile tab: opens the story writer. The feed has a button of the
+ * same name, which `getByRole` finds too: the tab out of view is inert, and it
+ * does not look at that.
+ */
+export async function openStoryWriter(page: Page): Promise<void> {
+  await page
+    .getByTestId("profile-actions")
+    .getByRole("button", { name: text("ownProfile.newStory") })
+    .click();
+}
+
 /** The profile header shows `profile`. */
 export async function expectProfileHeader(page: Page, profile: Profile): Promise<void> {
   const header = page.getByTestId("profile-header");

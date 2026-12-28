@@ -1,7 +1,13 @@
 // The own stories that a browser keeps after they end, in its real storage.
 
 import { expect, test } from "../fixtures";
-import { openAccount, openApp, openProfile, signedInAccount } from "../support/app";
+import {
+  openAccount,
+  openApp,
+  openProfile,
+  openStoryWriter,
+  signedInAccount,
+} from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
@@ -25,7 +31,7 @@ test("a person has this browser keep their stories, finds one after a reload, an
 
   await openApp(page);
   await openProfile(page);
-  await page.getByRole("button", { name: text("ownProfile.newStory") }).click();
+  await openStoryWriter(page);
   await page.getByTestId("story-text").fill(WORDS);
   await page.getByRole("button", { name: text("storyWriter.publish") }).click();
   await expect(page.getByTestId("story").getByText(WORDS, { exact: true })).toBeVisible();

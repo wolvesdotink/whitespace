@@ -109,6 +109,7 @@ export function RecordingDraft({
     (): PostRecording | null =>
       ready && {
         medium: poster === null ? "sound" : "video",
+        original: null,
         title: poster === null ? words : "",
         altText: poster === null ? (cover?.altText ?? "") : words,
         picture: poster?.uri ?? cover?.uri ?? null,

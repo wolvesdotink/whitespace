@@ -179,6 +179,8 @@ test("a jump loads what plays there, a broken network stops with a way on, and l
 }) => {
   const { answers, fetched } = await openRecordings(page, stack);
   const [, , long] = playersOf(page);
+  // 200 percent zoom of the narrowest phone leaves room for every control.
+  await page.setViewportSize({ width: 180, height: 390 });
   await playFirst(long);
   await expect.poll(() => at(long)).toBeGreaterThan(0);
   await expect.poll(() => fetched).toContain(segmentAt(24));
@@ -192,6 +194,7 @@ test("a jump loads what plays there, a broken network stops with a way on, and l
   expect(fetched, "what neither place needs").not.toContain(segmentAt(45));
 
   const fullScreen = () => page.evaluate(() => document.fullscreenElement !== null);
+  await expect(button(long, "recording.fullScreen")).toBeInViewport({ ratio: 1 });
   await button(long, "recording.fullScreen").click();
   await expect.poll(fullScreen).toBe(true);
   answers.provider = "breaks";

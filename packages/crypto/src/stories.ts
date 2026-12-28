@@ -54,6 +54,8 @@ import {
 /** A verified story with the hub's metadata for its media. */
 export interface ShownStory {
   readonly story: VerifiedStory;
+  /** The manifest envelope it verified with, for one with a photo or a video. Its content id is the manifest id. */
+  readonly manifest: Uint8Array | null;
   /** Display hints from the hub for its image or its poster (storage section 11). */
   readonly displayHints: HubHints | null;
   /** Content ids the hub delisted (storage section 16). */
@@ -309,6 +311,7 @@ function checkStories(
       stories.push(
         Object.freeze({
           story,
+          manifest: manifest ?? null,
           displayHints,
           delisted: Object.freeze(
             Array.isArray(entry.delisted) ? entry.delisted.filter(isHexString) : [],

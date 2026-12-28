@@ -224,7 +224,7 @@ test("another account's posts show their images on its page and in the feed, eac
   expect(new Set(reads).size, `objects read twice: ${reads.join(", ")}`).toBe(reads.length);
 
   // The byline of an image post is the link of a text post: Tab stops at
-  // it after the feed's own control, and Enter opens the author's page
+  // it after the story tile, and Enter opens the author's page
   // inside the app, at the link's address.
   const byline = cardOf(feed, ONE, page.getByTestId("like-control")).getByRole("link", {
     name: text("feed.openAuthor", {
@@ -233,7 +233,7 @@ test("another account's posts show their images on its page and in the feed, eac
     }),
   });
   await expect(byline).toHaveCount(1);
-  await page.getByRole("button", { name: text("feed.refresh") }).focus();
+  await page.getByTestId("story-add").focus();
   await followLink(
     page,
     byline,

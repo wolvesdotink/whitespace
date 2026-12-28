@@ -93,11 +93,9 @@ export function StoryWriter({
   const home = useLeave();
   const leave = part?.leave ?? home;
   const locales = useLocales();
-  const { storyDraft: ownDraft, images, archive } = storesFor(api);
+  const { storyDraft: ownDraft, images } = storesFor(api);
   const storyDraft = part?.store ?? ownDraft;
   const draft = useSnapshot(storyDraft);
-  const keeping = useSnapshot(archive);
-  useEffect(() => void archive.read(), [archive]);
   // A story the hub takes after the person left opens nothing.
   const shown = useRef(true);
   useEffect(
@@ -427,11 +425,6 @@ export function StoryWriter({
             {...(hint !== undefined && { hint })}
             {...(error !== undefined && { error })}
           />
-        )}
-        {draft.kind === "video" && voice === null && keeping.kind === "ready" && keeping.on && (
-          <Text testID="story-video-not-kept" variant="caption" tone="muted">
-            {intl.formatMessage({ id: "storyWriter.video.notKept" })}
-          </Text>
         )}
         {draft.kind !== "text" && (
           <WordsField

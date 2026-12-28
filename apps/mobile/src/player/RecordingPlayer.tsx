@@ -37,6 +37,32 @@ export type RecordingPlayerProps = {
   testID?: string;
 };
 
+/** Plays a file of this device by `play`, which gets an address in this page for as long as it is attached. */
+function attachKept(
+  file: () => Promise<Blob | null>,
+  play: (address: string) => () => void,
+  failed: () => void,
+): () => void {
+  let ended = false;
+  let end = () => {};
+  void file()
+    .catch(() => null)
+    .then((blob) => {
+      if (ended) return;
+      if (blob === null) return failed();
+      const address = URL.createObjectURL(blob);
+      const detach = play(address);
+      end = () => {
+        detach();
+        URL.revokeObjectURL(address);
+      };
+    });
+  return () => {
+    ended = true;
+    end();
+  };
+}
+
 /**
  * A video or a recording in its post, or the video of a story. Until a
  * person presses play, or `drive` says so, only the picture is fetched. Once
@@ -63,7 +89,7 @@ export function RecordingPlayer({
   const [refused, setRefused] = useState<ImageState | null>(null);
   const [peaks, setPeaks] = useState<Uint8Array | null>(null);
   const question =
-    typeof open !== "string" && refused?.kind === "asks"
+    typeof open !== "string" && "account" in open && refused?.kind === "asks"
       ? { account: open.account, provider: refused.provider }
       : null;
   // A yes may also come from elsewhere.
@@ -87,7 +113,9 @@ export function RecordingPlayer({
       near={near}
       attach={(element, from, begins, failed) => {
         setRefused(null);
-        if (typeof open === "string") return attach(element, open, from, begins, failed);
+        const play = (address: string) => attach(element, address, from, begins, failed);
+        if (typeof open === "string") return play(open);
+        if ("file" in open) return attachKept(open.file, play, () => failed("unreachable"));
         let last: ImageState | null = null;
         const gate = store.recordingGate(open.account, (state) => {
           last = state;

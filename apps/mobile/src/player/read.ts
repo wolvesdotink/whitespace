@@ -6,6 +6,8 @@ import type { ImageGate } from "../state/images";
 
 export type PostRecording = {
   readonly medium: "video" | "sound";
+  /** The content id of its original, or `null` for a file of this device. */
+  readonly original: string | null;
   /** The title of a recording, empty for a video. */
   readonly title: string;
   /** What the creator says the video shows, or the recording's cover; empty when they said nothing. */
@@ -23,7 +25,8 @@ export type PostRecording = {
    * a story shows. A post's asks the hub for the post again first, so that a
    * video taken down since does not start; a story's was read with its list.
    * Each download, now and later, waits for `gate` before it asks a
-   * provider. A draft gives the address of its file instead.
+   * provider. A draft gives the address of its file instead, and a kept story
+   * its file, which is read once it is to play, or `null` if it is gone.
    */
   readonly open:
     | {
@@ -31,5 +34,6 @@ export type PostRecording = {
         readonly account: string;
         readonly read: (signal: AbortSignal, gate: ImageGate) => Promise<RecordingRead>;
       }
+    | { readonly file: () => Promise<Blob | null> }
     | string;
 };

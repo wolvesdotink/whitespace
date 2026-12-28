@@ -17,6 +17,7 @@ import {
   openAccountPage,
   openApp,
   openProfile,
+  openStoryWriter,
   signedInAccount,
 } from "../support/app";
 import { expectAccessible, expectDrawn, expectNoHorizontalOverflow } from "../support/checks";
@@ -147,7 +148,7 @@ test("the question of a story can be answered in a low window", async ({ page, n
   const author = await (await newContext()).newPage();
   const profile = await signedInAccount(author);
   await openProfile(author);
-  await author.getByRole("button", { name: text("ownProfile.newStory") }).click();
+  await openStoryWriter(author);
   const pixels = decodePng(scene(640, 480, 0));
   if (pixels === null) throw new Error("no pixels");
   const chooser = author.waitForEvent("filechooser");
