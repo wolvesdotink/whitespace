@@ -1276,7 +1276,7 @@ These are undecided. Each lists the constraints this document puts on the answer
 
 5. **Delivery receipts from the hub.** Whether the hub tells a sender that a message was placed in each recipient's queue. Recommendation: yes, and not whether a device fetched it, which shows when a person is online.
 
-6. **External crypto review scope.** Recommendation: the MLS key certificate chain, the franking scheme, the backup key derivation, the attachment encryption, the rule for marked leaves (section 5.3), and whether the empty MLS signing context is safe beside nonempty contexts. The plan schedules the review in phase 8.
+6. **What an outside review covers.** Decided: [the review of the cryptography](../crypto-review.md) says it, with the questions it should answer.
 
 7. **Sync between a person's devices.** A deletion for oneself on one device does not reach the others (section 9.6). Recommendation: an MLS group of the account's own devices, which carries local deletions and read state. Messages in the conversation's own group would reach every member.
 
