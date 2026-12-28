@@ -14,11 +14,11 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 use ws_core::{
-    AccountStanding, ActingRole, AgreedParts, Agreements, AppState, CheckoutId, CheckoutState,
-    CollaborationChange, CollaborationChanged, Currency, LimitClass, LookupError, LookupFuture,
-    Money, MonthMoney, NextMonth, OBJECT_FOR, Page, PaidMonth, PaidMonths, PaidPart, PaidWorkOpen,
-    PartMoney, PartName, PartStage, PartToPay, Position, Problem, SignedRequest, Standing,
-    begin_acting_on, begin_read_as, hex, limited, one_more, organisation_page_query,
+    AccountStanding, ActingRole, AgreedParts, AgreedWork, Agreements, AppState, CheckoutId,
+    CheckoutState, CollaborationChange, CollaborationChanged, Currency, LimitClass, LookupError,
+    LookupFuture, Money, MonthMoney, NextMonth, OBJECT_FOR, Page, PaidMonth, PaidMonths, PaidPart,
+    PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay, Position, Problem, SignedRequest,
+    Standing, begin_acting_on, begin_read_as, hex, limited, one_more, organisation_page_query,
     organisation_query, parse_hex, publish,
 };
 use ws_protocol::limits::{MAX_TERMS_PRICE, MIN_TERMS_PRICE};
@@ -101,6 +101,9 @@ pub(crate) struct PartPaymentView {
     /// Neither side reads why money went back. Both read `disputed` while the
     /// payer's bank asks for it.
     state: SupportState,
+    /// How much went back to the payer, in euro cents. `null` until it is paid,
+    /// and while the payer's bank asks for the money.
+    given_back: Option<i64>,
     /// When the payer asked for the page, in Unix seconds.
     opened_at: i64,
     /// Until when they can or could pay, in Unix seconds.
@@ -109,10 +112,20 @@ pub(crate) struct PartPaymentView {
     paid_at: Option<i64>,
 }
 
+/// A payment for a part, with what it was for. The export has that with the terms.
+#[derive(Serialize, ToSchema)]
+struct ListedPartPayment {
+    #[serde(flatten)]
+    payment: PartPaymentView,
+    /// The words both sides signed, in the newest version that has the part.
+    /// `null` if nothing that both signed is left.
+    work: Option<AgreedWork>,
+}
+
 #[derive(Serialize, ToSchema)]
 struct PartPaymentList {
     /// The payments, the newest first.
-    payments: Vec<PartPaymentView>,
+    payments: Vec<ListedPartPayment>,
     /// The cursor of the next page, or `null` on the last one.
     next_cursor: Option<String>,
 }
@@ -555,9 +568,21 @@ async fn list_parts(
     let mut tx = begin_read_as::<Code>(state.pool(), standing, &account).await?;
     let rows = list(&mut tx, standing, &account, after, one_more(limit)).await?;
     let page = Page::new(rows, limit, 'w', PartPayment::position);
+    let named = |part: &PartPayment| {
+        let key = parse_hex(part.part.as_bytes())?;
+        let request = parse_hex(part.request.as_bytes())?;
+        Some((request, (!part.is_month).then_some(key)))
+    };
+    let named: Option<Vec<_>> = page.items.iter().map(named).collect();
+    let named = named.ok_or(Failure::Internal("a stored part has no key"))?;
+    let works = match state.extension::<Agreements>() {
+        Some(Agreements(terms)) => terms.work(&mut tx, &named).await?,
+        None => vec![None; named.len()],
+    };
     let mut payments = Vec::new();
-    for part in page.items {
-        payments.push(PartPaymentView::of(part, &mut tx).await?);
+    for (part, work) in page.items.into_iter().zip(works) {
+        let payment = PartPaymentView::of(part, &mut tx).await?;
+        payments.push(ListedPartPayment { payment, work });
     }
     Ok(Json(PartPaymentList {
         payments,
@@ -645,6 +670,7 @@ impl PartPaymentView {
             commission: taken(Kind::Commission),
             fee: taken(Kind::Fee).filter(|_| !part.pays),
             state: support::state(book.as_ref(), can_pay),
+            given_back: part.paid_at.and(book.as_ref()).and_then(Book::given_back),
             id: hex(part.id.as_bytes()),
             request: part.request,
             part: part.part,

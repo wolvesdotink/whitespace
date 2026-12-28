@@ -270,6 +270,8 @@ An organisation pays for a part of terms that two sides signed, and the money wa
 
 **Who pays and who reads.** The organisation pays, and an owner does it for them on a device that is not new. Its owners read the payment, and so does whoever delivers, once it is paid. Everybody else gets `organisation_not_found`. Rejected: an owner pays as a person, whose payment would go with their account and whom Stripe would have to treat as a consumer. Both sides read that money went back and never why, because one reason would tell of the other side's account. Both read `disputed` while the payer's bank asks for the money, because whoever delivers has to know that before they go on working. They do not read a charge that went straight back, see "A charge asks again".
 
+**What it was for and what went back.** `GET /payments/parts` answers with each payment the title and the words of its part as `work`, for the same readers and nobody else. They come from the terms that both signed (`AgreedParts::work`), one query for the whole page, and stay when both sign the part away or one of the two accounts is deleted. A month has the title alone. `work` is `null` where nothing that both signed is left. `given_back` is how many cents went back, from the same entries as `state`, and `null` while the payer's bank asks, since nobody knows then what becomes of the money. Rejected: a copy of the words in `payments.parts`, which would outlive the terms. The app takes its receipt from the two, so **the hub has to be updated before the app**. From an older hub without them the app says that the payment was for a part of agreed work, and shows no error.
+
 **One payment for each part.** The key of the part keeps a second one out while the first can be paid or is paid, also if its money went back. Each owner and each repeat gets the same page. A page that ran out, or whose price does not hold any more, ends before the part gets a new one. Rejected: an id that the client makes, as for support, with which two owners would pay twice.
 
 **The commission** is the one in the signed terms, which `payments.parts` keeps. Rejected: the rate on the day of the charge, which could differ from what both sides signed.
@@ -515,7 +517,7 @@ A total is held back unless nothing moved, or at least ten parts make it up and 
 
 - `support_given`, for each payment the person asked for: `payment`, as `GET /payments/support` answers it, `currency` and `words`.
 - `support_monthly`, for each support they give each month: what `GET /payments/monthly` answers.
-- `part_payment`, for each payment for a part that they deliver: what `GET /payments/parts` answers. The export of an organisation also has those it pays for.
+- `part_payment`, for each payment for a part that they deliver: what `GET /payments/parts` answers, without `work`: the section `collaborations` has the terms. The export of an organisation also has those it pays for.
 - `received_year`, for each year in which something moved: what `GET /payments/received/years` answers.
 - `support_received`, for each payment that was paid to them or of which they have a part or were paid the fund: `payment`, as `GET /payments/received` answers it, and `currency`. The fund of a project they own is left out until it is sent, since it is for whoever owns the project then.
 

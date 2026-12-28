@@ -7699,6 +7699,16 @@ export interface components {
          * @enum {string}
          */
         AccountStatus: "pending" | "in_review" | "enabled" | "disabled";
+        /** @description What a payment was for, in the words that both sides signed. */
+        AgreedWork: {
+            /**
+             * @description What the part shows. `null` for a month of a partnership, which pays for
+             *     all of its parts.
+             */
+            shows?: string | null;
+            /** @description The title of the terms. */
+            title: string;
+        };
         /**
          * @description Where a comment's appeal stands.
          * @enum {string}
@@ -11103,6 +11113,10 @@ export interface components {
              */
             revoked_at?: number | null;
         };
+        /** @description A payment for a part, with what it was for. The export has that with the terms. */
+        ListedPartPayment: components["schemas"]["PartPaymentView"] & {
+            work?: components["schemas"]["AgreedWork"] | null;
+        };
         /** @description A provider that serves an object. */
         LocationView: {
             /** @description The provider's base URL. */
@@ -12988,7 +13002,7 @@ export interface components {
             /** @description The cursor of the next page, or `null` on the last one. */
             next_cursor?: string | null;
             /** @description The payments, the newest first. */
-            payments: components["schemas"]["PartPaymentView"][];
+            payments: components["schemas"]["ListedPartPayment"][];
         };
         /** @description A payment for a part as either side reads it. */
         PartPaymentView: {
@@ -13012,6 +13026,12 @@ export interface components {
              * @description The provider's fee, in euro cents, for whoever delivers.
              */
             fee?: number | null;
+            /**
+             * Format: int64
+             * @description How much went back to the payer, in euro cents. `null` until it is paid,
+             *     and while the payer's bank asks for the money.
+             */
+            given_back?: number | null;
             /** @description The payment, 32 lowercase hex digits. */
             id: string;
             /** @description Whether it pays a month of a partnership. */

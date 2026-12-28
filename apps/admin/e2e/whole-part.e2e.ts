@@ -238,6 +238,16 @@ test("an organisation pays for two posts: one is paid out after seven days, with
       await expect(part(page, 0)).toContainText("Whitespace holds the money");
     }
     await inspect(vera, "parts with a decision, to the side that paid");
+    // Whoever owns the organisation keeps a receipt of each payment.
+    await openApp(vera, `/organisation/${organisation}`);
+    await follow(vera, text("money.paid.title"));
+    const payment = vera.getByTestId("payment").filter({ hasText: "The pier." });
+    await expect(payment).toContainText("€200.00");
+    await expect(payment).toContainText("All of it went back to the side that paid.");
+    await payment.getByRole("button", { name: /^Receipt: / }).click();
+    await expect(payment).toContainText(`Paid by ${isolated(`${MUSEUM} (${organisation})`)}`);
+    await expect(payment).toContainText(text("money.paid.noInvoice"));
+    await inspect(vera, "what the organisation paid, with a receipt");
     // Its first paid part is live, and the third member has the seven days.
     await openApp(ada, about);
     await expect(ada.getByText(/its first paid part is live/)).toBeVisible();

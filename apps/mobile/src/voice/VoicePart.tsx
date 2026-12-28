@@ -13,6 +13,7 @@ import { DEVICES_PATH } from "../devices/devices";
 import { isolate } from "../i18n/isolate";
 import { Section } from "../members/Section";
 import type { Change } from "../members/useChange";
+import { organisationPaidHref } from "../money/routes";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { OWN_COMPUTER_OPEN } from "../node/open";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
@@ -267,6 +268,12 @@ export function VoicePart({
             {COLLABORATIONS_OFFERED && (
               <>
                 <PillButton label={say("collaborations.linkFor")} {...linkTo(requestsPath(id))} />
+                {role === "owner" && (
+                  <PillButton
+                    label={say("money.paid.title")}
+                    {...linkTo(organisationPaidHref(id))}
+                  />
+                )}
                 <PillButton
                   label={say("reports.voice.title")}
                   {...linkTo(organisationReportsHref(id))}

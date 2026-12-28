@@ -15,7 +15,7 @@ import { dateOf } from "../statements/sentences";
 import { euros } from "./amount";
 import type { GivenPayment, ReceivedPayment } from "./api";
 import { type Other, otherName, othersOf, projectsOf } from "./other";
-import { Receipt } from "./Receipt";
+import { giftLines, Receipt } from "./Receipt";
 import { MONTHLY_PATH } from "./routes";
 import { ShownName } from "./ShownName";
 import { givenState, receivedState } from "./state";
@@ -182,7 +182,9 @@ export function GivenScreen({ api }: { api: AccountApi }) {
             nobody={payment.platform ? "money.platform.name" : "money.list.deleted"}
           >
             <Text>{givenState(intl, payment)}</Text>
-            {payment.paid_at != null && <Receipt {...{ api, payment, asOf }} to={other} />}
+            {payment.paid_at != null && (
+              <Receipt {...{ api, payment }} lines={giftLines(intl, payment, other, asOf)} />
+            )}
             {payment.paid_at != null && other !== null && (
               <ShownName
                 {...{ api, other }}
@@ -197,12 +199,12 @@ export function GivenScreen({ api }: { api: AccountApi }) {
   );
 }
 
-function PaymentPanel({
+export function PaymentPanel({
   payment,
   at,
   ...panel
 }: {
-  payment: GivenPayment | ReceivedPayment;
+  payment: Pick<GivenPayment, "amount">;
   at: number | null | undefined;
 } & Omit<Parameters<typeof SidePanel>[0], "title" | "testID">) {
   const intl = useIntl();

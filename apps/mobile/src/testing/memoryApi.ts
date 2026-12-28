@@ -43,6 +43,7 @@ import {
   type GivenPayment,
   type MoneyApi,
   type MonthlySupport,
+  type PartPayment,
   type Payouts,
   type ProjectSplit,
   type ProjectTerms,
@@ -882,6 +883,8 @@ export function memoryApi(
         );
         return (await queued<string>("payPart")) ?? { ok: false, problem: OFF };
       },
+      paidBy: () => async () =>
+        (await queued<Page<PartPayment>>("paidBy")) ?? { ok: true, value: page([], null) },
       readPayment: async (id) => {
         requests.push(`GET /payments/support/${id}`);
         return (await queued<GivenPayment | null>("readPayment")) ?? { ok: true, value: null };
