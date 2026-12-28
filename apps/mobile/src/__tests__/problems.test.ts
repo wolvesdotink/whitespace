@@ -5,7 +5,7 @@
 import { createApiClient, organisationProblemCodes } from "@whitespace/api-client";
 import type { MediaStoryRefusalCode } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
-import { problemOfMediaStory } from "../compose/refusals";
+import { problemOfMediaStory, problemOfRetry } from "../compose/refusals";
 import {
   messageOf,
   POST_TEXT_CODES,
@@ -209,6 +209,7 @@ describe("publishing a photo story", () => {
     ["hash_mismatch", { kind: "photos_not_kept" }],
     ["node_unreachable", { kind: "node_unreachable" }],
     ["node_refused", { kind: "node_refused" }],
+    ["node_full", { kind: "node_full" }],
     ["node_photos_only", { kind: "node_photos_only" }],
     ["expired", { kind: "story_stale" }],
     ["story_deleted", { kind: "story_over" }],
@@ -226,6 +227,11 @@ describe("publishing a photo story", () => {
     expect(found).toEqual(expected);
     // The composer's sentences speak of a post, its frame and its other photos.
     expect(sentence(found)).not.toMatch(/this post|the rest|choose the frame/i);
+  });
+
+  it("tells a full computer of one's own from a silent one", () => {
+    expect(problemOfRetry("node_full")).toEqual({ kind: "node_full" });
+    expect(problemOfRetry("node_slow")).toEqual({ kind: "node_unreachable" });
   });
 
   it.each<[MediaStoryRefusalCode, string]>([

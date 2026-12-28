@@ -13,8 +13,9 @@ ListenStream=/run/ws-fetch.sock
 SocketUser=ws-api
 SocketMode=0600
 Accept=yes
-# Above the slots of the hub's modules, which bound its fetches.
-MaxConnections=128
+# Above the slots of the hub's modules, which bound its fetches. A test of
+# ws-api compares the two.
+MaxConnections=200
 
 [Install]
 WantedBy=sockets.target

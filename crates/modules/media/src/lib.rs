@@ -214,10 +214,10 @@ pub use hosted::{
 };
 pub use keys::{GrantKey, parse_grant_verifying_key};
 pub use known::withheld;
-pub use nodes::{NodeAccess, NodeFuture, Nodes, check_nodes, renew_node_leases};
+pub use nodes::{NODE_FETCHES, NodeAccess, NodeFuture, Nodes, check_nodes, renew_node_leases};
 pub use photos::{PHOTO_POLL_SECS, make_next_photo_versions};
 pub use records::{Delister, MediaRecords};
-pub use relay::{Relay, write_relayed};
+pub use relay::{RELAY_FETCHES, Relay, write_relayed};
 pub use renditions::{
     CONVERSION_POLL_SECS, CONVERSIONS_PER_SERVER, InvalidAddress, Transcoders, convert_next_video,
 };

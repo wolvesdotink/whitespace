@@ -35,7 +35,7 @@ import {
 } from "../src/publish.ts";
 import { Drafts } from "./drafts.ts";
 import { loadFixture } from "./helpers.ts";
-import { hubUrl, problem, World } from "./world.ts";
+import { hubUrl, problem, providerId, providerUrl, World } from "./world.ts";
 
 const fixture = loadFixture();
 const now = fixture.now;
@@ -230,7 +230,7 @@ describe("a video and a sound", () => {
   const tone = picture(3);
   const film = new Blob([picture(4, 900).slice()]);
   const cover = picture(5);
-  const recordings = async (): Promise<PostDraft> => ({
+  const recordings = async (covered = true): Promise<PostDraft> => ({
     blocks: [
       {
         kind: "video",
@@ -252,7 +252,9 @@ describe("a video and a sound", () => {
           size: tone.length,
           durationMillis: 900,
           title: "Bells",
-          cover: { contentId: crypto.contentId(cover), size: cover.length, altText: "A tower." },
+          ...(covered && {
+            cover: { contentId: crypto.contentId(cover), size: cover.length, altText: "A tower." },
+          }),
         },
       },
     ],
@@ -274,6 +276,43 @@ describe("a video and a sound", () => {
     expect(uploads(world)).toHaveLength(4);
     expect(uploads(world)[0]?.init.body).toBe(film);
     expect(world.objects.get(crypto.contentIdText(cover))).toEqual(cover);
+  });
+
+  test("for the person's own node the files go to Whitespace first, and only the pictures there", async () => {
+    const { world, run, again } = harness([first, tone, cover], now, film);
+    world.ownNode = true;
+    // No fault of the node.
+    world.once("POST /storage/v1/uploads", () => Promise.reject(new TypeError("broken")));
+    expect(await run(prepared(await recordings()))).toMatchObject({ reason: "network" });
+    const { pending } = expectPublished(await again());
+    const at = { id: providerId, baseUrl: providerUrl, own: true };
+    expect(pending.provider).toEqual(at);
+    expect(world.sent("POST /storage/v1/uploads").map(({ body }) => body?.length)).toEqual([
+      film.size,
+      film.size,
+      tone.length,
+    ]);
+    expect(uploads(world).map(({ body }) => body?.length)).toEqual([first.length, cover.length]);
+
+    // Without a picture, no grant says where the node is. The manifest names it all the same.
+    const alone = harness([tone]);
+    alone.world.ownNode = true;
+    const { blocks } = await recordings(false);
+    const sound = expectPublished(await alone.run(prepared({ blocks: blocks.slice(1) })));
+    expect(sound.pending.provider).toMatchObject({ id: providerId, own: true });
+  });
+
+  test("a post that is given up takes the video and the sound from Whitespace", async () => {
+    const { world, run, abandon } = harness([first, tone, cover], now, film);
+    // Nothing of it left the device, so the hub is not asked, which may be out of reach.
+    expect(await abandon(prepared(await recordings()))).toEqual({ kind: "abandoned" });
+    expect(world.requests).toEqual([]);
+    world.once("PUT /media/manifests/", () => problem(409, "scan_pending"));
+    await run(prepared(await recordings()));
+    expect(await abandon()).toEqual({ kind: "abandoned" });
+    expect([...world.objects.keys()].sort()).toEqual(
+      [first, cover].map((bytes) => crypto.contentIdText(bytes)).sort(),
+    );
   });
 
   test("after a broken line the file starts again under a grant with all its time", async () => {

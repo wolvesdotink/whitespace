@@ -58,6 +58,9 @@ const SITE_CHECKS: NonZeroU32 = NonZeroU32::MIN.saturating_add(3);
 /// The slots a check takes: one for the file and one for the record.
 const SLOTS_EACH: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
 
+/// How many requests to websites a [`HubReader`] has under way at most.
+pub const WEBSITE_FETCHES: u32 = CHECKS.get() * SLOTS_EACH.get();
+
 /// How many looks in a row, about one a day, find no code before the
 /// verification ends.
 const LOOKS_UNTIL_THE_END: i16 = 14;
@@ -183,7 +186,8 @@ fn proves(answer: Result<Answer, FetchError>, code: &str) -> Result<(), Failure>
             | FetchError::NoRoots
             | FetchError::TlsSetup
             | FetchError::HubAddress
-            | FetchError::NoProcess),
+            | FetchError::NoProcess
+            | FetchError::BodyCut),
         ) => {
             return Err(Failure::Internal(own.code()));
         }

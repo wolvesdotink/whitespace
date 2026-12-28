@@ -8,6 +8,8 @@
 //! the provider's sweep.
 
 use crate::common;
+#[path = "provider/node_videos.rs"]
+mod node_videos;
 #[path = "provider/photos.rs"]
 mod photos;
 #[path = "provider/renditions.rs"]
@@ -23,7 +25,7 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgPool, Postgres, Transaction};
 use tokio::sync::Notify;
 use ws_core::{ManifestRecords, ManifestUse, Recording, UsageKind};
-use ws_fetch::{CheckedAddress, FetchError, NodeCheckError, NodeObject, Trial};
+use ws_fetch::{CheckedAddress, FetchError, NodeCheckError, NodeObject, Pieces, Trial, Upload};
 use ws_media::{
     Apply, Code, Delister, DerivationError, Fetched, GrantKey, HostedMedia, HostedStorage,
     LeaseAnswer, Limits, MediaRecords, NodeAccess, NodeFuture, Nodes, ProviderStorage, ScanSize,
@@ -33,7 +35,7 @@ use ws_protocol::http::{LeaseResult, ProblemCode};
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, UPLOAD_HOLD_SECS};
 use ws_protocol::{
     ContentId, LeaseAcknowledgement, MediaType, ObjectEntry, ObjectRole, SignedDerivation,
-    SignedManifest, UnixTime,
+    SignedGrant, SignedManifest, UnixTime,
 };
 use ws_storage::{
     ByteRange, FsBackend, HubKeys, ManualClock, PgStateStore, Provider, ProviderError,
@@ -196,6 +198,13 @@ struct TestNode {
     holds: AtomicUsize,
     waiting: Notify,
     may_end: Notify,
+    /// Whether it has no room for another upload.
+    full: AtomicBool,
+    /// One object it has no room left for.
+    too_much: Mutex<Option<ContentId>>,
+    /// The size of each upload it took, and the largest piece of one.
+    took: Mutex<Vec<usize>>,
+    largest: AtomicUsize,
 }
 
 impl TestNode {
@@ -206,6 +215,10 @@ impl TestNode {
             holds: AtomicUsize::new(0),
             waiting: Notify::new(),
             may_end: Notify::new(),
+            full: AtomicBool::new(false),
+            too_much: Mutex::default(),
+            took: Mutex::default(),
+            largest: AtomicUsize::new(0),
         }
     }
 
@@ -230,11 +243,14 @@ impl TestNode {
         n: usize,
         work: impl Future<Output = T>,
         act: impl Future<Output = ()>,
-    ) -> T {
+    ) -> T
+    where
+        T: std::fmt::Debug,
+    {
         self.hold(n);
         let mut work = std::pin::pin!(work);
         tokio::select! {
-            _ = &mut work => panic!("the node got fewer than {n} requests"),
+            early = &mut work => panic!("the node got fewer than {n} requests: {early:?}"),
             () = self.waiting.notified() => {}
         }
         act.await;
@@ -274,6 +290,38 @@ impl NodeAccess for TestNode {
                 Some(bytes) if u64::try_from(bytes.len()) != Ok(size) => NodeObject::OtherSize,
                 Some(bytes) => NodeObject::Bytes(bytes.clone().into()),
             })
+        })
+    }
+
+    fn upload<'a>(
+        &'a self,
+        _: &'a CheckedAddress,
+        grant: String,
+        mut body: Pieces,
+    ) -> NodeFuture<'a, Upload> {
+        Box::pin(async move {
+            self.asked().await;
+            if self.store.state().unavailable {
+                return Err(SILENT);
+            }
+            if self.full.load(Ordering::SeqCst) {
+                return Ok(Upload::NoMore);
+            }
+            let (key, now) = (GrantKey::from_seed(&GRANT_SEED), self.store.clock());
+            let grant = SignedGrant::from_bytes(&unb64(&grant)).unwrap();
+            let grant = grant.verify(key.verifying_key(), &node_id(1), now).unwrap();
+            if *self.too_much.lock().unwrap() == Some(grant.contents().fields().object) {
+                return Ok(Upload::NoMore);
+            }
+            let mut bytes = Vec::new();
+            while let Some(piece) = body.next().await.map_err(|_| NodeCheckError::Hub("cut"))? {
+                self.largest.fetch_max(piece.len(), Ordering::SeqCst);
+                bytes.extend_from_slice(&piece);
+            }
+            assert_eq!(ContentId::of(&bytes), grant.contents().fields().object);
+            self.took.lock().unwrap().push(bytes.len());
+            self.store.put(&bytes);
+            Ok(Upload::Stored)
         })
     }
 
@@ -3249,11 +3297,11 @@ async fn a_photo_goes_to_the_node_of_its_account(pool: PgPool) {
     assert_eq!(again.assert_status(StatusCode::OK), &first.body);
     assert_eq!(world.node.asked.load(Ordering::SeqCst), 0);
 
-    // A node takes photos only, and none without its own name.
-    for media_type in [16, 20] {
-        let refused = grant(&quill, media_type).await;
-        refused.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "node_photos_only");
-    }
+    // No video without smaller versions, which sound does not need, and nothing
+    // without the node's name.
+    grant(&quill, 20).await.assert_status(StatusCode::OK);
+    let refused = grant(&quill, 16).await;
+    refused.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "node_photos_only");
     let photo = object(1, 2500);
     let here = Item::of(&photo).at(vec![node_id(1)]);
     let video = Item {
@@ -3313,8 +3361,8 @@ async fn a_node_that_fails_publishes_nothing_until_it_is_well(pool: PgPool) {
         ),
         (
             &|node| node.refusing = Some("storage_full"),
-            StatusCode::CONFLICT,
-            "storage_full",
+            UNPROCESSABLE,
+            "node_full",
             &[],
         ),
         (

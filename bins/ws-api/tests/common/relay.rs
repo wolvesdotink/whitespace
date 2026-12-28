@@ -9,7 +9,7 @@ use sqlx::PgPool;
 use tokio::sync::{Notify, Semaphore};
 use ws_api::config::{Limits, RateLimits};
 use ws_api::hosted::Hosted;
-use ws_fetch::{CheckedAddress, FetchError, NodeCheckError, NodeObject, Trial};
+use ws_fetch::{CheckedAddress, FetchError, NodeCheckError, NodeObject, Pieces, Trial, Upload};
 use ws_media::{NodeAccess, NodeFuture, Relay};
 use ws_protocol::http::LeaseResult;
 use ws_protocol::{ContentId, ProviderId};
@@ -102,6 +102,10 @@ impl NodeAccess for PhotoNode {
                 Some(Answer::Absent) | None => Ok(NodeObject::Absent),
             }
         })
+    }
+
+    fn upload<'a>(&'a self, _: &'a CheckedAddress, _: String, _: Pieces) -> NodeFuture<'a, Upload> {
+        panic!("the relay sends nothing")
     }
 
     fn lease<'a>(&'a self, _: &'a CheckedAddress, _: Vec<u8>) -> NodeFuture<'a, LeaseResult> {

@@ -416,7 +416,8 @@ fn store_one(
 }
 
 /// Signs a derivation of `objects` for every live manifest with the video, and
-/// ends the job. Without any, the video keeps what the scan stored.
+/// ends the job. Without any, the video keeps what the scan stored. What is at
+/// a node then, or did not get there, leaves the hosted provider.
 fn attach(
     state: &AppState,
     job: &Conversion,
@@ -439,15 +440,18 @@ fn attach(
             let shown = Attach::Shown(users);
             let attached = hub.attach(signer, &manifest, video, objects.to_vec(), shown);
             match runtime.block_on(attached) {
-                // Taken away meanwhile, or its account has no room: it keeps
-                // what it has.
+                // Taken away meanwhile, its account has no room, or its node
+                // does not take it now: it keeps what it has.
                 Ok(())
                 | Err(Failure::Refused {
                     code:
                         Code::ManifestNotFound
                         | Code::Delisted
                         | Code::AccountDeleted
-                        | Code::StorageFull,
+                        | Code::StorageFull
+                        | Code::NodeUnreachable
+                        | Code::NodeRefused
+                        | Code::NodeFull,
                     ..
                 }) => {}
                 Err(failure) => return Err(failure),
@@ -462,6 +466,7 @@ fn attach(
         // job was done, got what the scan stored.
         sign_all(false)?;
     }
+    runtime.block_on(crate::store::end_all_made(pool, job.account, *video))?;
     Ok(())
 }
 

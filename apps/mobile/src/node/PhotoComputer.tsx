@@ -32,7 +32,7 @@ const VOICE_ABOUT = [
   "computer.voice.aboutAsked",
   "computer.voice.aboutAddress",
   "computer.voice.aboutOff",
-  "computer.voice.aboutRecordings",
+  "computer.aboutRecordings",
   "computer.voice.aboutDeleted",
 ] as const;
 

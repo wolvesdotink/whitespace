@@ -1469,4 +1469,54 @@ mod tests {
         reserved.sort_unstable();
         assert_eq!(segments, reserved);
     }
+
+    /// The files under `dir` that make slots for fetches, tests left out, each
+    /// as often as it does.
+    fn slot_makers(dir: &std::path::Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap_or_else(|err| panic!("{err}")) {
+            let path = entry.unwrap_or_else(|err| panic!("{err}")).path();
+            if path.is_dir() && !path.ends_with("tests") {
+                slot_makers(&path, found);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{err}"));
+                let file = path.to_string_lossy();
+                found.extend(
+                    text.matches("Slots::new(")
+                        .map(|_| file.clone().into_owned()),
+                );
+            }
+        }
+    }
+
+    /// systemd takes a connection for each fetch that the slots of the hub's
+    /// modules let through. Each call that makes slots stands here once, and the
+    /// number is the sum of a file: a new call fails until it is in both.
+    #[test]
+    fn the_fetch_socket_takes_every_fetch_of_the_hub() {
+        const SOCKET: &str = include_str!("../../../deploy/files/ws-fetch.socket");
+        let calls = [
+            "media/src/nodes.rs",
+            "media/src/nodes.rs",
+            "media/src/relay.rs",
+            "organisations/src/verification.rs",
+        ];
+        let sums = [
+            ws_media::NODE_FETCHES,
+            ws_media::RELAY_FETCHES,
+            ws_organisations::WEBSITE_FETCHES,
+        ];
+        let modules = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/modules");
+        let mut found = Vec::new();
+        slot_makers(&modules, &mut found);
+        found.sort_unstable();
+        let root = modules.to_string_lossy();
+        let expected = calls.map(|file| format!("{root}/{file}"));
+        assert_eq!(found, expected);
+        let taken = SOCKET
+            .lines()
+            .find_map(|line| line.strip_prefix("MaxConnections="))
+            .and_then(|most| most.parse().ok());
+        let slots: u32 = sums.iter().sum();
+        assert!(taken > Some(slots), "{taken:?} connections, {slots} slots");
+    }
 }

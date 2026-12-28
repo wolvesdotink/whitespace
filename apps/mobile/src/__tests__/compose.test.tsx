@@ -397,7 +397,7 @@ it.each([
   await fireEvent.changeText(field(), "At home");
   await fireEvent.press(post());
   expect(
-    await screen.findByText(new RegExp(`^The computer you chose for your photos.*${words}`)),
+    await screen.findByText(new RegExp(`^The computer you chose for your files.*${words}`)),
   ).toBeOnTheScreen();
 });
 

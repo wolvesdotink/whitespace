@@ -158,7 +158,7 @@ async fn exchange(
 }
 
 async fn exchange_of(
-    request: Request<Full<Bytes>>,
+    request: Request<Pieces>,
     max_body: usize,
     deadline: Instant,
     response: &str,
@@ -168,7 +168,7 @@ async fn exchange_of(
     DuplexStream,
 ) {
     let (client, mut node) = tokio::io::duplex(1 << 16);
-    let answer = tokio::spawn(send_over(client, request, max_body, deadline));
+    let answer = tokio::spawn(send_pieces(client, request, max_body, deadline));
     let mut asked = Vec::new();
     while !asked.ends_with(b"\r\n\r\n") {
         asked.push(node.read_u8().await.unwrap());

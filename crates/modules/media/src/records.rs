@@ -16,7 +16,7 @@ use ws_protocol::{AccountId, ContentId, ProviderId};
 use crate::error::Failure;
 use crate::hosted::HostedMedia;
 use crate::known;
-use crate::routes::{derivation_views, directory};
+use crate::routes::{derivation_views, directory, location};
 use crate::store::{self, attachments, nodes, photos, pictures, preserved, previews};
 
 /// The media module's [`ManifestRecords`], [`ConnectedNodes`],
@@ -124,14 +124,17 @@ impl ManifestRecords for MediaRecords {
         manifest_id: ContentId,
     ) -> LookupFuture<'a, Vec<DerivationView>> {
         Box::pin(async move {
-            let Some(hosted) = state.extension::<HostedMedia>() else {
+            if state.extension::<HostedMedia>().is_none() {
                 return Ok(Vec::new());
-            };
+            }
             let directory = directory(state).map_err(lookup)?;
             let served = store::derivations(state.pool(), directory, &manifest_id)
                 .await
                 .map_err(lookup)?;
-            Ok(derivation_views(&served, hosted))
+            // A manifest has one lease, so its derivations have one provider.
+            let provider = served.iter().find_map(|derivation| derivation.provider_id);
+            let location = location(state, provider).await.map_err(lookup)?;
+            Ok(derivation_views(&served, location.as_ref()))
         })
     }
 

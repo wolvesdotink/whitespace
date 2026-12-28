@@ -39,7 +39,7 @@ use ws_core::{
     UsageKind, VoicesOpen, WebhookEvent, begin_write, parse_hex,
 };
 use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
-use ws_fetch::{CheckedAddress, NodeObject, Trial};
+use ws_fetch::{CheckedAddress, NodeObject, Pieces, Trial, Upload};
 use ws_identity::{IdentityDirectory, IdentityVerifier, ManualClock};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
 use ws_payments::{
@@ -1496,6 +1496,10 @@ impl NodeAccess for AnyNode {
         _: u64,
     ) -> NodeFuture<'a, NodeObject> {
         panic!("nothing is at a node here")
+    }
+
+    fn upload<'a>(&'a self, _: &'a CheckedAddress, _: String, _: Pieces) -> NodeFuture<'a, Upload> {
+        panic!("nothing goes to a node here")
     }
 
     fn lease<'a>(&'a self, _: &'a CheckedAddress, _: Vec<u8>) -> NodeFuture<'a, LeaseResult> {

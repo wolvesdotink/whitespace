@@ -40,7 +40,8 @@ use ws_protocol::{AccountId, ContentId, GrantId, MediaType, ObjectState, UnixTim
 pub use postgres::{
     AccountEnded, AttachedObjects, BackendBinding, ClaimMode, EndedGrant, Inventory, MIGRATIONS,
     PgStateStore, RenewedFuture, RenewedObjects, SCHEMA, StateClaim, WithheldFuture,
-    WithheldObject, delist_content, end_account, has_state, limit_hold, object_file,
+    WithheldObject, delist_content, end_account, has_state, held_by, hold_end, limit_hold,
+    object_file,
 };
 
 use crate::{AccountLimits, AccountUsage, GenerationId, StorageError, SystemClock, UploadId};
