@@ -400,7 +400,13 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
       if (!answer.ok) return noTerms(answer);
       return {
         ok: true,
-        value: { ...answer.data, commission: 0, monthly: false, supporters: false },
+        // An older hub does not say it, and takes one gift at a time.
+        value: {
+          ...answer.data,
+          monthly: answer.data.monthly === true,
+          commission: 0,
+          supporters: false,
+        },
       };
     },
     readProjectTerms: async (id) => {

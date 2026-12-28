@@ -18,7 +18,14 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome } from "../session/controller";
 import { type Problem, pageRefusal } from "../session/problems";
 import { centsOf, euros, inAMonth, shares } from "./amount";
-import { isClosed, type Payment, type Raised, type Receiver, type Terms } from "./api";
+import {
+  isClosed,
+  type MonthlySupport,
+  type Payment,
+  type Raised,
+  type Receiver,
+  type Terms,
+} from "./api";
 import { type Divided, DividedPart, readDivided } from "./Divided";
 import { FundPart } from "./Fund";
 import { leaveFor } from "./leaveFor";
@@ -246,9 +253,8 @@ async function givenMonthly(api: AccountApi, to: Receiver): Promise<Outcome<numb
     const page: Awaited<ReturnType<typeof api.money.readMonthly>> =
       await api.money.readMonthly(cursor);
     if (!page.ok) return page;
-    for (const { amount, state, recipient, project } of page.value.items) {
-      const isSame = "project" in to ? project === to.project : recipient === accountOf(to);
-      if (isSame && (state === "active" || state === "charge_failed")) cents += amount;
+    for (const { amount, state, ...support } of page.value.items) {
+      if (isFor(support, to) && (state === "active" || state === "charge_failed")) cents += amount;
     }
     cursor = page.value.nextCursor;
     if (cursor === null) return { ok: true, value: cents };
@@ -257,6 +263,11 @@ async function givenMonthly(api: AccountApi, to: Receiver): Promise<Outcome<numb
 }
 
 const accountOf = (to: Receiver) => ("recipient" in to ? to.recipient : null);
+
+function isFor(support: Pick<MonthlySupport, "recipient" | "project" | "platform">, to: Receiver) {
+  if ("platform" in to) return support.platform;
+  return "project" in to ? support.project === to.project : support.recipient === to.recipient;
+}
 
 /** Says that a monthly support for the same one runs, since another adds to it and replaces nothing. */
 function RunningAlready({ api, to, name }: { api: AccountApi; to: Receiver; name: string }) {
@@ -469,7 +480,7 @@ function GiveForm({
             )}
           </Text>
         )}
-        {monthly && !("platform" in to) && <RunningAlready {...{ api, to, name }} />}
+        {monthly && <RunningAlready {...{ api, to, name }} />}
         {goal && (
           <Choices
             testID="towards"

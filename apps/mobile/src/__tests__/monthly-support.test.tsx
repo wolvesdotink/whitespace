@@ -39,6 +39,7 @@ const support = {
   ...{ id: ID, recipient: MIRA, visibility: "recipient", amount: 1050, state: "active" },
   ...{ opened_at: NOON, next_charge_at: NOON + 30 * DAY, commission_basis_points: 825 },
   ...{ terms: "t1", terms_changed_at: null, last_payment: ID, last_paid_at: NOON },
+  platform: false,
 } satisfies MonthlySupport;
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
 const button = (name: string) => screen.findByRole("button", { name });
@@ -101,6 +102,16 @@ it.each<[Partial<MonthlySupport>, string[], RegExp]>([
     expect(screen.queryAllByRole("button", { name: STOP })).toHaveLength(row.ended_at ? 0 : 1);
   },
 );
+
+it("names Whitespace itself, which keeps no commission of what it gets", async () => {
+  await open({ platform: true, recipient: null, commission_basis_points: 0 });
+  const panel = screen.getByTestId("monthly-support");
+  expect(panel).toHaveTextContent(/Whitespace.*The next payment comes on/);
+  expect(panel).not.toHaveTextContent(/commission|deleted/);
+  expect(
+    screen.getByRole("button", { name: "Stop €10.50 each month for Whitespace" }),
+  ).toBeOnTheScreen();
+});
 
 it("stops after one question, which stays open when the hub does not answer", async () => {
   const { requests, queue } = await open({}, { amount: 200 });

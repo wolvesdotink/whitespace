@@ -21,8 +21,8 @@ use ws_core::{
     WebhookEvent,
 };
 use ws_payments::{
-    PaymentService, Payments, Seen, SupportTerms, apply, monthly_step, reconcile_step, refund_step,
-    transfer_step,
+    PaymentService, Payments, Seen, SupportKind, SupportTerms, apply, monthly_step, reconcile_step,
+    refund_step, transfer_step,
 };
 use ws_protocol::UnixTime;
 
@@ -380,6 +380,56 @@ async fn a_change_is_told_and_new_terms_need_the_givers_agreement(pool: PgPool) 
         assert_eq!(payment["monthly"], hex(&[1; 16]));
     }
     assert_eq!(hub.told(1).await, ["commission", "terms"]);
+}
+
+/// It carries no commission, so another rate is no news, and it is the
+/// operator's to close.
+#[sqlx::test(migrations = false)]
+async fn a_month_for_the_platform_stays_with_it_until_the_hub_closes(pool: PgPool) {
+    let mut hub = Hub::start(pool).await;
+    let mut to_platform = gift(1);
+    to_platform["recipient"] = Value::Null;
+    to_platform["platform"] = json!(true);
+    let id = hub.begin(1, &to_platform, 0).await;
+    let of = async |hub: &Hub| {
+        let view = hub.view(1).await;
+        [
+            "platform",
+            "recipient",
+            "commission_basis_points",
+            "end_reason",
+        ]
+        .map(|m| view[m].clone())
+    };
+    let runs = [json!(true), Value::Null, json!(0), Value::Null];
+    assert_eq!(of(&hub).await, runs);
+
+    hub.service.rates = Arc::new(FixedRate::new(BasisPoints::new(825).unwrap()));
+    hub.work(MONTH - DAY).await;
+    hub.at(MONTH);
+    hub.charge(&id);
+    hub.work(MONTH + 8 * DAY).await;
+    let given = hub.site.ask("GET", account(1), "/support").await;
+    let given = given.assert_status(OK)["payments"].as_array().unwrap();
+    assert_eq!(given.len(), 2);
+    for month in given {
+        let of = ["platform", "commission", "state"].map(|member| month[member].clone());
+        assert_eq!(of, [json!(true), json!(0), json!("paid")]);
+    }
+    let stays = "SELECT sum(amount)::bigint FROM payments.entries \
+                 WHERE credit_account = 'support_platform'";
+    assert_eq!(hub.site.count(stays).await, 2000);
+    let intents = "SELECT count(*) FROM payments.transfer_intents";
+    assert_eq!(hub.site.count(intents).await, 0);
+    assert_eq!((of(&hub).await, hub.told(1).await), (runs, Vec::new()));
+
+    hub.service
+        .also
+        .retain(|kind| *kind != SupportKind::Platform);
+    hub.work(2 * MONTH - DAY).await;
+    assert_eq!(of(&hub).await[3], "not_renewed");
+    assert_eq!(hub.told(1).await, ["ended"]);
+    assert_eq!(hub.state(&id).await, SubscriptionState::Ended);
 }
 
 /// Each giver supports the account after them, but for the first two.

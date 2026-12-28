@@ -24,6 +24,7 @@ use ws_protocol::AccountId;
 
 use crate::book::Book;
 use crate::error::{Code, Failure};
+use crate::monthly::commission;
 use crate::onboarding::{Refusals, opened, service, standing};
 use crate::payees::payees_of;
 use crate::recipients::takes_first;
@@ -63,7 +64,7 @@ struct SupportInput {
     /// digits.
     project: Option<String>,
     /// Whether the platform itself gets it. Then `visibility` is `unnamed`,
-    /// and neither `monthly` nor `goal` is there. `false` without it.
+    /// and no `goal` is there. `false` without it.
     #[serde(default)]
     platform: bool,
     /// The amount in euro cents, at least 200.
@@ -199,13 +200,13 @@ async fn give(
     let input = serde_json::from_slice::<SupportInput>(signed.body()).ok();
     let input = input.filter(|input| input.adult).and_then(|input| {
         let id = Uuid::from_bytes(parse_hex(input.id.as_bytes())?);
-        let one_unnamed = input.visibility == Visibility::Unnamed && !input.monthly;
+        let is_unnamed = input.visibility == Visibility::Unnamed;
         let recipient = match (&input.recipient, &input.project, input.platform) {
             (Some(account), None, false) => {
                 Recipient::Account(AccountId::from_bytes(parse_hex(account.as_bytes())?))
             }
             (None, Some(project), false) => Recipient::Project(parse_hex(project.as_bytes())?),
-            (None, None, true) if one_unnamed && input.goal.is_none() => Recipient::Platform,
+            (None, None, true) if is_unnamed && input.goal.is_none() => Recipient::Platform,
             _ => return None,
         };
         let goal = input.goal.as_ref();
@@ -442,13 +443,13 @@ async fn store(
         return Ok((checkout, end));
     }
     if input.monthly {
-        let commission = service.rates.rate(&mut tx).await?.value();
+        let commission = commission(service, &mut tx, Some(to)).await?;
         let begin = "INSERT INTO payments.monthly AS m \
                          (id, next_try, terms, commission_basis_points) VALUES ($1, $2, $3, $4) \
                      ON CONFLICT (id) DO UPDATE SET next_try = EXCLUDED.next_try \
                      WHERE m.ended_at IS NULL";
         let begin = sqlx::query(begin).bind(id).bind(end).bind(&input.terms);
-        let begun = begin.bind(i32::from(commission)).execute(&mut *tx);
+        let begun = begin.bind(commission).execute(&mut *tx);
         if begun.await?.rows_affected() == 0 {
             return Err(Failure::refuse(
                 Code::SupportClosed,

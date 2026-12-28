@@ -145,7 +145,8 @@ it("gives every month only once chosen, after it said what, when again, and how 
 
 it("says what the person gives the same one every month already, before a second comes on top", async () => {
   const memory = hub();
-  const row = { ...PAID, id: ID, recipient: MIRA, opened_at: 1, commission_basis_points: 825 };
+  const of = { ...PAID, id: ID, recipient: MIRA, platform: false };
+  const row = { ...of, opened_at: 1, commission_basis_points: 825 };
   const rows = (...changes: Partial<MonthlySupport>[]) =>
     changes.map((change): MonthlySupport => ({ ...row, state: "active", ...change }));
   const none = { state: "ended" } as const;
@@ -178,8 +179,10 @@ it("offers no monthly support on a hub that is not open for it", async () => {
 });
 
 it("offers the platform itself on the web alone, once the operator opened it", async () => {
+  const limits = { minimum: 200, maximum: 25_000 };
   const client = clientAnswering(
-    { status: 200, body: { minimum: 200, maximum: 25_000 } },
+    { status: 200, body: { ...limits, monthly: true } },
+    { status: 200, body: limits },
     problem(409, "payments_off"),
   );
   const asked = jest.spyOn(client, "get");
@@ -188,7 +191,9 @@ it("offers the platform itself on the web alone, once the operator opened it", a
   expect(asked).not.toHaveBeenCalled();
   const platform = jest.replaceProperty(Platform, "OS", "web");
   const terms = await read();
-  expect(terms).toEqual(answer({ ...TERMS, commission: 0, monthly: false }));
+  expect(terms).toEqual(answer({ ...TERMS, commission: 0, monthly: true }));
+  // An older hub takes one gift at a time.
+  expect(await read()).toMatchObject({ value: { monthly: false } });
   expect(await read()).toEqual(answer(null));
   platform.restore();
 
@@ -202,24 +207,35 @@ it("offers the platform itself on the web alone, once the operator opened it", a
   expect(screen).toHavePathname("/support-platform");
 });
 
-it("gives to the platform once and unnamed, and says that nobody learns who it was", async () => {
-  const memory = hub(undefined, undefined, answer({ ...TERMS, commission: 0, monthly: false }));
+it("gives to the platform unnamed, says that nobody learns who it was, and what goes there every month already", async () => {
+  const memory = hub(undefined, undefined, answer({ ...TERMS, commission: 0 }));
+  const row = { ...PAID, recipient: null, opened_at: 1, commission_basis_points: 0 };
+  const items: MonthlySupport[] = [
+    { ...row, id: ID, state: "active", platform: true },
+    { ...row, id: MIRA, state: "active", platform: false, amount: 700 },
+  ];
+  memory.queue("readMonthly", answer({ items, nextCursor: null }));
   await renderScreens(memory.api, {
     index: () => <SupportScreen api={memory.api} kind="platform" />,
   });
   await sayAdult();
   expect(screen.getByRole("heading", { name: en["money.platform.title"] })).toBeOnTheScreen();
   expect(screen.getByText(en["money.platform.unnamed"])).toBeOnTheScreen();
-  for (const choice of ["visibility", "rhythm"]) expect(screen.queryByTestId(choice)).toBeNull();
+  expect(screen.queryByTestId("visibility")).toBeNull();
+  await press(en["money.give.monthly"]);
+  expect(await screen.findByTestId("runs-already")).toHaveTextContent(
+    /give Whitespace €10\.50 every/,
+  );
   await type("10,50");
   expect(screen.getByTestId("shares")).toHaveTextContent(/takes no commission.*€10\.50/);
   // The answer is lost, and later the payment is still open.
   const open = view("open").value;
-  memory.queue("readPayment", answer({ ...open, recipient: null, platform: true }));
+  const paying = { ...open, recipient: null, platform: true, monthly: ID };
+  memory.queue("readPayment", answer(paying));
   memory.queue("pay", answer(PAGE));
   await press(en["money.toProvider"]);
   await press(en["money.payment.goOn"]);
-  const sent = " platform 1050 unnamed once ";
+  const sent = " platform 1050 unnamed monthly ";
   expect(posts(memory)).toEqual([expect.stringContaining(sent), expect.stringContaining(sent)]);
 
   const client = clientAnswering({ status: 200, body: { url: PAGE } });

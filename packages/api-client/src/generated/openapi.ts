@@ -11345,7 +11345,7 @@ export interface components {
             /**
              * Format: int32
              * @description The commission the platform takes from the next payment, in hundredths
-             *     of a percent. The giver is told when it changes.
+             *     of a percent. The giver is told when it changes. 0 for the platform.
              */
             commission_basis_points: number;
             end_reason?: components["schemas"]["EndReason"] | null;
@@ -11375,11 +11375,13 @@ export interface components {
              * @description When the giver asked for it, in Unix seconds.
              */
             opened_at: number;
+            /** @description Whether it is for the platform itself. */
+            platform: boolean;
             /** @description The project it is for, 32 lowercase hex digits, also one that is gone. */
             project?: string | null;
             /**
              * @description The account it is for, 32 lowercase hex digits, or `null` if it is
-             *     deleted or if the support is for a project.
+             *     deleted or if the support is for a project or the platform.
              */
             recipient?: string | null;
             state: components["schemas"]["MonthlyState"];
@@ -13253,6 +13255,8 @@ export interface components {
              * @description The smallest amount in euro cents.
              */
             minimum: number;
+            /** @description Whether the hub lets somebody give it the same amount each month. */
+            monthly: boolean;
         };
         /**
          * @description One post with its record, the directory answers that verify it, and what
@@ -15346,7 +15350,7 @@ export interface components {
             monthly?: boolean;
             /**
              * @description Whether the platform itself gets it. Then `visibility` is `unnamed`,
-             *     and neither `monthly` nor `goal` is there. `false` without it.
+             *     and no `goal` is there. `false` without it.
              */
             platform?: boolean;
             /**

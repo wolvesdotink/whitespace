@@ -329,7 +329,7 @@ it("names the organisation in the list of what somebody gave, on its receipt, un
   const support = {
     ...{ id: PAYMENT, recipient: ID, visibility: "recipient", amount: 1000, state: "active" },
     ...{ commission_basis_points: 825, terms: "t", opened_at: 1, next_charge_at: 4_000_000_000 },
-    ...{ terms_changed_at: null, last_payment: PAYMENT, last_paid_at: 1 },
+    ...{ terms_changed_at: null, last_payment: PAYMENT, last_paid_at: 1, platform: false },
   } satisfies MonthlySupport;
   queue("readMonthly", answer({ items: [support], nextCursor: null }));
   await renderScreens(api, {
