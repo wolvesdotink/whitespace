@@ -9,6 +9,7 @@ use ws_core::{
     AccountBlocked, AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery,
     ExportError, ExportFuture, ExportSink, ProjectDeleted, Subscription,
 };
+use ws_protocol::story::SignedStory;
 use ws_protocol::{AccountId, ContentId};
 
 use crate::error::{Failure, loggable};
@@ -32,6 +33,13 @@ fn export_error(failure: Failure) -> ExportError {
         | Failure::HubKeyUnusable(_)
         | Failure::Busy => ExportError::Internal("a read of the export failed otherwise"),
     }
+}
+
+/// What the stored story in `envelope` says in words.
+fn words(envelope: &[u8]) -> Result<Vec<String>, ExportError> {
+    let story = SignedStory::from_bytes(envelope).and_then(|story| story.read_stored());
+    let story = story.map_err(|_| ExportError::Internal("a stored story does not parse"))?;
+    Ok(story.said())
 }
 
 async fn write(
@@ -66,6 +74,7 @@ async fn write(
                     json!({
                         "story_id": id,
                         "published_at": published_at,
+                        "words": words(envelope)?,
                         "envelope": URL_SAFE_NO_PAD.encode(envelope),
                         "record": URL_SAFE_NO_PAD.encode(record),
                         "project": project.as_deref().map(crate::routes::hex),

@@ -8,6 +8,7 @@ use ws_core::{
     Event, ExportError, ExportFuture, ExportSink, HandlerError, PostRemoved, ProjectDeleted,
     Subscription,
 };
+use ws_protocol::post::SignedPost;
 use ws_protocol::{AccountId, ContentId};
 
 use crate::error::Failure;
@@ -35,7 +36,7 @@ fn export_error(failure: Failure) -> ExportError {
 /// crate README.
 pub(crate) struct PostsExport;
 
-fn record(row: &ExportRow) -> serde_json::Result<(&'static str, serde_json::Value)> {
+fn record(row: &ExportRow) -> Result<(&'static str, serde_json::Value), ExportError> {
     let mut data = json!({
         "post_id": row.post_id.to_text(),
         "seq": row.seq,
@@ -59,7 +60,8 @@ fn record(row: &ExportRow) -> serde_json::Result<(&'static str, serde_json::Valu
         data["published_by"] = json!(text::hex(member));
     }
     if let Some(places) = &row.places {
-        data["places"] = serde_json::from_str(places)?;
+        data["places"] = serde_json::from_str(places)
+            .map_err(|_| ExportError::Internal("stored places that do not parse"))?;
     }
     if let Some(topic) = row.topic {
         data["topic"] = json!(topic);
@@ -78,6 +80,9 @@ fn record(row: &ExportRow) -> serde_json::Result<(&'static str, serde_json::Valu
     }
     Ok(match &row.published {
         Some(published) => {
+            let post = SignedPost::from_bytes(&published.envelope).and_then(|p| p.read_stored());
+            let post = post.map_err(|_| ExportError::Internal("a stored post does not parse"))?;
+            data["words"] = json!(post.said());
             data["envelope"] = json!(text::base64(&published.envelope));
             data["signer_key_id"] = json!(text::hex(&published.signer_key_id));
             data["record"] = json!(text::base64(&published.record));
@@ -107,8 +112,7 @@ async fn write(
                 .await
                 .map_err(export_error)?;
             for row in &page {
-                let (kind, mut data) = record(row)
-                    .map_err(|_| ExportError::Internal("stored places that do not parse"))?;
+                let (kind, mut data) = record(row)?;
                 if let Some((_, views)) = views.iter().find(|(id, _)| *id == row.post_id) {
                     data["views"] = json!(views);
                 }

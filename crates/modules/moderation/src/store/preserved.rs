@@ -12,8 +12,8 @@ use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};
 use ws_core::{HeldContent, MediaDelisting};
 use ws_protocol::comment::SignedComment;
-use ws_protocol::post::{Block, SignedPost};
-use ws_protocol::story::{SignedStory, StoryContent};
+use ws_protocol::post::SignedPost;
+use ws_protocol::story::SignedStory;
 use ws_protocol::{AccountId, ContentId};
 
 use super::accounts::BATCH;
@@ -84,21 +84,15 @@ async fn copy(
             let held = with.posts.held_post(conn, id, manifests).await?;
             held.map(|held| {
                 let post = SignedPost::from_bytes(&held.envelope).and_then(|p| p.read_stored());
-                Ok::<_, Failure>(signed(id, &held, texts(post.map_err(unread)?.blocks())))
+                Ok::<_, Failure>(signed(id, &held, &post.map_err(unread)?.said()))
             })
             .transpose()?
         }
         Named::Story(id) => {
             let held = with.stories.held_story(conn, id).await?;
             held.map(|held| {
-                let story =
-                    SignedStory::from_bytes(&held.envelope).and_then(|s| s.unverified_content());
-                let block = match story.map_err(unread)? {
-                    StoryContent::Text(block) => Block::Text(block),
-                    StoryContent::Image { image, .. } => Block::Image(image),
-                    StoryContent::Video { video, .. } => Block::Video(video),
-                };
-                Ok::<_, Failure>(signed(id, &held, texts(&[block])))
+                let story = SignedStory::from_bytes(&held.envelope).and_then(|s| s.read_stored());
+                Ok::<_, Failure>(signed(id, &held, &story.map_err(unread)?.said()))
             })
             .transpose()?
         }
@@ -163,7 +157,7 @@ async fn copy(
     })
 }
 
-fn signed<S>(id: &ContentId, held: &HeldContent<S>, words: Vec<&str>) -> Value {
+fn signed<S>(id: &ContentId, held: &HeldContent<S>, words: &[String]) -> Value {
     json!({
         "id": id.to_text(),
         "words": words,
@@ -171,18 +165,6 @@ fn signed<S>(id: &ContentId, held: &HeldContent<S>, words: Vec<&str>) -> Value {
         "record": base64(&held.record),
         "manifest": held.manifest.as_ref().map(|manifest| base64(&manifest.envelope)),
     })
-}
-
-/// What `blocks` say in words, the descriptions of their media included.
-fn texts(blocks: &[Block]) -> Vec<&str> {
-    let said = blocks.iter().flat_map(|block| match block {
-        Block::Text(block) => [Some(block.text()), None],
-        Block::Image(block) => [block.alt_text(), None],
-        Block::Video(block) => [block.alt_text(), None],
-        Block::Audio(block) => [Some(block.title()), block.alt_text()],
-        Block::Unsupported(_) => [None, None],
-    });
-    said.flatten().collect()
 }
 
 fn base64(bytes: &[u8]) -> String {

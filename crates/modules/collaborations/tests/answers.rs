@@ -153,10 +153,12 @@ async fn whoever_cannot_answer_does_not_agree_by_silence(pool: PgPool) {
     let again = 16 * DAY + 7200;
     assert_eq!(table.worker(again).await, (Value::Null, again + DAY));
     assert_eq!(table.worker(again + DAY).await.0, "approved_by_silence");
-    for side in [1, 2] {
+    // Its words stand beside its signed bytes, for whoever submitted it.
+    for (side, words) in [(1, json!(["A door."])), (2, Value::Null)] {
         let records = table.site.export(account(side)).await;
         let mut drafts = records.iter().filter(|record| record["kind"] == "draft");
-        assert!(drafts.any(|draft| draft["data"]["answer"] == "approved_by_silence"));
+        let approved = drafts.find(|draft| draft["data"]["answer"] == "approved_by_silence");
+        assert_eq!(approved.unwrap()["data"]["words"], words);
         assert_eq!(
             table.drafts(side, 0).await[0]["answer"],
             "approved_by_silence"

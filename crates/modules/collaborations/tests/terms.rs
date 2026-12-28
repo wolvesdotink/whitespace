@@ -607,5 +607,8 @@ async fn the_export_holds_every_version(pool: PgPool) {
     assert_eq!(numbers, [4, 3, 2, 1]);
     let mut first = shown["versions"][2].clone();
     first["request"] = json!(table.id);
-    assert_eq!(terms[3]["data"], first);
+    let mut exported = terms[3]["data"].clone();
+    let contents = exported.as_object_mut().unwrap().remove("contents");
+    assert_eq!(contents.unwrap()["title"], "Spring 1");
+    assert_eq!(exported, first);
 }
