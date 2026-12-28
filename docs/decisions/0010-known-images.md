@@ -113,7 +113,7 @@ Without a list the hub sends no such job, writes no row and waits for nothing. W
 
 Step 6 withholds videos, so an operator with a list gets 6, 8 and 9 in one release.
 
-**For the owner, when Shield has answered:** a video post waits up to 30 seconds more, and videos already published are looked at too. Recommendation: yes to both.
+**The owner agreed on 28 December 2026:** a video post waits up to 30 seconds more, and videos already published are looked at too. What remains is Shield's answer.
 
 ## The lists
 

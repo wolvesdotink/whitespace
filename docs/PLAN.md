@@ -1,6 +1,6 @@
 # Whitespace plan
 
-Draft 6, 2026-12-16. Status: agreed. Open questions are listed at the end and do not block the build.
+Draft 6, 2026-12-16, with sentences corrected on 2026-12-28 to what the decisions since then say. Status: agreed. Open questions are listed at the end and do not block the build.
 
 Whitespace is a social platform for photos, videos, audio, text and stories, built for phones first. Posting is free and there are no ads. People, organisations and projects each have a page, can work together and can receive support. People and organisations pay each other for collaborations and partnerships through the platform. A commission on that money and on support, set at cost, funds the platform. Users can keep their media on our hosted storage or on a storage provider they run themselves.
 
@@ -131,7 +131,7 @@ How this plays out:
 
 What stays classical, because we do not control it: public TLS certificates, Stripe, Apple and Google push services, app store signing. Push messages carry a wake-up signal and no content. Code served to a browser, the web build and the admin app included, is only as trustworthy as the TLS that serves it, so a signing key in a browser depends on TLS. See "Staff and roles".
 
-What strict post-quantum rules out: passkeys, Sign in with Apple, Sign in with Google. Login is email plus a device key. Recovery uses a recovery phrase, which is the only copy of the account's root key: a signed-in device holds its own key and cannot add or block another device without the phrase. If somebody else learned the phrase, a device that signed in at least 14 days ago, or created the account, replaces it with a new one, and the old one opens nothing any more.
+What strict post-quantum rules out: passkeys, Sign in with Apple, Sign in with Google. Login is email plus a device key. This part changes: the owner decided on 2026-12-28 that passkeys, email and other secure forms replace the recovery phrase, and a decision record will say how that keeps the keys safe. Until that is built, recovery uses a recovery phrase, which is the only copy of the account's root key: a signed-in device holds its own key and cannot add or block another device without the phrase. If somebody else learned the phrase, a device that signed in at least 14 days ago, or created the account, replaces it with a new one, and the old one opens nothing any more.
 
 The library is libcrux, behind `ws-crypto`: of the three we compared, it alone met every criterion without changes, see [decision 0001](decisions/0001-crypto-library.md).
 
@@ -179,7 +179,7 @@ The goal is that users leave when they are done, and that nobody gets sorted int
 
 **No pull-back mechanics.** No streaks, no "you haven't posted in a while", no autoplay into the next video or the next account's story. Notifications cover direct interactions, decisions about a person's own content, reports and complaints, and messages. A push for them goes only to who turned it on, as things happen, at most one an hour, or batched into a daily digest. A push for messages is turned on by itself. It comes at once, and the next one only after the device looked at its messages, or after an hour.
 
-Search for creators, organisations and projects follows the same rule: filters and an explicit sort, never paid placement. No list anywhere orders by money raised or by followers.
+Search for creators, organisations and projects follows the same rule: each list says how it is sorted, and nobody pays for a place. The directory of creators has filters too. No list anywhere orders by money raised or by followers.
 
 ## Stories
 
@@ -187,7 +187,7 @@ A story is a photo, a video or a text card that fills the screen and disappears 
 
 **How it looks.** A row of round story previews sits above the following feed, as in the first design reference. Tapping one opens that account's stories full screen in 9:16. Tap right for the next item, left for the previous one, swipe down to close. Text stories use the same typographic layouts as text posts.
 
-**Making one.** The composer opens on the camera, since this is a phone app first. It also takes photos and videos from the library. A story can carry text and a mention of another account. It cannot carry anything that asks for engagement, such as polls with public results or countdowns.
+**Making one.** The composer offers the camera and the library. It opens the camera only when somebody presses for it, so nobody is asked for access to the camera before they want to use it. A story can carry text and a mention of one other person. It cannot carry anything that asks for engagement, such as polls with public results or countdowns.
 
 Stories follow every principle above. That shapes them in five ways:
 
@@ -213,7 +213,7 @@ Three things can keep a reference alive, each with its own access rule:
 
 **Organisations and projects.** Both can post stories. An organisation's editors, admins and owners post them in its voice, and a project's members post them in the project's name. They appear in the story row of each page's followers, under the same rules as any story. Whoever posts a project's story signs it, a member or an organisation, so readers see which. Its view count belongs to who signed it, like the counts of a post.
 
-**Collaborations.** A story can be a deliverable, and the collaboration flow treats it like a post: the other side approves a draft, and the story goes live with the mandatory paid-partnership label. Approval names a version: the draft that side approved. A story is signed when it runs, so at publication the platform compares what the two show: the photo or video by its content hash, the text, the words, the language, the label and the mentioned account. A story that shows something else does not count as the deliverable. The approved draft stays in the record for 191 days after the story ran, so both sides can see what ran. Counts follow the rule for all counts. The other side sees none unless the creator shares a signed report. The server does not count views of a story from the moment it expires. The count is final once the views from before that moment are written, about half a minute later, and the server issues the signed report only after that.
+**Collaborations.** A story can be a deliverable, and the collaboration flow treats it like a post: the other side approves a draft, and the story goes live with the mandatory paid-partnership label. Approval names a version: the draft that side approved. A story is signed when it runs, so at publication the platform compares what the two show: the photo or video by its content hash, the text, the words, the language, the label and the mentioned account. A story that shows something else does not count as the deliverable. The approved draft stays in the record for 191 days after the story ran, so both sides can see what ran. Counts follow the rule for all counts. The other side sees none unless the terms that both signed say that figures are shared, in a report the server signs. The server does not count views of a story from the moment it expires. The count is final once the views from before that moment are written, about half a minute later, and the server issues the signed report only after that.
 
 ## Audio
 
@@ -281,7 +281,7 @@ What users see:
 
 The commission exists to cover what the platform costs to run, salaries included. It is calculated, not chosen. The same rate applies to collaborations, partnerships and support to people, organisations and projects. Support given to the platform carries no commission.
 
-- Payment processing fees pass through to each payout at cost.
+- Payment processing fees pass through to each payout at cost. The platform bears the fee that the provider keeps when money goes back, and the fee of a payout to a bank.
 - Once per quarter the `costs` module sets the rate: the last quarter's costs plus a fourth of what the reserve lacks, less the support given to the platform, divided by the last quarter's volume of collaborations, partnerships and support to people, organisations and projects. The rate never goes below zero.
 - A surplus goes into a reserve until it holds a set number of months of costs. Beyond that, a surplus lowers the next quarter's rate. Support to the platform beyond costs and the reserve is shown on the cost page and carried into the next quarter.
 - The rate has a ceiling. In the early months volume will be small and costs will not, so the formula would produce an absurd rate. During that time the rate sits at the ceiling, the founders cover the gap, and the cost page shows that gap as founder funding.
@@ -333,18 +333,18 @@ A project is work that people and organisations do together: one creator with on
 
 ### Requests and collaborations
 
-Any person or verified organisation can send a project request to anyone: an organisation to a creator, a creator to an organisation, one creator to another, one organisation to another. Each person and each organisation chooses who may send them requests: everyone, verified organisations, accounts they follow, or nobody.
+Any person or verified organisation can send a project request to anyone: an organisation to a creator, a creator to an organisation, one creator to another, one organisation to another. Only a verified organisation pays for work. Each person and each organisation chooses who may send them requests: everyone, verified organisations, accounts they follow, or nobody.
 
 The flow:
 
 1. One side finds the other through search with filters, or on their page.
 2. It sends a request with a brief.
 3. Both sides negotiate in an encrypted thread. That thread is an MLS group of the people involved. For an organisation these are its owners, its admins and the members it names.
-4. They agree on terms: deliverables, deadlines, price. Terms are structured data on the server, signed by both parties. The platform has to read them to handle payment and disputes.
+4. They agree on terms: deliverables, deadlines, and a price for each part or a fee for each month. Terms are structured data on the server, signed by both parties. The platform has to read them to handle payment and disputes.
 5. The agreement creates a project with both sides as members. Every collaboration is a project. It stays private to its members until its owner publishes it. When the terms carry a price, it becomes public at the latest when its first deliverable goes live, or up to 7 days later if others were members before there was a price, so that anyone can see who was involved in a paid post.
-6. The side that pays does so. Stripe holds the funds.
+6. The side that pays, always a verified organisation, pays for a part or a month before the work on it begins. Stripe holds the funds.
 7. The side that delivers submits drafts in the project. The other side approves or asks for changes.
-8. The post goes live in the project with a mandatory paid-partnership label.
+8. The post goes live with a mandatory paid-partnership label. The app proposes the project as its place, and the author can leave it out.
 9. Stripe releases the payout, minus the platform commission.
 
 Terms can have no price, for people who team up without payment. Steps 6 and 9 and the label then do not apply.
@@ -367,12 +367,12 @@ Job listings and applications are left out for now.
 
 People can give money to a creator, an organisation, a project or the platform itself. Support is a gift. The supporter gets nothing in return: no supporter-only posts, no perks, no downloads.
 
-- **Kinds.** One-off, monthly, and towards a goal. A goal states an amount and what it is for, and shows a bar. Every payment goes to the recipient when it is made, whether or not the goal is reached. A goal has no deadline and no countdown, for the same reason the app has no streaks.
-- **Paying.** Support is paid on the website. The app shows the support page and links out. As far as we know, paying inside the app would mean the stores' purchase systems, which keep 15 to 30 percent, or giving up the commission. We check the stores' current rules before support opens.
+- **Kinds.** One-off, monthly, and towards a goal. A goal states an amount and what it is for, and shows a bar. Every payment is for the recipient, whether or not the goal is reached. The platform sends it on after seven days, which leaves time to stop fraud. A goal has no deadline and no countdown, for the same reason the app has no streaks.
+- **Paying.** Support is paid on the payment provider's page in a browser. The app asks for the amount and opens that page. Support for the platform is offered on the website alone. As far as we know, paying inside the app would mean the stores' purchase systems, which keep 15 to 30 percent, or giving up the commission. We check the stores' current rules before support opens.
 - **Commission.** The at-cost rate applies to support for people, organisations and projects, as it does to collaborations and partnerships. Payment processing fees pass through at cost. Support given to the platform carries no commission. It appears as its own line on the cost page and lowers what the commission has to cover.
-- **Cancelling.** A supporter can stop monthly support at any time for the future. A payment is final, except after fraud or a technical error. A chargeback by the supporter's bank is outside our control.
-- **What others see.** The recipient chooses whether the total raised and the goal bar are public. They are public unless the recipient hides them. No list anywhere orders by money raised.
-- **Who learns of a supporter.** The supporter decides. By default the recipient sees the supporter's name and nobody else does. A supporter can stay unnamed to the recipient too, or choose to be listed publicly.
+- **Cancelling.** A supporter can stop monthly support at any time for the future. A payment is final, except after fraud or a technical error, or when the recipient's account is deleted before the money was sent on. A chargeback by the supporter's bank is outside our control.
+- **What others see.** The recipient chooses whether the total raised and the goal bar are public. They are hidden until the recipient shows them, and then in steps, since an exact sum can give away a single gift. No list anywhere orders by money raised.
+- **Who learns of a supporter.** The supporter decides. By default the recipient sees the supporter's name and nobody else does. A supporter can stay unnamed to the recipient too, or choose to be listed publicly where the recipient shows such a list. The name stands there from the next month on.
 - **Who can give and receive.** Giving and receiving money needs an adult. To receive, a person or an organisation must have passed the payment provider's checks, in a country where it can pay out.
 
 ### A project's money
@@ -408,7 +408,7 @@ Rules that make it work with real uploads:
 
 **Icons.** coolicons v5, MIT licensed, 1,918 icons in five styles and three corner radii. We use Line with Round corners as the default and Fill with Round corners for active states. The source is `@coolicons/svg`. A build step turns the icons we use into `react-native-svg` components in `packages/ui`, so the app does not depend on whether `@coolicons/react` runs on native.
 
-**Logo.** The tilted ring leaves the planet out. The asset and app draw one filled path on the original 796 by 198 grid. In the app it is a quiet mark, 44 pt wide at the top of the home screen. The app icon centres the light ring on the near-black frame at 60 % of the icon's width.
+**Logo.** The tilted ring leaves the planet out. The asset and app draw one filled path on the original 796 by 198 grid. In the app it appears only at startup. The app icon centres the light ring on the near-black frame at 60 % of the icon's width.
 
 ## Open source
 
@@ -490,14 +490,14 @@ Every staff action writes an entry to the staff log: who, what, when, on which c
 
 ### Infrastructure in the admin app
 
-Operators manage the servers from the admin app. The three steps below are a proposal, see open question 9. They are built so that a stolen staff session cannot delete a volume or a backup, or any server beyond what a pool's declared minimum allows, and no server that holds data. [Decision 0013](decisions/0013-operating-from-the-admin-app.md) proposes that the first version shows the servers and changes none, and says what each missing part needs. Until the owner has answered it, the steps stand as they are.
+Operators see the servers in the admin app. The first version shows them and changes none, so no stolen staff session can change or delete a server, a volume or a backup. [Decision 0013](decisions/0013-operating-from-the-admin-app.md) gives the reasons and says what each later part needs.
 
 1. **The servers are declared in the repository.** `infra/` declares them with OpenTofu and its provider for Hetzner Cloud, as far as that provider reaches. What it does not reach is written down beside it, and so is whether the provider's API gives the bill. The open source promise then covers how the platform runs, and anyone can run their own.
 2. **A service of its own holds the provider's API token.** That service is `ws-ops`. The hub never holds the token, and no browser ever sees it. The admin app reaches `ws-ops` with the same staff sign-in and roles, and only operators and owners get through.
-3. **What the admin app does,** in the order we build it:
-   - It shows servers and storage, their state and load, and which version runs where. The provider's interface gives prices but no bill (see `infra/README.md`), so finance enters its invoices in the ledger.
-   - It takes safe actions: restart a service, reboot a server, grow or shrink a pool within the declared limits, take a snapshot. Restoring one is a reviewed change, like deleting. It logs each action. Once there are two operators, a second one confirms each action that interrupts service, and a newly enrolled staff member cannot confirm for a set time.
-   - It does not change what is declared. New servers, new networks and deleting anything stay a reviewed change to the repository that a pipeline applies. The admin app shows the plan of that change and its result.
+3. **What the admin app does:**
+   - **It shows** servers and storage, their state and load, and which version runs where. The provider's interface gives prices but no bill (see `infra/README.md`), so finance enters each invoice in the ledger.
+   - **It changes nothing in the first version.** Owners restart, reboot and resize with the commands of the [deployment guide](deploy.md). The service's token may only read. Actions come once somebody operates the platform who is not an owner, and with them the second operator of decision 0013.
+   - **New servers, sizes, networks and deletions** are a reviewed change to the repository. An owner applies it with a token that exists only for that, after a second person has read the plan. A pipeline follows once more than two people apply changes.
 
 Rejected: an admin app that creates and deletes any resource directly. It bypasses review and puts the whole platform behind one session.
 
@@ -526,7 +526,7 @@ The code of phases 1 to 7 is written, apart from what "What nobody has built yet
 5. **Storage nodes.** Protocol hardening, `ws-node`, conformance suite including story expiry on self-hosted nodes, connect flow, footprint screen.
 6. **Messaging.** MLS, direct and group chats, encrypted attachments, backups, story replies.
 7. **Money.** Requests, terms and collaborations as projects, partnerships, story and post deliverables, creator directory with audience bands, support for people, organisations, projects and the platform, splits and project funds, Stripe Connect, payouts, commission calculation, tax reporting data.
-8. **Hardening.** Load tests, external crypto review, legal review, moderation on-call, store submission. The admin app's safe infrastructure actions, the first transparency report.
+8. **Hardening.** Load tests, external crypto review, legal review, moderation on-call, store submission. The first transparency report.
 
 The public launch needs reports, decisions with a statement of reasons, the on-call path and the published contact points, whichever phase it falls in.
 
@@ -553,11 +553,11 @@ A part of the platform is open to people only once its switch is on. None of the
 
 This plan describes these as if they were there. No code does them.
 
-- **In the app:** a composer that opens on the camera. Today "Take a photo" opens it, so nobody is asked for the camera before they press something. Playing and posting videos and sound on phones.
-- **Keys:** the device key in the phone's own chip. It is a software key that the phone's key store seals. The email address in the login: an account has none, the device key and the recovery phrase are all.
+- **In the app:** choosing or filming a video on a phone and posting it. Drafts that the members of an organisation write together.
+- **Keys:** the device key in the phone's own chip. It is a software key that the phone's key store seals. The sign-in the owner decided on 2026-12-28: passkey, email and other secure forms in place of the recovery phrase. Today an account has no email address, and the device key and the phrase are all.
 - **Money:** invoices with VAT, the check of VAT IDs, and the report to the tax office.
-- **Servers:** in the admin app restarting a service, changing a pool, snapshots, the second operator and the plan of a change; the pipeline that applies one. No server has been rented.
-- **Tests:** flows on an emulator and a simulator, and a walk through the app on real phones, with their own recordings.
+- **Servers:** no server has been rented. Changing servers from the admin app comes after the first version, see "Infrastructure in the admin app".
+- **Tests:** flows on an iOS simulator, and a walk through the app on real phones, with their own recordings.
 
 ## Decided
 
@@ -593,7 +593,7 @@ This plan describes these as if they were there. No code does them.
 - No job listings for now.
 - An admin app for staff, with access by role. A moderator has no access to the technical side.
 - Hosting powered by renewable energy only. Hetzner is the first choice for the start.
-- The servers are run from the admin app. How far it changes them is open question 9.
+- The first version of the admin app shows the servers and changes none ([decision 0013](decisions/0013-operating-from-the-admin-app.md)).
 
 ## Open questions
 
@@ -605,7 +605,7 @@ This plan describes these as if they were there. No code does them.
 6. Music licensing for audio posts. Settle before audio opens to the public.
 7. Four choices are proposals the owner has not yet confirmed: until a member accepts their share of a project's money, that share goes to the project's fund; giving and receiving money needs an adult; the record of a project's fund is a plain list of entries, which its owner can take back but not change, and which the hub does not compare with the money; support to the platform beyond costs and the reserve is carried into the next quarter.
 8. Settled: the protocol texts say "organisation", and the storage protocol quotes the access rule for a collaboration record as this plan has it. The handle "brands" stays reserved, so that nobody can pose with it.
-9. Five choices in "Administration and moderation" are proposals the owner has not yet confirmed: the admin app is a web app for desks, outside principle 9; the names and cut of the staff roles; staff sign-in by an enrolled device key; whether `ws-ops` checks staff requests against the hub's database or accepts a grant of roles the hub signs; and how far the admin app changes infrastructure without a reviewed change to the repository (it shows, takes safe actions within declared limits, and leaves everything declared to review).
+9. Four choices in "Administration and moderation" are proposals the owner has not yet confirmed: the admin app is a web app for desks, outside principle 9; the names and cut of the staff roles; staff sign-in by an enrolled device key; and whether `ws-ops` checks staff requests against the hub's database or accepts a grant of roles the hub signs.
 10. The moderation part of "Administration and moderation" is our reading of the Digital Services Act and the regulation on terrorist content, not a lawyer's. A lawyer confirms it before the public launch.
 11. The hub records which version of the terms a person accepted when they created the account, and deletes that record with the account. When the terms change, the app shows a notice to people who have an account and asks for no new consent. Whether the notice and the record are enough is for the lawyer before the public launch, with the other questions in [What the operator must write](legal-texts.md#questions-for-the-lawyer).
 12. The words of the advertising label. The app shows "Advertisement" or "Anzeige" by the app's language, not by country, and asks an author to set it when somebody paid them or gave them something. The owner and a lawyer confirm the words, that sentence, and whether going by language is enough, before the public launch.
