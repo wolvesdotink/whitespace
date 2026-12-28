@@ -161,8 +161,11 @@ export function problemOfMediaStory(
   if (placed.at === "alt") return { kind: "story_text", code: placed.code };
   if (placed.at === "text" || placed.at === "screen") return placed.problem;
   if (video) {
-    const slow = placed.at === "recording" && placed.refusal === "too_slow";
-    return { kind: "story_video", fault: slow ? "too_slow" : "refused" };
+    const why = placed.at === "recording" ? placed.refusal : null;
+    return {
+      kind: "story_video",
+      fault: why === "too_slow" || why === "no_parts" ? why : "refused",
+    };
   }
   return placed.at === "photo"
     ? { kind: "story_photo", fault: placed.fault }

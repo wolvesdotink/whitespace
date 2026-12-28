@@ -121,7 +121,7 @@ export type PickRefusal = {
     | { readonly kind: "duplicate" }
     /** A picture of the last draft of a part, which did not load. */
     | { readonly kind: "not_loaded" }
-    | { readonly kind: "recording"; readonly why: RecordingRefusal };
+    | { readonly kind: "recording"; readonly why: RecordingRefusal; readonly size: number };
 };
 
 export type Publishing =
@@ -516,7 +516,7 @@ export class DraftStore {
             ? "signed"
             : "unsigned";
     this.#draft = { ...next, pending };
-    const { text, language, paidPartnership, commentsFrom, topic, area, photos } = next;
+    const { text, language, paidPartnership, commentsFrom, topic, area } = next;
     const { publishing } = next;
     const pages = {
       organisation: next.pages.organisation?.id ?? next.unread.organisation,
@@ -528,7 +528,8 @@ export class DraftStore {
     const voice = next.voice?.id ?? next.unreadVoice;
     const { partnership } = next;
     const words = { text, language, paidPartnership, pages, commentsFrom, topic, area, voice };
-    this.#kept.keep("post", { ...words, partnership, photos: photos.length, sent });
+    const files = { photos: next.photos.length, recording: next.recording !== null };
+    this.#kept.keep("post", { ...words, partnership, ...files, sent });
     for (const listener of this.#listeners) listener();
   }
 
@@ -687,13 +688,17 @@ export class DraftStore {
   async addRecording(picked: PickedRecording): Promise<void> {
     const { recording, photos } = this.#draft;
     const full = recording !== null || photos.length >= MAX_PHOTOS;
-    if (!this.#open() || this.#api.recordings === undefined || full) return;
+    if (!this.#open() || this.#api.recordings === undefined || full) {
+      void picked.blob.release?.();
+      return;
+    }
     this.#edit({ refused: [], leftOut: 0 });
     const refused = await this.#recording.make(picked, "post");
     if (refused === null) return;
-    const { key, why } = refused;
-    const refusal = { key, name: picked.name, refusal: { kind: "recording" as const, why } };
-    this.#set({ ...this.#draft, recording: null, refused: [...this.#draft.refused, refusal] });
+    const { name, blob } = picked;
+    const refusal = { kind: "recording" as const, why: refused.why, size: blob.size };
+    const all = [...this.#draft.refused, { key: refused.key, name, refusal }];
+    this.#set({ ...this.#draft, recording: null, refused: all });
   }
 
   setWords(words: string): void {

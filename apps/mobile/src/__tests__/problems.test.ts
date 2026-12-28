@@ -245,6 +245,7 @@ describe("publishing a photo story", () => {
     ["video_too_long", "refused"],
     ["image_malformed", "refused"],
     ["upload_too_slow", "too_slow"],
+    ["upload_without_parts", "no_parts"],
     ["storage_full", "no_room"],
     ["unsupported_block", "not_yet"],
   ])("reads the refusal %s of a video story as %s", (code, fault) => {

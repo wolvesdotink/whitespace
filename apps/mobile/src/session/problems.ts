@@ -668,7 +668,7 @@ export type Problem =
   /** The same for a story's video. `too_slow`: the time of its upload passed before it was there. */
   | {
       readonly kind: "story_video";
-      readonly fault: "refused" | "too_slow" | "no_room" | "not_yet" | "gone";
+      readonly fault: "refused" | "too_slow" | "no_parts" | "no_room" | "not_yet" | "gone";
     }
   /**
    * A story did not become a highlight. `full`: the profile holds as many as

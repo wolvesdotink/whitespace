@@ -245,7 +245,7 @@ test("a broken upload and a stopped one keep the video and its words, and a relo
   await page.route(UPLOADS, () => held());
   await page.getByRole("button", { name: /^Try (again|now)$/ }).click();
   await asked;
-  await expect(page.getByTestId("compose-progress")).toContainText("Keep this page open");
+  await expect(page.getByTestId("compose-progress")).toHaveText(text("compose.progress.recording"));
   await openTab(page, "tabs.home");
   await openTab(page, "tabs.create");
   const question = page.waitForEvent("dialog");

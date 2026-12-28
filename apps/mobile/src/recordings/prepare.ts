@@ -2,8 +2,9 @@
 // sound, and what it says of a file it does not take.
 
 import type { CopyFacts, CopyRefusal } from "@whitespace/crypto/clean-copy";
+import type { Camera } from "../photos/camera";
 import { matches } from "../photos/plan";
-import type { EncodedPhoto } from "../photos/prepare";
+import type { EncodedPhoto, FileBytes } from "../photos/prepare";
 
 /** What a recording is published as. A story is one video that fills its frame. */
 export type RecordingUse = "post" | "story";
@@ -14,8 +15,26 @@ export const MAX_SECONDS: Readonly<Record<RecordingUse, number>> = { post: 600, 
 /** The most grapheme clusters the title of a sound may hold (posts protocol section 9.5). */
 export const TITLE_MAX = 200;
 
+/** The largest file a post takes, in bytes (`crates/ws-video`). */
+export const MAX_BYTES = 1024 ** 3;
+
+/** The free space that a phone needs for the copy of a file of `size` bytes, with a reserve for the system. */
+export const roomFor = (size: number): number => size + 200_000_000;
+
+/** A picked file on a phone, whose `Blob` does not read from the disk. */
+export type PhoneFile = {
+  /** How the native client core finds it, or `null` if it is not on the phone. */
+  readonly source: string | null;
+  readonly size: number;
+  /** Closes it, and deletes the copy that a picker made of it. */
+  readonly release: () => Promise<void>;
+};
+
 /** A file the person picked, which stays on the disk. */
-export type PickedRecording = { readonly name: string; readonly blob: Blob };
+export type PickedRecording = {
+  readonly name: string;
+  readonly blob: (Blob & { readonly release?: undefined }) | PhoneFile;
+};
 
 /** The clean copy of a picked file, on the disk until `release`. */
 export type RecordingCopy = CopyFacts & {
@@ -23,8 +42,8 @@ export type RecordingCopy = CopyFacts & {
   readonly picture: { readonly width: number; readonly height: number } | null;
   /** Whether it holds pictures from before the start a trim gave the video, which a download shows. */
   readonly hiddenStart: boolean;
-  readonly blob: Blob;
-  /** An address in this page that plays the copy. */
+  readonly blob: FileBytes;
+  /** An address in this app that plays the copy. */
   readonly uri: string;
   readonly release: () => void;
 };
@@ -45,6 +64,8 @@ export type RecordingRefusal =
   | "layout"
   | "damaged"
   | "no_room"
+  /** Another app holds the file, such as one of a cloud, and cannot give all of it. */
+  | "not_on_phone"
   /** The browser makes no picture of the video. */
   | "no_picture"
   /** The time of an upload passed before the file was there. */
@@ -59,11 +80,15 @@ export type RecordingKit = {
   readonly stories: boolean;
   /** Lets the person pick one file, or `null`. */
   readonly pick: (use: RecordingUse) => Promise<PickedRecording | null>;
-  /** Opens the camera of the phone for a video with sound, where the browser can. `null` without one. */
-  readonly film?: () => Promise<PickedRecording | null>;
+  /** Lets the person pick a stored file, where `pick` shows videos alone. */
+  readonly pickFile?: (use: RecordingUse) => Promise<PickedRecording | null>;
+  /** The camera of the phone, for a video with sound, where the browser can open it. */
+  readonly film?: Camera<PickedRecording>;
+  /** Keeps the screen on until the answer is called: a phone that locks itself stops the work. */
+  readonly stayAwake?: () => () => void;
   /** Writes the clean copy, refuses a file that `use` cannot have, and tells the share of the work that is done. `null` once `signal` aborted. */
   readonly copy: (
-    source: Blob,
+    source: PickedRecording["blob"],
     use: RecordingUse,
     signal: AbortSignal,
     onShare: (share: number) => void,

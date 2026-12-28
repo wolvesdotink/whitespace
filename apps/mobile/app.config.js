@@ -5,7 +5,12 @@
 
 const { mkdir, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
-const { AndroidConfig, withAndroidManifest, withDangerousMod } = require("expo/config-plugins");
+const {
+  AndroidConfig,
+  withAndroidManifest,
+  withDangerousMod,
+  withInfoPlist,
+} = require("expo/config-plugins");
 
 const catalogue = (language) => require(`../../packages/i18n/messages/phone/${language}.json`);
 
@@ -21,15 +26,35 @@ const words = (language) => {
   };
 };
 
+/** As `RECORDINGS_OFFERED` of src/recordings/offered.ts. */
+const films = () => process.env.EXPO_PUBLIC_RECORDINGS === "on";
+
 /**
- * What an iPhone says as it asks for the camera. For the photos the app never
+ * What an iPhone says as it asks for the camera, and for the microphone in a
+ * build that records videos. For the photos the app never
  * asks, but Apple refuses an upload without the text, since the picker's code
  * could.
  */
 const permissions = (language) => ({
   NSPhotoLibraryUsageDescription: catalogue(language)["permission.photos"],
-  NSCameraUsageDescription: catalogue(language)["permission.camera"],
+  NSCameraUsageDescription:
+    catalogue(language)[films() ? "permission.cameraAndFilm" : "permission.camera"],
+  ...(films() && { NSMicrophoneUsageDescription: catalogue(language)["permission.microphone"] }),
 });
+
+/**
+ * The image picker's own plugin gives an iPhone this text only together with
+ * Android's permission to record, and Android's camera app records the sound
+ * itself. So that plugin takes the text away, and this one puts it back: what
+ * comes first in the list of plugins has the last word.
+ */
+const withMicrophoneText = (config) =>
+  withInfoPlist(config, (mod) => {
+    if (films()) {
+      mod.modResults.NSMicrophoneUsageDescription = catalogue("en")["permission.microphone"];
+    }
+    return mod;
+  });
 
 const locale = (language) => ({
   ios: { ...permissions(language), "Localizable.strings": words(language) },
@@ -147,6 +172,7 @@ module.exports = ({ config }) => {
     ...(WS_PICTURES && { extra: { router: { root: "e2e/pictures/app" } } }),
     plugins: [
       ...(config.plugins ?? []),
+      withMicrophoneText,
       [
         "expo-image-picker",
         {

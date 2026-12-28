@@ -20,10 +20,10 @@ export type CopyFile = FileInParts & {
   readonly path: string;
 };
 
-/** The two files, as paths of this phone. */
 export interface CopyPlace {
+  /** The path of the file, or what Android's `WhitespacePickedFile` named it. */
   readonly source: string;
-  /** A folder that holds nothing but these copies, and exists. */
+  /** The path of a folder that holds nothing but these copies, and exists. */
   readonly folder: string;
 }
 
@@ -50,6 +50,13 @@ export function copySound(
 
 /** Deletes the copies in `folder` that an earlier run of the app left, and nothing that this run holds. */
 export const removeLeftovers = (folder: string): void => native.removeLeftCopies(folder);
+
+/** Closes a file that Android's `WhitespacePickedFile` opened. A copy that reads it goes on. */
+export const closePicked = (source: string): void => native.closePicked(source);
+
+/** Deletes the file at `path` if it really lies in one of `folders`, which are those of the pickers. Any other may be the person's own. */
+export const removePickerCopy = (path: string, folders: readonly string[]): void =>
+  native.removePickerCopy(path, [...folders]);
 
 const factsOf = ({ contentIdText, size, durationMillis }: native.CleanFile): CopyFacts => ({
   contentId: contentIdText,

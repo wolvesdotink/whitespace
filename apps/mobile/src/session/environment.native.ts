@@ -13,13 +13,17 @@ import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import {
   clearImages,
+  filmed,
   nativeCamera,
   nativeDecoder,
   nativePhotoEncoder,
   nativePickPhotos,
+  systemCamera,
 } from "../photos/nativePhotos";
 import { nativePush } from "../push/nativePush";
 import { storedPushChoice } from "../push/push";
+import { nativeRecordings, removeCopies } from "../recordings/nativeRecordings";
+import { RECORDINGS_OFFERED } from "../recordings/offered";
 import { storedWords } from "../state/keptWords";
 import { storedNodes } from "../state/nodeChoices";
 import { storedOpened } from "../stories/opened";
@@ -33,6 +37,11 @@ type SaveFile = { save(name: string, mediaType: string, bytes: Uint8Array): Prom
 
 const saveFile = ({ name, mediaType, bytes }: ExportFile) =>
   requireNativeModule<SaveFile>("WhitespaceSaveFile").save(name, mediaType, bytes);
+
+const phoneCode = {
+  copies: () => import("@whitespace/crypto/phone-copy"),
+  player: () => import("expo-video"),
+};
 
 function emptyCaches(): void {
   void Image.clearMemoryCache();
@@ -59,7 +68,9 @@ export function defaultEnvironment(): SessionEnvironment {
   if (!hub.ok) return { kind: "unavailable", reason: "no_hub" };
   const { secrets, values, messages } = deviceStore(requireNativeModule<Vault>("WhitespaceVault"));
   const { camera, mayHoldPhoto } = nativeCamera(values);
-  if (!mayHoldPhoto) clearImages();
+  const filming = systemCamera(values, "whitespace.filmFor", filmed);
+  if (!mayHoldPhoto && !filming.mayHold) clearImages();
+  if (RECORDINGS_OFFERED) void removeCopies(phoneCode).catch(() => undefined);
   return {
     kind: "available",
     loadCore: () => import("@whitespace/crypto"),
@@ -82,6 +93,10 @@ export function defaultEnvironment(): SessionEnvironment {
     pickPhotos: nativePickPhotos,
     camera,
     encodePhoto: nativePhotoEncoder,
+    ...(RECORDINGS_OFFERED && {
+      recordings: (crypto, account) => nativeRecordings(phoneCode, crypto, filming, account),
+      removeRecordings: () => removeCopies(phoneCode),
+    }),
     push: nativePush(),
     emptyCaches,
   };

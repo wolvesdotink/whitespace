@@ -1,0 +1,28 @@
+# Picks a video with the system's choice of files, says that it may be
+# published, and posts it. The app then shows the person's own page.
+appId: ink.wolves.whitespace
+---
+- tapOn:
+    id: tab-create
+- scrollUntilVisible:
+    element:
+      id: compose-add-recording
+    centerElement: true
+- tapOn:
+    id: compose-add-recording
+- extendedWaitUntil:
+    visible: ${FILE}
+    timeout: 30000
+- tapOn: ${FILE}
+# Below the video, once the copy is made and its picture.
+- scrollUntilVisible:
+    element:
+      id: compose-recording-rights
+    centerElement: true
+    timeout: 60000
+- tapOn:
+    id: compose-recording-rights
+- tapOn: ${compose_post}
+- extendedWaitUntil:
+    visible: "@${HANDLE}"
+    timeout: 120000

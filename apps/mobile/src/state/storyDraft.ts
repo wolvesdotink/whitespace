@@ -563,11 +563,14 @@ export class StoryDraftStore {
    */
   async addVideo(picked: PickedRecording): Promise<void> {
     const draft = this.#draft;
-    if (!this.#open() || draft.kind !== "text" || draft.pick === "making") return;
+    if (!this.#open() || draft.kind !== "text" || draft.pick === "making") {
+      void picked.blob.release?.();
+      return;
+    }
     const refused = await this.#recording.make(picked, "story");
     const now = this.#draft;
     if (refused === null || now.kind !== "video") return;
-    const refusal = { kind: "recording" as const, why: refused.why };
+    const refusal = { kind: "recording" as const, why: refused.why, size: picked.blob.size };
     // A signed story stays the draft's, unless the person changed it meanwhile.
     const same =
       now.language === draft.language &&

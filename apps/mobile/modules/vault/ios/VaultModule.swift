@@ -1,3 +1,4 @@
+import AVFoundation
 import CryptoKit
 import ExpoModulesCore
 import Security
@@ -32,6 +33,11 @@ public class VaultModule: Module {
 
     // The answers of the hub that `fetch` kept on disk. No JavaScript reaches them.
     Function("emptyNetworkCache") { URLCache.shared.removeAllCachedResponses() }
+
+    // Whether the system asks for the microphone as a video is recorded.
+    Function("asksForMicrophone") {
+      AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined
+    }
   }
 
   private func unlock() throws {

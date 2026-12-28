@@ -1,0 +1,200 @@
+// The videos and sound of the phone builds: the system's pickers, the clean
+// copy of the native client core, and a picture of the system's player. The
+// person's own file is only read. What a picker copied goes as soon as the
+// clean copy is there or refused.
+
+import type { WhitespaceCrypto } from "@whitespace/crypto";
+import type * as PhoneCopy from "@whitespace/crypto/phone-copy";
+import { requireNativeModule } from "expo";
+import { Directory, File, Paths } from "expo-file-system";
+import { ImageManipulator } from "expo-image-manipulator";
+import {
+  launchImageLibraryAsync,
+  UIImagePickerPreferredAssetRepresentationMode,
+} from "expo-image-picker";
+import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
+import type * as ExpoVideo from "expo-video";
+import { Platform } from "react-native";
+import type { Camera } from "../photos/camera";
+import { asJpeg, type systemCamera } from "../photos/nativePhotos";
+import {
+  MAX_BYTES,
+  MAX_SECONDS,
+  type PhoneFile,
+  type PickedRecording,
+  type RecordingKit,
+  refusalOfCopy,
+  roomFor,
+  shapeFits,
+} from "./prepare";
+
+/** Loads the phone's own code that only a video or a sound asks for. */
+export type Load = {
+  readonly copies: () => Promise<typeof PhoneCopy>;
+  readonly player: () => Promise<Pick<typeof ExpoVideo, "createVideoPlayer">>;
+};
+
+const VIDEO = ["video/mp4", "video/quicktime"];
+const TYPES = { post: [...VIDEO, "audio/mp4", "audio/x-m4a"], story: VIDEO };
+
+const pathOf = (uri: string) => decodeURIComponent(uri.replace(/^file:\/\//, ""));
+
+/** Where the clean copies lie, and nothing else. */
+function ownFolder(): Directory {
+  const folder = new Directory(Paths.cache, "whitespace-recordings");
+  if (!folder.exists) folder.create({ intermediates: true });
+  return folder;
+}
+
+/** Where the pickers put their copies: in the cache of the app, and on an iPhone also in its folder for passing files. */
+const pickerFolders = () =>
+  ["ImagePicker", ...(Platform.OS === "ios" ? ["../../tmp"] : [])].map((name) =>
+    pathOf(new Directory(Paths.cache, name).uri),
+  );
+
+/** The copy that a picker or the camera made for the app at `uri`. */
+function pickerCopy(
+  { copies }: Load,
+  uri: string,
+  name: string | null | undefined,
+): PickedRecording {
+  const file = new File(uri);
+  const source = pathOf(file.uri);
+  const release = async () => (await copies()).removePickerCopy(source, pickerFolders());
+  return { name: name ?? file.name, blob: { source, size: file.size, release } };
+}
+
+type Opened = {
+  readonly name: string | null;
+  readonly size?: number;
+  readonly source?: string;
+};
+type Opener = { open(document: string): Promise<Opened> };
+
+async function pickFile(load: Load, mimeTypes: string[]): Promise<PickedRecording | null> {
+  const { result } = await File.pickFileAsync({ mimeTypes });
+  if (result === null) return null;
+  if (Platform.OS === "ios") return pickerCopy(load, result.uri, null);
+  const opener = requireNativeModule<Opener>("WhitespacePickedFile");
+  const { name, size = 0, source = null } = await opener.open(result.uri);
+  const release = async () => {
+    if (source !== null) (await load.copies()).closePicked(source);
+  };
+  return { name: name ?? "video.mp4", blob: { source, size, release } };
+}
+
+/** The system's own choice of videos. It converts HEVC to H.264 where it can, and hands over a copy. */
+async function pickVideo(load: Load): Promise<PickedRecording | null> {
+  const { assets } = await launchImageLibraryAsync({
+    mediaTypes: ["videos"],
+    preferredAssetRepresentationMode: UIImagePickerPreferredAssetRepresentationMode.Compatible,
+  });
+  const [asset] = assets ?? [];
+  return asset === undefined ? null : pickerCopy(load, asset.uri, asset.fileName);
+}
+
+/**
+ * The phone's own camera app. On an iPhone it records the sound for the app,
+ * so the system asks for the microphone too, once the camera is open. On
+ * Android it is an app of its own, and this one asks for no microphone. What
+ * `account` was filming as Android ended the app is for that account alone.
+ */
+function filmCamera(
+  load: Load,
+  { cameraOf }: ReturnType<typeof systemCamera>,
+  account: string,
+): Camera<PickedRecording> {
+  const camera = cameraOf(
+    (use) => ({ mediaTypes: ["videos"], videoMaxDuration: MAX_SECONDS[use ?? "post"] }),
+    ({ uri }) => pickerCopy(load, uri, "camera.mp4"),
+    account,
+    ({ blob }) => void blob.release?.(),
+  );
+  const vault = requireNativeModule<{ asksForMicrophone?(): boolean }>("WhitespaceVault");
+  return {
+    ...camera,
+    asks: async () => (await camera.asks()) || vault.asksForMicrophone?.() === true,
+  };
+}
+
+function stayAwake(): () => void {
+  const tag = "whitespace-recording";
+  void activateKeepAwakeAsync(tag).catch(() => undefined);
+  return () => void deactivateKeepAwake(tag).catch(() => undefined);
+}
+
+/** Phones show no video in the story writer yet. */
+export const nativeRecordings = (
+  load: Load,
+  crypto: WhitespaceCrypto,
+  camera: ReturnType<typeof systemCamera>,
+  account: string,
+): RecordingKit => ({
+  stories: false,
+  film: filmCamera(load, camera, account),
+  stayAwake,
+  pick: (use) => (Platform.OS === "ios" ? pickVideo(load) : pickFile(load, TYPES[use])),
+  ...(Platform.OS === "ios" && { pickFile: (use) => pickFile(load, TYPES[use]) }),
+  copy: async (picked, use, signal, onProgress) => {
+    if (!isPhoneFile(picked)) return "format";
+    try {
+      if (picked.source === null) return "not_on_phone";
+      if (picked.size > MAX_BYTES) return "too_large";
+      if (Paths.availableDiskSpace < roomFor(picked.size)) return "no_room";
+      const { copySound, copyVideo } = await load.copies();
+      const place = { source: picked.source, folder: pathOf(ownFolder().uri) };
+      const video = await copyVideo(place, MAX_SECONDS[use], { signal, onProgress });
+      const made =
+        use === "post" && video.kind === "refused" && video.code === "no_video_track"
+          ? await copySound(place, { signal, onProgress })
+          : video;
+      if (made.kind === "aborted") return null;
+      if (made.kind === "refused") return refusalOfCopy(made.code);
+      const { file, release, contentId, size, durationMillis } = made.copy;
+      const picture = video.kind === "copied" ? video.copy : null;
+      if (picture !== null && !shapeFits(picture.width, picture.height, use)) {
+        await release();
+        return "shape";
+      }
+      return {
+        ...{ contentId, size, durationMillis, picture, blob: file },
+        hiddenStart: picture?.hiddenStart ?? false,
+        uri: `file://${encodeURI(file.path)}`,
+        release: () => void release(),
+      };
+    } finally {
+      void picked.release();
+    }
+  },
+  poster: async ({ uri, picture }, seconds) => {
+    if (picture === null) return null;
+    const { createVideoPlayer } = await load.player();
+    const player = createVideoPlayer(uri);
+    const bitmaps: { release(): void }[] = [];
+    try {
+      const [frame] = await player.generateThumbnailsAsync([seconds]);
+      if (frame === undefined) return null;
+      bitmaps.push(frame);
+      const { width, height } = picture;
+      const drawn = await ImageManipulator.manipulate(frame)
+        .resize({ width, height })
+        .renderAsync();
+      bitmaps.push(drawn);
+      const photo = await asJpeg(drawn);
+      if (photo === null) return null;
+      const bytes = new Uint8Array(await photo.blob.arrayBuffer());
+      return { ...photo, contentId: crypto.contentIdText(bytes) };
+    } catch {
+      return null;
+    } finally {
+      for (const bitmap of bitmaps) bitmap.release();
+      player.release();
+    }
+  },
+});
+
+const isPhoneFile = (file: Blob | PhoneFile): file is PhoneFile => "source" in file;
+
+/** Deletes the copies that an earlier run of the app left, or the last account. */
+export const removeCopies = async ({ copies }: Load): Promise<void> =>
+  (await copies()).removeLeftovers(pathOf(ownFolder().uri));

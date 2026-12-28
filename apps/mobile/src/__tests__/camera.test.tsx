@@ -14,7 +14,7 @@ import { ComposeScreen } from "../compose/ComposeScreen";
 import type { Camera, Shot, Viewfinder } from "../photos/camera";
 import { nativeCamera } from "../photos/nativePhotos";
 import type { PhotoPrep } from "../photos/prepare";
-import type { RecordingKit } from "../recordings/prepare";
+import type { PickedRecording, RecordingKit } from "../recordings/prepare";
 import type { AccountApi } from "../session/controller";
 import { endStores, storesFor } from "../state/accountStores";
 import { STORY_ASPECT } from "../stories/localPicture";
@@ -130,7 +130,7 @@ it("takes nothing before the press, and the photo then goes the way of a chosen 
 });
 
 it("keeps a photo that the person takes while the choice of files is still open", async () => {
-  const { photos } = await setup(fakeCamera({ kind: "photo", photo: PHOTO }, false).camera);
+  const { photos } = await setup(fakeCamera({ kind: "taken", taken: PHOTO }, false).camera);
   photos.holdPick();
   await press(en["compose.addPhotos"]);
   await press(en["camera.take"]);
@@ -162,7 +162,7 @@ it.each([
   await press(en["camera.take"]);
   await act(async () => file(chosen));
   if (!making) await act(async () => copy.resolve(await first));
-  await act(async () => start({ kind: "photo", photo: PHOTO }));
+  await act(async () => start({ kind: "taken", taken: PHOTO }));
   if (making) await act(async () => copy.resolve(await first));
   expect(prepare.mock.calls.map(([blob]) => blob)).toEqual([chosen.blob, PHOTO.blob]);
   await act(async () => later.resolve(taken));
@@ -218,13 +218,31 @@ it("turns the camera off once the app is in the background, and says so when it 
 });
 
 it.each(["post", "story"] as const)(
-  "takes a video from the phone's camera into a %s",
+  "says why before the phone's camera takes a video into a %s, and a refusal leaves the choice of files",
   async (where) => {
     const video = { name: "film.mov", blob: new Blob(["film"]) };
     const copy = jest.fn<Promise<null>, Parameters<RecordingKit["copy"]>>(async () => null);
     const kit = { stories: true, pick: async () => null, copy, poster: async () => null };
-    await setup(fakeCamera({ kind: "none" }).camera, where, { ...kit, film: async () => video });
+    const filming = deferred<Shot<PickedRecording>>();
+    const open = jest
+      .fn<Promise<Shot<PickedRecording>>, []>()
+      .mockResolvedValueOnce({ kind: "refused" })
+      .mockReturnValue(filming.promise);
+    const film = { isSystem: true, asks: async () => true, open, left: async () => null };
+    await setup(fakeCamera({ kind: "none" }).camera, where, { ...kit, film });
     await press(en["compose.recording.film"]);
+    expect(await screen.findByText(en["camera.whyFilm"])).toBeOnTheScreen();
+    expect(open).not.toHaveBeenCalled();
+    await press(en["camera.open"]);
+    expect(await screen.findByText(en["camera.refusedFilm"])).toBeOnTheScreen();
+    expect(
+      button(en[where === "post" ? "compose.recording.add" : "storyWriter.addVideo"]),
+    ).toBeEnabled();
+    await press(en["compose.recording.film"]);
+    await press(en["camera.open"]);
+    // The phone's camera or file dialog says for itself that it opens.
+    expect(screen.queryByText(en["camera.starting"])).toBeNull();
+    await act(async () => filming.resolve({ kind: "taken", taken: video }));
     await waitFor(() => expect(copy).toHaveBeenCalled());
     expect(copy.mock.calls[0]?.slice(0, 2)).toEqual([video.blob, where]);
   },
@@ -255,7 +273,7 @@ describe("a phone's own camera", () => {
     expect(phone.launchCameraAsync).not.toHaveBeenCalled();
     phone.requestCameraPermissionsAsync.mockResolvedValue(permission(true));
     phone.launchCameraAsync.mockResolvedValueOnce(picture);
-    expect(await camera.open("post")).toMatchObject({ kind: "photo" });
+    expect(await camera.open("post")).toMatchObject({ kind: "taken" });
     phone.launchCameraAsync.mockResolvedValueOnce({ canceled: true, assets: null });
     expect(await camera.open("post")).toEqual({ kind: "closed" });
     phone.launchCameraAsync.mockRejectedValueOnce(new Error("no camera"));
