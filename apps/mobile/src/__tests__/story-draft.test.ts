@@ -162,7 +162,7 @@ it("asks until the hub has checked a video, says so once, and counts no ask as a
 it("keeps the own stories as they were published, none of an organisation, and says when it could not", async () => {
   const { store, memory, archive, photos, publish, said } = setup();
   await archive.turn(true);
-  store.setVoice({ id: "c".repeat(32), name: "Moss", language: null });
+  store.setVoice({ id: "c".repeat(32), name: "Moss", language: null, manages: true });
   store.setText("Ours.");
   expect(await publish()).toBe(true);
   store.setPaidPartnership(true);

@@ -4,16 +4,20 @@ import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
+import { managesPage } from "../members/api";
 import { type Leaving, MembershipsScreen, type Subject } from "../members/MembershipsScreen";
 import { projectSharesHref } from "../money/routes";
-import { useRead } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
+import type { Organisation } from "../organisations/api";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
-import type { AccountApi } from "../session/controller";
-import { PagedList } from "../state/pagedList";
+import { useLeave } from "../people/useLeave";
+import { Opening } from "../places/Opening";
+import type { AccountApi, Outcome } from "../session/controller";
+import { storesFor } from "../state/accountStores";
 import type { ProjectEntry } from "./api";
+import { ManagersOnly } from "./ManagersOnly";
 import { ROLE_WORDS } from "./roles";
-import { projectHref } from "./routes";
+import { newProjectHref, projectHref } from "./routes";
 
 const WORDS = {
   title: "projects.voice.title",
@@ -23,6 +27,7 @@ const WORDS = {
   more: "projects.more",
   loadingMore: "projects.loadingMore",
   open: "projects.open",
+  create: "newProject.title",
 } as const;
 
 const ABOUT: Subject = {
@@ -45,10 +50,14 @@ const LEAVING: Leaving<ProjectEntry> = {
   button: NAMED_LABELS.leaveProject,
 };
 
+/** The organisation, and whether the hub takes payments for it and lets the account divide them. */
+type Opened = Organisation & { readonly takesMoney: boolean };
+
 /**
  * The projects `organisation` is a member of, and the invitations to others,
- * for its owners and admins, who open each in its name. Its owners get to the
- * shares of a project's money, which are theirs alone to divide.
+ * for its owners and admins, who open each in its name and make new ones that
+ * it owns. Its owners get to the shares of a project's money, which are theirs
+ * alone to divide.
  */
 export function OrganisationProjects({
   api,
@@ -57,23 +66,58 @@ export function OrganisationProjects({
   api: AccountApi;
   organisation: string;
 }) {
-  const intl = useIntl();
-  const [requests] = useState(() => api.projectsOf(organisation));
-  const [list] = useState(() => new PagedList<ProjectEntry>(requests.list));
-  const linkTo = useLinkTo();
-  // The hub answers its owners alone, and says whether it takes payments.
-  const [money] = useRead(
-    useCallback(() => api.money.receivingOf(organisation).readReceiving(), [api, organisation]),
+  const leave = useLeave(ORGANISATIONS_PATH);
+  // Together, so that nothing moves once the list shows. The hub answers the
+  // second to the owners alone, and says whether it takes payments.
+  const read = useCallback(async (): Promise<Outcome<Opened>> => {
+    const [page, money] = await Promise.all([
+      api.organisations.read(organisation),
+      api.money.receivingOf(organisation).readReceiving(),
+    ]);
+    if (!page.ok) return page;
+    return {
+      ok: true,
+      value: { ...page.value, takesMoney: money.ok && money.value.state !== "closed" },
+    };
+  }, [api, organisation]);
+  return (
+    <Opening testID="organisation-projects" back={leave} read={read} loading={WORDS.loading}>
+      {(page) =>
+        managesPage(page) ? (
+          <Projects api={api} organisation={page} />
+        ) : (
+          <ManagersOnly testID="organisation-projects" name={page.name} back={leave} />
+        )
+      }
+    </Opening>
   );
+}
+
+function Projects({
+  api,
+  organisation: { id: organisation, name: called, takesMoney },
+}: {
+  api: AccountApi;
+  organisation: Opened;
+}) {
+  const intl = useIntl();
+  const linkTo = useLinkTo();
+  const [requests] = useState(() => api.projectsOf(organisation));
+  const { projects } = storesFor(api);
   const { label, name } = NAMED_LABELS.moneyOfProject;
   return (
     <MembershipsScreen
       api={api}
       requests={requests}
-      list={list}
+      list={projects.of(organisation)}
       testID="organisation-projects"
       words={WORDS}
       about={ABOUT}
+      invitedFor={intl.formatMessage(
+        { id: "projects.voice.invitedFor" },
+        { organisation: isolate(called) },
+      )}
+      createHref={newProjectHref(organisation)}
       roles={ROLE_WORDS}
       standing={({ role, archived }) =>
         intl.formatMessage(
@@ -84,9 +128,9 @@ export function OrganisationProjects({
       back={ORGANISATIONS_PATH}
       hrefOf={(id) => projectHref(id, organisation)}
       leaving={LEAVING}
+      onLeft={({ id }) => projects.member(id, organisation, null)}
       more={(entry) =>
-        money?.ok &&
-        money.value.state !== "closed" && (
+        takesMoney && (
           <View style={{ flexDirection: "row" }}>
             <PillButton
               label={intl.formatMessage({ id: label })}

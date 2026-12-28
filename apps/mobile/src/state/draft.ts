@@ -185,7 +185,8 @@ export type Draft = {
   readonly unplaced: Unplaced | null;
   /**
    * The organisation the post is by, or `null` for the person. They choose it
-   * anew for each post. Such a post stands on its page, so `pages` are none.
+   * anew for each post. Such a post stands on its page, so of `pages` it can
+   * have a project alone, which the organisation is in.
    */
   readonly voice: Speaker | null;
   /** The id of the one picked, now or before the app ended. Until it is read and set, nothing is published. */
@@ -291,6 +292,10 @@ export function picking({ voice, unreadVoice, language }: Spoken, id: string): S
   const same = id === (voice?.id ?? unreadVoice);
   return { voice: null, unreadVoice: id, language: same ? language : undefined };
 }
+
+/** The pages of `draft` go with whom it is by: only that account is in them. They stay if that is `id` already. */
+const pagesFor = ({ voice, unreadVoice }: Spoken, id: string | null) =>
+  id === (voice?.id ?? unreadVoice) ? {} : { pages: NO_PAGES, unread: EMPTY.unread };
 
 /** `draft` by `voice`, in the language chosen for it, also before the app ended. */
 export function speaking({ unreadVoice, language }: Spoken, voice: Speaker | null): Spoken {
@@ -461,15 +466,17 @@ export class DraftStore {
   }
 
   setPage(kind: PageKind, page: PlacePage | null): void {
-    const { voice, partnership } = this.#draft;
-    if (!this.#open() || voice !== null || partnership !== null) return;
-    const { pages, unread } = this.#draft;
+    const { partnership, pages, unread, voice, unreadVoice } = this.#draft;
+    if (!this.#open() || partnership !== null) return;
+    if (kind === "organisation" && (voice !== null || unreadVoice !== null)) return;
     this.#edit({ pages: { ...pages, [kind]: page }, unread: { ...unread, [kind]: null } });
   }
 
   /** Whom the post is to be by, once that organisation is read. Until then it goes out for nobody. */
   pickVoice(id: string): void {
-    if (this.#open()) this.#edit({ ...picking(this.#draft, id), partnership: null });
+    if (!this.#open()) return;
+    const placed = pagesFor(this.#draft, id);
+    this.#edit({ ...placed, ...picking(this.#draft, id), partnership: null });
   }
 
   /**
@@ -488,9 +495,9 @@ export class DraftStore {
   /** Whom the post is by. */
   setVoice(voice: Speaker | null): void {
     if (!this.#open()) return;
-    const placed =
-      voice === null ? {} : { pages: NO_PAGES, unread: EMPTY.unread, partnership: null };
-    this.#edit({ ...placed, ...speaking(this.#draft, voice) });
+    const placed = pagesFor(this.#draft, voice?.id ?? null);
+    const counts = voice === null ? {} : { partnership: null };
+    this.#edit({ ...placed, ...counts, ...speaking(this.#draft, voice) });
   }
 
   setAltText(key: string, altText: string): void {
@@ -932,8 +939,11 @@ export class DraftStore {
       }
       case "refused": {
         const { code, block, objects } = result.refusal;
-        const problem = placeOf(code, block, objects, this.#named());
-        const { pages } = this.#draft;
+        const { pages, voice } = this.#draft;
+        const problem: ComposeProblem =
+          code === "project_public" && voice !== null
+            ? { at: "screen", problem: { kind: "voice", why: "now_public" } }
+            : placeOf(code, block, objects, this.#named());
         if (code === "project_public" && pages.project !== null) {
           // What the form says of the project from now on, and the next press sends.
           const now = { readers: "everyone", publicAt: null, publicWithPart: false } as const;

@@ -27,7 +27,7 @@ export function ProjectsScreen({ api }: { api: AccountApi }) {
     <MembershipsScreen
       api={api}
       requests={api.projects}
-      list={storesFor(api).projects}
+      list={storesFor(api).projects.own}
       testID="projects"
       words={WORDS}
       roles={ROLE_WORDS}

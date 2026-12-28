@@ -1,3 +1,4 @@
+import { managesPage } from "../members/api";
 import { isPublic } from "../organisations/api";
 import type { AccountApi, Outcome } from "../session/controller";
 import { type Problem, pageRefusal } from "../session/problems";
@@ -8,6 +9,8 @@ export type Speaker = {
   readonly name: string;
   /** The language of its newest post, or null while nothing states one. */
   readonly language: string | null;
+  /** Whether the account is its owner or admin, who act for it in each of its projects. */
+  readonly manages: boolean;
 };
 
 /** The language a post or a story by `voice` carries until the person chooses one, and those to choose from. */
@@ -33,5 +36,5 @@ export async function readSpeaker(api: AccountApi, id: string): Promise<Outcome<
   if (!voice.value.held.includes("voice")) return cannot("key");
   const newest = posts.ok ? posts.value.posts.find((post) => post.kind === "text") : undefined;
   const language = newest?.kind === "text" ? newest.language : null;
-  return { ok: true, value: { id, name, language } };
+  return { ok: true, value: { id, name, language, manages: managesPage({ role }) } };
 }

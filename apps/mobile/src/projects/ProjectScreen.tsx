@@ -16,9 +16,9 @@ import { useLeave } from "../people/useLeave";
 import { Opening } from "../places/Opening";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
-import { PagedList } from "../state/pagedList";
+import type { Announcer } from "../state/announcer";
 import { OpenStories, ProjectStoriesLink, useProjectHasStories } from "../stories/StoriesLink";
-import type { Project, ProjectEntry, Role } from "./api";
+import type { OwnersActs, Project, ProjectEntry, ProjectsApi, Role } from "./api";
 import { NamedPeople } from "./NamedPeople";
 import { actingOffers, editsWords, invites, offers, ROLE_WORDS } from "./roles";
 import {
@@ -42,6 +42,74 @@ const HAND_OVER: HandOver<Role> = {
   confirm: "project.handOver",
   done: "project.handedOver",
 };
+
+const HAND_OVER_FOR_ORGANISATION: HandOver<Role> = {
+  ...HAND_OVER,
+  question: "projects.acting.handOverConfirm",
+  done: "projects.acting.handedOver",
+};
+
+/**
+ * What the owner of a project that is not archived decides about all of it:
+ * to archive it, and to announce that it goes public or to call that off.
+ */
+function ownersActions(
+  requests: OwnersActs & Pick<ProjectsApi, "read">,
+  { id, name, isPrivate, publicAt, publicIsFinal, publicWithPart, pageDown }: Project,
+  { change, update, edit, toNote }: Tools<ProjectEntry, Project>,
+  announcer: Announcer,
+): readonly AskedAction[] {
+  /** Sends a change and shows what the hub makes of the project. */
+  const run = (send: () => Promise<Outcome<Project>>, said: MessageId) =>
+    change.run(send, (now) => {
+      edit(() => now);
+      update((current) => ({ ...current, archived: now.archived }));
+      toNote();
+      announcer.say(said, { name: isolate(name) });
+    });
+  // It may have gone public while this screen was open, so the page is read again.
+  const archive = async () => {
+    const done = await requests.archive(id);
+    return done.ok ? requests.read(id) : done;
+  };
+  const announced = isPrivate && !pageDown && publicAt !== null;
+  const publication: readonly AskedAction[] =
+    !isPrivate || pageDown || publicIsFinal
+      ? []
+      : announced
+        ? [
+            {
+              label: "project.callOff",
+              question: publicWithPart
+                ? "project.callOffWithPartConfirm"
+                : "project.callOffConfirm",
+              act: () => run(() => requests.callOff(id), "project.calledOff"),
+            },
+          ]
+        : PROJECTS_OFFERED
+          ? [
+              {
+                label: "project.announce",
+                question: "project.announceConfirm",
+                act: () => run(() => requests.announce(id), "project.announcedNow"),
+              },
+            ]
+          : [];
+  return [
+    {
+      label: "project.archive",
+      question: !isPrivate
+        ? "project.archivePublicConfirm"
+        : announced
+          ? publicIsFinal
+            ? "project.archiveFinalConfirm"
+            : "project.archiveAnnouncedConfirm"
+          : "project.archiveConfirm",
+      act: () => run(archive, "project.archivedNow"),
+    },
+    ...publication,
+  ];
+}
 
 /** Who sees the project, from when on, and that it is archived, to a member or to who is `acting` for one. */
 function note(
@@ -139,9 +207,9 @@ export function ProjectScreen({
 
 /**
  * The project in the name of an organisation. Whoever acts for it does here
- * what an admin does, and its owners and admins also name who else does. The
- * organisation leaves in the list of its projects, and hands over, publishes
- * and archives none in the app.
+ * what an admin does. Its owners and admins also name who else does, and
+ * where the organisation is the owner, they do what an owner does. The
+ * organisation leaves in the list of its projects.
  */
 function ActingProjectScreen({
   api,
@@ -156,8 +224,7 @@ function ActingProjectScreen({
   const leave = useLeave(PROJECTS_PATH);
   const read = useCallback(() => api.organisations.read(organisation), [api, organisation]);
   const [requests] = useState(() => api.projectsOf(organisation));
-  // Not the account's own list, in which it can be a member with another role.
-  const [entries] = useState(() => new PagedList<ProjectEntry>(requests.list));
+  const { projects, announcer } = storesFor(api);
   return (
     <Opening testID="project" back={leave} read={read} loading="project.loading">
       {(page) => (
@@ -167,11 +234,12 @@ function ActingProjectScreen({
           kind="project"
           requests={requests}
           acting={{ account: organisation, name: page.name }}
-          entries={entries}
+          lists={projects}
           words={WORDS}
           roles={ROLE_WORDS}
           invites={invites}
-          offers={actingOffers}
+          offers={actingOffers(managesPage(page))}
+          handOver={HAND_OVER_FOR_ORGANISATION}
           note={(project, intl) => note(project, intl, true)}
           pictured={editsWords}
           editable={wordsShow}
@@ -199,14 +267,16 @@ function ActingProjectScreen({
               )}
             </>
           )}
-          actions={noActions}
+          actions={(project, tools) =>
+            managesPage(page) && project.role === "owner" && !project.archived
+              ? ownersActions(requests, project, tools, announcer)
+              : []
+          }
         />
       )}
     </Opening>
   );
 }
-
-const noActions = () => [];
 
 /** Who will see new words, for whoever may change them. */
 const wordsShow = (page: Project) =>
@@ -221,9 +291,11 @@ function OwnProjectScreen({ api, id }: { api: AccountApi; id: string }) {
   const intl = useIntl();
   const { projects, announcer } = storesFor(api);
   const actions = (
-    { name, role, archived, isPrivate, publicAt, publicIsFinal, publicWithPart, pageDown }: Project,
-    { change, leave, update, edit, toNote, toMembers }: Tools<ProjectEntry, Project>,
+    project: Project,
+    tools: Tools<ProjectEntry, Project>,
   ): readonly AskedAction[] => {
+    const { role, archived, isPrivate } = project;
+    const { leave, toMembers } = tools;
     const label = "project.leave";
     if (archived) return [{ label, question: "project.leaveArchivedConfirm", act: leave }];
     if (role !== "owner")
@@ -234,56 +306,9 @@ function OwnProjectScreen({ api, id }: { api: AccountApi; id: string }) {
           act: leave,
         },
       ];
-    /** Sends a change and shows what the hub makes of the project. */
-    const run = (send: () => Promise<Outcome<Project>>, said: MessageId) =>
-      change.run(send, (now) => {
-        edit(() => now);
-        update((current) => ({ ...current, archived: now.archived }));
-        toNote();
-        announcer.say(said, { name: isolate(name) });
-      });
-    // It may have gone public while this screen was open, so the page is read again.
-    const archive = async () => {
-      const done = await api.projects.archive(id);
-      return done.ok ? api.projects.read(id) : done;
-    };
-    const announced = isPrivate && !pageDown && publicAt !== null;
-    const publication: readonly AskedAction[] =
-      !isPrivate || pageDown || publicIsFinal
-        ? []
-        : announced
-          ? [
-              {
-                label: "project.callOff",
-                question: publicWithPart
-                  ? "project.callOffWithPartConfirm"
-                  : "project.callOffConfirm",
-                act: () => run(() => api.projects.callOff(id), "project.calledOff"),
-              },
-            ]
-          : PROJECTS_OFFERED
-            ? [
-                {
-                  label: "project.announce",
-                  question: "project.announceConfirm",
-                  act: () => run(() => api.projects.announce(id), "project.announcedNow"),
-                },
-              ]
-            : [];
     return [
       { label, question: "project.ownerStays", goTo: "project.toMembers", act: toMembers },
-      {
-        label: "project.archive",
-        question: !isPrivate
-          ? "project.archivePublicConfirm"
-          : announced
-            ? publicIsFinal
-              ? "project.archiveFinalConfirm"
-              : "project.archiveAnnouncedConfirm"
-            : "project.archiveConfirm",
-        act: () => run(archive, "project.archivedNow"),
-      },
-      ...publication,
+      ...ownersActions(api.projects, project, tools, announcer),
     ];
   };
   return (
@@ -292,7 +317,7 @@ function OwnProjectScreen({ api, id }: { api: AccountApi; id: string }) {
       id={id}
       kind="project"
       requests={api.projects}
-      entries={projects}
+      lists={projects}
       words={WORDS}
       roles={ROLE_WORDS}
       invites={invites}

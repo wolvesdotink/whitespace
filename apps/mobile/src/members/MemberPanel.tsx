@@ -32,6 +32,7 @@ export function MemberPanel<R extends string>({
   role,
   hidden,
   own,
+  website,
   self,
   offered,
   words,
@@ -48,7 +49,9 @@ export function MemberPanel<R extends string>({
   hidden: boolean;
   /** The person's own role. */
   own: R;
-  /** Whether the member is the person themselves. */
+  /** Of an organisation, whose name another can have too: a question about it says both. */
+  website: string | null;
+  /** Whether the member is the person themselves, and not an organisation they act for. */
   self: boolean;
   offered: Offers<R>;
   words: RoleWords<R>;
@@ -81,7 +84,7 @@ export function MemberPanel<R extends string>({
           ? "organisation.ownRoleConfirm"
           : "organisation.roleConfirm";
   const values = {
-    name,
+    name: website === null ? name : `${name} (${isolate(website)})`,
     from: isolate(from),
     ...(asked !== null && { role: words.name(asked, intl), means: words.means(asked, intl) }),
   };

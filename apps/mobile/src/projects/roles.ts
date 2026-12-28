@@ -31,10 +31,13 @@ export function offers(own: ProjectEntry, member: Role, self: boolean): Offers<R
 }
 
 /**
- * The same for whoever acts for an organisation: what an admin does, and
- * nothing to the organisation's own membership.
+ * The same for whoever acts for an organisation, and nothing to the
+ * organisation's own membership. Whom it named does at most what an admin
+ * does: only its owners and admins, who manage it (`manages`), hand over.
  */
-export const actingOffers = (own: ProjectEntry, member: Role, self: boolean): Offers<Role> =>
-  self
-    ? { roles: [], remove: false }
-    : offers(own.role === "owner" ? { ...own, role: "admin" } : own, member, false);
+export const actingOffers =
+  (manages: boolean) =>
+  (own: ProjectEntry, member: Role, self: boolean): Offers<Role> =>
+    self
+      ? { roles: [], remove: false }
+      : offers(own.role === "owner" && !manages ? { ...own, role: "admin" } : own, member, false);

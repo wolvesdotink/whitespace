@@ -96,6 +96,13 @@ export function PagePick<
     onOpen(null);
     onChoose(answer.value);
   };
+  // The answer for a choice that left the screen, as that of another author does, sets nothing.
+  useEffect(
+    () => () => {
+      picks.current += 1;
+    },
+    [],
+  );
   const readAgain = useEffectEvent((id: string) => void pick(id));
   useEffect(() => {
     if (unread !== null && unread !== last.current) readAgain(unread);
