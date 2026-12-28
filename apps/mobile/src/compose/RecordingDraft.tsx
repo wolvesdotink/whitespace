@@ -2,7 +2,7 @@
 // post will play it, and right after it the words that belong to it.
 
 import type { MessageId } from "@whitespace/i18n";
-import { Notice, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
+import { Checkbox, Notice, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useIsFocused } from "expo-router";
 import { type ComponentProps, type ComponentRef, type Ref, useMemo } from "react";
 import { type IntlShape, useIntl } from "react-intl";
@@ -71,6 +71,8 @@ export type RecordingDraftProps = {
   /** Why the hub refused its words, if it did, as the person reads it. */
   refused: string | null;
   onWords: (words: string) => void;
+  /** Whether the person says that they may publish the file. */
+  onRights: (rights: boolean) => void;
   /** Takes the picture at this position, in seconds, as the video's. */
   onMoment: (seconds: number) => void;
   onRemove: () => void;
@@ -91,6 +93,7 @@ export function RecordingDraft({
   over,
   refused,
   onWords,
+  onRights,
   onMoment,
   onRemove,
   cover: covering,
@@ -186,6 +189,16 @@ export function RecordingDraft({
           onChangeText={onWords}
           disabled={!editable}
           {...(error !== undefined && { error })}
+        />
+      )}
+      {ready !== null && (
+        <Checkbox
+          testID="compose-recording-rights"
+          label={intl.formatMessage({ id: "compose.recording.rights" })}
+          hint={intl.formatMessage({ id: "compose.recording.rightsWhy" })}
+          checked={recording.rights}
+          onChange={onRights}
+          disabled={!editable}
         />
       )}
       {cover !== null && covering !== undefined && (

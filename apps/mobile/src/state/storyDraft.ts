@@ -447,6 +447,11 @@ export class StoryDraftStore {
     this.#set({ ...text, pick: { name: picked.name, refusal } });
   }
 
+  /** Whether the person says that they may publish the video. */
+  setRights(rights: boolean): void {
+    this.#recording.setRights(rights);
+  }
+
   /** Takes the picture of the video at `seconds` in place of the one it has. */
   choosePicture(seconds: number): Promise<void> {
     return this.#recording.choosePicture(seconds);
@@ -485,12 +490,14 @@ export class StoryDraftStore {
    * when the writer is left, so the store learns the answer. Resolves to
    * whether the hub took the story, for a photo or a video after the runs the
    * store starts by itself too; `published` is then set. Nothing starts while
-   * a copy or a picture is made. The device keeps a copy first, if the person
+   * a copy or a picture is made, or while a video lacks the person's tick
+   * that they may publish it. The device keeps a copy first, if the person
    * wants that (`StoryArchive`), and the app says when it could not.
    */
   async publish(language: string | null, published: { set(): void }): Promise<boolean> {
     const draft = this.#draft;
     if (!this.#open() || makingOf(draft) || draft.unreadVoice !== null) return false;
+    if (draft.kind === "video" && !draft.recording.rights) return false;
     const took =
       draft.kind === "text"
         ? await this.#publishText(draft, language)

@@ -363,11 +363,13 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
                   ? "compose.blocked.over"
                   : words === "title"
                     ? "compose.blocked.title"
-                    : PAGE_KINDS.some((kind) => pickingPage[kind] || unread[kind] !== null)
-                      ? "compose.blocked.pages"
-                      : unreadVoice !== null
-                        ? "compose.blocked.voice"
-                        : null;
+                    : recording?.rights === false
+                      ? "compose.blocked.rights"
+                      : PAGE_KINDS.some((kind) => pickingPage[kind] || unread[kind] !== null)
+                        ? "compose.blocked.pages"
+                        : unreadVoice !== null
+                          ? "compose.blocked.voice"
+                          : null;
 
   // The rule of the README's "The composer by keyboard", the one place that
   // applies it, after every render: while the composer is on screen, the
@@ -878,6 +880,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
                 : null
             }
             onWords={(words) => draft.setWords(words)}
+            onRights={(rights) => draft.setRights(rights)}
             onMoment={(seconds) => void draft.choosePicture(seconds)}
             onRemove={() => {
               draft.removeRecording();

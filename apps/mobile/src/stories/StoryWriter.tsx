@@ -31,11 +31,14 @@ import {
   stoppable,
 } from "../state/storyDraft";
 import { localPicture } from "./localPicture";
-import { MENTION_OPEN, MentionField } from "./MentionField";
+import { MentionField } from "./MentionField";
 import { PictureWords } from "./PictureWords";
 import { type DeviceFlag, storyPublishedHere } from "./publishedHere";
 import { PREVIEW_HEIGHT, StoryFrame } from "./StoryFrame";
 import { WordsField } from "./WordsField";
+
+/** The id of what says beside the button why the story is not published yet. */
+const BLOCKED = "story-blocked";
 
 /** The draft of a story for a part of a collaboration, which goes to the other side alone. */
 type PartToTell = {
@@ -153,6 +156,11 @@ export function StoryWriter({
   const [handle, setHandle] = useState("");
   const naming = handle.trim() !== "";
   const making = makingOf(draft);
+  const blocked = naming
+    ? "storyWriter.mention.open"
+    : draft.kind === "video" && !making && !draft.recording.rights
+      ? "compose.blocked.rights"
+      : null;
   const room =
     draft.kind === "text"
       ? roomOf(draft.text)
@@ -320,9 +328,9 @@ export function StoryWriter({
               })}
             />
           )}
-          {naming && (
-            <Text nativeID={MENTION_OPEN} variant="caption" tone="muted">
-              {intl.formatMessage({ id: "storyWriter.mention.open" })}
+          {blocked !== null && (
+            <Text nativeID={BLOCKED} testID={BLOCKED} variant="caption" tone="muted">
+              {intl.formatMessage({ id: blocked })}
             </Text>
           )}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
@@ -353,8 +361,10 @@ export function StoryWriter({
                 },
                 voice === null ? undefined : { name: isolate(voice.name) },
               )}
-              disabled={sending || making || naming || unreadVoice !== null || (!kept && !fits)}
-              {...(naming && { describedBy: MENTION_OPEN })}
+              disabled={
+                sending || making || blocked !== null || unreadVoice !== null || (!kept && !fits)
+              }
+              {...(blocked !== null && { describedBy: BLOCKED })}
               onPress={() => void publish()}
             />
           </View>
@@ -393,6 +403,7 @@ export function StoryWriter({
               over: <PictureWords words={words} testID="story-preview-words" />,
             })}
             onWords={(words) => storyDraft.setAltText(words)}
+            onRights={(rights) => storyDraft.setRights(rights)}
             onMoment={(seconds) => void storyDraft.choosePicture(seconds)}
             onRemove={() => storyDraft.removeMedia()}
             cardRef={card}
