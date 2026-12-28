@@ -12,6 +12,9 @@
 //!   a collaboration and its own sign-out.
 //! - [`OrganisationKey`]: the root key or the voice key of an
 //!   organisation, which goes to another device as a key share.
+//! - [`Opener`]: what the holder of a passkey or a key file has in hand.
+//!   It opens the sealed copy of the root key.
+//! - [`OpenerList`]: the openers of an account, which the root key signs.
 //! - [`StaffKey`]: a staff member's key, bound to no account. Signs staff
 //!   requests and nothing else.
 //! - [`ViewerState`]: what a viewer keeps across restarts to verify what
@@ -49,7 +52,8 @@
 //! `export_for_device_storage` method, which returns it in a stored form
 //! with a kind tag (see `stored.rs`), so a root key, a session and a staff
 //! key cannot be loaded as one another, through [`RootKey::phrase`],
-//! the root key as the words a person writes down, and for an
+//! the root key as the words a person writes down, sealed to an [`Opener`]
+//! of the account ([`RootKey::sign_openers_with`]), and for an
 //! [`OrganisationKey`] as a share that one device opens. The [`RootKey`]
 //! and the [`Session`] that an [`OrganisationKey`] returns are ordinary
 //! handles with these same exports, which an app must neither store nor
@@ -95,6 +99,7 @@ mod messenger;
     all(target_arch = "wasm32", target_os = "unknown")
 ))]
 mod messenger_keys;
+mod opener;
 mod organisation;
 mod phrase;
 mod root;
@@ -121,6 +126,9 @@ pub use media::{
 };
 #[cfg(feature = "messenger")]
 pub use messenger::Messenger;
+pub use opener::{
+    OpenedAccount, Opener, OpenerEntry, OpenerInfo, OpenerList, SealedToOpener, SignedOpenerList,
+};
 pub use organisation::OrganisationKey;
 pub use phrase::PhraseFault;
 pub use root::RootKey;

@@ -163,6 +163,8 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `generateRootKey()` | A new root key from the platform's secure random source. |
 | `restoreRootKey(stored)` | A root key from `RootKey.exportForDeviceStorage()`. |
 | `readPhrase(phrase)` | The root key of a recovery phrase, in any case and with any white space, or the first `PhraseFault`. It does not say whether the key is an account's. |
+| `opener(secret)` | The `Opener` with the 32 bytes of a passkey or a key file, see "Openers". |
+| `noOpeners(account, hubRootKey)` | The empty list from which the first one follows. |
 | `generateSession(account, hubRootKey)` | A new device key for an account on one hub. |
 | `restoreSession(stored, hubRootKey)` | A session from `Session.exportForDeviceStorage()`. `wrong_hub` if it was made for another hub. |
 | `createViewerState(hubRootKey, clock?)` | An empty directory state for verifying posts. `clock` defaults to `systemClock`. |
@@ -187,6 +189,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `certifyDevice(account, deviceKey, issuedAt)` | A device certificate for a session's `deviceKey`. |
 | `revokeDevice(account, deviceKeyId, signedAt)` | The envelope and the body of `POST /identity/accounts/{account}/revocations`. |
 | `change({ account, hubRootKey, newRootKey, previous, keep, end, signedAt })` | The envelope of a root key change (identity protocol section 9.6), signed by this root key and by `newRootKey`. It checks no device: the caller fills `keep` and `end` as that section says. `replacePhrase` sends it with `POST /identity/accounts/{account}/root-key-changes`. |
+| `signOpeners({ before, keep, add, signedAt })` | The next list of the account's openers, with the sealed copies that the hub does not have yet. See "Openers". |
 | `deleteAccount(account, hubRootKey, signedAt)` | The envelope and the body of `POST /identity/accounts/{account}/deletion`: the deletion of identity protocol section 9.5, which names the hub. The hub takes it within 300 seconds of `signedAt`, so a retry signs again. |
 | `exportForDeviceStorage()` | The secret key in its stored form. |
 | `phrase()` | The recovery phrase, 24 words (identity protocol section 6.1). |
@@ -209,6 +212,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `signStoryManifest(draft, provider, createdAt)` | The media manifest of one original for an image story at `provider`, expiring at `createdAt` plus 86400 seconds. Pass the result to `signImageStory`. |
 | `signImageStory(draft, manifest, { language?, paidPartnership?, words?, mention?, createdAt })` | An image story that names the manifest `signStoryManifest` returned. The manifest must have an expiry time and list the draft's one original. With `forApproval` the story is the draft of a part of a collaboration, and the manifest is one that `signManifest` returned, without an expiry time. |
 | `signVideoStoryManifest(video, provider, createdAt)`, `signVideoStory(video, manifest, { language?, paidPartnership?, words?, mention?, createdAt })` | The same for a video story: the manifest lists the clean copy and its poster. |
+| `requestOpener(entry, signedAt)` | The envelope with which this device asks the others to add its opener. |
 | `signOut(deviceTime)` | The body of `POST /identity/accounts/{account}/sign-outs`. It drops this handle's device key; `markSignedOut` handles the stored copy (see "Creating an account safely"). |
 | `exportForDeviceStorage()` | The secret key with its account and hub, in its stored form. |
 | `dispose()` | Frees the key. |
@@ -778,6 +782,66 @@ const used = await passkeys.open([made.id]);
 - `memoryPasskeys()` of `@whitespace/crypto/test-passkeys` is a password manager in memory for tests. It can refuse, keep the secret back at creation, have no PRF and lose everything. No source that ships may import it, which `apps/mobile/src/__tests__/no-test-code.test.ts` checks.
 - The challenge is random and thrown away. Rejected: checking the signature, which protects nothing here, as the decision says.
 
+## Openers
+
+An opener is a passkey or a key file that opens the account (identity protocol section 21). The 32 bytes that `passkeys.create` and `passkeys.open` give, or those of the file, make an `Opener`. The hub keeps a copy of the root key sealed to each opener, and a list of the openers that the root key signs. No route of the hub takes either yet.
+
+**A new account, with its first passkey**
+
+```ts
+const opener = crypto.opener(secret);
+secret.fill(0);
+const add = opener.entry({ account, hubRootKey, rootKey: rootKey.verifyingKey, credentialId: made.id, name, madeAt });
+const before = crypto.noOpeners(account, hubRootKey);
+const { envelope, shares } = rootKey.signOpeners({ before, keep: [], add, signedAt });
+```
+
+`secret` is `made.secret`, or that of a `passkeys.open([made.id])` if the provider gave none yet. `envelope` and `shares` go to the hub.
+
+**Proving that a passkey opens its copy.** Do this before the person gives up the last other way in, such as the 24 words:
+
+```ts
+const used = await passkeys.open([made.id]); // another press, and the system's sheet again
+if (!used.ok) return; // the other way in stays
+const fresh = crypto.opener(used.secret);
+used.secret.fill(0);
+fresh.openShare(account, rootKey.verifyingKey, share).dispose();
+fresh.dispose();
+```
+
+- If any of it fails, the other way in stays. Take the copy that the hub gives back, so that the proof covers what the hub kept.
+- The secret that came with the creation proves nothing here, because a provider can compute another one the next time. An opener made of it makes an entry, but its `openShare` and a `signIn` with it throw `invalid_input`. The mark is on the array itself, so nothing refuses a copy of it: hand on the array you got.
+- `openShare` returns a root key that can sign. Dispose of it at once.
+- For a key file, read the file again that the person saved, and make `fresh` from it. Nothing refuses an opener made of the bytes still in memory.
+
+**Signing in on a device that knows nothing.** The device asks the hub with `opener.id` and nothing else, and gives the whole answer to `viewer.signIn({ opener, share, openers, statement, changes })`. That checks everything in one call, pins the root key, and gives the account, the root key to certify the device with, and the list. If it throws, the device stops: it sends nothing more, and offers no way to go on anyway.
+
+**Changing the list.** `viewer.verifyOpeners(account, envelope, newest)` reads the hub's list. `newest` is the `envelope` of the last list this device saw, which the app stores, so that no older one takes its place. `rootKey.signOpeners({ before, keep, add, signedAt })` then signs the list that follows. `keep` names those that stay:
+
+| The person | Call |
+|---|---|
+| adds a passkey | `keep` with all ids, `add` with the new entry |
+| removes one | `keep` without its id, `add: null` |
+| replaces the root key | The same call on the **new** root key, with the list of the old one as `before`. `shares` then holds a copy for every opener in the new list. An `add` has to be made for the new root key |
+
+- Show the person every opener of `before` first, and sign only because they changed something. A hub can hand out an old list, so what they do not recognise is for them to see.
+- `keep` has no default. Before a new root key the person chooses what stays, and nothing is chosen for them.
+- The name and the day of an opener are what its maker wrote. Refuse a name that nobody can see when you make an entry, and show such a name as "without a name".
+
+**A device without an opener at hand** makes one and sends `session.requestOpener(entry, signedAt)`. Another device of the account checks it with `viewer.verifyOpenerRequest(account, standing, request)`, shows it, and after the person's consent passes the result to `signOpeners` as `add`. A request ends after 7 days.
+
+`Opener` has no stored form. Make one for the act that needs it, and `dispose()` of it and of the root key afterwards. `crypto.opener(secret)` wipes only its own copies: overwrite yours with `secret.fill(0)`.
+
+| Code | Meaning |
+|---|---|
+| `bad_signature` | The copy is for another opener, or somebody changed it |
+| `opener_mismatch` | The hub's list does not have this opener as it was made, or an entry was made for another root key |
+| `root_key_changed`, `root_key_replaced` | The root key changes do not lead from this opener to the root key of the copy |
+| `wrong_account`, `wrong_audience` | An entry was made for another account, or for another hub, where it would open nothing |
+| `broken_chain` | The list is older than `newest`, or the changes do not fit together |
+
+Rejected: one call for each act, "add", "remove" and "replace". A new root key can do all three at once, and each call would have to say what happens to the rest. Rejected: `signIn` as separate steps, of which an app could leave one out.
+
 ## Staff
 
 A staff key is what a staff member of the hub signs staff requests with (`docs/protocol/staff.md`). It is an ML-DSA-65 key like a device key, but a type of its own: `crypto.generateStaffKey()` makes one on the member's device, `verifyingKeyText` is the public key an owner sends to `POST /staff/members` or puts into `WS_STAFF_FIRST_OWNER_KEY`, and `exportForDeviceStorage` and `crypto.restoreStaffKey` store and load it in a stored form with its own kind tag, so it never loads as a session or a root key. The key names no staff id: the hub assigns one at enrolment, and the owner hands it to the member. `crypto.staffKeyIdText(text)` gives the key id of a staff key's text, as `GET /staff/members` lists it.
@@ -869,14 +933,14 @@ The Rust side is tested in `crates/ws-ffi`: against the protocol's test vectors 
 
 ## The interface of ws-ffi
 
-`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey`, `OrganisationKey` and `StaffKey` are immutable, `Session`, `ViewerState`, `ObjectCheck`, `ExportRequest` and `Messenger` protect mutable state with a `Mutex`, and all of them are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock, the storage and, behind the trait `CopyHost`, the two files of a clean copy, whose refusals are a set of their own (`CopyRefusal`). So are the faults of a recovery phrase (`PhraseFault`), one of which carries a position.
+`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey`, `OrganisationKey`, `StaffKey` and the types of openers are immutable, `Session`, `ViewerState`, `ObjectCheck`, `ExportRequest` and `Messenger` protect mutable state with a `Mutex`, and all of them are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock, the storage and, behind the trait `CopyHost`, the two files of a clean copy, whose refusals are a set of their own (`CopyRefusal`). So are the faults of a recovery phrase (`PhraseFault`), one of which carries a position.
 
 `Messenger` runs `ws_mls::Messenger` for `src/messages.ts`. Its methods take and return strings, some of them JSON, so `wasm-bindgen` and UniFFI are on the same methods. Rejected: a type for each answer with an adapter for each binding, which would repeat the interface twice.
 
 The crate refuses the unsafe-by-accident cases itself:
 
 - A key has one purpose. A `RootKey` certifies, revokes and deletes the account; a `Session` signs requests and posts; a `StaffKey` signs staff requests; an `ExportRequest` opens one export. Stored forms carry their kind, so restoring a root key as a session fails with `wrong_key_kind`.
-- Only an `OrganisationKey` goes to another device. Rejected: the calls on `RootKey` and `Session`, which would hand out a person's own key by mistake.
+- Only an `OrganisationKey` goes to another device. A `RootKey` goes out sealed only to openers, which stand in a verified list or in an entry made or checked on this device: no call takes a bare public key. Rejected: the calls on `RootKey` and `Session` that share an organisation's key, which would hand out a person's own key by mistake.
 - A session is fixed to one account and one hub. It takes the hub's root key, not an audience, and refuses an encoded key of the wrong kind.
 - Every signature has its context: the request signature covers the audience and the time, and the envelopes carry their structure types and context strings.
 - The enrolment body builders verify the certificate against the supplied root key, the account and the device key. The caller signs the HTTP request separately.

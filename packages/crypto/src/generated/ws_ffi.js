@@ -772,6 +772,339 @@ export class ObjectCheck {
 if (Symbol.dispose) ObjectCheck.prototype[Symbol.dispose] = ObjectCheck.prototype.free;
 
 /**
+ * An account that an opener opened.
+ */
+export class OpenedAccount {
+    static __wrap(ptr) {
+        const obj = Object.create(OpenedAccount.prototype);
+        obj.__wbg_ptr = ptr;
+        OpenedAccountFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        OpenedAccountFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_openedaccount_free(ptr, 0);
+    }
+    /**
+     * The account id.
+     * @returns {Uint8Array}
+     */
+    account() {
+        const ret = wasm.openedaccount_account(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * The openers of the account.
+     * @returns {OpenerList}
+     */
+    openers() {
+        const ret = wasm.openedaccount_openers(this.__wbg_ptr);
+        return OpenerList.__wrap(ret);
+    }
+    /**
+     * The root key.
+     * @returns {RootKey}
+     */
+    rootKey() {
+        const ret = wasm.openedaccount_rootKey(this.__wbg_ptr);
+        return RootKey.__wrap(ret);
+    }
+}
+if (Symbol.dispose) OpenedAccount.prototype[Symbol.dispose] = OpenedAccount.prototype.free;
+
+/**
+ * What the holder of a passkey or a key file has in hand.
+ */
+export class Opener {
+    static __wrap(ptr) {
+        const obj = Object.create(Opener.prototype);
+        obj.__wbg_ptr = ptr;
+        OpenerFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        OpenerFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_opener_free(ptr, 0);
+    }
+    /**
+     * The entry of this opener for the list of `account`.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} hub_root_key
+     * @param {Uint8Array | number[]} root_key
+     * @param {Uint8Array | number[] | null | undefined} credential_id
+     * @param {string} name
+     * @param {number} made_at
+     * @returns {OpenerEntry}
+     */
+    entry(account, hub_root_key, root_key, credential_id, name, made_at) {
+        const val6 = +made_at;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(hub_root_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(root_key, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = isLikeNone(credential_id) ? 0 : passArray8ToWasm0(credential_id, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+            ptr4 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len4 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.opener_entry(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, val6);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return OpenerEntry.__wrap(ret[0]);
+    }
+    /**
+     * The opener with these 32 secret bytes.
+     * @param {Uint8Array | number[]} secret
+     * @returns {Opener}
+     */
+    static fromSecret(secret) {
+        const ptr0 = passArray8ToWasm0(secret, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.opener_fromSecret(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Opener.__wrap(ret[0]);
+    }
+    /**
+     * The hash of the public key.
+     * @returns {Uint8Array}
+     */
+    id() {
+        const ret = wasm.opener_id(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * Opens the copy of the root secret on a device that knows the account.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} root_key
+     * @param {Uint8Array | number[]} share
+     * @returns {RootKey}
+     */
+    openShare(account, root_key, share) {
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(root_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(share, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.opener_openShare(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return RootKey.__wrap(ret[0]);
+    }
+}
+if (Symbol.dispose) Opener.prototype[Symbol.dispose] = Opener.prototype.free;
+
+/**
+ * An opener that is to come into the list.
+ */
+export class OpenerEntry {
+    static __wrap(ptr) {
+        const obj = Object.create(OpenerEntry.prototype);
+        obj.__wbg_ptr = ptr;
+        OpenerEntryFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        OpenerEntryFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_openerentry_free(ptr, 0);
+    }
+    /**
+     * What the person reads of it.
+     * @returns {OpenerInfo}
+     */
+    info() {
+        const ret = wasm.openerentry_info(this.__wbg_ptr);
+        return OpenerInfo.__wrap(ret);
+    }
+}
+if (Symbol.dispose) OpenerEntry.prototype[Symbol.dispose] = OpenerEntry.prototype.free;
+
+/**
+ * An opener as the person reads it in the list.
+ */
+export class OpenerInfo {
+    static __wrap(ptr) {
+        const obj = Object.create(OpenerInfo.prototype);
+        obj.__wbg_ptr = ptr;
+        OpenerInfoFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        OpenerInfoFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_openerinfo_free(ptr, 0);
+    }
+    /**
+     * The credential id of a passkey.
+     * @returns {Uint8Array | undefined}
+     */
+    get credentialId() {
+        const ret = wasm.openerinfo_credentialId(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * The hash of the public key.
+     * @returns {Uint8Array}
+     */
+    get id() {
+        const ret = wasm.openerinfo_id(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * The day on which it was made, in days since 1970.
+     * @returns {number}
+     */
+    get madeOn() {
+        const ret = wasm.openerinfo_madeOn(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * The name.
+     * @returns {string}
+     */
+    get name() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.openerinfo_name(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+}
+if (Symbol.dispose) OpenerInfo.prototype[Symbol.dispose] = OpenerInfo.prototype.free;
+
+/**
+ * The verified list of an account's openers, or that it has none yet.
+ */
+export class OpenerList {
+    static __wrap(ptr) {
+        const obj = Object.create(OpenerList.prototype);
+        obj.__wbg_ptr = ptr;
+        OpenerListFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        OpenerListFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_openerlist_free(ptr, 0);
+    }
+    /**
+     * The envelope.
+     * @returns {Uint8Array | undefined}
+     */
+    envelope() {
+        const ret = wasm.openerlist_envelope(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * The list of an account that has none yet.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} hub_root_key
+     * @returns {OpenerList}
+     */
+    static none(account, hub_root_key) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(hub_root_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.openerlist_none(ptr0, len0, ptr1, len1);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return OpenerList.__wrap(ret[0]);
+    }
+    /**
+     * The openers.
+     * @returns {OpenerInfo[]}
+     */
+    openers() {
+        const ret = wasm.openerlist_openers(this.__wbg_ptr);
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+}
+if (Symbol.dispose) OpenerList.prototype[Symbol.dispose] = OpenerList.prototype.free;
+
+/**
  * The root key or the voice key of an organisation.
  */
 export class OrganisationKey {
@@ -1655,6 +1988,45 @@ export class RootKey {
         return SignedStatement.__wrap(ret[0]);
     }
     /**
+     * As `signOpeners`, and adds `opener`.
+     * @param {OpenerList} before
+     * @param {Uint8Array[]} keep
+     * @param {OpenerEntry} opener
+     * @param {number} signed_at
+     * @returns {SignedOpenerList}
+     */
+    signOpenersWith(before, keep, opener, signed_at) {
+        _assertClass(before, OpenerList);
+        _assertClass(opener, OpenerEntry);
+        const val2 = +signed_at;
+        const ptr0 = passArrayJsValueToWasm0(keep, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.rootkey_signOpenersWith(this.__wbg_ptr, before.__wbg_ptr, ptr0, len0, opener.__wbg_ptr, val2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return SignedOpenerList.__wrap(ret[0]);
+    }
+    /**
+     * Signs the list that follows `before`, with the openers that `keep`
+     * names.
+     * @param {OpenerList} before
+     * @param {Uint8Array[]} keep
+     * @param {number} signed_at
+     * @returns {SignedOpenerList}
+     */
+    signOpeners(before, keep, signed_at) {
+        _assertClass(before, OpenerList);
+        const val2 = +signed_at;
+        const ptr0 = passArrayJsValueToWasm0(keep, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.rootkey_signOpeners(this.__wbg_ptr, before.__wbg_ptr, ptr0, len0, val2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return SignedOpenerList.__wrap(ret[0]);
+    }
+    /**
      * The encoded verifying key.
      * @returns {Uint8Array}
      */
@@ -1666,6 +2038,49 @@ export class RootKey {
     }
 }
 if (Symbol.dispose) RootKey.prototype[Symbol.dispose] = RootKey.prototype.free;
+
+/**
+ * The copy of the root secret for one opener.
+ */
+export class SealedToOpener {
+    static __wrap(ptr) {
+        const obj = Object.create(SealedToOpener.prototype);
+        obj.__wbg_ptr = ptr;
+        SealedToOpenerFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        SealedToOpenerFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_sealedtoopener_free(ptr, 0);
+    }
+    /**
+     * The hash of the opener's public key.
+     * @returns {Uint8Array}
+     */
+    get id() {
+        const ret = wasm.sealedtoopener_id(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * The copy.
+     * @returns {Uint8Array}
+     */
+    get share() {
+        const ret = wasm.sealedtoopener_share(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+}
+if (Symbol.dispose) SealedToOpener.prototype[Symbol.dispose] = SealedToOpener.prototype.free;
 
 /**
  * A device key fixed to one account and hub.
@@ -1908,6 +2323,22 @@ export class Session {
      */
     receivingKey(issued_at) {
         const ret = wasm.session_receivingKey(this.__wbg_ptr, issued_at);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * Asks the other devices of the account to add `opener`.
+     * @param {OpenerEntry} opener
+     * @param {number} signed_at
+     * @returns {Uint8Array}
+     */
+    requestOpener(opener, signed_at) {
+        _assertClass(opener, OpenerEntry);
+        const ret = wasm.session_requestOpener(this.__wbg_ptr, opener.__wbg_ptr, signed_at);
         if (ret[3]) {
             throw takeFromExternrefTable0(ret[2]);
         }
@@ -2405,6 +2836,49 @@ export class SignedManifest {
     }
 }
 if (Symbol.dispose) SignedManifest.prototype[Symbol.dispose] = SignedManifest.prototype.free;
+
+/**
+ * A new list, with the copies that the hub does not have yet.
+ */
+export class SignedOpenerList {
+    static __wrap(ptr) {
+        const obj = Object.create(SignedOpenerList.prototype);
+        obj.__wbg_ptr = ptr;
+        SignedOpenerListFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        SignedOpenerListFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_signedopenerlist_free(ptr, 0);
+    }
+    /**
+     * The envelope of the list.
+     * @returns {Uint8Array}
+     */
+    get envelope() {
+        const ret = wasm.signedopenerlist_envelope(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * The copies.
+     * @returns {SealedToOpener[]}
+     */
+    get shares() {
+        const ret = wasm.signedopenerlist_shares(this.__wbg_ptr);
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+}
+if (Symbol.dispose) SignedOpenerList.prototype[Symbol.dispose] = SignedOpenerList.prototype.free;
 
 /**
  * A signed post.
@@ -3878,6 +4352,42 @@ export class ViewerState {
         return ret[0] === 0 ? undefined : ret[1];
     }
     /**
+     * Signs in with `opener` on a device that knows nothing of the account.
+     * @param {Opener} opener
+     * @param {Uint8Array | number[]} share
+     * @param {Uint8Array | number[]} openers
+     * @param {Uint8Array | number[]} statement
+     * @param {Uint8Array[]} changes
+     * @param {number} system_time
+     * @returns {OpenedAccount}
+     */
+    signIn(opener, share, openers, statement, changes, system_time) {
+        _assertClass(opener, Opener);
+        const val5 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+        try {
+            ptr0 = passArray8ToWasm0(share, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(openers, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(statement, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passArrayJsValueToWasm0(changes, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr3) { wasm.__externref_drop_slice(ptr3, len3); wasm.__wbindgen_free(ptr3, len3 * 4, 4); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_signIn(this.__wbg_ptr, opener.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, val5);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return OpenedAccount.__wrap(ret[0]);
+    }
+    /**
      * The root key that a root key statement names.
      * @param {Uint8Array | number[]} account
      * @param {Uint8Array | number[]} envelope
@@ -4156,6 +4666,66 @@ export class ViewerState {
         var v8 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v8;
+    }
+    /**
+     * Verifies that a device of `account` asks for an opener.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} standing
+     * @param {Uint8Array | number[]} request
+     * @param {number} system_time
+     * @returns {OpenerEntry}
+     */
+    verifyOpenerRequest(account, standing, request, system_time) {
+        const val4 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(standing, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(request, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyOpenerRequest(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return OpenerEntry.__wrap(ret[0]);
+    }
+    /**
+     * Verifies the list of the openers of `account`.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} envelope
+     * @param {Uint8Array | number[] | null | undefined} newest
+     * @param {number} system_time
+     * @returns {OpenerList}
+     */
+    verifyOpeners(account, envelope, newest, system_time) {
+        const val4 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(envelope, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = isLikeNone(newest) ? 0 : passArray8ToWasm0(newest, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyOpeners(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return OpenerList.__wrap(ret[0]);
     }
     /**
      * Verifies a comment of the viewer's own account.
@@ -4783,6 +5353,10 @@ function __wbg_get_imports() {
             const ret = new Uint8Array(arg0, arg1 >>> 0, arg2 >>> 0);
             return ret;
         },
+        __wbg_openerinfo_new: function(arg0) {
+            const ret = OpenerInfo.__wrap(arg0);
+            return ret;
+        },
         __wbg_phrasefault_new: function(arg0) {
             const ret = PhraseFault.__wrap(arg0);
             return ret;
@@ -4798,6 +5372,10 @@ function __wbg_get_imports() {
             const ret = arg0.readSource(arg1, arg2 >>> 0);
             return ret;
         }, arguments); },
+        __wbg_sealedtoopener_new: function(arg0) {
+            const ret = SealedToOpener.__wrap(arg0);
+            return ret;
+        },
         __wbg_sourceLength_6978c31453ddc54a: function(arg0) {
             const ret = arg0.sourceLength;
             return ret;
@@ -4859,6 +5437,21 @@ const MessengerKeysFinalization = (typeof FinalizationRegistry === 'undefined')
 const ObjectCheckFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_objectcheck_free(ptr, 1));
+const OpenedAccountFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_openedaccount_free(ptr, 1));
+const OpenerFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_opener_free(ptr, 1));
+const OpenerEntryFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_openerentry_free(ptr, 1));
+const OpenerInfoFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_openerinfo_free(ptr, 1));
+const OpenerListFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_openerlist_free(ptr, 1));
 const OrganisationKeyFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_organisationkey_free(ptr, 1));
@@ -4874,6 +5467,9 @@ const PostDraftFinalization = (typeof FinalizationRegistry === 'undefined')
 const RootKeyFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_rootkey_free(ptr, 1));
+const SealedToOpenerFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_sealedtoopener_free(ptr, 1));
 const SessionFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_session_free(ptr, 1));
@@ -4883,6 +5479,9 @@ const SignedCommentFinalization = (typeof FinalizationRegistry === 'undefined')
 const SignedManifestFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_signedmanifest_free(ptr, 1));
+const SignedOpenerListFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_signedopenerlist_free(ptr, 1));
 const SignedPostFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_signedpost_free(ptr, 1));

@@ -2,6 +2,7 @@
 // browser's sheet. No build of the app may hold it: whoever reads its
 // memory has every secret (apps/mobile/src/__tests__/no-test-code.test.ts).
 
+import { markNew } from "../src/newSecret.ts";
 import type { NewPasskey, PasskeyFailure, Passkeys } from "../src/passkey.ts";
 
 type Kept = {
@@ -43,7 +44,7 @@ export function memoryPasskeys(): MemoryPasskeys {
       const made = { id: random(), account: account.slice(), secret: random() };
       // As a real one, it overwrites the passkey of the same account.
       kept = [...kept.filter((other) => String(other.account) !== String(account)), made];
-      const secret = this.hasPrf && this.secretAtCreation ? made.secret.slice() : null;
+      const secret = this.hasPrf && this.secretAtCreation ? markNew(made.secret.slice()) : null;
       return { ok: true, id: made.id.slice(), secret };
     },
     async open(ids = []) {
