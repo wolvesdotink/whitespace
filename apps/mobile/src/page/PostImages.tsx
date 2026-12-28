@@ -224,7 +224,8 @@ export type PostImagesProps = {
  * fetched while the post is near; the others wait until the person turns
  * to them. A finger swipes, and the buttons below move back and on for a
  * mouse and the keyboard, from the last image to the first and back. A tap
- * opens the image alone, and the set stays at the one last shown there.
+ * opens the image alone, where the same swipe and buttons turn, and the set
+ * stays at the one last shown there.
  */
 export function PostImages({ store, images, near, testID }: PostImagesProps) {
   const maxHeight = usePhotoMaxHeight();
@@ -392,6 +393,7 @@ function PhotoSet({
           maxHeight={maxHeight}
           turns={turns("polite")}
           swiped={swiped}
+          onTurn={turn}
           onOpen={setOpen}
           {...asking}
           {...(testID !== undefined && { testID: `${testID}-photo` })}
@@ -431,13 +433,15 @@ type OpeningPhotoProps = Omit<PhotoProps, "maxHeight" | "press"> & {
   maxHeight: number;
   /** The way to the other images of a set. */
   turns?: ReactNode;
+  /** Shows the image that many places on. */
+  onTurn?: (step: number) => void;
   onOpen?: (open: boolean) => void;
   /** As `useSwipe` hands it out. */
   swiped?: RefObject<boolean>;
 };
 
 /** An image of a post, which opens alone on a tap. */
-function OpeningPhoto({ turns, onOpen, swiped, ...photo }: OpeningPhotoProps) {
+function OpeningPhoto({ turns, onTurn, onOpen, swiped, ...photo }: OpeningPhotoProps) {
   const intl = useIntl();
   const [open, setOpen] = useState(false);
   const button = useRef<FocusTarget>(null);
@@ -470,6 +474,7 @@ function OpeningPhoto({ turns, onOpen, swiped, ...photo }: OpeningPhotoProps) {
           image={photo.image.whole ?? photo.image}
           meanwhile={photo.image}
           turns={turns}
+          onTurn={onTurn}
           onClose={() => show(false)}
         />
       )}
@@ -479,7 +484,8 @@ function OpeningPhoto({ turns, onOpen, swiped, ...photo }: OpeningPhotoProps) {
 
 /**
  * One image alone, the original, as large as the screen allows, with its description
- * below and, in a set, the way to the others. For a photo from a computer its
+ * below and, in a set, the way to the others: the buttons, or a finger that
+ * swipes over the image, which nothing follows. For a photo from a computer its
  * author chose it says how it loads. The button, Escape and Back
  * close it, and the page behind stays where it was.
  */
@@ -488,9 +494,11 @@ function PhotoViewer({
   image,
   meanwhile,
   turns,
+  onTurn,
   onClose,
 }: Required<Pick<PhotoProps, "store" | "image" | "meanwhile">> & {
   turns: ReactNode;
+  onTurn: ((step: number) => void) | undefined;
   onClose: () => void;
 }) {
   const theme = useTheme();
@@ -502,6 +510,7 @@ function PhotoViewer({
   const label = useLabel(image);
   useWanted(store, image, true);
   const { question, ...asking } = useNodeQuestion(store, image, true);
+  const { panHandlers } = useSwipe({ onTurn }, I18nManager.isRTL);
   const [height, setHeight] = useState(0);
   const closing = useRef(false);
   const back = useEffectEvent(onClose);
@@ -538,6 +547,8 @@ function PhotoViewer({
           }}
         >
           <View
+            {...panHandlers}
+            testID="photo-viewer-swipe"
             onLayout={({ nativeEvent }) => setHeight(nativeEvent.layout.height)}
             style={{ flex: 1, justifyContent: "center", marginHorizontal: theme.layout.gutter }}
           >

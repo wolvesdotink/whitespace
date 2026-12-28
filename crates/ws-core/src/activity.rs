@@ -140,6 +140,28 @@ impl Event for WebsiteUnproven {
     }
 }
 
+/// `organisations.website_taken`: another organisation showed the hub that it
+/// controls the website which verified `organisation`, whose page is not public
+/// any more, and `account` is an owner of it. The organisations module publishes
+/// one for each of them in the transaction that moves the verification. It does
+/// not name the other organisation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebsiteTaken {
+    /// The id of the organisation that lost its website, as 32 lowercase hex
+    /// digits.
+    pub organisation: String,
+    /// The owner, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl Event for WebsiteTaken {
+    const TOPIC: &'static str = "organisations.website_taken";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
+}
+
 /// `organisations.root_key_changed`: the root key of `organisation` is another
 /// one, and `account` is an owner or admin of it, whoever changed it included.
 /// The organisations module publishes one for each of them in the transaction

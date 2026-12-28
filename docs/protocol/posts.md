@@ -111,9 +111,9 @@ It can:
 - withhold, delay, delist or delete any post, and order feeds against the published rules. Viewers cannot check the order of a feed. Withholding a post's publication record keeps every viewer from showing the post.
 - serve a post the creator deleted, or one it delisted, again, with its publication record. This protocol has no signed deletion (section 5.3). A viewer cannot tell a deleted post from one that exists.
 - sign a publication record with a later or earlier receipt or publication time than the true one. The publication time decides the place of a post in feeds. The receipt time decides whether a post signed by a revoked key still counts (section 15), so a hub that dates a receipt back can make a thief's post count. Signing the times binds the hub to them, so a viewer that keeps a record can show what the hub stated, but nothing can check that the times are true.
-- sign a publication record for a post its account did not ask to publish, for example a draft sent for a brand's approval, against the rule of section 12.1. The post's signature shows what the creator signed, and the record shows that the hub published it, not that the creator asked for that.
+- sign a publication record for a post its account did not ask to publish, for example a draft sent for an organisation's approval, against the rule of section 12.1. The post's signature shows what the creator signed, and the record shows that the hub published it, not that the creator asked for that.
 - show misleading display hints, such as a wrong blurhash or dominant colour, until the viewer has the verified image (section 10.4). It can sign derivations that do not show the original faithfully, as storage section 4 says.
-- show a brand name next to the label that the creator did not intend, because the brand name is hub data (section 13).
+- show the name of an organisation next to the label that the creator did not intend, because that name is hub data (section 13).
 - impersonate a creator if it can add a device key to that creator's account in the directory. Storage section 12 lists what the directory must do to prevent this.
 
 ### A malicious storage provider
@@ -167,7 +167,7 @@ A post never changes. "The same post" means the same post id, so the same bytes.
 
 Why:
 
-- Comments, likes and a brand's approval refer to what a post said. With edits, a comment could end up under text it never answered, and a brand could see its approved post change after payment.
+- Comments, likes and an organisation's approval refer to what a post said. With edits, a comment could end up under text it never answered, and an organisation could see its approved post change after payment.
 - An edit needs rules this version does not have yet: which key may sign it, what happens to a post edited by a key that is later revoked, and how a viewer learns of the latest version without trusting the hub to serve it.
 
 How a later version adds edits: a post of the same account that names the post id it replaces, in a new field, with a critical extension or a new payload version so that an older viewer never shows the new post as unrelated to the old one. A viewer can then check the chain of versions. The hub decides which version it serves, as it decides availability now.
@@ -782,7 +782,7 @@ The hub serves the publication record with every post, and MAY serve the rest wi
 
 The following feed is newest first by the publication time in each post's publication record. The creator's created at is the device's claim and does not decide the order.
 
-Why: a creator could date a post ahead, within the clock skew, to keep it at the top, or far back. A draft that a brand approves can be signed days before it runs (section 13), and should appear when it runs. The publication time is a public attribute of the post, so ordering by it fits the plan's rule that ordering uses only public post attributes, the follow graph and a random seed.
+Why: a creator could date a post ahead, within the clock skew, to keep it at the top, or far back. A draft that an organisation approves can be signed days before it runs (section 13), and should appear when it runs. The publication time is a public attribute of the post, so ordering by it fits the plan's rule that ordering uses only public post attributes, the follow graph and a random seed.
 
 Nothing in a post can carry engagement (section 7), and ordering MUST NOT use the paid-partnership label either: a sponsored post reaches people the way any other post does (plan, principle 1).
 
@@ -874,15 +874,15 @@ What the hub does:
 
 - For the part of a collaboration that has a price, the hub takes no draft without the label: `missing_partnership_label`, when the draft is submitted. So nobody approves a post that lacks it. A part of which a draft was submitted keeps its price, so no approved draft needs the label later. A part without a price needs no label, and its creator can set it. The same holds for a story.
 - A post that its creator counts for a partnership is published without a yes of the other side, and the hub refuses it without the label with the same code. Which partnership that is stands in the request alone, not in the signed post. The same holds for a story.
-- The brand's name next to the label comes from the hub's collaboration record. It is hub data: `paid_by`, the account id of the organisation that paid, beside the post in every read of it. It is absent while the page of the organisation is not public. The viewer MUST NOT show it as the creator's word. Without it, the viewer shows the label without a brand. The same holds for a story.
+- The organisation's name next to the label comes from the hub's collaboration record. It is hub data: `paid_by`, the account id of the organisation that paid, beside the post in every read of it. It is absent while the page of the organisation is not public. The viewer MUST NOT show it as the creator's word. Without it, the viewer shows the label without a name. The same holds for a story.
 - The hub marks a post that a moderator found to be an undisclosed advertisement, by a decision `marked_as_ad` ([moderation](moderation.md), section 4). That mark is hub data beside the post, `"marked_as_ad": true` in every read of it, and the viewer MUST show it as the platform's, not as the creator's label. A post with the signed label never gets it. The creator cannot add the label to a published post. They publish it again with the label, under a new id, and delete the first. The same holds for a story.
 - The app localises the label's text per country (plan, "Advertising labels"). The post carries only the flag.
 
-The other side of a collaboration, such as a brand, approves a deliverable by its post id, which covers the label with everything else. Collaborations section 10 (`docs/protocol/collaborations.md`) says how it verifies the draft. The hub then publishes exactly the envelope that was approved, and the approved post and the published post have the same id. The collaboration record stores the post id.
+The other side of a collaboration, such as an organisation, approves a deliverable by its post id, which covers the label with everything else. Collaborations section 10 (`docs/protocol/collaborations.md`) says how it verifies the draft. The hub then publishes exactly the envelope that was approved, and the approved post and the published post have the same id. The collaboration record stores the post id.
 
 Rejected alternatives:
 
-- The brand's account id in the signed post. The creator alone would claim that a brand paid, and the brand would have no say. Naming the brand in the signed part needs the brand's signature too, which a later revision can add.
+- The organisation's account id in the signed post. The creator alone would claim that an organisation paid, and it would have no say. Naming it in the signed part needs its signature too, which a later revision can add.
 - A label only in the hub's records. The hub could hide it, and a viewer could not tell a sponsored post from another one.
 
 ## 14. Stories
@@ -1053,12 +1053,12 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 
 These are undecided. None of them blocks version 1 of the format.
 
-1. How a brand approves a story. Answered by section 10 of `docs/protocol/collaborations.md`.
+1. How the other side of a collaboration approves a story. Answered by section 10 of `docs/protocol/collaborations.md`.
 2. Whether a short video loops. The video block (section 8.6) does not say.
 3. Mentions and links as an optional extension of the text block (section 9.3): the byte ranges, how the hub checks that a mentioned account exists, and whether a mentioned account can remove itself from a post it did not sign.
 4. Edits (section 5.2). Constraints: an edit names the post id it replaces, comes from the same account, and older viewers must not show it as an unrelated post.
 5. A signed deletion (section 5.3), type code 35. The open part is who may sign one: any device key, which lets a thief delete posts that cannot come back, or the root key only, which is often offline. A hub-side delay with a way to restore may answer it.
-6. The brand's name in the signed part of a sponsored post, signed by the brand as well (section 13).
+6. The organisation's name in the signed part of a sponsored post, signed by the organisation as well (section 13).
 7. One implementation of the character rule for posts and for profiles. The rule of section 9.2 is the bio rule of the profiles module with LF, U+00A0 and U+202F allowed, and the reference implementation has it twice. The two already differ in those spaces: bios refuse U+00A0 and U+202F, posts allow them. The profiles module should use the one in the protocol crate, with the bio rule's own differences as parameters, so the two never drift further, and bios should probably allow the same spaces.
 8. Which Unicode version the hub's publish rule uses, and how it upgrades. A post published under an older version stays valid, and the hub never re-checks published posts against newer data.
 9. Whether the hub checks language tags against the registry of BCP 47, and refuses invalid tags such as a duplicate variant, before it publishes.

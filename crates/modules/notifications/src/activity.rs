@@ -120,6 +120,10 @@ async fn ended(
             Subject::ThreadOffered(id) => threads.push(id),
             // What a person got stays theirs to read of, also when it went back.
             Subject::SupportReceived(_) => stands.push((row.subject, None)),
+            // It stands, but shows an organisation's editor that the project exists.
+            Subject::PostOffProject(_) | Subject::StoryOffProject(_) if all => {
+                stands.push((row.subject, None));
+            }
             Subject::KeyShared(id) => {
                 let roles = state.acts_for().ok_or(UNWIRED)?;
                 let organisation = AccountId::from_bytes(id);

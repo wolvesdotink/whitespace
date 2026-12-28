@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { usePreventRemove } from "expo-router";
 import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
@@ -30,12 +31,12 @@ let asked: { readonly action: unknown; readonly holds: (() => void)[] } | null =
  * `useUnloadGuard` for a form that ends with its page: while `ask` holds, a phone
  * also asks before it goes back, in the words of the app and the platform's own
  * dialog. That is every way off the page: the button on the screen, the swipe of
- * an iPhone, and the button or gesture of Android.
+ * an iPhone, and the button or gesture of Android. `body` says what is lost.
  *
  * Returns what lets the page go without the question. Call it once what the
  * person entered was sent, before the page leaves.
  */
-export function useFormGuard(ask: boolean): () => void {
+export function useFormGuard(ask: boolean, body: MessageId = "form.leave.body"): () => void {
   useUnloadGuard(ask);
   const intl = useIntl();
   const [left, setLeft] = useState(false);
@@ -52,7 +53,7 @@ export function useFormGuard(ask: boolean): () => void {
       };
       Alert.alert(
         intl.formatMessage({ id: "form.leave.title" }),
-        intl.formatMessage({ id: "form.leave.body" }),
+        intl.formatMessage({ id: body }),
         [
           { text: intl.formatMessage({ id: "form.leave.stay" }), style: "cancel" },
           {

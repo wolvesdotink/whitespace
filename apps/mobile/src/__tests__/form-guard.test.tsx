@@ -14,7 +14,7 @@ const en = MESSAGES.en;
 
 function Form({ name }: { name: string }) {
   const [text, setText] = useState("");
-  useFormGuard(text !== "");
+  useFormGuard(text !== "", "openReport.leave");
   return <TextInput aria-label={name} value={text} onChangeText={setText} />;
 }
 
@@ -23,6 +23,7 @@ it("asks once on every way back while a form of the page holds something, and go
   const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
   const answer = async (label: string) => {
     expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert.mock.lastCall?.[1]).toBe(en["openReport.leave"]);
     const button = alert.mock.lastCall?.[2]?.find(({ text }) => text === label);
     await act(async () => button?.onPress?.());
     alert.mockClear();

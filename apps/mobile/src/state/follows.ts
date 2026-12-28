@@ -3,6 +3,7 @@
 
 import type { AccountApi } from "../session/controller";
 import type { PageKind, Problem } from "../session/problems";
+import { blockedKeys, isBlocked, onceUnblocked } from "./afterBlock";
 
 export type FollowState =
   | { readonly kind: "loading" }
@@ -87,6 +88,15 @@ export class FollowStore {
     return this.#read(account);
   }
 
+  /** Reads again what a block of this device refused, and says nothing more of a change it refused. */
+  readonly #afterBlock = (): void => {
+    for (const account of blockedKeys(this.#entries)) {
+      const current = this.get(account);
+      if (current.kind === "ready") this.#set(account, { ...current, problem: null });
+      else void this.#read(account);
+    }
+  };
+
   async #read(account: string): Promise<void> {
     const epoch = this.#epoch(account);
     this.#set(account, LOADING);
@@ -99,6 +109,7 @@ export class FollowStore {
         ? { kind: "ready", on: answer.value, busy: false, problem: null }
         : { kind: "error", problem: answer.problem },
     );
+    if (isBlocked(answer)) onceUnblocked(this.#afterBlock);
   }
 
   /**
@@ -118,6 +129,7 @@ export class FollowStore {
       for (const listener of this.#changes) listener(account, on);
     } else {
       this.#set(account, { ...current, busy: false, problem: answer.problem });
+      if (isBlocked(answer)) onceUnblocked(this.#afterBlock);
     }
     if (!this.#watchers.has(account)) this.#forget(account);
     return answer.ok;

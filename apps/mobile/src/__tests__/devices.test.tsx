@@ -260,6 +260,39 @@ it("reads again what a screen of its own asked for, once the block of this devic
   expect(read).toHaveBeenCalledTimes(2);
 });
 
+it("asks again for the likes, the follow and the block of a page once the block of this device is over", async () => {
+  const memory = memoryApi({ devices: [{ ...own, pausedUntil: AT + DAY }] });
+  const { devices, likes, followStore, blockStore } = storesFor(memory.api);
+  const paused = refused({ kind: "device_paused" });
+  const states = () => [likes.get("p"), followStore.get("b"), blockStore.get("b")];
+  memory.queue("readLikes", paused);
+  memory.queue("readFollow", paused);
+  memory.queue("readBlock", paused);
+  likes.show({}, ["p"]);
+  followStore.watch("b");
+  blockStore.watch("b");
+  const problem = { kind: "device_paused" };
+  await waitFor(() => expect(states()).toMatchObject([{ problem }, { problem }, { problem }]));
+  await devices.refresh();
+  expect(states()).toMatchObject([{ problem }, { problem }, { problem }]);
+
+  memory.world.devices = [own];
+  await devices.refresh();
+  const off = { kind: "ready", on: false, problem: null };
+  await waitFor(() => expect(states()).toMatchObject([off, off, off]));
+
+  // What it refused to change says so no more, and stays as it was.
+  memory.queue("setLike", paused);
+  memory.queue("setFollow", paused);
+  memory.queue("setBlock", paused);
+  likes.toggle("p");
+  await followStore.change("b", true);
+  await blockStore.change("b", true);
+  await waitFor(() => expect(states()).toMatchObject([{ problem }, { problem }, { problem }]));
+  await devices.refresh();
+  expect(states()).toMatchObject([off, off, off]);
+});
+
 it("takes back what a block of this device refused, once the hub says that the block is over", async () => {
   const paused = { ...own, pausedUntil: AT + DAY };
   const memory = memoryApi({ devices: [paused] });

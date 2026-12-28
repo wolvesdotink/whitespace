@@ -7,6 +7,7 @@ import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-lib
 import { AppState, type AppStateStatus } from "react-native";
 import type { AppealReceived, Outcome, OwnComment, OwnComments } from "../session/controller";
 import type { Problem } from "../session/problems";
+import { storesFor } from "../state/accountStores";
 import { Announcer } from "../state/announcer";
 import {
   C,
@@ -102,6 +103,20 @@ it("refuses a comment over the limit before it signs, in the composer's words", 
   ).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: en["comments.send"] })).toBeDisabled();
   expect(memory.sentComments).toEqual([]);
+});
+
+it("reads the own comments again once the block of this device is over", async () => {
+  const times = { signedInAt: 1, newUntil: null, pausedUntil: null, endedAt: null };
+  const memory = memoryApi({
+    ...world(),
+    ownComments: new Map([[P, [own("o1", "held", "threat")]]]),
+    devices: [{ id: "own", own: true, ...times }],
+  });
+  memory.queue("readOwnComments", refused({ kind: "device_paused" }));
+  await renderComments(memory);
+  await screen.findByText(en["problem.devicePaused"]);
+  await act(() => storesFor(memory.api).devices.refresh());
+  expect(await screen.findByText("Words of o1.")).toBeOnTheScreen();
 });
 
 it("shows each own comment that others do not see with its state and reason, and no count", async () => {

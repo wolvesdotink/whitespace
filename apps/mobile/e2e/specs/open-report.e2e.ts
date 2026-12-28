@@ -80,7 +80,11 @@ test("a stranger reports a post by its address and reads its state with the code
     { method: "POST", path: "/moderation/open-reports", signed: false },
   ]);
 
+  // Nobody gives the code again, so the way back asks until it was copied.
   await form.getByRole("button", { name: text("common.back") }).click();
+  await expect(form.getByText(text("openReport.leave"))).toBeVisible();
+  await look("leaving the code of a report");
+  await form.getByRole("button", { name: text("openReport.leaveAnyway") }).click();
   await expect(page.locator(":focus")).toHaveText(text("openReport.title"));
   await page.getByLabel(text("openReport.code")).fill(code);
   await page.getByRole("button", { name: text("openReport.codeSend") }).click();
@@ -150,6 +154,9 @@ test("a stranger reports a story by its shared address and reads its removal wit
     explanation: "It promises money for money.",
   });
   if (!decided.ok) throw new Error(decided.error.message);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await form.getByRole("button", { name: text("organisation.copyCode") }).click();
+  await expect(form.getByText(text("organisation.copied"))).toBeVisible();
   await form.getByRole("button", { name: text("common.back") }).click();
   await page.getByLabel(text("openReport.code")).fill(code);
   await page.getByRole("button", { name: text("openReport.codeSend") }).click();

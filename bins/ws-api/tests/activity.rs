@@ -16,7 +16,7 @@ use sqlx::PgPool;
 use ws_core::{
     AccountDeleted, AccountSuspension, Event, MonthlyChange, MonthlySupportChanged,
     OrganisationKeyChanged, PayoutFailed, ProfileRemoved, ProjectAnnounced, PushKind, PushProvider,
-    PushText, SupportReceived, SupportWentBack, Wake, WakeFuture, WebsiteUnproven,
+    PushText, SupportReceived, SupportWentBack, Wake, WakeFuture, WebsiteTaken, WebsiteUnproven,
 };
 use ws_identity::IdentityDirectory;
 
@@ -474,7 +474,7 @@ async fn a_giver_and_a_recipient_are_told_that_money_went_back(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn an_owner_is_told_of_a_website_without_its_code(pool: PgPool) {
+async fn an_owner_is_told_of_a_website_without_its_code_or_with_that_of_another(pool: PgPool) {
     let setup = Setup::start(pool).await;
     let quill = setup.device().await;
     for ended in [false, true] {
@@ -485,10 +485,16 @@ async fn an_owner_is_told_of_a_website_without_its_code(pool: PgPool) {
         };
         deliver(&setup, &unproven).await;
     }
+    let taken = WebsiteTaken {
+        organisation: "01".repeat(16),
+        account: hex(quill.account.as_bytes()),
+    };
+    deliver(&setup, &taken).await;
     let shown = told(&setup, &quill, 0).await;
     let shown: Vec<_> = shown.into_iter().map(|(_, about)| about).collect();
     let about = |kind: &str| json!({"kind": kind, "organisation": "01".repeat(16)});
-    assert_eq!(shown, ["verification_ended", "website_unproven"].map(about));
+    let kinds = ["website_taken", "verification_ended", "website_unproven"];
+    assert_eq!(shown, kinds.map(about));
 }
 
 #[sqlx::test(migrations = false)]

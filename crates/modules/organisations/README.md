@@ -188,7 +188,7 @@ In an organisation's own export, which its owners ask for, the section holds one
 - **A deletion takes the creation keys with it.** A creation request sent again after it makes a new organisation. Rejected: keeping the keys, which hold the id of an account beside an organisation that is gone.
 - **The code sits in a file of a fixed path, and the whole file is the code.** A site that repeats the path of a request, or shows texts of its visitors, then proves nothing. Rejected: a path that holds the code; looking for the code anywhere in the answer.
 - **The code is random and stored with one organisation and one website.** Whoever reads the file learns nothing they can use: the hub compares a file only with the code of the organisation that asks. A new website gets a new code. Rejected: a code derived from the ids with a key, which is one more key to keep.
-- **A website is verified for one organisation, and the newest proof wins.** Any number may name a website, and no answer tells one of another. When a second one proves it, the first loses its verification: the file shows who controls the website now. Rejected: refusing the second, which lets the former holder of a domain keep the new one out; verifying both, which leaves two pages with the same mark.
+- **A website is verified for one organisation, and the newest proof wins.** Any number may name a website, and no answer tells one of another. When a second one proves it, the first loses its verification: the file shows who controls the website now. The hub then tells each owner of the first (`organisations.website_taken`, `ws_core::WebsiteTaken`), without naming the second: the page of the second shows the website to whoever looks. Rejected: refusing the second, which lets the former holder of a domain keep the new one out; verifying both, which leaves two pages with the same mark.
 - **One check looks at the file and at the DNS record, and a refusal speaks of the file alone.** The owner puts the code where they can and presses one button. A record that is not there yet has one cause to name, which the app names before the check: DNS takes its time. Rejected: asking the owner first which of the two they chose, a step more for the same answer.
 - **The record stands under a name of its own, `_whitespace-verification`, and holds the code alone.** Any number of TXT records can have that name, so a website keeps those it has. Rejected: a record of the website's own name, which many services fill already, and which cannot stand beside an alias, as `www` often is.
 - **A redirect proves nothing, also one to the same domain.** The owner names the website that serves the file itself. Rejected: following it, which would read the code from a site the owner did not name.
@@ -210,6 +210,6 @@ In an organisation's own export, which its owners ask for, the section holds one
 
 ## Not here yet
 
-- **A message to the owners when another organisation takes over the website,** one to the others when an owner deletes the organisation, and a way to take a page off the public without naming another website.
+- **A message to the others when an owner deletes the organisation,** and a way to take a page off the public without naming another website.
 
 Also: a handle; invitations by link or by email; a notification of a removal.

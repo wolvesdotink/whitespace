@@ -9,6 +9,7 @@ import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COMPLAINT_MAX, complaintRoomOf } from "../compose/rules";
 import { useFormGuard } from "../compose/UnloadGuard";
+import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { CopyButton } from "../organisations/CopyButton";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
@@ -42,7 +43,8 @@ const GROUNDS: readonly Ground[] = ["illegal", "guideline"];
  * Opening it sends nothing; "Send report" sends one request through `api`.
  * What the person enters lives here, in memory, until the page closes or the
  * hub took the report; nothing of it is stored, put in the address or
- * announced.
+ * announced. While it shows the code of a report without an account that the
+ * person did not copy, it asks before they leave.
  */
 export function ReportScreen({
   api,
@@ -77,8 +79,13 @@ export function ReportScreen({
   const first = begins === undefined ? "" : `${intl.formatMessage({ id: begins })} `;
   const [draft, setDraft] = useState<ReportDraft>({ ...EMPTY_DRAFT, explanation: first });
   const reasons = draft.explanation === first ? "" : draft.explanation;
-  useFormGuard([reasons, draft.name, draft.email].some((typed) => typed.trim() !== ""));
+  const typed = [reasons, draft.name, draft.email].some((text) => text.trim() !== "");
   const [form, setForm] = useState<ReportForm>({ kind: "open", problem: null });
+  // The code of a report without an account stands here and nowhere else.
+  const [copied, setCopied] = useState(false);
+  const loses = form.kind === "received" && form.receipt.code != null && !copied;
+  useFormGuard(typed || loses, loses ? "openReport.leave" : undefined);
+  const leaving = useConfirmation(loses);
   const [lost, setLost] = useState(false);
   const views = useRef<Partial<Record<Landing, FocusTarget | null>>>({});
   const keep = (target: Landing) => (view: FocusTarget | null) => {
@@ -119,7 +126,21 @@ export function ReportScreen({
     }
   };
 
-  const done = <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />;
+  const done = leaving.confirming ? (
+    <Confirm
+      question={intl.formatMessage({ id: "openReport.leave" })}
+      confirmLabel={intl.formatMessage({ id: "openReport.leaveAnyway" })}
+      cancelLabel={intl.formatMessage({ id: "form.leave.stay" })}
+      onConfirm={leave}
+      onCancel={leaving.cancel}
+    />
+  ) : (
+    <PillButton
+      ref={leaving.trigger}
+      label={intl.formatMessage({ id: "common.back" })}
+      onPress={loses ? leaving.ask : leave}
+    />
+  );
   if (form.kind === "received" || form.kind === "gone") {
     return (
       <ActionScreen testID="report" actions={done}>
@@ -158,6 +179,7 @@ export function ReportScreen({
                     text={grouped(form.receipt.code)}
                     copy="organisation.copyCode"
                     share="openReport.shareCode"
+                    onDone={() => setCopied(true)}
                   />
                 </>
               )}

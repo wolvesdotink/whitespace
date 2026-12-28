@@ -4,6 +4,7 @@
 
 import type { AccountsPage, BlocksApi, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
+import { blockedKeys, isBlocked, onceUnblocked } from "./afterBlock";
 import type { PageReader } from "./pagedList";
 
 export type BlockState =
@@ -87,6 +88,15 @@ export class BlockStore {
     return this.#read(account);
   }
 
+  /** Reads again what a block of this device refused, and says nothing more of a change it refused. */
+  readonly #afterBlock = (): void => {
+    for (const account of blockedKeys(this.#entries)) {
+      const current = this.get(account);
+      if (current.kind === "ready") this.#set(account, { ...current, problem: null });
+      else void this.#read(account);
+    }
+  };
+
   async #read(account: string): Promise<void> {
     const taken = this.#taken.get(account) ?? 0;
     this.#set(account, LOADING);
@@ -100,6 +110,7 @@ export class BlockStore {
         ? { kind: "ready", on: answer.value, busy: this.#busy.has(account), problem: null }
         : { kind: "error", problem: answer.problem },
     );
+    if (isBlocked(answer)) onceUnblocked(this.#afterBlock);
     if (answer.ok && answer.value !== (this.#blocked?.has(account) ?? false)) {
       this.#tell(account, answer.value);
     }
@@ -213,6 +224,7 @@ export class BlockStore {
       this.#tell(account, on);
       return { ok: true };
     }
+    if (isBlocked(answer)) onceUnblocked(this.#afterBlock);
     const now = this.#entries.get(account);
     if (now?.kind === "ready") this.#set(account, { ...now, busy: false, problem: answer.problem });
     if (!this.#watchers.has(account)) this.#forget(account);

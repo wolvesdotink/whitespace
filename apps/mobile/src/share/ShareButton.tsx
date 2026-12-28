@@ -21,7 +21,7 @@ async function share(address: string): Promise<MessageId | null> {
       if (error instanceof Error && error.name === "AbortError") return null;
     }
   }
-  return handOver(address);
+  return (await handOver(address)).said;
 }
 
 type Content =
