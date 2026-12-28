@@ -35,6 +35,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -44,8 +45,12 @@ import org.json.JSONObject
  * reason means. Android takes and gives the JSON of WebAuthn.
  */
 class PasskeyModule : Module() {
-  /** The request whose sheet is open. */
-  @Volatile private var open: Job? = null
+  /**
+   * The request whose sheet is open. Only the queue of the modules reads and
+   * writes it, on which every request starts too: so a `close` that follows a
+   * request finds it, also before its sheet shows.
+   */
+  private var open: Job? = null
 
   override fun definition() = ModuleDefinition {
     Name("WhitespacePasskey")
@@ -98,16 +103,21 @@ class PasskeyModule : Module() {
       }
     }
 
-    Function("close") { open?.cancel() }
+    Function("close") {
+      appContext.modulesQueue.launch { open?.cancel() }
+      Unit
+    }
   }
 
   /**
    * What the person answers on the system's sheet, or `null` once `close` was
    * called. Android then takes the sheet away, also the bar that it shows at
-   * the bottom of the screen to somebody without a passkey.
+   * the bottom of the screen to somebody without a passkey. A request that is
+   * still open ends first, since nothing could close it any more.
    */
   private suspend fun <T : Any> shown(ask: suspend () -> T): T? = coroutineScope {
     val sheet = async(Dispatchers.Main) { ask() }
+    open?.cancel()
     open = sheet
     try {
       sheet.await()

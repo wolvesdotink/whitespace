@@ -73,6 +73,7 @@ private class PasskeySheet: NSObject, ASAuthorizationControllerDelegate,
   private let controller: ASAuthorizationController
   private let window: UIWindow
   /// Hears the first answer. A closed sheet gives another one, which nobody waits for.
+  /// Only the main queue reads and writes it. iOS does not promise to answer there.
   private var done: (([String: Any?]) -> Void)?
 
   init(
@@ -106,24 +107,28 @@ private class PasskeySheet: NSObject, ASAuthorizationControllerDelegate,
   func authorizationController(
     controller _: ASAuthorizationController, didCompleteWithAuthorization made: ASAuthorization
   ) {
-    switch made.credential {
-    case let new as ASAuthorizationPlatformPublicKeyCredentialRegistration:
-      answer(new.credentialID, nil, new.prf?.first)
-    case let used as ASAuthorizationPlatformPublicKeyCredentialAssertion:
-      answer(used.credentialID, used.userID, used.prf?.first)
-    default:
-      finish(["reason": "failed"])
+    DispatchQueue.main.async {
+      switch made.credential {
+      case let new as ASAuthorizationPlatformPublicKeyCredentialRegistration:
+        self.answer(new.credentialID, nil, new.prf?.first)
+      case let used as ASAuthorizationPlatformPublicKeyCredentialAssertion:
+        self.answer(used.credentialID, used.userID, used.prf?.first)
+      default:
+        self.finish(["reason": "failed"])
+      }
     }
   }
 
   func authorizationController(
     controller _: ASAuthorizationController, didCompleteWithError error: Error
   ) {
-    switch (error as? ASAuthorizationError)?.code {
-    // Also without a passkey that fits: iOS says so on its sheet, not to the app.
-    case .canceled: finish(["reason": "dismissed"])
-    case .matchedExcludedCredential: finish(["reason": "already_there"])
-    default: finish(["reason": "failed"])
+    DispatchQueue.main.async {
+      switch (error as? ASAuthorizationError)?.code {
+      // Also without a passkey that fits: iOS says so on its sheet, not to the app.
+      case .canceled: self.finish(["reason": "dismissed"])
+      case .matchedExcludedCredential: self.finish(["reason": "already_there"])
+      default: self.finish(["reason": "failed"])
+      }
     }
   }
 
