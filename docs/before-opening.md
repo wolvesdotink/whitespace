@@ -63,6 +63,7 @@ The tests run in Chromium, on emulators and on simulators. Nobody has tried thes
     - On an iPhone, a video recorded as HEVC and one in 4K: the first should be posted as H.264, and the app should refuse the second with a sentence.
     - "Record a video", with a yes and with a no to the camera and the microphone, held upright and sideways. The video must have its sound.
     - A long video with the phone left alone: the screen must stay on until it is posted, and turn off afterwards.
+    - A story with a video, filmed and picked: it starts without sound, and ends into the next one. Take a call and leave the app while it plays. Turn on "Kept stories" first, and play the copy there.
     - With little free space, and by closing the app in the middle of a copy. The settings of the phone must show the space free again after the next start.
 
     For storage nodes with a computer behind a home line.

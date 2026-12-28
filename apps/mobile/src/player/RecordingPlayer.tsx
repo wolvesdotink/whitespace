@@ -12,7 +12,8 @@ import { NodeQuestion } from "../page/NodeQuestion";
 import { PostPhoto, usePhotoMaxHeight, Wanted } from "../page/PostImages";
 import { UnsupportedCard } from "../page/UnsupportedCard";
 import type { ImageState, ImageStore } from "../state/images";
-import { attach, attachKept, PLAYS, Player } from "./media";
+import { attachKept } from "./kept";
+import { attach, PLAYS, Player } from "./media";
 import type { PostRecording } from "./read";
 
 const FAILURES: Record<PlayerFailure, MessageId> = {

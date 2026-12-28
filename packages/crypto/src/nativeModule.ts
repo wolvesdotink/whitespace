@@ -4,8 +4,8 @@
 // Two things differ from WebAssembly on purpose. A root key and a session go
 // out and come in sealed under a key that only native code holds, so their
 // stored form is no JavaScript value here. And what the phone app does not
-// use is missing: staff keys, the clean copy of a video, signing a video
-// story and what plays of one (`verifyStoryDerivation`).
+// use is missing: staff keys, and the clean copy of a video, which
+// phoneCopy.ts makes.
 
 import { type Given, type Messenger, type Module, unixSeconds } from "./core.ts";
 import { errorCodes } from "./errors.ts";
@@ -343,6 +343,15 @@ function draftOf(made: wasm.PostDraft): native.PostDraft {
   return made.draft;
 }
 
+/** The one video of a draft that holds nothing else, as a video story takes it. */
+function videoOf(made: wasm.PostDraft): native.DraftVideo {
+  const [only, ...others] = draftOf(made).blocks;
+  if (only?.tag !== native.DraftBlock_Tags.Video || others.length > 0) {
+    throw new Error("invalid_input");
+  }
+  return only.inner.video;
+}
+
 function comment(made: native.VerifiedComment): wasm.VerifiedComment {
   const { createdAt, receivedAt, ...rest } = made;
   return owned({
@@ -417,8 +426,14 @@ function session(key: native.Session): wasm.Session {
         const draft = storyDraftOf(made);
         return owned(run(() => key.signImageStory(image, manifest, draft, BigInt(at))));
       },
-      signVideoStoryManifest: missing,
-      signVideoStory: missing,
+      signVideoStoryManifest: (made: wasm.PostDraft, provider: Uint8Array, at: number) =>
+        owned(run(() => key.signVideoStoryManifest(videoOf(made), provider, BigInt(at)))),
+      signVideoStory: (...given: Given<Parameters<wasm.Session["signVideoStory"]>>) => {
+        const [made, manifest, draft, at] = given;
+        const sign = () =>
+          key.signVideoStory(videoOf(made), manifest, storyDraftOf(draft), BigInt(at));
+        return owned(run(sign));
+      },
       receivingKey: (at: number) => run(() => key.receivingKey(BigInt(at))),
       openShare: (organisation: Uint8Array, expected: Uint8Array, share: Uint8Array) =>
         organisationKey(run(() => key.openShare(organisation, expected, share))),
@@ -496,8 +511,7 @@ function block(made: native.PostBlock): wasm.PostBlock {
 
 function story(made: native.VerifiedStory): wasm.VerifiedStory {
   const { content } = made;
-  // No phone app plays one yet, so each says that it cannot show this story.
-  if (content.tag === native.VerifiedStoryContent_Tags.Video) throw new Error("unsupported_block");
+  const video = content.tag === native.VerifiedStoryContent_Tags.Video ? content.inner[0] : null;
   const image = content.tag === native.VerifiedStoryContent_Tags.Image ? content.inner[0] : null;
   return owned({
     storyIdText: made.storyIdText,
@@ -508,7 +522,7 @@ function story(made: native.VerifiedStory): wasm.VerifiedStory {
     expiresAt: Number(made.expiresAt),
     language: made.language,
     paidPartnership: made.paidPartnership,
-    kind: image === null ? "text" : "image",
+    kind: video !== null ? "video" : image === null ? "text" : "image",
     text: content.tag === native.VerifiedStoryContent_Tags.Text ? content.inner.text : "",
     manifestIdText: image?.manifestIdText,
     imageOriginal: image?.imageOriginal,
@@ -517,7 +531,7 @@ function story(made: native.VerifiedStory): wasm.VerifiedStory {
     imageSize: image === null ? undefined : Number(image.imageSize),
     imageMediaType: image?.imageMediaType,
     imageLocations: image?.imageLocations ?? [],
-    video: undefined,
+    video: video === null ? undefined : block(video),
     wordsPlace: made.words?.place,
     wordsText: made.words?.text,
     mentionedText: made.mentionedText,
@@ -820,8 +834,24 @@ class ViewerState extends Owned implements wasm.ViewerState {
     return missing();
   }
 
-  verifyStoryDerivation(): never {
-    return missing();
+  verifyStoryDerivation(
+    ...given: Given<Parameters<wasm.ViewerState["verifyStoryDerivation"]>>
+  ): wasm.DerivedObject[] {
+    const [record, envelope, manifest, standings, id, account, derivation, at, forCase] = given;
+    const time = BigInt(at);
+    const verify = () =>
+      this.#state.verifyStoryDerivation(
+        record,
+        envelope,
+        manifest,
+        standings,
+        id,
+        account,
+        derivation,
+        time,
+        forCase,
+      );
+    return run(verify).map((made) => owned({ ...made, size: Number(made.size) }));
   }
 
   override free(): void {

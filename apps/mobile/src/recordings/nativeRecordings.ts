@@ -16,7 +16,9 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import type * as ExpoVideo from "expo-video";
 import { Platform } from "react-native";
 import type { Camera } from "../photos/camera";
-import { asJpeg, type systemCamera } from "../photos/nativePhotos";
+import { asJpeg, discard, type systemCamera } from "../photos/nativePhotos";
+import type { Placed } from "../player/kept";
+import { VIDEO_STORIES_OFFERED } from "./offered";
 import {
   MAX_BYTES,
   MAX_SECONDS,
@@ -44,6 +46,25 @@ function ownFolder(): Directory {
   const folder = new Directory(Paths.cache, "whitespace-recordings");
   if (!folder.exists) folder.create({ intermediates: true });
   return folder;
+}
+
+let files = 0;
+
+/**
+ * Puts a kept video into a file for the player, until `remove`. It bears a
+ * name of a clean copy, so it goes with them if the app ended before that.
+ */
+export async function placed(bytes: Uint8Array): Promise<Placed> {
+  files += 1;
+  const file = new File(ownFolder(), `${`${files}`.padStart(32, "0")}.mp4`);
+  file.create({ overwrite: true });
+  try {
+    await file.write(bytes);
+  } catch (error) {
+    discard(file);
+    throw error;
+  }
+  return { address: file.uri, remove: () => discard(file) };
 }
 
 /** Where the pickers put their copies: in the cache of the app, and on an iPhone also in its folder for passing files. */
@@ -123,14 +144,13 @@ function stayAwake(): () => void {
   return () => void deactivateKeepAwake(tag).catch(() => undefined);
 }
 
-/** Phones show no video in the story writer yet. */
 export const nativeRecordings = (
   load: Load,
   crypto: WhitespaceCrypto,
   camera: ReturnType<typeof systemCamera>,
   account: string,
 ): RecordingKit => ({
-  stories: false,
+  stories: VIDEO_STORIES_OFFERED,
   film: filmCamera(load, camera, account),
   stayAwake,
   pick: (use) => (Platform.OS === "ios" ? pickVideo(load) : pickFile(load, TYPES[use])),

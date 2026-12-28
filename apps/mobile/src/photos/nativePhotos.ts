@@ -50,7 +50,7 @@ async function cacheFile(bytes: Uint8Array): Promise<File> {
   return file;
 }
 
-function discard(file: File): void {
+export function discard(file: File): void {
   try {
     file.delete();
   } catch {
