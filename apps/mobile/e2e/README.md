@@ -4,6 +4,8 @@ These tests run the exported web build of the app in a real browser, against a r
 
 Use it to prove a change in the running app, not only in a test of its parts.
 
+What only a phone has, such as its key store and its keyboard, is for [the flows on a phone](phone/README.md).
+
 ## What you need
 
 - Rust, to build and run the test hub (`bins/ws-api/examples/test_hub.rs`).

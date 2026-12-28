@@ -1,0 +1,9 @@
+# An open keyboard brings a "Back" of the system, so it goes first.
+appId: ink.wolves.whitespace
+---
+- hideKeyboard
+- tapOn: ${common_back}
+- extendedWaitUntil:
+    visible:
+      id: welcome
+    timeout: 20000

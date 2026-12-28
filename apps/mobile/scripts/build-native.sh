@@ -2,7 +2,9 @@
 # Builds crates/ws-native for the phone app, before `pod install` or Gradle:
 #   build-native.sh ios       the simulator on Apple silicon and iPhones
 #   build-native.sh android   arm64-v8a, with the NDK in ANDROID_NDK_HOME
-# IOS_TARGETS names fewer iOS targets, for a build that runs in one place.
+# IOS_TARGETS names fewer iOS targets, for a build that runs in one place, and
+# ANDROID_TARGETS others for Android, such as x86_64-linux-android for the
+# emulator.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
@@ -49,15 +51,20 @@ case "${1:-}" in
     xcodebuild -create-xcframework "${parts[@]}" -output "$out"
     ;;
   android)
-    # 24 is React Native's lowest Android version.
-    linker=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android24-clang)
-    export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$linker
-    # Phones with memory pages of 16 KB load nothing aligned to less, and
-    # Google Play refuses it.
-    build aarch64-linux-android "-C link-arg=-Wl,-z,max-page-size=16384"
-    mkdir -p $module/android/src/main/jniLibs/arm64-v8a
-    cp "$target/aarch64-linux-android/release/libws_native.so" \
-      $module/android/src/main/jniLibs/arm64-v8a/
+    for triple in ${ANDROID_TARGETS:-aarch64-linux-android}; do
+      # 24 is React Native's lowest Android version.
+      linker=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/"$triple"24-clang)
+      export "CARGO_TARGET_$(echo "$triple" | tr a-z- A-Z_)_LINKER=$linker"
+      # Phones with memory pages of 16 KB load nothing aligned to less, and
+      # Google Play refuses it.
+      build "$triple" "-C link-arg=-Wl,-z,max-page-size=16384"
+      case $triple in
+        aarch64-*) abi=arm64-v8a ;;
+        x86_64-*) abi=x86_64 ;;
+      esac
+      mkdir -p "$module/android/src/main/jniLibs/$abi"
+      cp "$target/$triple/release/libws_native.so" "$module/android/src/main/jniLibs/$abi/"
+    done
     ;;
   *)
     echo "usage: build-native.sh ios|android" >&2

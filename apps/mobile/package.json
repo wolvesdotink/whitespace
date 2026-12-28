@@ -15,7 +15,8 @@
     "test:hub": "jest --config jest.hub.config.js",
     "export:web": "expo export --platform web",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
-    "test:pictures": "playwright test --config e2e/pictures/playwright.config.ts"
+    "test:pictures": "playwright test --config e2e/pictures/playwright.config.ts",
+    "test:phone": "playwright test --config e2e/phone/playwright.config.ts"
   },
   "dependencies": {
     "@expo-google-fonts/hanken-grotesk": "0.4.3",

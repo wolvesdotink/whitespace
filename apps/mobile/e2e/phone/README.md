@@ -1,0 +1,50 @@
+# The flows on a phone
+
+These flows drive the Android app on an emulator, against a real test hub. They show what neither [the browser suite](../README.md) nor Jest can: that the native client core loads in the app that ships, that the keys open again after Android ended the app, and what the keyboard of a phone is told about the 24 words.
+
+| Flow | What it shows |
+| --- | --- |
+| `sign-up` | Somebody makes an account and keeps the 24 words. The app ends and starts, and the account is still there. |
+| `sign-in` | The 24 words sign in on a phone that was wiped. The keyboard hears of their field as a shown password and that it may learn nothing from it: as the field opens, after an error, when the field is shown again and with larger text. |
+
+After each step, the app may hold no permission that Android asks a person for. A flow in which the app gets one has to show the question.
+
+## How a flow is made
+
+A flow is a Playwright test in `flows/`, without a browser. It runs steps from `steps/`, which are files of [Maestro](https://docs.maestro.dev), and checks what Maestro cannot see. A step names the app's own sentence by its id, with `_` for the dot: `${welcome_create}` is `welcome.create`. A name in capitals is a value that the flow gives.
+
+## Run them
+
+`.github/workflows/phone-flows.yml` runs them each night and by hand, with all flows or only those you name:
+
+```sh
+gh workflow run phone-flows.yml -f flows="sign-up sign-in"
+```
+
+A run that finds its app in the cache, because only flows changed, builds none. The report, with films of the steps and the phone's log for a flow that failed, is the file `phone-flows-android` of the run for 7 days.
+
+Here you need Rust, Postgres with `DATABASE_URL`, Maestro, the Android SDK with an x86_64 emulator that runs, and the NDK that `scripts/build-native.sh` names. Then, from the root of the repository:
+
+```sh
+cargo build --locked -p ws-api --example test_hub
+export WS_TEST_HUB_BIN=$PWD/target/debug/examples/test_hub
+apps/mobile/e2e/phone/build-android.sh .        # makes app.apk, and apps/mobile/android anew
+adb install app.apk
+pnpm --filter @whitespace/mobile test:phone sign-up
+```
+
+The app is a release build for the hub at port 20080 of the phone itself, which `adb reverse` leads to the test hub. Only a build with `WS_HUB_ON_THIS_PHONE` may use `http:`, and only to 127.0.0.1.
+
+## Decisions
+
+- **Maestro taps, Playwright runs.** Rejected: Detox, which needs its own code in the app it tests; Appium, a server and a driver more to pin; `adb` alone, which knows no element of the screen; and Maestro's own runner, which starts no hub and reads no property of Android.
+- **No second try.** A flow that passes only on the second is a failure to look into. Only the build of the app runs again when it fails, for a download that a server refused. Nothing waits for this workflow until it has been steady for two weeks.
+- **Nightly, not on a pull request.** Building the app alone takes about ten minutes, and an emulator fails for reasons of its own.
+- **The image of the phone is not pinned by checksum.** `sdkmanager` compares it with the SHA-1 in Google's index, as Gradle does with the SDK in `android.yml`. Its name fixes the version of Android and not the revision.
+
+## What they do not show
+
+- Maestro puts text into a field without the keys of the keyboard. So a flow checks what the keyboard is told of the field, and not what a keyboard does with it.
+- The flows cannot say what happens on a phone where the app's own view for the words fails.
+- An emulator has no secure hardware. The key store is Android's software one.
+- The build is signed with a key that everybody has, and it is not the one from the store.

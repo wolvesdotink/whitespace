@@ -1,0 +1,5 @@
+appId: ink.wolves.whitespace
+---
+- tapOn: ${welcome_signIn}
+- tapOn:
+    id: phrase
