@@ -389,9 +389,7 @@ async fn within_limit(
     .fetch_all(&mut *conn)
     .await?;
     // Not stored: a clock that steps back finds the count of its own day.
-    let clock = directory(state)?.peek_hub_clock(&mut *conn).await?;
-    let clock = i64::try_from(clock.as_secs()).unwrap_or(i64::MAX);
-    let day = clock.div_euclid(DAY_SECS);
+    let (day, left) = today(state, conn).await?;
     let ids: Vec<Vec<u8>> = stocked
         .iter()
         .map(|device| fetch_id(caller, device, day))
@@ -408,12 +406,20 @@ async fn within_limit(
     .fetch_all(conn)
     .await?;
     if counted.is_empty() && !stocked.is_empty() {
-        let left = DAY_SECS.saturating_sub(clock.rem_euclid(DAY_SECS));
-        let left = Duration::from_secs(u64::try_from(left).unwrap_or(0));
         return Err(Failure::Limited(RateLimited::new(left)));
     }
     devices.retain(|device| counted.contains(&fetch_id(caller, device, day)));
     Ok(())
+}
+
+/// The day of the hub clock, and how long it still lasts. The reading is not
+/// stored.
+pub async fn today(state: &AppState, conn: &mut PgConnection) -> Result<(i64, Duration), Failure> {
+    let clock = directory(state)?.peek_hub_clock(conn).await?;
+    let clock = i64::try_from(clock.as_secs()).unwrap_or(i64::MAX);
+    let left = DAY_SECS.saturating_sub(clock.rem_euclid(DAY_SECS));
+    let left = Duration::from_secs(u64::try_from(left).unwrap_or(0));
+    Ok((clock.div_euclid(DAY_SECS), left))
 }
 
 /// The name of a count. A hash keeps the ids out of plain sight, no more:

@@ -4,7 +4,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use openmls::group::LeafNodeLifetimePolicy;
+use openmls::group::{LeafNodeLifetimePolicy, ProcessMessageError, StageCommitError};
 use openmls::prelude::{
     ContentType, CreationFromExternalError, GroupId, KeyPackage, KeyPackageRef, LeafNode,
     LeafNodeIndex, Lifetime, MlsGroup, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn,
@@ -12,9 +12,10 @@ use openmls::prelude::{
     ProtocolMessage, RatchetTreeIn, Sender, StagedCommit, StagedWelcome, WelcomeError,
     tls_codec::{Deserialize as _, Serialize as _, VLBytes},
 };
+use openmls::treesync::errors::ApplyUpdatePathError;
 use openmls_traits::{OpenMlsProvider as _, signatures::Signer as _};
 use serde::{Deserialize, Serialize};
-use ws_crypto::{SymmetricKey, random_bytes};
+use ws_crypto::{ContentHasher, SymmetricKey, random_bytes};
 use ws_protocol::message::{
     Attachment, Evidence, Message, MessageId, ReplyTo, encode_attachment, encode_group_name,
     encode_text, evidence, frank, open,
@@ -138,7 +139,10 @@ pub enum Content {
     /// a direct chat in the tree. A hub that lies here needs a member who
     /// brings a third account in, whom the app shows. Rejected: a mark in the
     /// group context, which may hold no extension (messaging section 8.7).
-    Welcome(Vec<u8>, Vec<u8>, bool),
+    ///
+    /// The last value is what it replaces as the hub says. It counts only if the
+    /// id of the conversation says so too, see [`Messenger::replaces`].
+    Welcome(Vec<u8>, Vec<u8>, bool, Option<Replaces>),
     /// A proposal by which an account leaves.
     Leave(Vec<u8>),
     /// The notice of a revoked device. It proves nothing: the app forgets
@@ -147,6 +151,9 @@ pub enum Content {
     DeviceRevoked(KeyId),
     /// The notice of a deleted account.
     AccountDeleted(AccountId),
+    /// The notice that a group was started in place of this one without this
+    /// account, which is its own (messaging section 8.10).
+    Replaced(AccountId),
 }
 
 /// What an entry of the queue led to.
@@ -176,6 +183,9 @@ pub enum Outcome {
     DevicesGo,
     /// The own account left, or a commit removed this device.
     Ended,
+    /// The hub says that others go on in a group without this account. Nothing
+    /// changes here: who did not go there still reads what is sent.
+    LeftOut,
     /// It came before, or changes nothing, so there is nothing to show.
     Repeated,
     /// The entry is lost, and the conversation goes on.
@@ -195,6 +205,62 @@ pub struct Creation {
     pub commit: Vec<u8>,
     /// Its welcome.
     pub welcome: Vec<u8>,
+    /// The conversation that it takes the place of.
+    pub replaces: Option<Replaces>,
+}
+
+/// What a replacement takes the place of (messaging section 8.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "StoredReplaces", into = "StoredReplaces")]
+pub struct Replaces {
+    /// The conversation that is over.
+    pub group: ConversationId,
+    /// The account that is left out.
+    pub without: Option<AccountId>,
+}
+
+/// What the hash that names a replacement begins with.
+const REPLACEMENT_CONTEXT: &[u8] = b"whitespace/messaging/v1/replacement";
+
+impl Replaces {
+    /// The id of a replacement: `random`, and the rest a hash of that and of
+    /// what it replaces. So nobody can say later of another conversation that it
+    /// is one.
+    fn id(&self, random: [u8; 8]) -> ConversationId {
+        let mut hasher = ContentHasher::new();
+        let without = self.without.as_ref().map(|one| &one.as_bytes()[..]);
+        for part in [REPLACEMENT_CONTEXT, &random, &self.group] {
+            hasher.update(part);
+        }
+        hasher.update(without.unwrap_or_default());
+        let mut id = *hasher.finalize().as_bytes();
+        for (byte, random) in id.iter_mut().zip(random) {
+            *byte = random;
+        }
+        id
+    }
+
+    /// Whether whoever chose `id` meant this.
+    fn is_meant(&self, id: &ConversationId) -> bool {
+        let random = id.first_chunk();
+        random.is_some_and(|random| self.id(*random) == *id)
+    }
+}
+
+type StoredReplaces = (ConversationId, Option<[u8; 16]>);
+
+impl From<StoredReplaces> for Replaces {
+    fn from((group, without): StoredReplaces) -> Self {
+        let without = without.map(AccountId::from_bytes);
+        Self { group, without }
+    }
+}
+
+impl From<Replaces> for StoredReplaces {
+    fn from(replaces: Replaces) -> Self {
+        let without = replaces.without.map(|account| *account.as_bytes());
+        (replaces.group, without)
+    }
 }
 
 /// What the app sends to the hub for a conversation.
@@ -217,7 +283,7 @@ pub enum Request {
 /// answers `epoch_conflict` before it looks for any of them if it knows the
 /// group of a creation or has left the epoch of a commit. So a request with
 /// such an answer was not taken before either.
-const FINAL: [&str; 16] = [
+const FINAL: [&str; 17] = [
     "malformed",
     "over_limit",
     "unsupported_algorithm",
@@ -234,6 +300,7 @@ const FINAL: [&str; 16] = [
     "post_quantum_guard",
     "thread_exists",
     "thread_closed",
+    "already_replaced",
 ];
 
 /// How many key packages a device keeps the private keys of. Each is about
@@ -285,6 +352,9 @@ pub enum MessengerError {
     TreeHashMismatch,
     /// MLS refuses it: it is old, does not decrypt or has a wrong signature.
     Mls,
+    /// A commit whose membership tag and signature are right, and whose secrets
+    /// or confirmation tag are not. The hub cannot see that.
+    BadCommit,
     /// A key package fails its checks.
     Package(#[from] KeyPackageCheckError),
     /// A leaf or the group fails its checks.
@@ -295,6 +365,19 @@ pub enum MessengerError {
     Text(PublishCode),
     /// The device holds the keys of [`MOST_PACKAGES`].
     TooManyPackages,
+}
+
+impl MessengerError {
+    /// Whether nobody but its committer can have caused that a commit is refused
+    /// for this. A certificate also rests on the time and on what the directory
+    /// said.
+    fn blames(&self) -> bool {
+        match self {
+            Self::BadCommit => true,
+            Self::Group(error) => !matches!(error, Error::CertificateInvalid(..) | Error::Provider),
+            _ => false,
+        }
+    }
 }
 
 type Result<T, E = MessengerError> = std::result::Result<T, E>;
@@ -308,12 +391,18 @@ struct Chat {
     /// confirms. No earlier welcome may start the ratchets again.
     epoch: u64,
     stuck: bool,
+    /// The other account whose commit this device refused, if it is known to be
+    /// at fault.
+    refused: Option<[u8; 16]>,
     /// The devices that have to go, by the id of the key.
     marks: Vec<([u8; 32], Mark)>,
-    /// The accounts that lost their last device to a revocation, so a new one
-    /// may come (messaging section 7.7).
+    /// The accounts that may come back without a device here: those that lost
+    /// the last one to a revocation (messaging section 7.7), and those that a
+    /// replacement did not reach yet (section 8.10).
     lost: BTreeSet<[u8; 16]>,
     leave: Leave,
+    /// What it takes the place of, as its id says.
+    replaces: Option<Replaces>,
 }
 
 /// What [`Messenger::advance`] is to do beside removing who has to go.
@@ -490,14 +579,56 @@ impl<R: Records> Messenger<R> {
         packages: &[Vec<u8>],
         basis: Basis<'_, '_>,
     ) -> Result<Unsaved<ConversationId>> {
+        self.start(None, with, group, packages, basis)
+    }
+
+    /// Starts a conversation in place of one that is over, as
+    /// [`create`](Self::create) does, with everybody who belongs to it. One of
+    /// them has to have a device among `packages`. Any member brings in the
+    /// others later, with [`change`](Self::change).
+    ///
+    /// It leaves out nobody or the account that [`blamed`](Self::blamed) names,
+    /// and nobody of a direct chat. This device need not know the old
+    /// conversation, as after a restore. The caller knows what the hub has to
+    /// say: that the old one is over, and who is on the list of a thread, of
+    /// which nobody is left out either.
+    pub fn replace(
+        &self,
+        replaces: Replaces,
+        with: &[AccountId],
+        group: bool,
+        packages: &[Vec<u8>],
+        basis: Basis<'_, '_>,
+    ) -> Result<Unsaved<ConversationId>> {
+        self.start(Some(replaces), with, group, packages, basis)
+    }
+
+    fn start(
+        &self,
+        replaces: Option<Replaces>,
+        with: &[AccountId],
+        group: bool,
+        packages: &[Vec<u8>],
+        basis: Basis<'_, '_>,
+    ) -> Result<Unsaved<ConversationId>> {
         self.operate(|| {
             let (added, devices) = self.packages(packages, basis)?;
             let expected: BTreeSet<_> = with.iter().copied().collect();
             let with = direct(&expected).filter(|_| !group);
-            if expected.is_empty() || self.others(&devices) != expected {
+            let there = self.others(&devices);
+            let missing: BTreeSet<_> = expected.difference(&there).copied().collect();
+            let fits = match &replaces {
+                None => missing.is_empty(),
+                Some(replaces) => self.may_replace(replaces, &expected, with)?,
+            };
+            if there.is_empty() || !there.is_subset(&expected) || !fits {
                 return Err(MessengerError::WrongDevices);
             }
-            let id: ConversationId = random_bytes().map_err(|_| StateError::Random)?;
+            let id = match &replaces {
+                None => random_bytes(),
+                Some(replaces) => random_bytes().map(|random| replaces.id(random)),
+            };
+            let id: ConversationId = id.map_err(|_| StateError::Random)?;
             let (state, own) = (&self.state, &self.identity);
             let mut group = MlsGroup::builder()
                 .with_group_id(GroupId::from_slice(&id))
@@ -517,15 +648,35 @@ impl<R: Records> Messenger<R> {
                 tree: tree.tls_serialize_detached().map_err(mls)?,
                 commit,
                 welcome: welcome.ok_or(MessengerError::Mls)?,
+                replaces,
             };
             state.put(Kind::Request, &id, &Request::Create(creation))?;
             let chat = Chat {
                 with,
+                lost: missing.iter().map(|one| *one.as_bytes()).collect(),
+                replaces,
                 ..Chat::default()
             };
             state.put(Kind::Conversation, &id, &chat)?;
             Ok(id)
         })
+    }
+
+    /// Whether a conversation with `accounts`, a direct chat `with` one or a
+    /// group, can take the place of the old one by what this device knows of it.
+    fn may_replace(
+        &self,
+        replaces: &Replaces,
+        accounts: &BTreeSet<AccountId>,
+        with: Option<[u8; 16]>,
+    ) -> Result<bool> {
+        let old: Option<Chat> = self.state.get(Kind::Conversation, &replaces.group)?;
+        let refused = old.as_ref().and_then(|old| old.refused);
+        let out = replaces.without.is_none_or(|out| {
+            with.is_none() && refused == Some(*out.as_bytes()) && !accounts.contains(&out)
+        });
+        let same = old.is_none_or(|old| old.with == with);
+        Ok(out && same && !accounts.contains(&self.account))
     }
 
     /// Key packages that this device may add, and their devices. No exception
@@ -596,7 +747,10 @@ impl<R: Records> Messenger<R> {
 
     /// Takes the hub's answer to the [`request`](Self::request): `None` if it
     /// took it, or the code of its refusal. A commit that it refused for good
-    /// is dropped, and a leave that it knows is done.
+    /// is dropped, and a leave that it knows is done. Whom the dropped commit
+    /// brings in stops to be [`missing`](Self::missing) if they left or were
+    /// taken out meanwhile. The hub names one of them alone, so bring them in
+    /// with a commit for each.
     ///
     /// Any other refusal changes nothing. After `epoch_conflict` the queue
     /// tells which commit counted, and it can be this one.
@@ -618,6 +772,14 @@ impl<R: Records> Messenger<R> {
                     return self.end(id, chat, group);
                 }
                 Some(Request::Commit { .. }) if refused || suspended => {
+                    if matches!(refusal, Some("account_left" | "not_founder")) {
+                        let adds = group.pending_commit().into_iter();
+                        for add in adds.flat_map(StagedCommit::add_proposals) {
+                            let leaf = add.add_proposal().key_package().leaf_node();
+                            chat.lost.remove(named(leaf, 0)?.account.as_bytes());
+                        }
+                        self.state.put(Kind::Conversation, id, &chat)?;
+                    }
                     group.clear_pending_commit(&self.state)?;
                 }
                 Some(Request::Leave(_)) if known => {
@@ -640,9 +802,10 @@ impl<R: Records> Messenger<R> {
 
     /// The other accounts in a conversation: those with a device in it that does
     /// not leave, and those that lost the last one to a revocation and come back
-    /// with the next.
+    /// with the next. Where this device cannot go on, those of its last good
+    /// state.
     pub fn accounts(&self, id: &ConversationId) -> Result<BTreeSet<AccountId>> {
-        let (chat, group) = self.chat(id)?;
+        let (chat, group) = self.last(id)?;
         let there = leaves(&group).map(|(i, leaf)| named(leaf, i));
         let there = there.collect::<Result<Vec<_>>>()?;
         let stay = there
@@ -652,6 +815,26 @@ impl<R: Records> Messenger<R> {
         accounts.extend(chat.lost.iter().copied().map(AccountId::from_bytes));
         accounts.remove(&self.account);
         Ok(accounts)
+    }
+
+    /// The accounts among them that have no device here and that any member may
+    /// bring in with [`change`](Self::change).
+    pub fn missing(&self, id: &ConversationId) -> Result<BTreeSet<AccountId>> {
+        let lost = self.last(id)?.0.lost.into_iter();
+        Ok(lost.map(AccountId::from_bytes).collect())
+    }
+
+    /// What a conversation takes the place of, and whom it leaves out, as whoever
+    /// started it meant it (messaging section 8.10).
+    pub fn replaces(&self, id: &ConversationId) -> Result<Option<Replaces>> {
+        Ok(self.last(id)?.0.replaces)
+    }
+
+    /// The other account whose commit this device refused (messaging section
+    /// 8.9). `None` also if the hub can be the cause: it changed the commit, held
+    /// back a proposal, or its word about a device decided.
+    pub fn blamed(&self, id: &ConversationId) -> Result<Option<AccountId>> {
+        Ok(self.last(id)?.0.refused.map(AccountId::from_bytes))
     }
 
     /// Makes the [`request`](Self::request) that a conversation needs: a commit
@@ -864,8 +1047,8 @@ impl<R: Records> Messenger<R> {
                 return Ok(Outcome::Repeated);
             }
             let result = match content {
-                Content::Welcome(welcome, tree, group) => {
-                    self.join(id, welcome, tree, *group, basis)
+                Content::Welcome(welcome, tree, group, replaces) => {
+                    self.join(id, (welcome, tree), *group, *replaces, basis)
                 }
                 Content::Message(sender, bytes) => self.receive(id, *sender, bytes, received_at),
                 Content::Commit(bytes) => self.commit(id, bytes, received_at, basis),
@@ -873,6 +1056,7 @@ impl<R: Records> Messenger<R> {
                 Content::DeviceRevoked(_) | Content::AccountDeleted(_) => {
                     self.notice(id, content, basis)
                 }
+                Content::Replaced(account) => self.left_out(id, *account),
             };
             // OpenMLS can blame the entry for a failure of the store.
             if let Some(failure) = self.state.take_failure() {
@@ -887,10 +1071,17 @@ impl<R: Records> Messenger<R> {
                 }
                 Ok(outcome) => outcome,
             };
-            if let Outcome::Stuck(_) = outcome {
+            if let Outcome::Stuck(error) = &outcome {
                 self.state.discard();
-                let (mut chat, _) = self.chat(id)?;
+                let (mut chat, group) = self.chat(id)?;
                 chat.stuck = true;
+                if let Content::Commit(bytes) = content
+                    && error.blames()
+                {
+                    let committer = committer(&group, bytes);
+                    let other = committer.filter(|account| *account != self.account);
+                    chat.refused = other.map(|account| *account.as_bytes());
+                }
                 self.state.remove(Kind::Request, id)?;
                 self.state.put(Kind::Conversation, id, &chat)?;
             }
@@ -942,7 +1133,7 @@ impl<R: Records> Messenger<R> {
         if let Some(message) = message {
             let skip = LeafNodeLifetimePolicy::Skip;
             let message = group.process_message_with_lifetime_policy(&self.state, message, skip);
-            let message = message.map_err(mls)?;
+            let message = message.map_err(refusal)?;
             let committer = message.sender().clone();
             let ProcessedMessageContent::StagedCommitMessage(staged) = message.into_content()
             else {
@@ -1140,6 +1331,17 @@ impl<R: Records> Messenger<R> {
         Ok(outcome)
     }
 
+    /// The notice counts also where this device is stuck, as that is when others
+    /// start again.
+    fn left_out(&self, id: &ConversationId, account: AccountId) -> Result<Outcome> {
+        let chat: Option<Chat> = self.state.get(Kind::Conversation, id)?;
+        match chat {
+            None => Err(MessengerError::UnknownConversation),
+            Some(_) if account != self.account => Err(MessengerError::WrongDevices),
+            Some(_) => Ok(Outcome::LeftOut),
+        }
+    }
+
     /// Deletes the group with its keys. What stays says from which epoch on a
     /// welcome counts.
     fn end(&self, id: &ConversationId, mut chat: Chat, mut group: MlsGroup) -> Result<()> {
@@ -1197,9 +1399,9 @@ impl<R: Records> Messenger<R> {
     fn join(
         &self,
         id: &ConversationId,
-        welcome: &[u8],
-        tree: &[u8],
+        (welcome, tree): (&[u8], &[u8]),
         of_group: bool,
+        replaces: Option<Replaces>,
         basis: Basis<'_, '_>,
     ) -> Result<Outcome> {
         let MlsMessageBodyIn::Welcome(welcome) = message(welcome)?.extract() else {
@@ -1242,9 +1444,21 @@ impl<R: Records> Messenger<R> {
         if *group.group_id() != name || epoch == 0 || extended || !later {
             return Err(MessengerError::Mls);
         }
+        let (replaces, mut lost) = match replaces {
+            Some(claim) => self.meant(id, claim)?,
+            None => (None, BTreeSet::new()),
+        };
+        // Who comes in later cannot tell who is missing from whom the founder
+        // took out before.
+        if with.is_some() || epoch != 1 {
+            lost.clear();
+        }
+        lost.retain(|account| !others.contains(account));
         let mut chat = Chat {
             with,
             epoch,
+            lost: lost.iter().map(|one| *one.as_bytes()).collect(),
+            replaces,
             ..Chat::default()
         };
         for (_, device, mark) in there {
@@ -1254,6 +1468,30 @@ impl<R: Records> Messenger<R> {
         self.state.remove(Kind::Request, id)?;
         self.state.put(Kind::Conversation, id, &chat)?;
         Ok(Outcome::Joined(with.map(AccountId::from_bytes)))
+    }
+
+    /// What the replacement `id` replaces, if the hub's `claim` about the old
+    /// conversation is true, and who belongs to it by the last good state of that.
+    /// Whom it leaves out this device finds by itself among them.
+    fn meant(
+        &self,
+        id: &ConversationId,
+        claim: Replaces,
+    ) -> Result<(Option<Replaces>, BTreeSet<AccountId>)> {
+        let mut accounts = match self.accounts(&claim.group) {
+            Err(MessengerError::UnknownConversation) => BTreeSet::new(),
+            accounts => accounts?,
+        };
+        let meant = [claim.without, None]
+            .into_iter()
+            .chain(accounts.iter().copied().map(Some))
+            .map(|without| Replaces { without, ..claim })
+            .find(|replaces| replaces.is_meant(id));
+        match meant {
+            None => accounts.clear(),
+            Some(Replaces { without, .. }) => accounts.retain(|one| Some(*one) != without),
+        }
+        Ok((meant, accounts))
     }
 
     /// Encrypts a text message for the hub. `message` is 16 fresh random
@@ -1341,13 +1579,18 @@ impl<R: Records> Messenger<R> {
 
     /// A conversation this device can go on in.
     fn chat(&self, id: &ConversationId) -> Result<(Chat, MlsGroup)> {
+        let last = self.last(id)?;
+        if last.0.stuck {
+            return Err(MessengerError::Stuck);
+        }
+        Ok(last)
+    }
+
+    /// The last good state of a conversation, also of one that is stuck.
+    fn last(&self, id: &ConversationId) -> Result<(Chat, MlsGroup)> {
         let chat: Option<Chat> = self.state.get(Kind::Conversation, id)?;
         let group = MlsGroup::load(&self.state, &GroupId::from_slice(id))?;
-        match chat.zip(group) {
-            None => Err(MessengerError::UnknownConversation),
-            Some((chat, _)) if chat.stuck => Err(MessengerError::Stuck),
-            Some(both) => Ok(both),
-        }
+        chat.zip(group).ok_or(MessengerError::UnknownConversation)
     }
 
     /// The accounts of `devices` beside the own one.
@@ -1385,6 +1628,19 @@ fn checked(leaf: &LeafNode, index: u32, basis: Basis<'_, '_>) -> Result<(Device,
     };
     let mark = inspect_leaf(leaf, index, &|_| answer, basis.now)?;
     Ok((device, mark))
+}
+
+/// The account that a commit for the epoch of `group` names as its sender. It
+/// is true only once the tag and the signature held.
+fn committer(group: &MlsGroup, commit: &[u8]) -> Option<AccountId> {
+    let ProtocolMessage::PublicMessage(commit) = current(group, commit).ok()? else {
+        return None;
+    };
+    let Sender::Member(index) = commit.sender() else {
+        return None;
+    };
+    let leaf = group.public_group().leaf(*index)?;
+    Some(named(leaf, index.u32()).ok()?.account)
 }
 
 /// The leaves of a group that passes every check, with their marks.
@@ -1427,6 +1683,23 @@ fn message(bytes: &[u8]) -> Result<MlsMessageIn> {
 
 fn serialize(message: &MlsMessageOut) -> Result<Vec<u8>> {
     message.tls_serialize_detached().map_err(mls)
+}
+
+/// Why OpenMLS refuses a commit. It checks the tag and the signature before any
+/// of what counts as [`MessengerError::BadCommit`] here, which is what only a
+/// member can see: the hub checks the rest (messaging section 8.7).
+fn refusal<E>(error: ProcessMessageError<E>) -> MessengerError {
+    match error {
+        ProcessMessageError::InvalidCommit(
+            StageCommitError::ConfirmationTagMismatch
+            | StageCommitError::UpdatePathError(
+                ApplyUpdatePathError::MissingCiphertext
+                | ApplyUpdatePathError::UnableToDecrypt
+                | ApplyUpdatePathError::PathMismatch,
+            ),
+        ) => MessengerError::BadCommit,
+        _ => MessengerError::Mls,
+    }
 }
 
 /// Hides an error of OpenMLS, whose text can quote a message.

@@ -5,7 +5,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ApiClient, createApiClient, type FetchFunction } from "@whitespace/api-client";
+import {
+  type ApiClient,
+  type components,
+  createApiClient,
+  type FetchFunction,
+} from "@whitespace/api-client";
 import {
   directoryAddresses,
   type GroupResult,
@@ -34,6 +39,7 @@ import { problem } from "./world.ts";
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
+type QueuePage = components["schemas"]["QueuePage"];
 let crypto: WhitespaceCrypto;
 let hub: TestHub;
 
@@ -649,11 +655,7 @@ test("a start that nobody can answer says so, and one that fell behind makes way
   const id = await alice.start(accountText);
   await bob.sync();
   // The hub drops entries after 30 days: this stands in for its word.
-  bob.fetch = async (input, init) => {
-    const answer = await globalThis.fetch(input, init);
-    if (init?.method !== "GET" || !String(input).endsWith("/queue")) return answer;
-    return Response.json({ ...(await answer.json()), fell_behind: [id] });
-  };
+  bob.fetch = rewritten((page) => ({ ...page, fell_behind: [id] }));
   bob.stop();
   await (await bob.messages()).send(id, "Still there?");
   await bob.sync();
@@ -664,6 +666,86 @@ test("a start that nobody can answer says so, and one that fell behind makes way
   await alice.sync();
   expect(await alice.shown(next)).toEqual(["received: Here again."]);
   expect(await alice.start(accountText)).toBe(next);
+});
+
+/** Answers what the hub says to a read of the queue, changed by `change`. */
+function rewritten(change: (page: QueuePage) => QueuePage): FetchFunction {
+  return async (input, init) => {
+    const answer = await globalThis.fetch(input, init);
+    if (init?.method !== "GET" || !String(input).endsWith("/queue")) return answer;
+    return Response.json(change(await answer.json()));
+  };
+}
+
+test("a member adds a device again that refused its welcome or fell behind", async () => {
+  const [alice, bob, cleo] = [
+    new Device(await newAccount(crypto, hub)),
+    new Device(await newAccount(crypto, hub)),
+    new Device(await newAccount(crypto, hub)),
+  ];
+  const { accountText } = bob.session;
+  await bob.sync();
+
+  const never = await alice.start(accountText);
+  const cut = (entry: QueuePage["entries"][number]) => ({
+    ...entry,
+    data: entry.data.slice(0, -4),
+  });
+  bob.fetch = rewritten((page) => ({ ...page, entries: page.entries.map(cut) }));
+  bob.stop();
+  await bob.sync();
+  expect(await bob.states()).toEqual([]);
+  bob.fetch = undefined;
+  bob.stop();
+
+  const lost = await cleo.start(accountText);
+  await cleo.say(lost, "Before.");
+  await bob.sync();
+  bob.fetch = rewritten((page) => ({ ...page, fell_behind: [lost] }));
+  bob.stop();
+  await bob.sync();
+  expect(await bob.states()).toEqual(["behind"]);
+  bob.fetch = undefined;
+  bob.stop();
+
+  // Each member waits up to a minute, so that not all of them add it.
+  await cleo.say(lost, "While Bob is out.");
+  await alice.sync();
+  await bob.sync();
+  expect(await bob.states()).toEqual(["behind"]);
+  for (const member of [alice, cleo]) {
+    member.ahead = 61;
+    await member.sync();
+  }
+  await bob.sync();
+  expect(await bob.states()).toEqual(["open", "open"]);
+  await alice.say(never, "Now you are in.");
+  await bob.sync();
+  await bob.say(lost, "Back.");
+  await cleo.sync();
+  expect(await bob.shown(never)).toEqual(["received: Now you are in."]);
+  expect(await bob.shown(lost)).toEqual(["received: Before.", "sent: Back."]);
+  // For the people in it nobody came or went.
+  expect(await alice.shown(never)).toEqual(["sent: Now you are in."]);
+  expect(await cleo.shown(lost)).toEqual([
+    "sent: Before.",
+    "sent: While Bob is out.",
+    "received: Back.",
+  ]);
+});
+
+test("a device that fell behind and is in the conversation no more does not wait to come back", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const bob = new Device(await newAccount(crypto, hub));
+  await bob.sync();
+  const id = await alice.start(bob.session.accountText);
+  await bob.sync();
+  const page = rewritten((page) => ({ ...page, fell_behind: [id] }));
+  bob.fetch = async (input, init) =>
+    String(input).endsWith(`${id}/lost`) ? problem(403, "not_a_member") : page(input, init);
+  bob.stop();
+  await bob.sync();
+  expect(await bob.states()).toEqual(["ended"]);
 });
 
 test("a block that comes before a join stops the messages, and an unblock brings all devices back", async () => {

@@ -198,8 +198,8 @@ classes! {
     /// Sending messages to MLS groups. The API server also bounds how much of
     /// the account budget goes to one group.
     MessageSend = "message_send",
-    /// Reading and acknowledging a device's queue, and the tree for a welcome
-    /// in it.
+    /// Reading and acknowledging a device's queue, the tree for a welcome in
+    /// it, and what a device says of its place in a group.
     MessageQueue = "message_queue",
     /// The payment provider's webhooks. They name no account, so only the
     /// client budget applies.

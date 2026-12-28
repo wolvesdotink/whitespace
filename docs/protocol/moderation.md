@@ -116,7 +116,7 @@ A member of a conversation reports messages that one other account sent there. T
 - Every other member follows section 1.
 - A hub takes a body of up to 2 MiB, unless it is set otherwise, and answers a larger one with 413. Twenty texts fit, and a photo adds no more than its reference. Twenty messages that a changed client padded may not: the reporter then sends them in several reports.
 
-The hub takes the report only if the reporter's account is in the conversation, or is one of the two of a direct chat, also after it left. It asks that first, and answers everybody else `conversation_not_found`, whether the messages are genuine or not. Then it checks each message by section 12.4 of messaging and believes nothing that it cannot check. A message that its tag does not prove, that holds neither a text nor a photo or answer to a story, or that stands there twice refuses the whole report, and the hub stores nothing: `invalid_report` with the `pointer` of the first such message, `/messages/3`, counted from 0.
+The hub takes the report only if the reporter's account is in the conversation or in one that replaces it (section 8.10 of messaging), or is one of the two of a direct chat, also after it left. It asks that first, and answers everybody else `conversation_not_found`, whether the messages are genuine or not. Then it checks each message by section 12.4 of messaging and believes nothing that it cannot check. A message that its tag does not prove, that holds neither a text nor a photo or answer to a story, or that stands there twice refuses the whole report, and the hub stores nothing: `invalid_report` with the `pointer` of the first such message, `/messages/3`, counted from 0.
 
 The case keeps of each message its text, its id, when the hub took it, and which message it answers: its id if the same account sent it, otherwise only that it was somebody else's, or that it was a story. It keeps neither the conversation, the sender's device, the epoch, the tag, the opening key nor the account of whoever wrote the message it answers, nor the id of the story. They have done their work once the check passed.
 
@@ -126,7 +126,7 @@ A report of the same messages by another member joins the open case. Any other c
 
 Nobody in the conversation learns of the report from the hub, and no answer, notice, statement or export says who reported. But only the members of a conversation got its messages, so between two people the other one can guess it, and in a group they can guess that it was one of its members. A client MUST say so before it sends the report. It MUST also say that the chosen messages, and no others, go to the moderators.
 
-Once everybody has left a conversation, the hub has deleted it (section 7.8 of messaging) and answers `conversation_not_found`. The same holds for a person who left a group or was taken out of it. A client SHOULD say, before a person ends a conversation or leaves a group, that they report first.
+Once everybody has left a conversation and no other replaces it, the hub has deleted it (section 7.8 of messaging) and answers `conversation_not_found`. The same holds for a person who left a group or was taken out of it. A client SHOULD say, before a person ends a conversation or leaves a group, that they report first.
 
 ## 2. The queue
 

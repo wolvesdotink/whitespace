@@ -38,7 +38,7 @@ const OVER = {
   behind: "messages.over.behind",
   refused: "messages.over.refused",
   ended: "messages.over.stopped",
-  stuck: "messages.over.stopped",
+  stuck: "messages.over.behind",
   restored: "messages.over.restored",
 } as const satisfies Record<OverState, MessageId>;
 
@@ -49,7 +49,7 @@ export const GROUP_OVER = {
   behind: "messages.group.over.behind",
   refused: "messages.group.over.refused",
   ended: "messages.group.over.ended",
-  stuck: "messages.group.over.stopped",
+  stuck: "messages.group.over.behind",
   restored: "messages.group.over.restored",
 } as const satisfies Record<OverState, MessageId>;
 

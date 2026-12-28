@@ -981,6 +981,7 @@ export const messagingProblemCodes = [
   "not_founder",
   "account_left",
   "thread_exists",
+  "already_replaced",
   "thread_closed",
   "over_limit",
   "epoch_conflict",

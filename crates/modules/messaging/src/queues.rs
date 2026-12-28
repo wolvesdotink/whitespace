@@ -11,6 +11,7 @@ use ws_protocol::{AccountId, KeyId, UnixTime};
 
 use crate::error::Failure;
 use crate::groups::columns;
+use crate::lost::{self, Waiting};
 use crate::store::{self, Tx};
 
 /// How long an entry waits (messaging section 8.5).
@@ -43,16 +44,20 @@ pub enum EntryKind {
     /// account, or the account belongs no more to the thread that the group
     /// carries. In that case it is told too.
     AccountDeleted,
+    /// A group was started in place of this one, without the account that
+    /// reads this (messaging section 8.10).
+    Replaced,
 }
 
 impl EntryKind {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Message,
         Self::Commit,
         Self::Leave,
         Self::Welcome,
         Self::DeviceRevoked,
         Self::AccountDeleted,
+        Self::Replaced,
     ];
 
     const fn as_str(self) -> &'static str {
@@ -63,27 +68,29 @@ impl EntryKind {
             Self::Welcome => "welcome",
             Self::DeviceRevoked => "device_revoked",
             Self::AccountDeleted => "account_deleted",
+            Self::Replaced => "replaced",
         }
     }
 
     /// Whether the entry is dropped when its group has no room. A welcome
     /// is the way back into a group, and a notice makes a device remove
-    /// somebody who still holds the keys, so both always get in.
+    /// somebody who still holds the keys, or says that the others went on
+    /// elsewhere, so both always get in.
     const fn needs_room(self) -> bool {
         match self {
             Self::Message | Self::Commit | Self::Leave => true,
-            Self::Welcome | Self::DeviceRevoked | Self::AccountDeleted => false,
+            Self::Welcome | Self::DeviceRevoked | Self::AccountDeleted | Self::Replaced => false,
         }
     }
 }
 
 /// Makes the queues that `devices` do not have yet, and locks theirs and
-/// those of the members of `group`, in the order of the ids. All queues of a
+/// those of the members of `groups`, in the order of the ids. All queues of a
 /// request come from one statement, so two people who write to each other for
 /// the first time at the same moment do not wait for each other in a circle.
 pub async fn lock_all(
     conn: &mut PgConnection,
-    group: &[u8],
+    groups: &[&[u8]],
     devices: &[(KeyId, AccountId)],
 ) -> Result<(), sqlx::Error> {
     let (keys, accounts) = columns(devices);
@@ -98,10 +105,10 @@ pub async fn lock_all(
     .await?;
     sqlx::query(
         "SELECT 1 FROM messaging.queues WHERE device_key_id = ANY($2) OR device_key_id IN \
-         (SELECT device_key_id FROM messaging.members WHERE group_id = $1) \
+         (SELECT device_key_id FROM messaging.members WHERE group_id = ANY($1)) \
          ORDER BY device_key_id FOR UPDATE",
     )
-    .bind(group)
+    .bind(groups)
     .bind(&keys)
     .execute(conn)
     .await?;
@@ -110,7 +117,8 @@ pub async fn lock_all(
 
 /// The devices that get an entry of this `kind` that `group` receives,
 /// without those in `except`, and only those of the accounts `among`, if there
-/// are any named. An account that left gets no message (messaging section 7.8).
+/// are any named. An account that left gets no message (messaging section 7.8),
+/// and a device that goes on in a replacement gets nothing (section 8.10).
 /// A revoked device among them loses its queue in the end.
 pub async fn recipients(
     conn: &mut PgConnection,
@@ -121,7 +129,7 @@ pub async fn recipients(
 ) -> Result<Vec<Vec<u8>>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT device_key_id FROM messaging.members \
-         WHERE group_id = $1 AND NOT fell_behind AND NOT device_key_id = ANY($2) \
+         WHERE group_id = $1 AND NOT fell_behind AND NOT followed AND NOT device_key_id = ANY($2) \
              AND NOT (leaving AND $3) AND ($4::bytea[] IS NULL OR account = ANY($4))",
     )
     .bind(group)
@@ -239,7 +247,8 @@ async fn drop_unread(conn: &mut PgConnection, ids: &[i64]) -> Result<(), sqlx::E
 pub enum Of<'a> {
     /// All of them.
     Every,
-    /// Those of a group.
+    /// Those of a group, without the notice that a replacement leaves the
+    /// account out: nothing later would tell it.
     Group(&'a [u8]),
     /// The welcomes of a group.
     Welcomes(&'a [u8]),
@@ -262,7 +271,8 @@ pub async fn remove(
         "WITH gone AS (
              DELETE FROM messaging.entries e USING messaging.messages m
              WHERE m.id = e.message_id AND e.device_key_id = ANY($1) AND e.number <= $2
-                 AND ($3::bytea IS NULL OR (m.group_id = $3 AND (m.kind = 'welcome' OR NOT $4)))
+                 AND ($3::bytea IS NULL OR (m.group_id = $3 AND m.kind <> 'replaced'
+                     AND (m.kind = 'welcome' OR NOT $4)))
              RETURNING e.device_key_id, e.message_id, m.group_id, octet_length(m.data) AS bytes
          ), room AS (
              UPDATE messaging.members b
@@ -283,7 +293,7 @@ pub async fn remove(
 }
 
 /// Locks the queue of `device` until the transaction ends.
-async fn lock(conn: &mut PgConnection, device: &[u8]) -> Result<(), sqlx::Error> {
+pub async fn lock(conn: &mut PgConnection, device: &[u8]) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT 1 FROM messaging.queues WHERE device_key_id = $1 FOR UPDATE")
         .bind(device)
         .execute(conn)
@@ -303,6 +313,8 @@ type Row = (
     bool,
     Option<Vec<u8>>,
     bool,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
     Option<Vec<u8>>,
 );
 
@@ -326,22 +338,32 @@ pub struct Entry {
     /// Whether the account of the device came into the group with it, and none
     /// of its devices took a welcome since.
     pub invited: bool,
+    /// The group that its group replaces, and the account that it leaves out,
+    /// for a welcome only.
+    pub replaces: Option<(Vec<u8>, Option<Vec<u8>>)>,
 }
 
-/// The oldest entries of the queue of `device`, and the groups in which it
-/// fell behind. A message may wake the device again from here on.
-pub async fn read(
-    state: &AppState,
-    account: AccountId,
-    device: KeyId,
-) -> Result<(Vec<Entry>, Vec<Vec<u8>>), Failure> {
+/// What a device reads of its queue.
+pub struct Page {
+    /// The oldest entries.
+    pub entries: Vec<Entry>,
+    /// The groups in which the device fell behind.
+    pub behind: Vec<Vec<u8>>,
+    /// The devices that wait to be added to one of its groups again.
+    pub waiting: Vec<Waiting>,
+}
+
+/// The oldest entries of the queue of `device`, and who waits in its groups.
+/// A message may wake the device again from here on.
+pub async fn read(state: &AppState, account: AccountId, device: KeyId) -> Result<Page, Failure> {
     let (mut tx, _) = store::begin(state, &[account]).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT number, kind, group_id, data, received_at, sender_account, sender_device, tag,
-             of_group, founder, invited, thread FROM (
+             of_group, founder, invited, thread, replaces, left_out FROM (
              SELECT e.number, m.kind, m.group_id, m.data, m.received_at,
                  m.sender_account, m.sender_device, m.tag,
                  g.group_id IS NOT NULL AND g.direct IS NULL AS of_group, g.founder, g.thread,
+                 g.replaces[1] AS replaces, g.left_out,
                  coalesce(b.invited, FALSE) AS invited,
                  sum(octet_length(m.data)) OVER (ORDER BY e.number) - octet_length(m.data) AS before
              FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id
@@ -358,11 +380,12 @@ pub async fn read(
     .await?;
     let behind = sqlx::query_scalar(
         "SELECT group_id FROM messaging.members WHERE device_key_id = $1 AND fell_behind \
-         ORDER BY group_id",
+             AND NOT followed ORDER BY group_id",
     )
     .bind(&device.as_bytes()[..])
     .fetch_all(&mut *tx)
     .await?;
+    let waiting = lost::read(state, &mut tx, &device).await?;
     store::pushes(state)?.read(&mut tx, &device).await?;
     tx.commit().await?;
     let entry = |row: Row| {
@@ -379,6 +402,8 @@ pub async fn read(
             founder,
             invited,
             thread,
+            replaces,
+            left_out,
         ) = row;
         let kind = EntryKind::ALL.into_iter().find(|k| k.as_str() == kind);
         Ok(Entry {
@@ -393,13 +418,18 @@ pub async fn read(
             founder,
             thread,
             invited,
+            replaces: replaces.map(|group| (group, left_out)),
         })
     };
     let entries = rows
         .into_iter()
         .map(entry)
         .collect::<Result<_, Failure>>()?;
-    Ok((entries, behind))
+    Ok(Page {
+        entries,
+        behind,
+        waiting,
+    })
 }
 
 /// The tree for the welcome with this number in the queue of `device`, if

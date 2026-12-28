@@ -66,17 +66,17 @@ pub async fn settle_of(state: &AppState, account: &AccountId) -> Result<(), Fail
     Ok(())
 }
 
-/// Settles the thread of `request`, if it has a group.
+/// Settles the thread of `request`, in its group and in those that replaced it.
 pub async fn settle_request(state: &AppState, request: &[u8; 16]) -> Result<(), Failure> {
-    let group: Option<Vec<u8>> =
+    let groups: Vec<Vec<u8>> =
         sqlx::query_scalar("SELECT group_id FROM messaging.groups WHERE thread = $1")
             .bind(&request[..])
-            .fetch_optional(state.pool())
+            .fetch_all(state.pool())
             .await?;
-    match group {
-        Some(group) => settle(state, &group).await,
-        None => Ok(()),
+    for group in groups {
+        settle(state, &group).await?;
     }
+    Ok(())
 }
 
 /// Settles every thread, also after one that fails, and gives the last failure.
@@ -127,7 +127,7 @@ async fn settle(state: &AppState, group: &[u8]) -> Result<(), Failure> {
     if gone.is_empty() {
         return Ok(());
     }
-    queues::lock_all(&mut tx, group, &[]).await?;
+    queues::lock_all(&mut tx, &[group], &[]).await?;
     let devices: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT device_key_id FROM messaging.members WHERE group_id = $1 AND account = ANY($2)",
     )

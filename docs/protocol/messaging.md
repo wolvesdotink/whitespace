@@ -72,6 +72,7 @@ What the hub knows:
 - The sizes and times of every ciphertext, commit and welcome it delivers, and which device sent each, from the signed delivery request (identity section 10).
 - Key packages: one MLS signing key per device, the account it belongs to, and the device key that certified it (section 6).
 - Which conversation an encrypted attachment belongs to and its size, because the uploading device names the group in its grant request (section 10).
+- Which device is lost in a group, which group replaces which, who started it, and which account it leaves out (sections 7.7 and 8.10).
 
 What the hub never holds:
 
@@ -114,6 +115,7 @@ An attacker who holds a device and its keys can, until the owner revokes the dev
 - certify new MLS keys, publish key packages and join new conversations as the account.
 - add accounts of its own to the groups that the account founded, and take people out of them (section 7.4). Added accounts stay after the device is removed, visible as members, until the founder removes them.
 - leave every conversation of the account, also the groups that it founded. Nobody brings the account back into them (section 7.4).
+- start a replacement of any group of the account and leave one member out of it. The others read who is missing before they go on there (section 8.10).
 
 It cannot, once a commit has removed the device:
 
@@ -139,6 +141,7 @@ It can:
 - show two members different commits for one epoch, which splits the group (section 8.8).
 - say that a device waits to be added. Section 7.7 limits what members do on its word.
 - let any member bring people into a group and take them out, name another account as the founder, and take a commit that brings back an account that left. Who may change a group is a rule of the hub alone (section 7.1). The devices show who came and went, and a device refuses a welcome into a conversation that its own account left.
+- say that a group replaces another one, or that a replacement leaves somebody out. A device compares both with its own state of the old group (section 8.10).
 - learn the membership and traffic patterns of every conversation.
 - drain key packages of an account by fetching them without using them. Rate limits on key package requests bound this (section 6.4).
 
@@ -349,13 +352,13 @@ Decision: message requests from strangers. A person can set who may start a conv
 4. It sends the group's epoch 0 (section 8.6), the first commit and its welcome to the hub in one request. The hub makes the checks of section 8.7, and records all of it or nothing.
 5. Each added device fetches and verifies the tree of the welcome's epoch (section 8.6) before it acknowledges the welcome, then processes the welcome, verifies every credential and certificate in the tree (section 5.3), runs the post-quantum guard (section 5.4), checks blocks (section 7.2) and stores the group.
 
-The group id is chosen by the creating device. It MUST be 32 bytes from a secure random source, so that group ids do not collide and do not reveal the creator. The hub refuses a group id it knows with `epoch_conflict`, so a creation sent twice makes one group.
+The group id is chosen by the creating device. It MUST be 32 bytes from a secure random source, so that group ids do not collide and do not reveal the creator. The id of a replacement is the one exception (section 8.10). The hub refuses a group id it knows with `epoch_conflict`, so a creation sent twice makes one group. A creation can name a group that the new one replaces (section 8.10).
 
 ### 7.4 Adding a member
 
 Only the founder adds an account to a group. The thread of a collaboration has no founder and another rule (section 7.9). The hub refuses a commit of anybody else that adds an account without a leaf there with `not_founder`, unless the account may come back by section 7.7. A new device of an account that has a leaf is no new account: any member's device adds it.
 
-Nobody adds an account that left by itself (section 7.8), in a direct chat either. The hub keeps that it left, with the group, and answers `account_left`. Decision, for the owner to confirm: whoever leaves stays away for good, and meets the others in a new group. Rejected alternative: the founder can add the account again, which makes a person leave again and again.
+Nobody adds an account that left by itself (section 7.8), in a direct chat either. The hub keeps that it left, with the group, and answers `account_left`. Decision, for the owner to confirm: whoever leaves stays away for good, and meets the others in a new group. Rejected alternative: the founder can add the account again, which makes a person leave again and again. If the conversation went on in another group, a leave counts there too, unless the person says that it is for one group alone (section 8.10).
 
 Decision: the hub keeps the accounts that left or lost their last device in a table beside the group. It saw both. Rejected alternative: the members' devices keep it. A device that joins later has not seen it.
 
@@ -386,31 +389,45 @@ Only the founder removes a device of another account that could stay. In the thr
 
 So a group goes on after its founder left. An account that the founder removed can be added again.
 
-The hub does not check that a device which a commit removes and adds again fell behind. So a hostile member can cut any device off, with a commit that adds it again and brings a broken welcome. Section 8.9 applies.
+The hub does not check that a device which a commit removes and adds again fell behind. So a hostile member can cut any device off, with a commit that adds it again and brings a broken welcome. That device says that it is lost, and another member adds it again (section 7.7).
 
 The founder cannot take out an account whose devices are all revoked, only once it is back with another one. The hub sees the same commit as for the devices alone, after which any member brings the account back (section 7.7). The founder's device says so and sends nothing. For an account that the hub closed the device cannot tell, and the account can come back with a new device once the hub opens it again. Rejected for now: a field beside the commit that says what the founder means. The members' devices, which offer the account's next device to the group, would each have to learn of it too.
 
 ### 7.7 A person's new device joining their conversations
 
-A new device generates and certifies its MLS key and publishes key packages (sections 5 and 6). The hub tells the members of each group of its account that the device waits to be added. A device of any member fetches a key package for it, checks the leaf (section 5.3) and commits the Add, and the hub delivers the welcome. The new device cannot read messages sent before it joined.
+A new device generates and certifies its MLS key and publishes key packages (sections 5 and 6). A member's device finds it when it compares the group with the directory, at its start and once an hour. A device of any member then fetches a key package for it, checks the leaf (section 5.3) and commits the Add, and the hub delivers the welcome. The new device cannot read messages sent before it joined.
 
-A device that fell behind (section 8.3), or that was away longer than the hub keeps ciphertext (section 8.5), comes back the same way. The commit that adds it also removes its old leaf.
+A device that fell behind (section 8.3), or that was away longer than the hub keeps ciphertext (section 8.5), comes back the same way. So does one that is lost: it refused a commit (section 8.9), or a welcome that added it. The commit that adds it also removes its old leaf.
 
-The hub's word that a device waits is not signed. A member device acts on it only if, by its own group state, the account has a leaf in the group, or lost its last one by a Remove under section 5.5. The second case is a person whose only device was lost. The hub keeps that an account of a group lost its last device so, and takes the new one from any member. Without this rule, a hostile hub could bring back an account that left or that a member removed. In any other case a person has to add the account.
+The directory lists such a device as before, and it has a leaf, so no comparison finds it. So the device asks for it, with `POST /messaging/groups/{group}/lost` and no body: one that is lost once it acknowledged what it refused, and one that fell behind once it reads that in its queue. The hub drops what waits for the device in this group and treats it as one that fell behind, until a commit adds it again. It answers 204, also when sent again meanwhile. It changes nothing and answers 204 while a welcome into the group lies in the queue of the device, or a late repeat would cost the way back. It answers `not_a_member` to a device without a leaf there, and `rate_limited` if the device asked before on the same day of the hub clock and was added since.
+
+With each fetch of a queue the hub names the devices that asked, in the groups in which the fetching device can still commit, at most 100 and chosen at random if there are more:
+
+```json
+"waiting": [{"group_id": "77c2...e1", "account": "6a1d...0f", "device_key_id": "c3b0...9d"}]
+```
+
+A name goes once a commit adds the device again or removes it. A member's device SHOULD wait a random time of up to a minute, look once more and then add it, so that not all of them fetch a key package at the same moment.
+
+Decision: a device that fell behind waits only once it asks. Rejected alternative: from the moment it falls behind. A device that nobody uses any more would be added again every 30 days, for as long as it has a key package, and get what is said since.
+
+Decision: `waiting` is read from the memberships at each fetch. Rejected alternative: a notice in each queue. A device lost in a group of 100 would write 99 of them, and each would stay after the device is back.
+
+The hub's word that a device waits is not signed. A member device acts on it only if, by its own group state, the account has a leaf in the group, or lost its last one by a Remove under section 5.5. In a replacement group it also does so for an account that was in its last good state of the old group, unless that account left, is the one left out, or in a thread is off the list (section 8.10). Only the device that started the replacement and those that its first commit added do this. A device that comes in later cannot tell who is still missing from whom the founder took out before. The second case is a person whose only device was lost. The hub keeps that an account of a group lost its last device so, and takes the new one from any member. Without this rule, a hostile hub could bring back an account that left or that a member removed. In any other case a person has to add the account.
 
 Decision: any member's device may add the new or returning device. Rejected alternative: only the account's own devices add it. That locks out a person whose only device was lost or away too long. External commits would let the device add itself, but they need a published `GroupInfo` with a key for external joins, and an authorisation rule of their own.
 
-If no device of a group can commit any more, for example because both devices of a direct chat fell behind, nobody can add anyone. Section 17, question 11, covers it.
+If no device of a group can commit any more, for example because both devices of a direct chat fell behind, nobody can add anyone. A person then starts a replacement group (section 8.10).
 
 ### 7.8 Leaving
 
-MLS does not let a member commit a Remove of its own leaf (RFC 9420, section 12.2). So a device leaves by a proposal: one signed request with a Remove for each leaf of its account, as `PublicMessage`. This is the only proposal the hub accepts outside a commit, and only for leaves of the sender's own account. From then on:
+MLS does not let a member commit a Remove of its own leaf (RFC 9420, section 12.2). So a device leaves by a proposal: one signed request with a Remove for each leaf of its account, as `PublicMessage`. This is the only proposal the hub accepts outside a commit, and only for leaves of the sender's own account. If other groups belong to the same conversation, the request says whether the leave is for them too (section 8.10). From then on:
 
 1. The hub delivers the proposals to the other members, keeps that the account left (section 7.4), and refuses application messages, commits and proposals from the leaving account with `not_a_member`. It queues no more application messages for it.
 2. The hub refuses a commit that does not remove the leaving leaves, with `epoch_conflict`. The committer finds the proposals in its queue and commits again.
 3. Every member device that is online commits the proposals at once, as in section 5.5, so that a leave does not wait for the next change of the group.
 4. The leaving device deletes its group state when the commit arrives, or after 30 days.
-5. If no device is left in the group that could commit, because every other account left too or lost its devices (section 5.5), the hub deletes the group.
+5. If no device is left in the group that could commit, because every other account left too, lost its devices (section 5.5) or goes on in a replacement (section 8.10), the hub deletes the group. A device that fell behind or is lost still counts, since somebody may add it again.
 
 A leave whose proposals name an epoch that has passed is refused with `epoch_conflict` and sent again.
 
@@ -418,7 +435,7 @@ A leave whose proposals name an epoch that has passed is refused with `epoch_con
 
 The two sides of an accepted request to work together ([decision 0011](../decisions/0011-collaborations.md), section 3) have one thread. It is a group by all the rules of this document but one: it has no founder. The hub keeps a list of who belongs to it: a side that is a person, and of an organisation its owners, its admins and the members they added. Whoever hides being a member of the organisation stands on the list only once they said so themselves, since the list tells the other side who they are. It is sorted by account, so its order tells nothing. The list can change with every role, so the hub asks for it anew at each creation, commit and message.
 
-**One group.** The device of whoever opens the thread first creates the group and names the request in the creation. The hub stores the request with the group and takes one group for each. Of two that create at once the second gets `thread_exists` before anybody got a welcome, drops its group and waits for the welcome of the other. The refused device keeps an empty group in its own store, which nobody else sees and the app does not show. A creation adds a device of at least one other account, or the hub refuses it with `malformed`: a group of one person would keep the others from a group of their own.
+**One group.** The device of whoever opens the thread first creates the group and names the request in the creation. The hub stores the request with the group and takes one group for each, and after it only a replacement of that group (section 8.10). It then names the last replacement as the thread. Of two that create at once the second gets `thread_exists` before anybody got a welcome, drops its group and waits for the welcome of the other. The refused device keeps an empty group in its own store, which nobody else sees and the app does not show. A creation adds a device of at least one other account, or the hub refuses it with `malformed`: a group of one person would keep the others from a group of their own.
 
 Decision: the request stands in the creation. Rejected alternative: a second request that tells the group's id afterwards. A device that stops between the two leaves a group whose people take it for the thread and a hub that knows of none.
 
@@ -430,7 +447,7 @@ Decision: the notice is the one of a deleted account. Rejected alternative: a ki
 
 **A closed thread.** While a block stands between the two sides, a moderator has closed one of them or a decision withholds the request, the hub refuses messages and a new group with `thread_closed`, for everybody and without a reason. A block and a decision remove nobody. A closed account comes off the list like a deleted one, and back on it when the decision is reversed. Commits go on as in a direct chat behind a block (section 7.2), and the thread works again once the reason ends.
 
-**One person left.** If everybody else goes, the device that stays keeps the group open and goes on comparing it with the list. The hub knows one group for the request, so a device that ended it there would end the thread for good. What the person writes meanwhile waits on the device. If an entry for the last device that is left waits 30 days in its queue, the device has fallen behind (section 8.5). Nobody is there to add it again (section 7.7), and the hub takes no second group for the request, so the thread is over.
+**One person left.** If everybody else goes, the device that stays keeps the group open and goes on comparing it with the list. The hub knows one group for the request, so a device that ended it there would end the thread for good. What the person writes meanwhile waits on the device. If an entry for the last device that is left waits 30 days in its queue, the device has fallen behind (section 8.5). Nobody is there to add it again (section 7.7). Anybody on the list then starts a replacement (section 8.10).
 
 Decision, for the owner to confirm: a block or a removal of the request silences the thread. Rejected alternatives: the group ends, which cannot be undone when a block is lifted or a decision reversed, and tells of the block at once; people go on writing, which a block between the two is there to end.
 
@@ -510,7 +527,143 @@ A fork occurs when the hub shows two members different commits for one epoch. Th
 
 ### 8.9 A commit that members refuse
 
-A hostile member can send a commit that passes every check of the hub and that some or all other members must refuse, because its confirmation tag or its encrypted path secrets are wrong (RFC 9420, section 16.12; RFC 9750, section 5.3). The hub has moved to the next epoch, and the members that refused have not: the hub takes no commit or message of theirs any more. This version has no way out, and it needs one before groups open to strangers. Section 17, question 11, holds the choice.
+A hostile member can send a commit that passes every check of the hub and that some or all other members must refuse, because its confirmation tag or its encrypted path secrets are wrong (RFC 9420, section 16.12; RFC 9750, section 5.3). The hub has moved to the next epoch, and the members that refused have not: the hub takes no commit or message of theirs any more. A device that refuses a commit:
+
+1. MUST keep the state of the epoch before, sends nothing more in the group, and acknowledges the entry.
+2. Keeps whose commit it was, only if the membership tag and then the signature of the `PublicMessage` verified (RFC 9420, sections 6.1 and 6.2), and what is wrong is in the commit itself. In every other case it names nobody: also if the hub may have held back a proposal that the commit refers to, or if the time or the directory's answer about a device decided. It never names the own account.
+3. Tells the hub that it is lost in the group (section 7.7).
+
+Decision: both, the tag and the signature. The signature covers no confirmation tag. So a hub could put another confirmation tag into the commit of an honest member, and every other member would blame that member. The membership tag covers it, and only members can make one. A hub that works together with a member can still do it.
+
+There are two ways back. While one device can still commit, it adds the lost ones again (section 7.7), and the group stays the same. If nobody does that, a member starts a replacement group.
+
+### 8.10 A replacement group
+
+A replacement group takes the place of a group that cannot go on: a commit that everybody refused, a direct chat in which both devices fell behind or were lost, a thread whose last device fell behind. It is a group of its own, with a new id and new keys, and the hub keeps which group it replaces. The rules of this document hold for it, with the differences below.
+
+**Who starts it.** A person, on a device of any account that belongs to the old group by the hub's record: the account has a device in it, or lost its last one and may come back (section 7.7), or is one of the two of a direct chat. In a thread it is anybody on the list (section 7.9). An account that left cannot. A device MUST NOT start one by itself. It offers it once the old conversation is over on this device, because it refused a commit or a welcome, fell behind or was restored from a backup, and MUST process its queue first: a welcome may wait there, into the old group or into a replacement of it.
+
+Decision: a person starts it. Rejected alternative: each device that refuses a commit does so at once. A commit that is broken for one member alone would then split a group in which all others can go on and could add that member again.
+
+**Who is in it.** The device takes the accounts from its own last good state of the old group, or from the backup. It leaves out:
+
+- who left, whose account is deleted or closed, and in a thread who is off the list;
+- the account whose commit it refused, by the rule of section 8.9, and nobody else. The creation names this account. In a direct chat and in a thread nobody is left out.
+
+It adds every other account of which it gets key packages, with at least one device of another account in the first commit. It MUST NOT add an account that only the hub names, except in a thread, where the list decides as in a first creation. If an account is missing because no package was there, any member's device that knows the old group brings it in later: such an account counts as one that may come back (section 7.7).
+
+Decision: the whole account is left out. Rejected alternative: only the device whose commit was refused. The other members compare the group with the directory and would add that device again within the hour, and one person controls all devices of an account. The cost: a person with one broken device stays out until the founder adds the account.
+
+Decision: nobody is left out of a thread. The hub's list says who belongs to it, and nobody takes out who is on it. If somebody breaks the thread again and again, the organisation takes them off the list, or the other side blocks or reports.
+
+**The id of the new group** says what the group replaces:
+
+```
+random = 8 bytes from a secure random source
+id     = random || BLAKE3("whitespace/messaging/v1/replacement" || random || old_group_id || without)[8..32]
+```
+
+`old_group_id` has 32 bytes. `without` is the 16 bytes of the account left out, or nothing if nobody is.
+
+**The request.** `POST /messaging/groups` with one more field:
+
+```json
+{"group_info": "...", "tree": "...", "commit": "...", "welcome": "...",
+ "replaces": {"group_id": "77c2...e1", "without": "6a1d...0f"}}
+```
+
+`group_id` is the old group, 64 hex digits. `without` is the account left out, 32 hex digits, or `null`. The hub checks the epoch 0 and the commit by themselves (section 8.7). Then it locks the old group and checks in this order:
+
+1. `malformed`: `thread` is there too, or `without` is the caller, or the first commit adds no device of another account. In a direct chat that must be the other of the two.
+2. `not_a_member`: the hub holds no old group with this id, or the caller may not start a replacement. One answer for both.
+3. `malformed`: `without` is there for a direct chat or a thread, or the commit adds it, or the hub does not know it from the old group: it has no device there, did not leave and did not lose its last one. Somebody who broke a group and then revoked the device can so be left out too.
+4. `thread_closed` for a thread that is closed. In a direct chat `account_left` if the other account left, and `not_reachable` if there is a block between the two or the hub closed the account.
+5. `already_replaced`: a replacement of the same old group with the same `without` exists. In a thread, one that replaced the old group through others counts too, so a thread goes on in one group.
+6. `not_reachable` for an added account that does not belong to the old group, or in a thread is not on the list, then `account_left` for one that left the old group. Both name the account.
+
+Then the hub records, in one step with the creation:
+
+- The kind: the two accounts of a direct chat, or the request of a thread, or a group. It copies them from the old group and does not count accounts, so a group of which only two were reachable stays a group.
+- The founder of the old group. If that account is left out, nobody is the founder. The one who starts the replacement gets no rights by it.
+- Who left the old group, so that nobody brings them into this one. Every other account of the old group that is not in the new one may come back, except the one left out: only the founder adds that one.
+- The id of the old group, with those that the old one replaced, the newest 100 in all.
+- That the starting device goes on in the new group.
+
+Further commits for more than 32 devices follow as in section 7.3. They bring in only accounts that may come back, so they need no founder.
+
+**Two at once.** The hub takes one replacement for each pair of an old group and an account left out, or nobody. Members who refused the same commit leave out the same account, so the first of them wins. The second gets `already_replaced`, drops its empty group as in section 7.9 and waits for the welcome. If none comes, somebody of the account can start a replacement of the replacement, since the account may come back there.
+
+Decision: one for each pair. Rejected alternative: one for each old group. The hostile member who broke the group would start it first, with welcomes that nobody can open, and lock the others out of a way back. Rejected alternative: any number. Two members who start at the same moment would split the group.
+
+**What the hub tells.** In the queue entry of the welcome, also in a direct chat: `"replaces": {"group_id": "...", "without": "..."}`. It does so for every welcome into the new group. Once the account left out is deleted, `without` is `null`. To each device that the account left out has in the old group it sends a notice, kind `replaced`, with the id of that account and nothing else: neither who started it nor the new id. The notice always gets into the queue.
+
+Decision: the account left out learns it. Whoever is left out by a lie can say so in the old group, where the others still read it. Rejected alternatives: to name who started it, which exposes the person who acted against a hostile member; to tell nothing, after which an honest person writes to a group that nobody reads.
+
+The hub does not check the id of the new group against them. A device takes both values as hints: it tries the id with `without` as the hub gives it, then with nobody, then with each account of its own last good state of the old group. If none gives the id, the group is an ordinary one for this device: it adds nobody whom only the old group had, and shows no connection between the two.
+
+Decision: the id binds what is replaced. Without that, a dishonest hub could call an ordinary group a replacement. If somebody starts a group with a few people of another one, the devices in it would then bring in all the others by themselves. Rejected alternatives: to ask the person about each missing account, which is a question for every ordinary replacement; a field in the group, which may hold no extension (section 8.7); a first message that says it, which the hub can hold back. What it costs: whoever has the id of both groups and guesses the account left out can test the guess, also after that account is deleted and the hub forgot it. Only members and the hub know the ids.
+
+**What a member follows without a question.** The device joins the new group as in section 7.3. It goes on there at once only if all of these hold, by its own state:
+
+1. The old conversation is over on this device, and it follows no other replacement of it.
+2. Every account in the new group belonged to the old one by its last good state. In a thread, every account is on the list.
+3. `without` is `null`, or the account whose commit this device refused.
+4. The founder is the one it knew, or nobody if that is the account left out.
+
+The app then says that the conversation goes on in a new group, who is left out, and who is still missing.
+
+A device that does not know the old group, such as a new one of a member, joins as in any group. A device whose account left the old group MUST leave the new one (section 7.8).
+
+**What a member reads otherwise.** Until the person answers, the device shows what arrives, sends no message, adds nobody and starts nothing in the new group. The app MUST say:
+
+- who added this device, by the signature in the welcome;
+- whether the old conversation still works on this device;
+- by name, which accounts of the old conversation are missing, and which of them the replacement leaves out;
+- by name, which accounts this device did not know from the old one;
+- that nobody can bring people in or take them out, if the founder is gone, or who the founder is, if it is another one.
+
+It MUST NOT say as a fact that somebody broke the group. Only a device that refused the commit knows that, and only of itself. The person goes on in the new group or leaves it (section 7.8). Nothing presses for an answer.
+
+So a hostile member who calls a healthy group broken gets a second group that nobody writes in before they read who is missing. The old one goes on as before, with everybody in it. Whoever goes on in the new one while the old one works has two conversations, and can leave only one of them (below).
+
+**The old conversation.** If it is over on the device, the app shows both as one, the old lines first. The device then tells the hub with `POST /messaging/groups/{group}/followed`, where the group is the old one: 204, also when sent again. The hub takes it only from a device that has a leaf in a replacement of that group, and answers any other `not_a_member`. From then on the device gets nothing of the old group but two notices: `replaced`, if a further replacement leaves its account out, and in a thread `account_deleted`, once its account is off the list (section 7.9). It does not wait to be added there (section 7.7), sends nothing there, and does not count as one that can commit. If a member adds it there again all the same, it is in the old group again until it sends the request once more. Once every device in the old group is revoked, is leaving or has followed, the hub deletes the old group with its tree and what waits (section 7.8).
+
+**How far a leave goes.** The conversation of a group is that group, every one that it replaces, and every one that replaces it or one of those. A leave (section 7.8) is for all of them unless the request says `"only_this_group": true`:
+
+- **The whole conversation.** The person wants out. The hub answers `account_left` to whoever adds the account to one of these groups or starts another replacement with it, for good (section 7.4). This holds whatever its devices did: went on, were revoked, or never heard of a replacement. A device that still used one of the other groups gets no message there any more, and `not_a_member` for what it sends. The others in that group hear nothing, so an app that can still sign there leaves it too with a request of its own, before or after.
+- **Only this group.** The person declines this replacement, or keeps the other one of two conversations that both go on. Nothing changes in the other groups. In particular, an honest replacement can still bring the account in. Another member can offer one more replacement, and the app asks again.
+
+Whoever leaves a conversation that the app shows as one leaves the whole. When a person declines a replacement, the app asks which of the two they mean, and MUST NOT send the whole conversation for somebody who only declined. A device that declines sends no `followed`: it did not go on.
+
+Decision: the request says it. Rejected alternative: the hub reads it from which devices went on. It cannot tell who declines a hostile replacement from who wants to be left alone. The first would then be shut out of the honest one, and the second brought back from the old group, as an old member and so past a block.
+
+Decision: this request. Without it the old group would stay for good: a device that is lost in a group cannot sign a leave that the hub takes, because its epoch has passed. A device on which the old conversation works MUST NOT send it. It leaves by section 7.8.
+
+- **Names.** The device shows the name it knew until a device of the founder sends it again (section 9.7), which it does after each commit that adds a device.
+- **Replies and deletions** in the new group can name a message of the old one. The device looks for the id and the sender in both.
+- **Messages the hub did not take** in the old group stay marked as not sent. The app sends them into the new one only when the person says so, since other people may read there.
+- **Reports.** A line keeps the id of the group in which it arrived, because the hub's tag covers it. Whoever is a member of a replacement can report messages of every group that it replaced, also after the hub deleted those (section 12.3).
+- **Attachments** of the old group stay as long as a device in a replacement can send (section 10.4).
+- **Backups** name the old group with the new one (section 11.3), so that a restored device shows one conversation too.
+
+**Blocks.** A replacement is no new meeting. Neither blocks nor the message request setting refuse an account that may be in it, and nobody leaves it because of a blocked account in it, as with a new device of a member (section 7.2). But the hub hands out no key package across a block. So an account that has a block with whoever starts it is missing at first, and somebody else brings it in. The app shows it as missing without a reason. In a direct chat a block refuses the replacement, as it refuses messages, or it would be a way to reach the person who blocked.
+
+**Hidden members.** A device that starts a replacement of a thread reads the list first and adds nobody who is off it, also if they were in its last good state. The app does not name those as missing. It says of them only what the old conversation said when they went.
+
+**Limits.** A replacement counts as a creation (section 13.1), and what it brings into queues counts in the day's bytes of the account. It takes one key package of each device, of the two a day (section 6.4), without an exception. A person who starts a third group with the same people on one day gets no package of them, and somebody else brings them in or they come the next day. Each group has its own room in a queue (section 13.2). A welcome always gets in. A suspended account starts no replacement, as it creates no group, and can be in one.
+
+**What the hub learns.** Which group replaces which, who started it, which account it leaves out, and so whose commit a device refused, if that device tells the truth. Then which devices went on in the new group. It knew the members before. It keeps the account left out and the day as long as the new group. If that account is deleted, it keeps only that somebody was left out. No log line holds any of it, and the export of the account left out says that a group was started again without it, and when.
+
+**What a hostile hub can do.** It cannot call a group a replacement that no member meant as one, or name another account as left out, since the id of the group says both. It can keep silent about a replacement. The group is then an ordinary one for the device, which adds nobody there by itself, and the person has two conversations. It can refuse every replacement, as it can refuse every message.
+
+What stays open to a hostile member: who breaks the group with a welcome instead of a commit is not named by section 8.9, since the hub could have changed the welcome, and so is not left out. The same holds for a commit with a wrong membership tag, which the hub cannot check. So they can cut off devices in each replacement they are in, one a day for each device (section 7.7). The others can start an ordinary group without them, by section 7.3.
+
+Decision: a replacement group. Rejected alternatives:
+
+- The hub holds a commit as provisional until enough members acknowledge it (RFC 9420, section 16.12), and otherwise goes back an epoch. It repairs the group in place, but every change then waits for members who may be offline, and one of them can stop each change.
+- The hub closes the old group. One hostile member could then end a healthy one.
+- Whoever starts it becomes the founder. A false claim would then be the way to take a group over.
+- The first message in the new group says what it replaces and why, so that the hub cannot change it. It needs a new message type, no device that joins later can read it, and the rules above do not rest on the reason.
 
 ## 9. Messages
 
@@ -541,7 +694,7 @@ Message types:
 
 Code 0 is invalid. Other codes are unknown in version 1. A device that receives an unknown type MUST keep the message and show a fallback ("this message is not supported by your version"), so that a conversation does not lose messages when one device is older.
 
-The message id is unique per sender account within the conversation. A sender that repeats a message, after a lost answer or `stale_epoch`, keeps its id, and a receiver that already holds that id from that sender drops the second one, also when the first was deleted since. The same id from another sender is another message. So a reply or a deletion names a message by its id and its sender.
+The message id is unique per sender account within the conversation. A sender that repeats a message, after a lost answer or `stale_epoch`, keeps its id, and a receiver that already holds that id from that sender drops the second one, also when the first was deleted since. The same id from another sender is another message. So a reply or a deletion names a message by its id and its sender. A group and those it replaces are one conversation here (section 8.10).
 
 ### 9.2 Receiver checks
 
@@ -674,7 +827,7 @@ A reported message carries the attachment's key, so a moderator can decrypt and 
 
 The hub signs leases for an attachment's blob, as it does for any object (storage section 10.4). The lease names the uploader's account, which the hub knows from the grant request, and the blob counts in that account's footprint. The hub sends the first lease when it signs the grant, since the upload hold ends after six hours and the hub cannot see whether a message ever names the blob.
 
-Decision: attachment leases last 30 days, and the hub renews them while the uploader's account exists, the conversation has members and the uploader has not ended the attachment. The hub cannot tell which blobs a conversation still references, so the uploader's app tells it: a signed request that names the content id and ends the renewals. The app sends it when the person deletes the message for everyone, and MAY send it for any attachment the account uploaded, also after leaving the conversation. The hub then knows that an attachment ended, and not which message held it. The bytes go when the last lease ends, up to 30 days later, or once no case needs a reported message with them any more: no lease ends early, or a sender could take an attachment away from a moderator right after a report. 30 days is also how long a queue keeps a message (section 8.3), so every device that still gets the message can load its attachment, unless the hub deleted the uploader's account or delisted the content id. A conversation has members while a device in it can send. A blob that was never uploaded gets no second lease. Rejected alternatives: 90 days, which would keep a photo that was deleted for everyone for three months. Permanent storage. It would grow without bound and conflict with the plan's storage footprint accounting.
+Decision: attachment leases last 30 days, and the hub renews them while the uploader's account exists, the conversation has members and the uploader has not ended the attachment. The hub cannot tell which blobs a conversation still references, so the uploader's app tells it: a signed request that names the content id and ends the renewals. The app sends it when the person deletes the message for everyone, and MAY send it for any attachment the account uploaded, also after leaving the conversation. The hub then knows that an attachment ended, and not which message held it. The bytes go when the last lease ends, up to 30 days later, or once no case needs a reported message with them any more: no lease ends early, or a sender could take an attachment away from a moderator right after a report. 30 days is also how long a queue keeps a message (section 8.3), so every device that still gets the message can load its attachment, unless the hub deleted the uploader's account or delisted the content id. A conversation has members while a device in it, or in a group that replaces it (section 8.10), can send. A blob that was never uploaded gets no second lease. Rejected alternatives: 90 days, which would keep a photo that was deleted for everyone for three months. Permanent storage. It would grow without bound and conflict with the plan's storage footprint accounting.
 
 When an account is deleted, its leases are not renewed, and the hosted provider drops its bytes at once (storage section 10.4). What a receiver saved on its device stays there.
 
@@ -789,7 +942,9 @@ A conversation, as the device last knew it:
 | name | `bytes[name length]` | only in a group, by the rules of a group name (section 9.2) |
 | account count | `u8` | only in a group |
 | other accounts | `bytes[16]` each | only in a group |
-| extensions | extension list | storage section 6.6 |
+| extensions | extension list | storage section 6.6, see below |
+
+Extension type 1 of a conversation is the group that this one replaces (section 8.10): its value is that group id, 32 bytes. Another length is `malformed`. A reader shows the lines of both as one conversation, and of a chain all of them, and skips an id that the index does not hold or that leads back to the same conversation. The type is optional, so that a reader that does not know it shows two conversations and loses nothing.
 
 A part reference is the content id of the sealed part (`bytes[33]`), its key (`bytes[32]`) and the length of the sealed part in bytes (`u32`, at most 1 MiB).
 
@@ -868,7 +1023,7 @@ A new device that has the phrase lists the indexes, opens those it can, loads th
 
 ### 11.6 What a restored device can read
 
-A restored device reads the history the backup contains. It cannot read what was sent between the backup and its return, because it does not hold the keys of those epochs. It certifies a new MLS signing key, publishes key packages, and waits to be added to its conversations (section 7.7). Until then it shows them as restored and sends nothing: it is no member, and the hub refuses its messages.
+A restored device reads the history the backup contains. It cannot read what was sent between the backup and its return, because it does not hold the keys of those epochs. It certifies a new MLS signing key, publishes key packages, and waits to be added to its conversations (section 7.7). If nobody adds it, because the others lost their devices too, the person starts a replacement group (section 8.10). Until then it shows them as restored and sends nothing: it is no member, and the hub refuses its messages.
 
 ## 12. Reporting abuse
 
@@ -942,11 +1097,11 @@ It does not disclose:
 
 The reporter chooses which messages to include, at most 20. A message of the reporter's own cannot be among them: a report is about one other account, and the hub refuses any other. Section 1.3 of [moderation](moderation.md) has the request, and what the hub keeps of it.
 
-Decision: only a member reports, by the hub's own list: an account with a device in the group, or one of the two of a direct chat, also after it left. The tag does not say who received the message, so the evidence alone would let anybody report who got it from a member. Rejected alternative: to believe the evidence alone.
+Decision: only a member reports, by the hub's own list: an account with a device in the group, or one of the two of a direct chat, also after it left. A member of a replacement group counts as a member of every group that it replaced (section 8.10), or whoever breaks a group would take the way to report them away with it. This lets an account that the founder brought into the replacement report an older message that a member handed to it. The tag does not say who received the message, so the evidence alone would let anybody report who got it from a member. Rejected alternative: to believe the evidence alone.
 
 Decision: the name of a group cannot be reported in this version. It is a message of its founder with a tag like any other, but a case shows texts and photos, and a warning about a name has no words yet. Rejected alternative: to take it as a text, which would show staff and the founder a message that nobody wrote.
 
-Decision: once the hub has deleted a conversation because everybody left (section 7.8), nobody can report its messages. Rejected alternative: to keep who wrote with whom for the case of a later report. The app says it before a person ends a conversation or leaves a group.
+Decision: once the hub has deleted a conversation because everybody left (section 7.8), and no group replaces it, nobody can report its messages. Rejected alternative: to keep who wrote with whom for the case of a later report. The app says it before a person ends a conversation or leaves a group.
 
 ### 12.4 Moderation checks
 
@@ -980,7 +1135,8 @@ The statement of reasons of moderation section 6: the messages the decision is a
 | Publishing key packages | 100 per hour per device |
 | Fetching key packages | 50 requests per hour per account; 2 packages per day per source account per target device (section 6.4) |
 | The queue | 240 requests per minute per account, fetches, trees and acknowledgements of all its devices together |
-| Creating groups | 10 per hour per account |
+| Creating groups, replacements among them | 10 per hour per account |
+| Asking to be added to a group again (section 7.7) | once per day per device and group |
 | Attachments | a grant for at most 200 new ones in 24 hours per account |
 
 ### 13.2 Size limits
@@ -1002,10 +1158,11 @@ The statement of reasons of moderation section 6: the messages the decision is a
 ### 13.3 What a hostile member can do to a group
 
 - **Commit floods.** Every commit forces the others to process it and makes messages in flight stale. The limit of 10 per minute bounds this.
-- **Broken commits.** Section 8.9.
+- **Broken commits.** The members who refuse one are added again, or start a replacement without the account that sent it (sections 8.9 and 8.10).
+- **False claims that a group is broken.** Whoever makes one gets a second group. The old one goes on, and the others read who is missing before they write in the new one (section 8.10).
 - **Huge groups.** The founder can fill the group with accounts, and each member with devices of its own. The limit of 100 leaves bounds the tree, and 10 devices per account (section 13.4) mean that 10 accounts can fill it.
 - **Full queues.** One account can use up the room of its group in the queues of offline devices in about a day. These devices fall behind in that group. Their direct chats and other groups keep their own room, however many groups the account shares with them. Such a device still reads everything that waits, in order, before it is up to date: at most 24 MiB from one account, and 24 MiB for each day more. Section 17, question 12, gives the reasons and the costs.
-- **Removing others.** The founder alone takes an account out (section 7.6). A hostile founder can throw everybody out, and they start another group. Any member can cut off a single device, by adding it again with a broken welcome (sections 7.6 and 8.9).
+- **Removing others.** The founder alone takes an account out (section 7.6). A hostile founder can throw everybody out, and they start another group. Any member can cut off a single device, by adding it again with a broken welcome (section 7.6), until another member adds it once more.
 
 ### 13.4 Devices per account
 
@@ -1045,12 +1202,13 @@ The plaintext format has its own version byte (section 9.1). The suite is fixed 
 | `stale_epoch` | An application message for an epoch older than the group's current epoch |
 | `future_epoch` | A message for an epoch the group has not reached |
 | `group_full` | A commit that would take the group past 100 leaves |
-| `not_a_member` | The sender is not a member of the group |
-| `fell_behind` | The device's delivery queue was full; the hub dropped messages for it, or a notice waited its 30 days, and the device must rejoin through section 7.7 |
+| `not_a_member` | The sender is not a member of the group, or may not replace it (section 8.10) |
+| `fell_behind` | The device's delivery queue was full; the hub dropped messages for it, or a notice waited its 30 days, or the device said that it is lost, and it must rejoin through section 7.7 |
 | `direct_chat_full` | An add commit that would bring a direct chat above two accounts |
 | `not_founder` | A commit of another account than the founder that adds an account to a group, or removes a device that could stay (sections 7.4 and 7.6) |
 | `account_left` | An add commit that would bring back an account that left (section 7.4) |
 | `thread_exists` | A second group for the thread of a collaboration (section 7.9) |
+| `already_replaced` | A second replacement of the same group that leaves out the same account, or nobody (section 8.10) |
 | `thread_closed` | A message in such a thread, or a new one, while its people cannot write to each other |
 | `too_many_devices` | An 11th device tried to publish key packages |
 | `rate_limited` | The request exceeds a rate limit of section 13 |
@@ -1068,7 +1226,7 @@ The plaintext format has its own version byte (section 9.1). The suite is fixed 
 3. Attachment encryption: encrypt with known key and associated data `"whitespace/messaging/v1/attachment"`, compute content id, decrypt. The vector stores the sealed ciphertext, since `SymmetricKey::seal` takes no nonce outside tests.
 4. Franking: compute commitment with a known opening key, verify commitment, mismatched commitment, the hub's tag with a known franking key.
 5. Backup key: the root key and the backup key that one phrase gives, and the signing, parsing, verification and order of the statement (section 11.2). Done, in `messaging-backup-v1.json`: `phrases` holds the phrase, the seed, the root key, the 64-byte backup seed and the backup key, and `statements` the cases, each with `envelope`, `root_key` (by name), `account`, `now` and `held`: null, or the number and the phrase of the statement that the verifier holds.
-6. The index and the parts of a backup (sections 11.3 and 11.4): done, in `messaging-backup-contents-v1.json`, with the keys of `messaging-backup-v1.json` and `identity-v1.json` by name. `indexes` holds signed indexes, `sealed_indexes` sealed ones and the phrase to open them with, `part` a sealed part that the first of them names, and `part_plaintexts` what is in a part.
+6. The index and the parts of a backup (sections 11.3 and 11.4): done, in `messaging-backup-contents-v1.json`, with the keys of `messaging-backup-v1.json` and `identity-v1.json` by name. `indexes` holds signed indexes, `sealed_indexes` sealed ones and the phrase to open them with, `part` a sealed part that the first of them names, and `part_plaintexts` what is in a part. Missing: an index with the extension for a replaced group.
 7. The MLS-level group tests from `crates/ws-mls/tests/` extended with credential verification, the leaf extension, and the post-quantum guard across the full flow.
 
 To regenerate the three files in `crates/ws-protocol/tests/vectors/`:
@@ -1103,7 +1261,7 @@ These are undecided. Each lists the constraints this document puts on the answer
 
 10. **Fork detection.** Recommendation: compare `epoch_authenticator` (RFC 9420, section 8.7) out of band, in a later version, once the delivery is stable.
 
-11. **A group that cannot go on.** A commit that members refuse (section 8.9), or the loss of every device's state (section 7.7), leaves a group in which nobody can commit. Recommendation: any member device starts a replacement group. It names the old group id, takes the members from its own last good state, and leaves out the device whose commit it refused. The hub checks that the sender had a leaf in the old group, links the new one to it and tells the other members. The old group stays open until it is empty (section 7.8), since otherwise one hostile member could close a healthy group. A member that refused the same commit follows at once; any other follows after its person confirms, and its app then shows both as one conversation. The alternative is that the hub holds a commit as provisional until enough members acknowledge it (RFC 9420, section 16.12) and otherwise goes back an epoch. It repairs the group in place, but every change then waits for members who may be offline.
+11. **A group that cannot go on.** Decided: a member adds the lost device again while one can still commit (section 7.7), and otherwise a person starts a replacement group (section 8.10).
 
 12. **A member who fills others' queues.** Decided: the limit counts per device and group, at 10000 entries or 50 MiB, and each account has one byte budget for all it sends into groups (sections 13.1 and 13.2). A text message is about 4,800 bytes, nearly all of it the signature, so 10000 of them take about 46 MiB.
 
@@ -1116,9 +1274,9 @@ These are undecided. Each lists the constraints this document puts on the answer
     - One shared limit from which the hub drops the largest group's application messages first and never commits. It stores less, needs a rule for the messages that are missing, and an account with many groups pushes the share of each down.
     - A budget for messages alone. Commits of 1 MiB would fill what messages may not.
 
-13. **The fetch limit for devices that join or return.** Two packages a day per source account and target device (section 6.4) also bind a friend who adds a new device back to the five groups they share. A new device in 50 conversations needs 50 packages and has 11. Recommendation: do not count a package for an account that already has a leaf in the group named, or may come back by section 7.7, and allow one of those per group and device a day. The alternative is that only the person's own devices add a new device while one of them is online. It takes no exception, and leaves the person with one device waiting. The hub cannot check the claim well enough today: its tables show that a device has no leaf in a group, not that the caller left it out on purpose. One package, the last-resort one too, starts any number of groups, so an account that starts 10 groups an hour without a device could take one more package of it for each. Until this is decided there is no exception, which is enough for direct chats: each friend adds the device to one.
+13. **The fetch limit for devices that join or return.** Two packages a day per source account and target device (section 6.4) also bind a friend who adds a new device back to the five groups they share. A new device in 50 conversations needs 50 packages and has 11. Recommendation: do not count a package for an account that already has a leaf in the group named, or may come back by section 7.7, and allow one of those per group and device a day. The alternative is that only the person's own devices add a new device while one of them is online. It takes no exception, and leaves the person with one device waiting. The hub cannot check the claim well enough today: its tables show that a device has no leaf in a group, not that the caller left it out on purpose. One package, the last-resort one too, starts any number of groups, so an account that starts 10 groups an hour without a device could take one more package of it for each. Until this is decided there is no exception, which is enough for direct chats: each friend adds the device to one. A replacement group (section 8.10) uses the same two.
 
-14. **Two direct chats of the same two people.** Both can create one at the same moment, or a person can start a second. Recommendation: the hub keeps at most one open direct chat per pair and answers the second creation with the id of the first. The alternative is to allow both and let the app show them as one, which needs no rule at the hub and splits the history.
+14. **Two direct chats of the same two people.** Both can create one at the same moment, or a person can start a second. Recommendation: the hub keeps at most one open direct chat per pair and answers the second creation with the id of the first. The alternative is to allow both and let the app show them as one, which needs no rule at the hub and splits the history. For the replacement of a direct chat this is settled: the hub takes one, and the second device waits for it (section 8.10).
 
 ## 18. Changes this needs in other protocols
 
@@ -1131,6 +1289,8 @@ These are changes in other protocol documents that this document assumes but doe
 3. **Moderation protocol, section 5.** Done: `delist_media` works without a manifest, for the photo of a reported message. Rejected alternative: a manifest for each attachment, which would tell the hub what a sealed file is before anybody reports it.
 
 4. **`crates/ws-crypto`: keyed BLAKE3.** Done: `keyed_hash`, for the franking commitment.
+
+5. **Moderation protocol, section 1.3.** Done: a member of a replacement counts as a member of the conversation that it replaced (section 12.3).
 
 ## 19. The order of building
 
@@ -1152,13 +1312,13 @@ Each step is small enough for one change and states what it needs from the ones 
 6. **A conversation of two.** Needs: steps 4 and 5. In two halves:
 
    1. **While the devices stay the same.** Done. `ws_mls::Messenger` makes a device's identity and key packages, creates a conversation with the devices of one other account and of the own one, joins from a welcome with its tree, and sends and reads text messages. It checks each leaf against the directory's answers, the tree against the welcome, the guard of section 5.4, that the group holds two accounts, and each message by section 9.2. What an operation changes comes out as one write, and the bytes to send only after it. `ws_protocol::message` holds the plaintext and the commitment (sections 9.1 to 9.3 and 12.2); it writes and reads a text, a story reply (step 10) and an attachment (step 9), and reads a deletion as a type it does not know.
-   2. **When the devices change.** Done. `ws_mls::Messenger` marks a leaf by section 5.3, in a commit, in a tree it joins, and after the notice of a revoked device or a deleted account (section 5.5), and sends nothing until the leaf is gone. `change` makes the commit that removes the marked leaves and adds the devices whose key packages it gets (section 7.7), or the leave that a person asked for with `leave` (section 7.8). `request` gives the bytes to send, the same ones after a restart, and `answered` takes the hub's answer. Of two commits for one epoch the one in the queue counts, and the other is made again. `devices` says who is in the conversation, so that the app can compare it with the directory. Not built: the hub does not tell the members that a device waits to be added (step 13). A device that fell behind keeps its leaf, so no member asks for a package of it and it does not come back; `change` takes its package and replaces the leaf once a member asks. A person's only device that was revoked comes back only if the other account is online (section 17, question 11).
+   2. **When the devices change.** Done. `ws_mls::Messenger` marks a leaf by section 5.3, in a commit, in a tree it joins, and after the notice of a revoked device or a deleted account (section 5.5), and sends nothing until the leaf is gone. `change` makes the commit that removes the marked leaves and adds the devices whose key packages it gets (section 7.7), or the leave that a person asked for with `leave` (section 7.8). `request` gives the bytes to send, the same ones after a restart, and `answered` takes the hub's answer. Of two commits for one epoch the one in the queue counts, and the other is made again. `devices` says who is in the conversation, so that the app can compare it with the directory. A device that lost its place keeps its leaf; `change` takes a new package of it and replaces the leaf, and `join` replaces what the device had of the group (section 7.7). A person's only device that was revoked comes back only if the other account is online, or by a replacement (section 8.10).
 
    The hub's tag (section 12.2) is built in the hub: it tags every application message it takes and hands the tag out with the queue entry, the franking key and those before it are settings of `ws-api`, and `FrankingKeys` there makes the check of section 12.4 for a report (step 12). A device keeps with each message it receives what a report needs: `Messages` of `packages/crypto` stores it in the sealed row of the message, on the web and on phones.
 
 7. **The app's messaging core.** Needs: step 6. In two halves:
 
-   1. **The client.** Done. `Messages` in `packages/crypto` runs the messenger through `ws-ffi` on the web, where it is a WebAssembly module that loads with the first conversation, and on phones: it publishes key packages, reads the queue, starts and ends conversations, sends and reads text, and follows the devices that the directory lists. Its README says where the state and its key are, what two tabs do, and what a sign-out erases. For a device that fell behind the conversation is over, and the person starts a new one; the other account is not told, and what it writes in the old one shows as sent. A block between the two ends nothing (section 7.2): the hub takes no message until an unblock.
+   1. **The client.** Done. `Messages` in `packages/crypto` runs the messenger through `ws-ffi` on the web, where it is a WebAssembly module that loads with the first conversation, and on phones: it publishes key packages, reads the queue, starts and ends conversations, sends and reads text, and follows the devices that the directory lists. Its README says where the state and its key are, what two tabs do, and what a sign-out erases. A device that lost its place in a conversation asks to be added again, and the devices of the members do that (section 7.7); until then what somebody writes there shows as sent. A block between the two ends nothing (section 7.2): the hub takes no message until an unblock.
    2. **The screens.** Done, for text between two people, behind the constant `MESSAGES_OFFERED` of the app, which stays off until step 12. `apps/mobile/README.md` says what a person sees, how often the app reads its queue, and what it says of a message the hub took or did not take. The hub can wake a device for a message (`crates/modules/notifications/README.md`).
 
 8. **Groups.** Groups of three or more, up to 100 leaves. Needs: step 6. In parts:
@@ -1166,7 +1326,7 @@ Each step is small enough for one change and states what it needs from the ones 
    1. **The core and the hub.** Done. `ws_mls::Messenger` starts a group with several accounts, joins one, and makes the commits that bring an account in (`invite`) and take one out (`expel`), and the message with the group's name. The hub keeps the founder and who left, and refuses by sections 7.4 and 7.6.
    2. **The client.** Done. `Messages` in `packages/crypto` starts and changes groups, tells the members the name again after somebody came, and keeps the rules for blocks of section 7.2.
    3. **The screens.** Done, behind the constant of step 7.
-   4. **The way out of a broken group** (section 17, question 11). Not built.
+   4. **The way out of a broken group** (sections 7.7, 8.9 and 8.10). In parts, each needs the ones before it: `lost` and `waiting` in the hub, done (`crates/modules/messaging/README.md`); a lost device comes back, done in the client (`packages/crypto/README.md`), and the core needed no change. The creation that names the group it replaces, the end of the old group, and reports and attachments across a replacement, in the hub: done, with no client that starts one or follows one. The notice to whom it leaves out, and whose commit a device refused (section 8.9): in the core, and no app shows either yet. The start and the join: in the core. Not built: following, asking and one conversation in the client; the screens; the extension of the backup index.
    5. **The thread of a collaboration** (section 7.9). Done in the hub, in the client core and in the app, behind the switches for messages and for working together.
 
 9. **Attachments.** Photos. Needs: step 6. In parts: the grant, the leases and their end in the hub, done (`crates/modules/media/README.md`, "Attachments of private messages"); the seal, the reference and the upload in the client, done (`ws_protocol::message`, `Messages.sendPhoto`, `uploadPhotos` and `openPhoto`); the photo in the app, in direct chats and groups, done (`apps/mobile/README.md`); a reported message with a photo in the hub, done (section 18, item 3, and `crates/modules/moderation/README.md`, "The photo of a message"), and in the report form, the staff app and the statement, done (`apps/admin/README.md`).
@@ -1177,6 +1337,6 @@ Each step is small enough for one change and states what it needs from the ones 
 
 12. **Reports.** Needs: step 6. In parts: the evidence on the device, done with step 6; the report and its case in the hub, done (moderation sections 1.3 and 3.8); the decision on it with a warning, a suspension or a closed account, and what the reported person reads of it, done (moderation sections 4, 6 and 8); the pages for staff, done (`apps/admin/README.md`); the pages for the reporter and for the person who is warned, done (`apps/mobile/README.md`). Known limit: whoever left a group, or was taken out of it, can no longer report its messages (section 12.3). `MESSAGES_OFFERED` can go once the owner opens messages.
 
-13. **Multi-device join.** A new device joining all conversations of its account. Needs: step 8.
+13. **Multi-device join.** A new device joining all conversations of its account. Needs: step 8. Done, as far as the members' devices compare each group with the directory at their start and once an hour, and add who is missing. A device that lost its place comes back by the first two parts of step 8.4. Not built: the exception to the fetch limit for a person in many groups (section 17, question 13).
 
 14. **Hardening.** Rate limit tuning, the external crypto review. Needs: all previous steps.

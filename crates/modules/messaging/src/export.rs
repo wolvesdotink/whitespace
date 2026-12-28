@@ -13,7 +13,9 @@ use ws_protocol::AccountId;
 /// it carries, or null, and the other accounts, without those
 /// the hub deleted. It names none in a group that no device of the account
 /// follows any more, because the person cannot see who joined since. The
-/// README says what the export leaves out.
+/// README says what the export leaves out. Then each group that was started
+/// again without the account, and the day. The new group is not among them, also
+/// if the account left the old one.
 pub(crate) struct MessagingExport;
 
 /// Groups read at once.
@@ -36,7 +38,8 @@ async fn write(
                  coalesce(array_agg(DISTINCT account ORDER BY account) FILTER ( \
                      WHERE account <> $1 AND group_id IN ( \
                          SELECT group_id FROM messaging.members \
-                         WHERE account = $1 AND NOT fell_behind AND NOT revoked)), '{}'), \
+                         WHERE account = $1 AND NOT fell_behind AND NOT revoked \
+                             AND NOT followed)), '{}'), \
                  EXISTS (SELECT 1 FROM messaging.groups g \
                      WHERE g.group_id = devices.group_id AND g.founder = $1), \
                  (SELECT thread FROM messaging.groups g WHERE g.group_id = devices.group_id) \
@@ -45,7 +48,8 @@ async fn write(
                      WHERE account = $1) devices \
              WHERE group_id IN ( \
                  SELECT group_id FROM messaging.members WHERE account = $1 AND group_id > $2 \
-                 UNION SELECT group_id FROM messaging.former WHERE account = $1 AND group_id > $2 \
+                 UNION SELECT group_id FROM messaging.former JOIN messaging.groups USING (group_id) \
+                     WHERE account = $1 AND group_id > $2 AND left_out IS DISTINCT FROM $1 \
                  ORDER BY group_id LIMIT $3) \
              GROUP BY group_id ORDER BY group_id",
         )
@@ -55,7 +59,7 @@ async fn write(
         .fetch_all(&mut *conn)
         .await?;
         let Some((last, ..)) = page.last() else {
-            return Ok(());
+            return write_left_out(conn, account, sink).await;
         };
         after.clone_from(last);
         for (group, devices, others, founder, thread) in page {
@@ -78,6 +82,27 @@ async fn write(
             sink.record("group", &data).await?;
         }
     }
+}
+
+/// Writes the groups that the account knew and that others started again
+/// without it. Neither who did so nor the new group is named.
+async fn write_left_out(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    sink: &mut ExportSink,
+) -> Result<(), ExportError> {
+    let found: Vec<(Vec<u8>, String)> = sqlx::query_as(
+        "SELECT replaces[1], to_char(DATE '1970-01-01' + left_out_day::int, 'YYYY-MM-DD') \
+         FROM messaging.groups WHERE left_out = $1 ORDER BY 1, 2",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_all(conn)
+    .await?;
+    for (group, day) in found {
+        let data = json!({"group_id": hex(&group), "day": day});
+        sink.record("left_out", &data).await?;
+    }
+    Ok(())
 }
 
 impl AccountExport for MessagingExport {
