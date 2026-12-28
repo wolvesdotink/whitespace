@@ -96,13 +96,29 @@ pub enum PartStage {
     /// Nothing is public yet. The money goes back if the recipient's account is
     /// deleted, and 62 days after the charge.
     Waits,
-    /// It is public, and a side can object or staff decide. The money goes back
-    /// 83 days after the charge.
+    /// It is public, and a side can object. Seven days later it is [`Done`], also
+    /// if nobody says so.
+    ///
+    /// [`Done`]: PartStage::Done
     Live,
     /// The money goes to the recipient, also if their account was deleted.
     Done,
     /// The money goes back, also if it is paid only after this.
     Back,
+}
+
+/// A part that was paid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaidPart {
+    /// Its [`key`](PartToPay::key).
+    pub key: [u8; 32],
+    /// Where it is: [`Back`](PartStage::Back) once its money went back or is
+    /// about to, whatever took it.
+    pub stage: PartStage,
+    /// Whether the bank of whoever paid asks for the money, of a part that waits
+    /// or is live. Until the bank has decided, the money goes to nobody, except
+    /// back to whoever paid if the bank only inquires and has taken nothing yet.
+    pub is_disputed: bool,
 }
 
 /// The money of the parts of signed terms, for the collaborations module.
@@ -111,13 +127,13 @@ pub enum PartStage {
 /// connection, inside the caller's transaction, which has locked the request.
 /// A part goes by its [`key`](PartToPay::key).
 pub trait PartMoney: Send + Sync + 'static {
-    /// The parts of `request` that were paid, also those whose money went back
-    /// since. None of them is paid a second time.
+    /// The parts of `request` that were paid. None of them is paid a second
+    /// time. Locks nothing.
     fn paid<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         request: &'a [u8; 16],
-    ) -> LookupFuture<'a, Vec<[u8; 32]>>;
+    ) -> LookupFuture<'a, Vec<PaidPart>>;
 
     /// Moves the money of the part to where the part is now, and answers
     /// `false` if it cannot go there. Then nothing changed: [`Live`] needs money

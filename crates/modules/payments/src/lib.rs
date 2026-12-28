@@ -239,6 +239,11 @@ impl Module for Payments {
                 "part_stages",
                 include_str!("../migrations/0021_part_stages.sql"),
             ),
+            Migration::new(
+                22,
+                "live_parts",
+                include_str!("../migrations/0022_live_parts.sql"),
+            ),
         ]
     }
 

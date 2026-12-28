@@ -1611,7 +1611,7 @@
             }
           },
           "409": {
-            "description": "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.",
+            "description": "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `part_disputed`: the bank of whoever paid asks for the money for this part. `part_not_paid`: the part has a price, and its money is not there. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2096,7 +2096,7 @@
           "collaborations"
         ],
         "summary": "Where the parts of a request stand.",
-        "description": "The drafts of the terms that hold, for the two sides alone.",
+        "description": "The drafts of the terms that hold and where the money for each part is, for\nthe two sides alone.",
         "operationId": "read_collaboration_parts",
         "parameters": [
           {
@@ -2196,6 +2196,134 @@
           }
         ],
         "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/collaborations/requests/{id}/parts/return": {
+      "post": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Take back the money for a part that did not come.",
+        "description": "The side that pays does it from the day after the last day of the part,\nunless a draft waits for its answer or was approved in the last 3 days. The\npart is over then. A repeat changes nothing.",
+        "operationId": "take_back_part_money",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollaborationReturnInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The money goes back. The parts as they stand now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationParts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`. `part_not_found`: the caller pays for no such part by the terms that hold.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`terms_changed`: another version holds. `part_open`: the part can still come. `part_live`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
       }
     },
     "/collaborations/requests/{id}/signatures": {
@@ -2552,7 +2680,7 @@
             }
           },
           "409": {
-            "description": "`terms_changed`, `version_limit_reached`, `request_removed`, `page_not_public`, `price_fixed`: a part that is paid or has a draft has another price.",
+            "description": "`terms_changed`, `version_limit_reached`, `request_removed`, `page_not_public`, `price_fixed`: a part that is paid or has a draft has another price, or one that somebody paid or drafted before comes back with a price.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14542,7 +14670,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `draft_answer_due` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_returned` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -31145,6 +31273,46 @@
           },
           {
             "type": "object",
+            "description": "The money for a part that the caller delivers is there, so they can\nbegin. One notification for the request. Where the money of each part is\nstands in `GET /collaborations/requests/{id}/parts`.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "part_paid"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The money for a part went back to the side that pays, and the hub does\nnot say why. One notification for the request.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "part_returned"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "An organisation added the caller to the message thread of a request, and\nthe caller hides being its member. So they belong to the thread only once\nthey say so at\n`PUT /collaborations/requests/{id}/thread/people/{account}`. Nobody else\nis told.",
             "required": [
               "request",
@@ -32737,6 +32905,17 @@
           }
         }
       },
+      "CollaborationMoney": {
+        "type": "string",
+        "description": "Where the money for a part is.",
+        "enum": [
+          "not_paid",
+          "paid",
+          "disputed",
+          "released",
+          "returned"
+        ]
+      },
       "CollaborationPart": {
         "type": "object",
         "description": "Where a part stands.",
@@ -32750,6 +32929,17 @@
               "$ref": "#/components/schemas/CollaborationDraft"
             },
             "description": "Its drafts, the newest first."
+          },
+          "money": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CollaborationMoney",
+                "description": "Where its money is. Null for a part without a price."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -32804,9 +32994,19 @@
         "type": "object",
         "description": "Where the parts of the terms that hold stand.",
         "required": [
+          "paid_work_open",
           "parts"
         ],
         "properties": {
+          "commission": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The commission that the hub would write into a new version with a price\nnow, in hundredths of a percent. Null while it takes none.",
+            "minimum": 0
+          },
           "holds": {
             "type": [
               "integer",
@@ -32815,6 +33015,10 @@
             "format": "int32",
             "description": "The number of the version that holds. Null while there is none.",
             "minimum": 0
+          },
+          "paid_work_open": {
+            "type": "boolean",
+            "description": "Whether the hub takes terms with a price now."
           },
           "parts": {
             "type": "array",
@@ -32971,6 +33175,27 @@
               "$ref": "#/components/schemas/CollaborationRequest"
             },
             "description": "The requests."
+          }
+        }
+      },
+      "CollaborationReturnInput": {
+        "type": "object",
+        "description": "The body of `POST /collaborations/requests/{id}/parts/return`.",
+        "required": [
+          "number",
+          "part"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number of the version of the terms that holds.",
+            "minimum": 0
+          },
+          "part": {
+            "type": "integer",
+            "description": "Which part of it, from 0. The caller pays for it.",
+            "minimum": 0
           }
         }
       },

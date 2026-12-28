@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use sqlx::PgConnection;
-use ws_core::{AppState, DraftStanding, ManifestReleased, begin_write, hex, publish};
+use ws_core::{AppState, DraftStanding, ManifestReleased, PartStage, begin_write, hex, publish};
 use ws_protocol::story::SignedStory;
 use ws_protocol::terms::{PartKind, Side};
 use ws_protocol::{AccountId, ContentId, UnixTime};
@@ -11,6 +11,7 @@ use ws_protocol::{AccountId, ContentId, UnixTime};
 use crate::answers::Answer;
 use crate::drafts::{DAY, PartKey, keys, read_id, stamp};
 use crate::error::Failure;
+use crate::prices;
 use crate::store::{Others, id, published};
 use crate::submitted::Submitted;
 use crate::terms::{held, read_side};
@@ -26,10 +27,6 @@ const FORGET_AFTER: u64 = 60;
 const KEEP_STORIES: u64 = 7 + 184;
 /// How many drafts one transaction forgets.
 const BATCH: i64 = 100;
-
-/// The two halves of a [`PartKey`], when the hub received an approved draft, its
-/// kind, and its envelope while the hub keeps it.
-type ApprovedRow = ([u8; 32], i16, i64, i16, Option<Vec<u8>>);
 
 /// [`ws_core::CollaborationDrafts::lock_draft`].
 pub(crate) async fn lock_draft(
@@ -49,8 +46,8 @@ pub(crate) async fn lock_draft(
         return Ok(DraftStanding::NoDraft);
     };
     // The newest of its part, read under the lock.
-    let approved: Option<ApprovedRow> = sqlx::query_as(
-        "SELECT part, nth, submitted_at, kind, envelope FROM collaborations.drafts d
+    let approved: Option<([u8; 32], i16, i64)> = sqlx::query_as(
+        "SELECT part, nth, submitted_at FROM collaborations.drafts d
          WHERE content_id = $1 AND answer IN ($2, $3) AND NOT EXISTS (
              SELECT 1 FROM collaborations.drafts later
              WHERE later.request = d.request AND later.part = d.part AND later.nth = d.nth
@@ -62,22 +59,12 @@ pub(crate) async fn lock_draft(
     .fetch_optional(&mut *conn)
     .await?;
     let approved = approved.filter(|_| !removed);
-    let Some((words, nth, submitted_at, kind, envelope)) = approved else {
+    let Some((words, nth, submitted_at)) = approved else {
         return Ok(DraftStanding::NotApproved);
     };
-    let terms = held(conn, &request).await?.map(|(_, terms)| terms);
-    let part = terms.as_ref().and_then(|terms| {
-        let mut parts = keys(terms).into_iter().zip(&terms.fields().parts);
-        parts.find(|(key, _)| *key == PartKey { words, nth })
-    });
-    // The two can agree on a price after the approval.
-    let is_agreed = match (part, envelope) {
-        (Some((_, part)), Some(envelope)) if part.price.is_some() => {
-            Submitted::stored(kind, &envelope, None)?.is_labelled()?
-        }
-        (part, _) => part.is_some(),
-    };
-    Ok(if is_agreed {
+    let terms = held(conn, &request).await?;
+    let agreed = terms.is_some_and(|(_, terms)| keys(&terms).contains(&PartKey { words, nth }));
+    Ok(if agreed {
         let received = u64::try_from(submitted_at)
             .map_err(|_| Failure::Internal("a stored time is negative"))?;
         DraftStanding::Approved(UnixTime::from_secs(received))
@@ -122,15 +109,30 @@ pub(crate) async fn lock_story(
         && opening.map(|opening| opening.account()).as_ref() == mentioned)
 }
 
-/// [`ws_core::CollaborationDrafts::draft_went_live`]. A post names the manifest
+/// [`ws_core::CollaborationDrafts::draft_goes_live`]. A post names the manifest
 /// from now on, so nobody releases it. The draft of a story stays, since the
 /// story ends, but not whom it mentions: the mentioned person can take their name
 /// out of the story, and only there.
-pub(crate) async fn went_live(
+pub(crate) async fn go_live(
+    state: &AppState,
     conn: &mut PgConnection,
     draft: &ContentId,
     at: UnixTime,
-) -> Result<(), Failure> {
+) -> Result<bool, Failure> {
+    let draft = draft.to_bytes();
+    let (request, words, nth): ([u8; 16], [u8; 32], i16) = sqlx::query_as(
+        "SELECT request, part, nth FROM collaborations.drafts WHERE content_id = $1",
+    )
+    .bind(&draft[..])
+    .fetch_one(&mut *conn)
+    .await?;
+    let key = PartKey { words, nth };
+    let (_, terms) = held(conn, &request)
+        .await?
+        .ok_or(Failure::Internal("a part goes live without terms"))?;
+    if !prices::go_live(state, conn, &request, (&terms, key)).await? {
+        return Ok(false);
+    }
     sqlx::query(
         "UPDATE collaborations.drafts SET live_at = $2,
              envelope = CASE WHEN kind = $3 THEN envelope END,
@@ -138,16 +140,43 @@ pub(crate) async fn went_live(
              mention = NULL
          WHERE content_id = $1",
     )
-    .bind(&draft.to_bytes()[..])
+    .bind(&draft[..])
     .bind(stamp(at)?)
     .bind(i16::from(PartKind::Story.code()))
     .execute(conn)
     .await?;
-    Ok(())
+    Ok(true)
+}
+
+/// For each part of `request` with a draft: whether the newest one is live, and
+/// whether it keeps the part open after its last day, because it waits for an
+/// answer or was approved in the last days.
+pub(crate) async fn newest_drafts(
+    conn: &mut PgConnection,
+    request: &[u8; 16],
+    now: UnixTime,
+) -> Result<HashMap<PartKey, (bool, bool)>, Failure> {
+    let lately = stamp(now)?.saturating_sub(stamp(UnixTime::from_secs(DAYS_TO_PUBLISH * DAY))?);
+    let newest: Vec<([u8; 32], i16, bool, bool)> = sqlx::query_as(
+        "SELECT DISTINCT ON (part, nth) part, nth, live_at IS NOT NULL,
+                CASE WHEN answer IS NULL THEN envelope IS NOT NULL
+                     ELSE answer IN ($2, $3) AND answered_at > $4 END
+         FROM collaborations.drafts WHERE request = $1 ORDER BY part, nth, number DESC",
+    )
+    .bind(&request[..])
+    .bind(Answer::Approved as i16)
+    .bind(Answer::BySilence as i16)
+    .bind(lately)
+    .fetch_all(conn)
+    .await?;
+    let newest = newest.into_iter();
+    Ok(newest
+        .map(|(words, nth, live, holds)| (PartKey { words, nth }, (live, holds)))
+        .collect())
 }
 
 /// [`ws_core::CollaborationDrafts::has_open_part`]. A part is open until it is
-/// live or its last day is over, and beyond that day while a draft waits, or
+/// live, its money went back or its last day is over, and beyond that day while a draft waits, or
 /// was approved in the last days. Where the two sides cannot act on the request
 /// any more, because of a block, a closed or deleted account or a decision, no
 /// part holds anybody in the project.
@@ -184,30 +213,18 @@ pub(crate) async fn has_open_part(
         .key_directory()
         .ok_or(Failure::Internal("the app has no key directory"))?;
     let now = directory.peek_hub_clock(conn).await?;
-    let lately = stamp(now)?.saturating_sub(stamp(UnixTime::from_secs(DAYS_TO_PUBLISH * DAY))?);
-    // Whether the newest draft of a part is live, and whether it holds the part
-    // open by itself.
-    let newest: Vec<([u8; 32], i16, bool, bool)> = sqlx::query_as(
-        "SELECT DISTINCT ON (part, nth) part, nth, live_at IS NOT NULL,
-                CASE WHEN answer IS NULL THEN envelope IS NOT NULL
-                     ELSE answer IN ($2, $3) AND answered_at > $4 END
-         FROM collaborations.drafts WHERE request = $1 ORDER BY part, nth, number DESC",
-    )
-    .bind(&request[..])
-    .bind(Answer::Approved as i16)
-    .bind(Answer::BySilence as i16)
-    .bind(lately)
-    .fetch_all(conn)
-    .await?;
-    let newest = newest.into_iter();
-    let newest: HashMap<_, _> = newest
-        .map(|(words, nth, live, holds)| (PartKey { words, nth }, (live, holds)))
-        .collect();
+    let newest = newest_drafts(conn, &request, now).await?;
+    let stages = prices::stages(state, conn, &request, &terms).await?;
     let today = now.as_secs() / DAY;
     let mut parts = keys(&terms).into_iter().zip(&terms.fields().parts);
     Ok(parts.any(|(key, part)| {
         let (live, holds) = newest.get(&key).copied().unwrap_or_default();
-        !live && (holds || u64::from(part.last_day) >= today)
+        let is_back = || {
+            let paid = stages.get(&key.of_money());
+            paid.is_some_and(|paid| paid.stage == PartStage::Back)
+        };
+        let is_over = live || part.price.is_some() && is_back();
+        !is_over && (holds || u64::from(part.last_day) >= today)
     }))
 }
 

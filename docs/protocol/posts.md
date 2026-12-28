@@ -872,7 +872,7 @@ Who may set it: only the creator, by signing. The creator SHOULD set it for any 
 
 What the hub does:
 
-- For the part of a collaboration that has a price, the hub takes no draft without the label: `missing_partnership_label`, when the draft is submitted. So nobody approves a post that lacks it. If the two sides agree on a price for a part after such a draft was approved, that approval counts no more, and publishing the post answers `draft_not_approved`. A part without a price needs no label, and its creator can set it. The same holds for a story.
+- For the part of a collaboration that has a price, the hub takes no draft without the label: `missing_partnership_label`, when the draft is submitted. So nobody approves a post that lacks it. A part of which a draft was submitted keeps its price, so no approved draft needs the label later. A part without a price needs no label, and its creator can set it. The same holds for a story.
 - The brand's name next to the label comes from the hub's collaboration record. It is hub data. Without a record, the viewer shows the label without a brand.
 - The hub marks a post that a moderator found to be an undisclosed advertisement, by a decision `marked_as_ad` ([moderation](moderation.md), section 4). That mark is hub data beside the post, `"marked_as_ad": true` in every read of it, and the viewer MUST show it as the platform's, not as the creator's label. A post with the signed label never gets it. The creator cannot add the label to a published post. They publish it again with the label, under a new id, and delete the first. The same holds for a story.
 - The app localises the label's text per country (plan, "Advertising labels"). The post carries only the flag.
@@ -1000,7 +1000,7 @@ The hub refuses a post that verified with these codes, in the `code` member of a
 |---|---|
 | `page_not_found` | a request to show a post on a page or to take it off: no organisation or project with this id takes that from the caller |
 | `page_not_public` | the post names, or its author attaches it to, an organisation whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
-| `draft_not_approved` | the post is a draft of a collaboration ([collaborations protocol](collaborations.md), section 10) that the other side did not approve, or a newer draft or newer terms took its place |
+| `draft_not_approved` | the post is a draft of a collaboration ([collaborations protocol](collaborations.md), section 10) that the other side did not approve, or a newer draft or newer terms took its place, or the money for its part is not there |
 | `unsupported_block` | a block the hub cannot show, or one that names an original of an unknown media type |
 | `invalid_characters` | a text, title or alt text with a character the publish rule refuses (section 9.2) |
 | `not_normalized` | a text, title or alt text not in NFC |

@@ -57,7 +57,8 @@ pub use directory_routes::{DirectoryPage, DirectoryPerson, OwnDirectoryEntry};
 pub use drafts::{DraftManifests, DraftRecords};
 pub use drafts_routes::{
     CollaborationAnswer, CollaborationChangesInput, CollaborationDraft, CollaborationDraftContent,
-    CollaborationDraftDirectory, CollaborationDraftInput, CollaborationPart, CollaborationParts,
+    CollaborationDraftDirectory, CollaborationDraftInput, CollaborationMoney, CollaborationPart,
+    CollaborationParts, CollaborationReturnInput,
 };
 pub use error::Code;
 pub use figures::{PostFigures, RequestFigures, RequestFiguresInput};
