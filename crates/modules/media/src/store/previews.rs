@@ -22,11 +22,12 @@ use ws_protocol::limits::UPLOAD_HOLD_SECS;
 use super::derivation::refuse_delisted;
 use super::*;
 
-/// The account that holds a preview during its upload. It is nobody's, so
+/// The account that holds a preview during its upload, and what moderators can
+/// play of a video on a node until the hub recorded it. It is nobody's, so
 /// the platform bears the cost, a person whose hosted storage is full can
 /// still publish to their node, and ending the hold never ends a person's own
 /// on the same bytes.
-const HUB_ACCOUNT: AccountId = AccountId::from_bytes([0; 16]);
+pub(super) const HUB_ACCOUNT: AccountId = AccountId::from_bytes([0; 16]);
 
 /// Keeps `preview` as the preview of the image `original`, which lives on a
 /// storage node, in place of an earlier one. Once this returns the hosted

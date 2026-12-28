@@ -31,8 +31,10 @@
 //!   the interval: at most one interval of its bytes too.
 //! - An object that ended and waits for a late renewal
 //!   ([`PgStateStore::renewed_by`](crate::PgStateStore::renewed_by)) has no
-//!   live hold: nobody is charged for it until the renewal, and the
-//!   platform total misses its bytes.
+//!   live hold: no account is charged for it until the renewal. The same
+//!   for what the hub keeps for its own work under no hold. The platform
+//!   total has such an object over the whole interval, until the sweep
+//!   removes it.
 //! - No second is charged twice, and none is lost to a crash: the cursor
 //!   and the usage commit together.
 //! - After a downtime, the hub runs one step before restart recovery and
@@ -42,8 +44,8 @@
 //!   longer, and a hold that recovery attaches or raises, or that a lease
 //!   renews, after the restart is charged from that step on. What the
 //!   worker's ending of an account removes during the downtime is not
-//!   charged: those accounts are deleted, and the platform total misses
-//!   their bytes for the time since the cursor.
+//!   charged: those accounts are deleted. The platform total still has their
+//!   bytes, as those of every object that no hold keeps.
 //!   If that step fails every try, the hub starts without it, and the
 //!   next step that succeeds charges the downtime after recovery changed
 //!   holds: an error of at most the time from the last step before the

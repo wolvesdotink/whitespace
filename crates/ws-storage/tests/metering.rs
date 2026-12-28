@@ -487,7 +487,7 @@ async fn an_unmetered_read_serves_nobody(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn bytes_served_of_an_object_no_hold_keeps_count_for_the_platform_only(pool: PgPool) {
+async fn an_object_no_hold_keeps_counts_for_the_platform_only(pool: PgPool) {
     let f = Fixture::new(pool).await;
     let sink = Arc::new(Recorder::default());
     let bytes = object(5, 2_000);
@@ -496,7 +496,8 @@ async fn bytes_served_of_an_object_no_hold_keeps_count_for_the_platform_only(poo
     // The read hands out the bytes; then the upload hold passes before the
     // step that charges them.
     f.read(id).await.unwrap();
-    f.clock.advance(ws_protocol::limits::UPLOAD_HOLD_SECS + 400);
+    let ended = ws_protocol::limits::UPLOAD_HOLD_SECS + 400;
+    f.clock.advance(ended);
     meter(&f, &sink).await;
     let report = sink.last();
     assert_eq!(
@@ -510,6 +511,17 @@ async fn bytes_served_of_an_object_no_hold_keeps_count_for_the_platform_only(poo
             .all(|(_, _, kind, _)| *kind != UsageKind::ServedBytes),
         "{report:?}"
     );
+    // Its bytes are there until the sweep.
+    f.clock.advance(600);
+    meter(&f, &sink).await;
+    let stored = |report: &UsageReport| -> u128 {
+        let platform = report.platform.iter();
+        let stored = platform.filter(|(_, kind, _)| *kind == UsageKind::StoredByteSeconds);
+        stored.map(|(_, _, amount)| *amount).sum()
+    };
+    assert_eq!(stored(&report), 2_000 * u128::from(ended));
+    assert_eq!(stored(&sink.last()), 2_000 * 600);
+    assert!(sink.last().accounts.is_empty());
 }
 
 #[sqlx::test(migrations = false)]

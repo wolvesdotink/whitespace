@@ -391,6 +391,11 @@ impl Module for Media {
                 "backups of messages",
                 include_str!("../migrations/0025_backups.sql"),
             ),
+            Migration::new(
+                26,
+                "versions of videos on nodes for moderators",
+                include_str!("../migrations/0026_kept_versions.sql"),
+            ),
         ]
     }
 

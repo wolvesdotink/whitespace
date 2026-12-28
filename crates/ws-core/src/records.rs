@@ -800,7 +800,8 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
     /// The bytes of `object`, which the manifest `manifest_id` lists or the
     /// hub derived for it, also when the hub serves them to nobody, or `None`
     /// if it holds none, delisted them or they are more than a scan of an
-    /// image reads. For moderators alone. Uses connections of its own.
+    /// image reads. Of a video or a sound on a person's storage node it holds one
+    /// version. For moderators alone. Uses connections of its own.
     fn image_for_case<'a>(
         &'a self,
         state: &'a AppState,

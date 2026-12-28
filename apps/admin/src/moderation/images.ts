@@ -209,15 +209,25 @@ async function decodedFrame(
 /**
  * What plays of a reported video or sound, of whose pieces and playlists
  * `objects` tells: the version its author signed. The smaller ones another
- * program made, so they may show something else.
+ * program made, so they may show something else. Of a video on a computer its
+ * author chose the hub keeps one of these alone, which then plays, `smaller`.
  */
-export async function readOriginal(
+export async function readReported(
   objects: readonly DerivedObject[],
   load: LoadObject,
   signal: AbortSignal,
-): Promise<RecordingRead> {
-  const one = (object: DerivedObject) => load(object, signal);
-  return recordingRead(await readPlayback(objects, one, "original"), load);
+): Promise<{ readonly read: RecordingRead; readonly smaller: boolean }> {
+  // Both tries read the list of all versions first.
+  const loaded = new Map<string, ReturnType<LoadObject>>();
+  const one = (object: DerivedObject) => {
+    const answer = loaded.get(object.contentId) ?? load(object, signal);
+    loaded.set(object.contentId, answer);
+    return answer;
+  };
+  const own = recordingRead(await readPlayback(objects, one, "original"), load);
+  if (own.kind !== "failed" || own.failure !== "missing") return { read: own, smaller: false };
+  const read = recordingRead(await readPlayback(objects, one), load);
+  return { read, smaller: read.kind === "ready" };
 }
 
 function originOf(address: string): string | null {
