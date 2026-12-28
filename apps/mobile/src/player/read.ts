@@ -2,7 +2,7 @@
 
 import type { RecordingRead } from "@whitespace/crypto/feed";
 import type { PostImage } from "../images/read";
-import type { ImageGate } from "../state/images";
+import type { RecordingWay } from "../state/images";
 
 export type PostRecording = {
   readonly medium: "video" | "sound";
@@ -24,15 +24,14 @@ export type PostRecording = {
    * Asks for what to play. Nothing calls it before a person presses play or
    * a story shows. A post's asks the hub for the post again first, so that a
    * video taken down since does not start; a story's was read with its list.
-   * Each download, now and later, waits for `gate` before it asks a
-   * provider. A draft gives the address of its file instead, and a kept story
+   * Each download, now and later, goes the way that `way` says. A draft gives the address of its file instead, and a kept story
    * its file, which is read once it is to play, or `null` if it is gone.
    */
   readonly open:
     | {
         /** The account that signed it, 32 lowercase hex digits. */
         readonly account: string;
-        readonly read: (signal: AbortSignal, gate: ImageGate) => Promise<RecordingRead>;
+        readonly read: (signal: AbortSignal, way: RecordingWay) => Promise<RecordingRead>;
       }
     | { readonly file: () => Promise<Blob | null> }
     | string;

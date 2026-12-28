@@ -100,7 +100,7 @@ it("shows a photo that came through Whitespace without a question, and says belo
   await press(en["node.direct"]);
   const question = screen.getByTestId("confirm-question");
   expect(question).toHaveTextContent(/network address/);
-  expect(question).toHaveTextContent(/keep coming through Whitespace/);
+  expect(question).toHaveTextContent(/everything keeps coming through Whitespace/);
   await press(en["node.notNow"]);
   expect(memory.api.nodeStorage().read()).toBeNull();
   await press(en["node.direct"]);

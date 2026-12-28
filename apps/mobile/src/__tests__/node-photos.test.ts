@@ -125,7 +125,7 @@ it("holds a player to the same yes and the same pause as the photos, before each
   const { store, nodes, answer } = harness();
   const account = "b".repeat(32);
   const refused = jest.fn();
-  const gate = store.recordingGate(account, refused);
+  const { gate, isRelayed } = store.recordingWay(account, refused);
   const { signal } = new AbortController();
   expect(await gate("hub", false, signal)).not.toBeNull();
   expect(await gate(NODE, true, signal)).toBeNull();
@@ -139,6 +139,8 @@ it("holds a player to the same yes and the same pause as the photos, before each
   expect(store.stateOf(at("p1"))).toEqual(AWAY);
   expect(await gate(NODE, true, signal)).toBeNull();
   expect(refused).toHaveBeenLastCalledWith(AWAY);
+  // A computer that is away after a yes is no reason to go through the relay.
+  expect(isRelayed(NODE)).toBe(false);
   nodes.forget(account);
   expect(await gate(NODE, true, signal)).toBeNull();
   expect(refused).toHaveBeenLastCalledWith({ kind: "asks", provider: NODE });

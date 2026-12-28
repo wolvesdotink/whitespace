@@ -3,14 +3,18 @@
 // so it takes the storage's address for one that is not the hub's. No request
 // goes there before the person says yes, also not from a list that scrolls by;
 // a yes for good outlives a load of the page until they take it back; and a
-// computer that keeps failing is left alone, which the photos say.
+// computer that keeps failing is left alone, which the photos say. A video
+// story asks too, and a no stops it.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { loadCrypto } from "@whitespace/crypto";
-import { imageAuthor } from "@whitespace/crypto/test-author";
+import { filmStory, imageAuthor } from "@whitespace/crypto/test-author";
 import { scene } from "@whitespace/crypto/test-png";
 import { decodePng, encodeJpeg } from "../../src/testing/nodePhotos";
 import { expect, test } from "../fixtures";
+import { appDir } from "../harness/paths";
 import {
   isolated,
   newProfile,
@@ -163,4 +167,40 @@ test("the question of a story can be answered in a low window", async ({ page, n
   await page.getByRole("link", { name: text("stories.open") }).click();
   await page.getByRole("button", { name: text("node.show") }).click();
   await answersInLowWindow(page, text("stories.close"));
+});
+
+test("a no to the question of a video story stops the story until play is pressed again", async ({
+  page,
+  stack,
+  requests,
+}) => {
+  const profile = newProfile("Vera Hills");
+  const hub = { url: stack.hubUrl, rootKey: Buffer.from(stack.hubRootKey, "base64url") };
+  const crypto = await loadCrypto();
+  const film = (name: string) => {
+    const path = join(appDir, "../../crates/ws-video/tests/fixtures", name);
+    return new Uint8Array(readFileSync(path));
+  };
+  await filmStory(crypto, await imageAuthor(crypto, hub, profile), {
+    file: film("portrait.mp4"),
+    poster: film("portrait.jpg"),
+    altText: "Coloured bars that move.",
+  });
+
+  await signedInAccount(page);
+  await openAccountPage(page, profile.handle);
+  await page.getByRole("link", { name: text("stories.open") }).click();
+  const story = page.getByTestId("story");
+  const no = story.getByRole("button", { name: text("node.notNow") });
+  const play = page.getByRole("button", { name: text("stories.play"), exact: true });
+  await no.click();
+  await expect(play).toBeVisible();
+  await expect(no).toHaveCount(0);
+  await play.click();
+  await expect(no).toBeVisible();
+  const storage = new URL(stack.storageUrl ?? "").origin;
+  expect(requests.filter((url) => url.startsWith(storage))).toEqual([]);
+
+  await story.getByRole("button", { name: text("node.yes") }).click();
+  await expect(story.locator("video")).toBeVisible();
 });

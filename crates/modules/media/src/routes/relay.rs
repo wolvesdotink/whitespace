@@ -1,4 +1,5 @@
-//! The routes that bring a photo from somebody's own computer to a viewer. The
+//! The routes that bring a photo, or what a player streams of a video or a
+//! sound, from somebody's own computer to a viewer. The
 //! path after the post or the story is that of a storage provider, so an app
 //! asks here as it asks any provider.
 
@@ -21,7 +22,7 @@ pub(super) fn ids(
 
 fn answer(relayed: Relayed) -> Result<Response, Failure> {
     let media_type = relayed.media_type.mime();
-    let media_type = media_type.ok_or(Failure::Internal("a photo without a media type"))?;
+    let media_type = media_type.ok_or(Failure::Internal("a relayed file without a media type"))?;
     let headers = [
         (header::CONTENT_TYPE, HeaderValue::from_static(media_type)),
         (header::CONTENT_LENGTH, HeaderValue::from(relayed.size)),
@@ -33,10 +34,12 @@ fn answer(relayed: Relayed) -> Result<Response, Failure> {
     Ok((headers, relayed.body).into_response())
 }
 
-/// Load a photo from the computer it is stored on, through the hub.
+/// Load a file from the computer it is stored on, through the hub.
 ///
 /// For a photo of a post or a story that everyone reads and whose author keeps
-/// their photos on a computer of their own. The hub fetches it there, so
+/// their files on a computer of their own, and for each playlist and segment
+/// that the hub derived from a video or a sound of it, not for the original of
+/// either. The hub fetches it there, so
 /// whoever runs that computer does not see who looks. It checks the size and
 /// the content id first and sends nothing else. It stores no copy, and nothing
 /// about who asked: the request is not signed.
@@ -45,18 +48,18 @@ fn answer(relayed: Relayed) -> Result<Response, Failure> {
     path = "/relay/{post_or_story_id}/v1/objects/{object_id}",
     tag = "media",
     params(
-        ("post_or_story_id" = String, Path, description = "The id of the post or the story that shows the photo, 66 lowercase hex digits."),
-        ("object_id" = String, Path, description = "The content id of the photo, 66 lowercase hex digits."),
+        ("post_or_story_id" = String, Path, description = "The id of the post or the story that shows the file, 66 lowercase hex digits."),
+        ("object_id" = String, Path, description = "The content id of the photo, the playlist or the segment, 66 lowercase hex digits."),
     ),
     security((), ("whitespace_reading_pass" = [])),
     responses(
-        (status = 200, description = "The photo, with the media type its manifest names.", body = [u8], content_type = "application/octet-stream"),
+        (status = 200, description = "The file, with the media type its manifest or its derivation names.", body = [u8], content_type = "application/octet-stream"),
         (status = 400, description = "`malformed`: an id does not parse.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`relay_off`: this hub relays no photos; load it from its provider. `not_found`: whatever the reason, the hub relays no such photo to this reader: there is no such post or story, or not for everyone, or it does not show this photo, or no such computer holds it.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`relay_off`: this hub relays nothing; load the file from its provider. `not_found`: whatever the reason, the hub relays no such file to this reader: there is no such post or story, or not for everyone, or it does not show this file, or no such computer holds it.", body = Problem, content_type = "application/problem+json"),
         (
             status = 503,
-            description = "`unavailable`: the computer does not answer, or the hub is busy with other photos.",
+            description = "`unavailable`: the computer does not answer, or the hub is busy with other files.",
             body = Problem,
             content_type = "application/problem+json",
             headers(("Retry-After" = String, description = "Seconds to wait before asking again.")),
@@ -72,7 +75,7 @@ async fn get_relayed(
     answer(relayed(&state, content, photo, Viewer::Unknown(reader)).await?)
 }
 
-/// Load a photo of a post or a story in a private project through the hub.
+/// Load a file of a post or a story in a private project through the hub.
 ///
 /// As the unsigned route, and also for what the caller reads as a member of a
 /// project. An app asks here only after the unsigned route said `not_found`
@@ -82,18 +85,18 @@ async fn get_relayed(
     path = "/relay-for-members/{post_or_story_id}/v1/objects/{object_id}",
     tag = "media",
     params(
-        ("post_or_story_id" = String, Path, description = "The id of the post or the story that shows the photo, 66 lowercase hex digits."),
-        ("object_id" = String, Path, description = "The content id of the photo, 66 lowercase hex digits."),
+        ("post_or_story_id" = String, Path, description = "The id of the post or the story that shows the file, 66 lowercase hex digits."),
+        ("object_id" = String, Path, description = "The content id of the photo, the playlist or the segment, 66 lowercase hex digits."),
     ),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "The photo, with the media type its manifest names.", body = [u8], content_type = "application/octet-stream"),
+        (status = 200, description = "The file, with the media type its manifest or its derivation names.", body = [u8], content_type = "application/octet-stream"),
         (status = 400, description = "`malformed`: an id does not parse, or the request has a query or a body. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`relay_off`: this hub relays no photos; load it from its provider. `not_found`: whatever the reason, the hub relays no such photo to the caller.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`relay_off`: this hub relays nothing; load the file from its provider. `not_found`: whatever the reason, the hub relays no such file to the caller.", body = Problem, content_type = "application/problem+json"),
         (
             status = 503,
-            description = "`unavailable`: the computer does not answer, or the hub is busy with other photos.",
+            description = "`unavailable`: the computer does not answer, or the hub is busy with other files.",
             body = Problem,
             content_type = "application/problem+json",
             headers(("Retry-After" = String, description = "Seconds to wait before asking again.")),

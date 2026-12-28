@@ -10,6 +10,7 @@ import { type DownloadResult, loadCrypto, type WhitespaceCrypto } from "@whitesp
 import recordings from "@whitespace/crypto/test-recordings-fixture";
 import type { ImageDecoder, PostImage } from "../images/read";
 import type { AccountApi } from "../session/controller";
+import { storesFor } from "../state/accountStores";
 import type { ImageGate } from "../state/images";
 import { fakeHub, problem } from "../testing/fakeHub";
 import { environmentFor, newDevice, startedController } from "../testing/session";
@@ -442,6 +443,116 @@ describe("a photo through the hub's relay", () => {
   it("says that a hub has no relay", async () => {
     expect((await relayed(() => refusal(404, "relay_off"), true)).read).toBeNull();
   });
+});
+
+it("streams a video from somebody's own computer through the hub's relay, and asks about that computer only where the relay does not bring it", async () => {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  const files = new Map<string, Uint8Array>();
+  const file = (content: Uint8Array, playlist: boolean) => {
+    const contentId = crypto.contentIdText(content);
+    files.set(contentId, content);
+    return { contentId, size: content.length, playlist, locations: [] };
+  };
+  const [init, segment] = [file(bytes("init"), false), file(bytes("segment"), false)];
+  const version = file(
+    bytes(
+      `#EXTM3U\n#EXT-X-MAP:URI="${init.contentId}"\n#EXTINF:5,\n${segment.contentId}\n#EXT-X-ENDLIST`,
+    ),
+    true,
+  );
+  const all = file(
+    bytes(`#EXTM3U\n#EXT-X-STREAM-INF:CODECS="avc1",BANDWIDTH=1\n${version.contentId}`),
+    true,
+  );
+  const content = {
+    ...{ kind: "video", recordingOriginal: "v1", durationMs: 5000, width: 16, height: 20 },
+    ...{ imageOriginal: null, title: null, altText: null },
+  };
+  const story = {
+    ...{ storyIdText: "s1", accountText: AUTHOR, content, words: null, mentioned: null },
+    ...{ language: "en", paidPartnership: false, publishedAt: SIGNED_AT, expiresAt: SIGNED_AT + 1 },
+  };
+  const playback = { objects: [init, segment, version, all], locations: [PROVIDER_ID] };
+  const shown = { story, manifest: bytes("m"), displayHints: null, delisted: [], playback };
+  const list = { ok: true, stories: [shown], failed: 0, delisted: 0, unsupported: [] };
+
+  let relay: "brings" | "off" | "fails" | "gone" | "for signed-in" = "brings";
+  const relayed: string[] = [];
+  const direct: string[] = [];
+  const refusal = (status: number, code: string) =>
+    new Response(JSON.stringify({ type: "about:blank", title: code, status, code }), {
+      status,
+      headers: { "content-type": "application/problem+json" },
+    });
+  const atComputer: NonNullable<core.DownloadOptions["fetch"]> = async (input) => {
+    const address = PROVIDER_ADDRESSES.find((address) => input.startsWith(address));
+    if (address === undefined) throw new Error(`asked elsewhere: ${input}`);
+    const id = input.split("/").at(-1) ?? "";
+    direct.push(id);
+    return new Response(files.get(id)?.slice());
+  };
+  const { api } = await signedIn(
+    OTHER,
+    {
+      // Without a `fetch` of its own the download asks the computer itself.
+      downloadImage: (options) => core.downloadImage({ fetch: atComputer, ...options }),
+      readAccountStories: async () => list as unknown as core.StoryList,
+    },
+    (hub) => async (input, init) => {
+      const { origin, pathname } = new URL(input);
+      const id = pathname.split("/").at(-1) ?? "";
+      if (!pathname.startsWith("/media/relay")) return hub.fetch(input, init);
+      expect(origin + pathname).toBe(`https://hub.example/media/relay/s1/v1/objects/${id}`);
+      expect(new Headers(init.headers).has("Whitespace-Signature")).toBe(false);
+      relayed.push(id);
+      if (relay === "brings") return new Response(files.get(id)?.slice());
+      if (relay === "gone") return refusal(404, "not_found");
+      if (relay === "for signed-in") return refusal(401, "sign_in_required");
+      return relay === "off" ? refusal(404, "relay_off") : refusal(503, "unavailable");
+    },
+  );
+  // Brings the certificate that the entry of the computer verifies with.
+  await api.readPostsOf(AUTHOR, null);
+  const read = await api.readStories(AUTHOR, new AbortController().signal);
+  const opened = read.ok ? read.value.stories[0]?.content : undefined;
+  if (opened?.kind !== "video") throw new Error("the story has no video");
+  const { open } = opened.recording;
+  if (typeof open === "string" || !("account" in open)) throw new Error("nothing to read");
+  const { images, nodes } = storesFor(api);
+  const refused = jest.fn();
+  const { signal } = new AbortController();
+  const play = () => open.read(signal, images.recordingWay(AUTHOR, refused));
+
+  const streamed = await play();
+  if (streamed.kind !== "ready") throw new Error(`it does not play: ${streamed.failure}`);
+  expect(await streamed.load(segment, signal)).toMatchObject({ ok: true, bytes: bytes("segment") });
+  expect(relayed).toEqual([all, version, segment].map(({ contentId }) => contentId));
+
+  // What the hub refuses is offered nowhere else. The feed goes on with
+  // another version where one piece is gone.
+  const asks = { kind: "asks", provider: PROVIDER_ID };
+  relay = "gone";
+  expect(await streamed.load(segment, signal)).toMatchObject({ attempts: [{ status: 404 }] });
+  expect(await play()).toEqual({ kind: "failed", failure: "missing" });
+  relay = "for signed-in";
+  expect(await play()).toEqual({ kind: "failed", failure: "signed_in_only" });
+  expect(refused).not.toHaveBeenCalledWith(asks, true);
+  relay = "fails";
+  expect(await play()).toEqual({ kind: "failed", failure: "unreachable" });
+  expect(refused).toHaveBeenLastCalledWith(asks, true);
+  relay = "off";
+  expect(await play()).toEqual({ kind: "failed", failure: "unreachable" });
+  expect(refused).toHaveBeenLastCalledWith(asks);
+  expect(direct).toEqual([]);
+
+  // Nobody asks a hub again that has no relay.
+  relayed.length = 0;
+  await play();
+  expect(images.wayOf(AUTHOR, PROVIDER_ID)).toBeNull();
+  nodes.allow(AUTHOR, PROVIDER_ID, false);
+  expect(await play()).toMatchObject({ kind: "ready" });
+  expect(direct).toEqual([all, version].map(({ contentId }) => contentId));
+  expect(relayed).toEqual([]);
 });
 
 describe("the hub's preview of a photo on somebody's own computer", () => {

@@ -48,6 +48,8 @@ function downloadFailure(result: Extract<DownloadResult, { ok: false }>): Record
   const outcomes = result.attempts.map(({ outcome, status }) =>
     status === 404 ? "missing" : outcome,
   );
+  // The hub's relay alone says so: a provider asks nobody who they are.
+  if (result.attempts.some(({ status }) => status === 401)) return "signed_in_only";
   // A provider that could not be reached may answer later, so it wins.
   if (outcomes.some((one) => ["network", "timeout", "status"].includes(one))) return "unreachable";
   if (outcomes.some((one) => /_mismatch$/.test(one))) return "altered";
