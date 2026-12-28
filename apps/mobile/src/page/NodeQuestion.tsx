@@ -17,6 +17,7 @@ import type { ImageStore } from "../state/images";
  * closes when the answer was given elsewhere. At a hub with a relay it is
  * how the photo loads and the other way (`NodeWay`): with `alone`, for a
  * photo that has the screen to itself, else only once the relay failed.
+ * What the hub refused is not offered: it was deleted, or is for others.
  * Both are longer than a small window, so what holds them scrolls. `onAsk`
  * and `frameRef` go to `PostPhoto`: while the question is open the photo
  * shows the blur alone, and focus comes back to the photo.
@@ -30,8 +31,9 @@ export function useNodeQuestion(store: ImageStore, image: PostImage | null, alon
   const getNode = () => {
     if (image === null) return null;
     const state = store.stateOf(image);
-    const failed = state.kind === "failed" && state.failure === "not_relayed";
-    return alone || failed ? store.nodeOf(image) : null;
+    const failure = state.kind === "failed" ? state.failure : null;
+    if (failure === "missing" || failure === "signed_in_only") return null;
+    return alone || failure === "not_relayed" ? store.nodeOf(image) : null;
   };
   const node = useSyncExternalStore(store.subscribe, getNode, getNode);
   const { confirming, ask, cancel, trigger } = useConfirmation(

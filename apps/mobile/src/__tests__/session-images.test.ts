@@ -436,8 +436,15 @@ describe("a photo through the hub's relay", () => {
       { path: MEMBERS, signed: true },
     ]);
     const gone = await relayed(missing);
-    expect(gone.read).toEqual({ kind: "failed", failure: "not_relayed" });
+    expect(gone.read).toEqual({ kind: "failed", failure: "missing" });
     expect(gone.paths).toEqual([{ path: PUBLIC, signed: false }]);
+  });
+
+  it("tells a photo it cannot bring from one that is for people who are signed in", async () => {
+    const away = await relayed(() => refusal(503, "unavailable"));
+    expect(away.read).toEqual({ kind: "failed", failure: "not_relayed" });
+    const closed = await relayed(() => refusal(401, "sign_in_required"));
+    expect(closed.read).toEqual({ kind: "failed", failure: "signed_in_only" });
   });
 
   it("says that a hub has no relay", async () => {

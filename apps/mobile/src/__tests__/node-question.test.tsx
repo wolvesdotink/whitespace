@@ -2,7 +2,7 @@
 // own: the blur with one button, and the question below it once they press it.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { FeedScreen } from "../feed/FeedScreen";
 import { PREVIEW_AFTER_MS } from "../state/images";
 import { imagePost, memoryApi, NODE, photo, profileOf } from "../testing/memoryApi";
@@ -112,6 +112,31 @@ it("shows a photo that came through Whitespace without a question, and says belo
   expect(await screen.findByText(en["node.wayRelay"])).toBeTruthy();
   expect(memory.api.nodeStorage().read()).toEqual([]);
 });
+
+it.each([
+  ["missing", "image.failed.missing"],
+  ["signed_in_only", "image.failed.signedInOnly"],
+] as const)(
+  "offers no other way to a photo the hub refuses, also alone: %s",
+  async (failure, said) => {
+    const images = new Map([["c3", { kind: "failed", failure } as const]]);
+    const memory = memoryApi({ ...world(), relay: true, images });
+    await renderScreens(memory.api, { index: () => <FeedScreen api={memory.api} /> }, "/");
+    await screen.findAllByText("Walker");
+    await showRows("home-feed", 0, 1);
+    await press(en["image.next"]);
+    expect(await screen.findByText(en[said])).toBeTruthy();
+    expect(screen.queryByTestId("node-way")).toBeNull();
+    await press(en["image.previous"]);
+    await press(en["image.enlarge"], 1);
+    const viewer = within(await screen.findByTestId("photo-viewer"));
+    expect(viewer.getByTestId("node-way")).toBeTruthy();
+    await fireEvent.press(viewer.getByRole("button", { name: en["image.next"] }));
+    expect(await viewer.findByText(en[said])).toBeTruthy();
+    expect(screen.queryByTestId("node-way")).toBeNull();
+    expect(screen.queryByText(en["common.tryAgain"])).toBeNull();
+  },
+);
 
 it("keeps the blur under a photo the relay did not bring, then the hub's preview, with another try and the direct way", async () => {
   const failed = { kind: "failed", failure: "not_relayed" } as const;

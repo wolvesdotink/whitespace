@@ -81,6 +81,7 @@ import { answerOf, type ReplacementApi } from "../devices/replacement";
 import {
   type DecodedImage,
   type ImageDecoder,
+  type ImageFailure,
   type ImageRead,
   type PostImage,
   readImage,
@@ -2830,15 +2831,17 @@ export class SessionController {
      * shows, from the hub's relay. The relay's path is that of a provider
      * below the post, so the download checks its bytes as it checks a
      * provider's. What the hub does not give this reader, or knows nothing of,
-     * is the answer of a provider with that status. `isOff` says afterwards
-     * that the hub has no relay.
+     * is the answer of a provider with that status, and `refused` says so
+     * afterwards. `isOff` says that the hub has no relay.
      */
     const relayOf: RelayOf = ({ id, inProject }, original) => {
       let off = false;
+      let refused: RelayRefusal | null = null;
       const refusalOf = (error: ApiError) => {
-        const known =
-          error.kind === "problem" && (error.is("not_found") || error.is("sign_in_required"));
-        if (!known) throw error;
+        if (error.kind !== "problem") throw error;
+        if (error.is("not_found")) refused = "missing";
+        else if (error.is("sign_in_required")) refused = "signed_in_only";
+        else throw error;
         return new Response(null, { status: error.status });
       };
       const fetch: NonNullable<DownloadOptions["fetch"]> = async (_, init) => {
@@ -2864,7 +2867,12 @@ export class SessionController {
         );
         return forMembers.ok ? forMembers.data : refusalOf(forMembers.error);
       };
-      return { addresses: async () => [env.hub.baseUrl], fetch, isOff: () => off };
+      return {
+        addresses: async () => [env.hub.baseUrl],
+        fetch,
+        isOff: () => off,
+        refused: () => refused,
+      };
     };
     /**
      * Reads the post of a video or a recording again and verifies what the
@@ -4607,7 +4615,7 @@ export class SessionController {
         const read = await readThrough({ ...image, locations: [provider] }, signal, relay);
         if (relay.isOff()) return null;
         return read.kind === "failed" && read.failure === "unreachable"
-          ? { kind: "failed", failure: "not_relayed" }
+          ? { kind: "failed", failure: relay.refused() ?? "not_relayed" }
           : read;
       },
       readPreview: async ({ original, shownBy }, signal) => {
@@ -5409,11 +5417,17 @@ type PostMedia = {
 /** What shows a photo, a video or a sound, by whose rules the hub's relay gives it out. */
 type ShownBy = NonNullable<PostImage["shownBy"]>;
 
-/** How a download gets an object from the hub's relay, and afterwards whether the hub has none. */
+/** Why the hub's relay gives this reader nothing: it has no such file for them, or wants them signed in. */
+type RelayRefusal = Extract<ImageFailure, "missing" | "signed_in_only">;
+
+/** How a download gets an object from the hub's relay, and afterwards whether the hub has none and what it refused. */
 type RelayOf = (
   shownBy: ShownBy,
   original: string,
-) => Pick<DownloadOptions, "addresses" | "fetch"> & { readonly isOff: () => boolean };
+) => Pick<DownloadOptions, "addresses" | "fetch"> & {
+  readonly isOff: () => boolean;
+  readonly refused: () => RelayRefusal | null;
+};
 
 /** What names each of the organisations with these ids whose page can be read. */
 type PayersOf = (
@@ -5656,8 +5670,7 @@ async function readRecording(
       return direct;
     }
     // What the hub refuses is no reason to go around it: it was deleted, or is for others.
-    const refuses = ({ status }: { status: number | null }) => status === 401 || status === 404;
-    if (!relayed.ok && !stop.aborted && !relayed.attempts.some(refuses)) way.notRelayed(node);
+    if (!relayed.ok && !stop.aborted && through.refused() === null) way.notRelayed(node);
     return relayed;
   };
   return recordingRead(

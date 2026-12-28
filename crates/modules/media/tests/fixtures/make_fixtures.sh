@@ -21,3 +21,7 @@ make posted 1920x1080 high -f lavfi -i "anullsrc=r=44100:cl=mono:d=10" -c:a aac 
 make large 1280x720 main -level 3.1
 make middle 854x480 main -level 3.1
 make small 640x360 main -level 3.1
+
+# The picture of posted.mp4, for clients that publish it.
+ffmpeg -loglevel error -y -f lavfi -i "color=c=teal:size=1920x1080" -frames:v 1 -q:v 31 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact posted.jpg

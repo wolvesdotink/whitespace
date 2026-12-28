@@ -25,13 +25,21 @@ export interface Answers {
   sent: Promise<void>;
   /** Whether the provider answers, has too much to do, breaks the connection or stays silent. */
   provider: "answers" | "busy" | "breaks" | "silent";
+  /** Whether the hub has a relay, and whether that gets the file from the provider. */
+  relay: "off" | "brings" | "fails";
 }
 
 /**
  * Opens the post, whose long video has three smaller versions if `converted`, and gives the
- * answers and the objects fetched so far, by their place in the fixture.
+ * answers and the objects fetched so far, from the provider and through the hub's relay, by
+ * their place in the fixture.
  */
-export async function openRecordings(page: Page, { url, hubRootKey }: Stack, converted = false) {
+export async function openRecordings(
+  page: Page,
+  { url, hubRootKey }: Stack,
+  converted = false,
+  relay: Answers["relay"] = "off",
+) {
   const viewer = fixture("viewer");
   const { post, objects, ...fixed } = fixture("recordings");
   const derivations: string[] = fixed.derivations;
@@ -58,8 +66,10 @@ export async function openRecordings(page: Page, { url, hubRootKey }: Stack, con
     held: null,
     sent: new Promise(() => undefined),
     provider: "answers",
+    relay,
   };
   const fetched: number[] = [];
+  const relayed: number[] = [];
   const directory = {
     key_standings: [encoded(post.standing)],
     hub_key_certificates: viewer.hub_key_certificates.map(encoded),
@@ -104,6 +114,13 @@ export async function openRecordings(page: Page, { url, hubRootKey }: Stack, con
       return route.fulfill({ status: 404, contentType: "application/problem+json", json });
     }
     if (answer !== undefined) return route.fulfill({ json: answer() });
+    if (answers.relay !== "off" && pathname.startsWith(`/media/relay/${post.post_id}/`)) {
+      const place = ids.findIndex((id) => pathname.endsWith(id));
+      relayed.push(place);
+      if (answers.relay === "brings") return route.fulfill({ body: stored[place] ?? "" });
+      const json = { code: "unavailable", title: "Away", status: 503, type: "about:blank" };
+      return route.fulfill({ status: 503, contentType: "application/problem+json", json });
+    }
     const page = pathname.startsWith("/post-comments/");
     if (!page && !pathname.endsWith(".js")) return route.fallback();
     const response = await route.fetch();
@@ -124,5 +141,5 @@ export async function openRecordings(page: Page, { url, hubRootKey }: Stack, con
     return route.fulfill({ body, headers });
   });
   await openApp(page, `/post-comments/${post.post_id}`);
-  return { answers, fetched, stored };
+  return { answers, fetched, relayed, stored };
 }
