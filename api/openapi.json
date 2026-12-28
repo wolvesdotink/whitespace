@@ -22675,7 +22675,7 @@
             }
           },
           "409": {
-            "description": "`part_paid`: it was paid, also if the money went back, or a month of the partnership runs or is to follow. `parts_limit_reached`: the hub holds as much of the payer as it takes. `cannot_receive`: it cannot be paid now. The hub does not say why.",
+            "description": "`part_paid`: it was paid, also if the money went back, or a month of the partnership runs or is to follow. `parts_limit_reached`: the hub holds as much of the payer as it takes. `payer_not_set_up`: the provider has not checked the organisation that pays, or its account there is not enabled any more. An owner sets it up at `/payments/onboarding`. `cannot_receive`: it cannot be paid now. The hub does not say why.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24689,7 +24689,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider, or is not open for lists of supporters. A list can be hidden all the same.",
+            "description": "`payments_off`: the hub has no payment provider, or is not open for lists of supporters, or for support to organisations and it is one. A list can be hidden all the same.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -45881,7 +45881,8 @@
       "OnboardingView": {
         "type": "object",
         "required": [
-          "countries"
+          "countries",
+          "takes_support"
         ],
         "properties": {
           "countries": {
@@ -45908,6 +45909,10 @@
               "null"
             ],
             "description": "Whether everybody reads who supports them, of those who chose it. `null`\nbefore the statement, and on a hub that is not open for such lists."
+          },
+          "takes_support": {
+            "type": "boolean",
+            "description": "Whether people can support them once the state is `enabled`. An\norganisation can also set up only to pay for work."
           }
         }
       },

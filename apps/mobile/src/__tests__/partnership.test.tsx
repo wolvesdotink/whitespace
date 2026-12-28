@@ -180,6 +180,21 @@ it("lets an owner of the side that pays read what the payment means, and pays th
   expect(screen.queryByRole("button", { name: PAY })).toBeNull();
 });
 
+it.each<[string, Partial<Partnership>, Role | null, RegExp | null]>([
+  ["an owner before a first month", { payable: true }, "owner", /turned its account off/],
+  ["an owner while a month runs", running, "owner", null],
+  ["an admin", { payable: true }, "admin", /One of its owners sets that up/],
+  ["who publishes", { payable: true }, null, null],
+])("says that the organisation has to be set up to pay: %s", async (_, now, role, words) => {
+  const memory = hub(now, { role });
+  const off = { state: "disabled", countries: [], supporters: null } as const;
+  memory.queue("readReceiving", { ok: true, value: off });
+  await open(memory);
+  await state();
+  if (words === null) expect(screen.queryByTestId("payer-set-up")).toBeNull();
+  else expect(await screen.findByTestId("payer-set-up")).toHaveTextContent(words);
+});
+
 it("closes the question once other terms hold, so nobody pays a fee they did not read", async () => {
   const memory = hub({ payable: true });
   await open(memory);

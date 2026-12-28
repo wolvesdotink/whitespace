@@ -19,7 +19,7 @@ import { today } from "./termsDraft";
 const PAY_AHEAD = 45;
 
 /** Whether the side that reads can pay for the part today. An owner does it for the organisation. */
-const isPayable = ({ shown, isOpen }: PartsShown, { part, money, isOwn }: PartShown) =>
+export const isPayable = ({ shown, isOpen }: PartsShown, { part, money, isOwn }: PartShown) =>
   money === "not_paid" &&
   !isOwn &&
   isOpen &&

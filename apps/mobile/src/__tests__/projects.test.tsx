@@ -353,21 +353,25 @@ describe("for an organisation", () => {
   const leave = `Leave project ${inSentence("Night Shift")}`;
   const shares = `Shares of the project: ${inSentence("Night Shift")}`;
 
-  it("leads its owners to the shares of a project, and its admins not", async () => {
+  it("leads its owners to the shares of a project, but no admins and nobody where it can only pay", async () => {
     const hub = hubWith("contributor");
     const { memory, project } = hub;
     project.members.push({ account: NORTH, role: "owner" });
     northOf(hub);
     const index = () => <OrganisationProjects api={memory.api} organisation={NORTH} />;
     const receiving = { state: "not_begun", countries: [], supporters: null } as const;
-    memory.queue("readReceiving", refused({ kind: "organisation", code: "not_found" }), {
-      ok: true,
-      value: receiving,
-    });
-    await renderScreens(memory.api, { index });
-    await screen.findByText("Role of the organisation: Owner");
-    expect(screen.queryByRole("link", { name: shares })).toBeNull();
-    await screen.unmount();
+    memory.queue(
+      "readReceiving",
+      refused({ kind: "organisation", code: "not_found" }),
+      { ok: true, value: { ...receiving, onlyPays: true } },
+      { ok: true, value: receiving },
+    );
+    for (let without = 0; without < 2; without += 1) {
+      await renderScreens(memory.api, { index });
+      await screen.findByText("Role of the organisation: Owner");
+      expect(screen.queryByRole("link", { name: shares })).toBeNull();
+      await screen.unmount();
+    }
     await renderScreens(memory.api, { index });
     expect(await screen.findByRole("link", { name: shares })).toBeOnTheScreen();
   });

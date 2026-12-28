@@ -89,7 +89,11 @@ export function OrganisationMoney({ api, page }: { api: AccountApi; page: Organi
       <Text variant="title" level={2}>
         {intl.formatMessage({ id: "money.title" })}
       </Text>
-      <Text>{intl.formatMessage({ id: "money.organisation.body" })}</Text>
+      <Text>
+        {intl.formatMessage({
+          id: answer.value.onlyPays ? "money.organisation.bodyToPay" : "money.organisation.body",
+        })}
+      </Text>
       <PillButton
         label={intl.formatMessage({ id: "money.receive.title" })}
         {...linkTo(organisationMoneyHref(page.id))}
@@ -148,6 +152,7 @@ export function ReceiveScreen({
   const [asking, setAsking] = useState(false);
   // What the button led to, for as long as the hub gives the same state.
   const [failed, setFailed] = useState<{ problem: Problem; at: string | null } | null>(null);
+  const onlyPays = answer?.ok === true && answer.value.onlyPays === true;
   const { state, countries, own, supporters, isHidden } = answer?.ok
     ? answer.value
     : { state: null, countries: [], own: null, supporters: null, isHidden: false };
@@ -225,14 +230,19 @@ export function ReceiveScreen({
               </Text>
             )}
             <Text testID="receiving">
-              {intl.formatMessage({
-                id:
-                  answer.value.isHidden && answer.value.state === "enabled"
-                    ? "money.organisation.enabledHidden"
-                    : answer.value.state === "not_begun" || answer.value.state === "enabled"
-                      ? `${words}.${answer.value.state}`
-                      : `money.receive.${answer.value.state}`,
-              })}
+              {onlyPays && answer.value.state === "enabled"
+                ? intl.formatMessage(
+                    { id: "money.organisation.enabledToPay" },
+                    { isHidden: answer.value.isHidden ? "yes" : "no" },
+                  )
+                : intl.formatMessage({
+                    id:
+                      answer.value.isHidden && answer.value.state === "enabled"
+                        ? "money.organisation.enabledHidden"
+                        : answer.value.state === "not_begun" || answer.value.state === "enabled"
+                          ? `${words}.${answer.value.state}`
+                          : `money.receive.${answer.value.state}`,
+                  })}
             </Text>
           </>
         ) : (
@@ -285,9 +295,11 @@ export function ReceiveScreen({
           <GoalPanel
             api={money}
             of={organisation === undefined ? "person" : "organisation"}
-            able={state === "enabled" && !isHidden}
+            able={state === "enabled" && !isHidden && !onlyPays}
+            onlyPays={onlyPays}
           />
-          {supporters !== null && (
+          {/* Who said yes before can still take it back. */}
+          {supporters !== null && (supporters || !onlyPays) && (
             <SupportersPanel
               {...{ api, again }}
               of={organisation ?? api.account}
@@ -313,6 +325,9 @@ export function ReceiveScreen({
           <Text>{intl.formatMessage({ id: "money.receive.meansProvider" })}</Text>
           <Text>{intl.formatMessage({ id: "money.receive.meansShares" })}</Text>
           <Text>{intl.formatMessage({ id: `${words}.meansPublic` })}</Text>
+          {COLLABORATIONS_OFFERED && organisation !== undefined && (
+            <Text>{intl.formatMessage({ id: "money.organisation.meansPay" })}</Text>
+          )}
         </Panel>
       )}
     </ActionScreen>

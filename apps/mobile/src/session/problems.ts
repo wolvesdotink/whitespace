@@ -271,6 +271,7 @@ const PAYMENT_MESSAGES = {
   part_not_found: "money.error.partGone",
   part_paid: "money.error.partPaid",
   parts_limit_reached: "money.error.partsLimit",
+  payer_not_set_up: "money.error.payerNotSetUp",
   // The app's own: see `startReceiving`, `acceptShare`, `raise`, `pay` and `payPart` in money/api.ts and the form.
   page_not_public: "money.error.pageNotPublic",
   receive_first: "money.error.receiveFirst",

@@ -18,6 +18,7 @@ import { dateOf } from "../statements/sentences";
 import { WithOther } from "./ActsFor";
 import type { PartnershipMonth } from "./api";
 import { ObjectionOfPart } from "./ObjectionOfPart";
+import { PayerSetUp } from "./PayerSetUp";
 import { isMonthOver, type MonthShown, type PartnershipShown, type PartsShown } from "./parts";
 import { objectionHref } from "./routes";
 import { whoOf } from "./TermsScreen";
@@ -207,6 +208,9 @@ export function PartnershipPage({
           <Text key={words}>{words}</Text>
         ))}
       </View>
+      {isPayer && payable && !shown.removed && organisation !== null && (
+        <PayerSetUp {...{ api, organisation }} own={shown.own} isOwner={shown.isOwner} />
+      )}
       {mayPay && hasLeft && !paying.confirming && (
         <>
           <Text>{intl.formatMessage({ id: "collaborations.money.justPaid" })}</Text>

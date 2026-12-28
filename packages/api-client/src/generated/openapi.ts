@@ -12282,6 +12282,11 @@ export interface components {
              *     before the statement, and on a hub that is not open for such lists.
              */
             supporters_shown?: boolean | null;
+            /**
+             * @description Whether people can support them once the state is `enabled`. An
+             *     organisation can also set up only to pay for work.
+             */
+            takes_support: boolean;
         };
         /** @description An order as the authority wrote it. */
         Order: {
@@ -28717,7 +28722,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `part_paid`: it was paid, also if the money went back, or a month of the partnership runs or is to follow. `parts_limit_reached`: the hub holds as much of the payer as it takes. `cannot_receive`: it cannot be paid now. The hub does not say why. */
+            /** @description `part_paid`: it was paid, also if the money went back, or a month of the partnership runs or is to follow. `parts_limit_reached`: the hub holds as much of the payer as it takes. `payer_not_set_up`: the provider has not checked the organisation that pays, or its account there is not enabled any more. An owner sets it up at `/payments/onboarding`. `cannot_receive`: it cannot be paid now. The hub does not say why. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -29888,7 +29893,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `payments_off`: the hub has no payment provider, or is not open for lists of supporters. A list can be hidden all the same. */
+            /** @description `payments_off`: the hub has no payment provider, or is not open for lists of supporters, or for support to organisations and it is one. A list can be hidden all the same. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

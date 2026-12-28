@@ -152,6 +152,8 @@ struct PartPaymentList {
         (status = 409, description = "`part_paid`: it was paid, also if the money went back, or \
             a month of the partnership runs or is to follow. \
             `parts_limit_reached`: the hub holds as much of the payer as it takes. \
+            `payer_not_set_up`: the provider has not checked the organisation that pays, or its \
+            account there is not enabled any more. An owner sets it up at `/payments/onboarding`. \
             `cannot_receive`: it cannot be paid now. The hub does not say why.",
             body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "`payments_off`: the hub has no payment provider. \
@@ -242,7 +244,9 @@ struct Stored {
 /// schema. So of two owners who pay at once the second finds the payment of
 /// the first, and what the payer has in parts stands until the commit. A
 /// block, a closed account, a page that is not public and a recipient who
-/// cannot receive answer alike, on either side.
+/// cannot receive answer alike, on either side. Only that the payer itself is
+/// not set up has an answer of its own, which comes before those: so it says
+/// nothing of the other side.
 async fn store(
     state: &AppState,
     terms: &dyn AgreedParts,
@@ -280,6 +284,12 @@ async fn store(
     let live = live(&mut tx, name, &part, (*giver, *gets), seconds(now)).await?;
     if live.as_ref().is_some_and(|live| live.is_paid) {
         return Err(paid());
+    }
+    if !is_checked(&mut tx, &payer).await? {
+        return refuse(
+            Code::PayerNotSetUp,
+            "The provider has to check the payer first.",
+        );
     }
     if !matches!(other, Standing::Active | Standing::Organisation)
         || !is_possible(state, &mut tx, &payer, &payee).await?
@@ -369,6 +379,16 @@ async fn begin_months(
     begin.execute(conn).await.map(|_| ())
 }
 
+/// Whether the provider checked who `payer` is and lets it do business, which it
+/// has to before an organisation pays or receives money. Staff who hold back
+/// what an organisation receives do not stop it from paying.
+async fn is_checked(conn: &mut PgConnection, payer: &AccountId) -> Result<bool, sqlx::Error> {
+    let checked = "SELECT EXISTS (SELECT FROM payments.payees \
+                       WHERE account = $1 AND state = 'enabled')";
+    let checked = sqlx::query_scalar(checked).bind(&payer.as_bytes()[..]);
+    checked.fetch_one(conn).await
+}
+
 /// Whether `payer` can pay `payee` for work now: the provider pays the payee and
 /// staff hold back nothing of theirs, both accounts are open, so is the page of
 /// each organisation, and no block stands between them.
@@ -407,7 +427,8 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-    /// Whether the terms ask for exactly this now and the payee can be paid.
+    /// Whether the terms ask for exactly this now, the provider lets the payer
+    /// pay and the payee can be paid.
     /// Locks the request.
     pub(crate) async fn holds(
         &self,
@@ -428,7 +449,9 @@ impl Asked {
             let asks = (i64::from(part.price), i32::from(part.commission.value()));
             to == self.payee && asks == (self.amount, self.rate)
         });
-        Ok(is_same && is_possible(state, conn, payer, &self.payee).await?)
+        Ok(is_same
+            && is_checked(conn, payer).await?
+            && is_possible(state, conn, payer, &self.payee).await?)
     }
 }
 

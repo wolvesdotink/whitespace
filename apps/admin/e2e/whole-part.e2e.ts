@@ -26,7 +26,7 @@ import { expectAccessible, expectNoHorizontalOverflow } from "../../mobile/e2e/s
 import { acceptedRequest, agreedTerms, answered } from "../../mobile/e2e/support/collaboration";
 import { walkScreen } from "../../mobile/e2e/support/keyboard";
 import { text } from "../../mobile/e2e/support/messages";
-import { providerOf } from "../../mobile/e2e/support/provider";
+import { answerProvider, providerOf } from "../../mobile/e2e/support/provider";
 import { expect, test } from "./fixtures";
 import { link, press, signInMember } from "./support";
 
@@ -62,11 +62,6 @@ test("an organisation pays for two posts: one is paid out after seven days, with
 }) => {
   const { stack } = admin;
   const provider = providerOf(stack);
-  /** Lets time pass. Answers what Ada has at the provider, whose account is the newest there, and what the comparison found. */
-  const later = async (seconds: number) => {
-    const { balances, faults } = await provider(`later/${seconds}`);
-    return { balance: balances.at(-1), faults };
-  };
   const staff = await (await newContext()).newPage();
   await staff.setViewportSize({ width: 1280, height: 800 });
   const [{ page: ada, profile }] = await Promise.all([
@@ -80,6 +75,11 @@ test("an organisation pays for two posts: one is paid out after seven days, with
     { name: MUSEUM, title: TITLE },
   );
   const { crypto, organisation, request, person } = accepted;
+  /** Lets time pass. Answers what Ada has at the provider, and what the comparison found. */
+  const later = async (seconds: number) => {
+    const { balances, faults } = await provider(`later/${seconds}`);
+    return { balance: balances[person.account], faults };
+  };
 
   // Both signed terms without a price, and a third account is in the project.
   const project = await agreedTerms(accepted, {
@@ -123,14 +123,28 @@ test("an organisation pays for two posts: one is paid out after seven days, with
     await expect(ada.getByRole("button", { name: sign, exact: true })).toHaveCount(0);
     await openApp(vera, `/request-terms/${request}?organisation=${organisation}`);
     await expect(vera.getByRole("button", { name: sign, exact: true })).toBeVisible();
+    await expect(vera.getByTestId("payer-set-up")).toContainText(
+      text("collaborations.payer.signs"),
+    );
     await inspect(vera, "terms with prices, to the side that pays");
     await press(vera, sign);
     await confirm(vera, text("collaborations.sign.sign"));
     await expect(vera.getByText(text("collaborations.terms.holds"))).toBeVisible();
   });
 
-  await test.step("both parts, paid", async () => {
+  await test.step("both parts, paid once the provider checked the organisation", async () => {
     await openApp(vera, own);
+    const setUp = vera.getByTestId("payer-set-up");
+    await expect(setUp).toContainText(text("collaborations.payer.not_begun", { organisation: of }));
+    await inspect(vera, "parts to pay for, before the setup");
+    await follow(vera, text("collaborations.payer.open"));
+    await expect(vera).toHaveURL(new RegExp(`/organisation-money/${organisation}$`));
+    await answerProvider(vera, organisation);
+    await expect(vera.getByTestId("receiving")).toBeVisible();
+    await provider("events");
+    await openApp(vera, own);
+    await expect(part(vera, 0)).toBeVisible();
+    await expect(setUp).toHaveCount(0);
     for (const [at, amount] of ["€300.00", "€200.00"].entries()) {
       const label = text("collaborations.money.pay", { amount });
       await press(vera, text("collaborations.money.ofPart", { number: at + 1, label }));

@@ -12,9 +12,10 @@ import { dateOf } from "../statements/sentences";
 import { WithOther } from "./ActsFor";
 import type { PartDraft } from "./api";
 import { FiguresOfPart } from "./FiguresOfPart";
-import { MoneyOfPart } from "./MoneyOfPart";
+import { isPayable, MoneyOfPart } from "./MoneyOfPart";
 import { ObjectionOfPart } from "./ObjectionOfPart";
 import { PartnershipPage } from "./PartnershipPage";
+import { PayerSetUp } from "./PayerSetUp";
 import { isApproved, isLate, type PartShown, readParts } from "./parts";
 import { draftHref, newDraftHref, objectionHref, requestsPath } from "./routes";
 import { type Shown, whoOf } from "./TermsScreen";
@@ -82,6 +83,13 @@ export function PartsScreen({
           <WithOther shown={read.shown} />
           {read.holds === null && (
             <Text>{intl.formatMessage({ id: "collaborations.terms.holdsNothing" })}</Text>
+          )}
+          {organisation !== null && read.parts.some((part) => isPayable(read, part)) && (
+            <PayerSetUp
+              {...{ api, organisation }}
+              own={read.shown.own}
+              isOwner={read.shown.isOwner}
+            />
           )}
           {read.parts.map((part) => {
             const isHidden = read.shown.removed || (!part.isOwn && !isThere(read.shown));

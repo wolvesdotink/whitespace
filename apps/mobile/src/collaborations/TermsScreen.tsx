@@ -25,6 +25,7 @@ import { type Byline, bylinesOf, type Person, storesFor } from "../state/account
 import { dateOf } from "../statements/sentences";
 import { ActsFor } from "./ActsFor";
 import type { TermsInput } from "./api";
+import { PayerSetUp } from "./PayerSetUp";
 import { sidesOf } from "./requests";
 import { partsPath, reportRequestHref, requestsPath, threadHref } from "./routes";
 import { TermsForm } from "./TermsForm";
@@ -436,6 +437,9 @@ function Versions({
           )}
           <TermsText {...{ terms, who }} before={before?.terms ?? null} />
           {/* Never under the version that holds: it has both signatures. */}
+          {signatures[side] === "missing" && terms.payment?.payer === side && organisation && (
+            <PayerSetUp {...{ api, organisation, own }} isOwner={shown.isOwner} signs />
+          )}
           {signatures[side] === "missing" && (
             <Sign
               key={number}
