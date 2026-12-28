@@ -13,6 +13,7 @@
 //! worker's steps run only in `POST /test-provider/later/{seconds}`.
 
 use std::fmt::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::body::Body;
@@ -30,6 +31,7 @@ use ws_core::{
     CheckoutState, ConnectedAccountId, Currency, DisputeStatus, LookupFuture, Money, MonthMoney,
     NextMonth, PaidMonths, PaymentProvider, SubscriptionId, WebhookEvent,
 };
+use ws_identity::{Clock, SystemClock};
 use ws_payments::{
     PartPayments, PaymentService, SupportKind, closing_step, monthly_step, part_step, payout_step,
     reconcile_step, refund_step, share_step, transfer_step,
@@ -105,8 +107,22 @@ impl MonthMoney for Months {
     }
 }
 
+/// The time by which the hub checks signed requests: that of the system, moved on
+/// by [`hub_later`].
+#[derive(Default)]
+pub struct Ahead(AtomicU64);
+
+impl Clock for Ahead {
+    fn now(&self) -> UnixTime {
+        let ahead = self.0.load(Ordering::SeqCst);
+        SystemClock.now().saturating_add(ahead)
+    }
+}
+
 /// The provider of one hub.
 pub struct Provider {
+    /// The clock of the hub's request verifier.
+    pub clock: Arc<Ahead>,
     double: Arc<InMemoryProvider>,
     pool: PgPool,
     /// What the hub has not heard yet.
@@ -134,6 +150,7 @@ impl Provider {
                 payout_from: 2_500,
                 also: SupportKind::ALL.to_vec(),
             },
+            clock: Arc::default(),
             double,
             pool,
             events: Mutex::default(),
@@ -154,6 +171,7 @@ impl Provider {
             .route("/test-provider/connect/{id}/answer", post(answer))
             .route("/test-provider/events", post(deliver))
             .route("/test-provider/later/{seconds}", post(later))
+            .route("/test-provider/hub-later/{seconds}", post(hub_later))
             .route("/test-provider/months/{support}/{end}", post(month))
             .route("/test-provider/new-terms", post(new_terms))
             .route("/test-provider/disputes/{payment}/{end}", post(dispute))
@@ -343,6 +361,24 @@ async fn later(
         "faults": faults,
     });
     Ok(Json(found))
+}
+
+/// Puts the hub's own clock ahead, which never goes back, and looks after the live
+/// parts twice, as the worker does: it tells of one that is gone when it finds it
+/// so again. The money keeps its time. A device that signs needs the same clock.
+async fn hub_later(
+    State((provider, state, _)): Test,
+    Path(seconds): Path<u32>,
+) -> Result<StatusCode, Wrong> {
+    provider.clock.0.fetch_add(seconds.into(), Ordering::SeqCst);
+    sqlx::query("UPDATE identity.clock SET value = greatest(value, $1)")
+        .bind(i64::try_from(provider.clock.now().as_secs())?)
+        .execute(&provider.pool)
+        .await?;
+    for _ in 0..2 {
+        ws_collaborations::watch_live_parts(&state).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Charges the month of a support that is due, or tries to and fails.

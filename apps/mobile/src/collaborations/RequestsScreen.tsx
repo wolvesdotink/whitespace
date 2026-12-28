@@ -212,7 +212,10 @@ function RequestPanel({
         <RequestFigures {...{ title }} figures={request.figures} sentAt={request.sent_at} />
       )}
       <Text tone="muted">
-        {intl.formatMessage({ id: STATES[state] }, { date: dateOf(expires_at) })}
+        {intl.formatMessage(
+          { id: request.agreed === true ? "collaborations.state.agreed" : STATES[state] },
+          { date: dateOf(expires_at) },
+        )}
       </Text>
       {removed && state === "accepted" && (
         <Text>{intl.formatMessage({ id: "collaborations.removed" })}</Text>

@@ -154,6 +154,10 @@ pub struct CollaborationRequest {
     pub figures: Option<RequestFigures>,
     /// Where it stands.
     pub state: RequestState,
+    /// Whether both sides signed a version of the terms, so that one holds.
+    /// Absent when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub agreed: bool,
     /// When it was sent, in seconds since the Unix epoch.
     pub sent_at: i64,
     /// When it expires if nobody answers.
@@ -228,6 +232,7 @@ pub(crate) fn view(list: List, request: Request) -> CollaborationRequest {
         brief: request.brief,
         figures: request.figures,
         state: request.state,
+        agreed: request.agreed,
         sent_at: request.sent_at.unix_timestamp(),
         expires_at: request.expires_at.unix_timestamp(),
         ended_at: request.ended_at.map(OffsetDateTime::unix_timestamp),

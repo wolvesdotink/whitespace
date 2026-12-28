@@ -14,6 +14,13 @@ import { renderScreens } from "../testing/screens";
 // The browser that a phone opened: nobody is signed in there.
 jest.mock("../session/SessionProvider", () => ({ useAccountApi: () => null }));
 
+let mockOffered = false;
+jest.mock("../collaborations/offered", () => ({
+  get COLLABORATIONS_OFFERED() {
+    return mockOffered;
+  },
+}));
+
 const en = MESSAGES.en;
 const PAGE = "https://provider.example/setup/1";
 const START = "POST /payments/onboarding DE";
@@ -62,6 +69,17 @@ it("opens the provider's page once the country and both statements are there", a
   await saying(en["money.receive.pending"]);
   expect(memory.requests).toEqual([START]);
   expect(opened.mock.calls).toEqual([[PAGE]]);
+});
+
+it("says that pay for agreed work is no gift, only where agreed work is offered", async () => {
+  await open("not_begun");
+  expect(screen.getByText(en["money.receive.meansGift"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["money.receive.meansWork"])).toBeNull();
+  await screen.unmount();
+  mockOffered = true;
+  await open("not_begun");
+  mockOffered = false;
+  expect(screen.getByText(en["money.receive.meansWork"])).toBeOnTheScreen();
 });
 
 it("goes on without a second statement after the provider gave no page", async () => {

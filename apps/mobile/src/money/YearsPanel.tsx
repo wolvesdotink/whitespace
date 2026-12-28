@@ -15,6 +15,12 @@ const SUMS = ["received", "work", "fees", "commission", "given_back", "transferr
 const sumsOf = ({ total }: ReceivedYear) =>
   SUMS.filter((sum) => sum !== "work" || total.work !== 0);
 
+/** What the sums mean, and where money went back, when all of it counts. */
+const meaningsOf = (of: readonly ReceivedYear[]): readonly MessageId[] => [
+  "money.years.counts",
+  ...(of.some(({ total }) => total.given_back !== 0) ? (["money.years.later"] as const) : []),
+];
+
 /** What came in each year, with a file of its months for a tax return. Nothing before money came. */
 export function YearsPanel({
   money,
@@ -81,9 +87,11 @@ export function YearsPanel({
               )}
             </View>
           ))}
-          <Text variant="caption" tone="muted">
-            {intl.formatMessage({ id: "money.years.counts" })}
-          </Text>
+          {meaningsOf(answer.value).map((id) => (
+            <Text key={id} variant="caption" tone="muted">
+              {intl.formatMessage({ id })}
+            </Text>
+          ))}
         </>
       ) : (
         <ProblemNotice
@@ -118,6 +126,6 @@ function fileOf(intl: IntlShape, account: string, of: ReceivedYear): Uint8Array 
     [],
     [words("money.years.account"), account],
     [words("money.years.asOf"), new Date().toISOString().slice(0, 10)],
-    [words("money.years.counts")],
+    ...meaningsOf([of]).map((id) => [words(id)]),
   ]);
 }

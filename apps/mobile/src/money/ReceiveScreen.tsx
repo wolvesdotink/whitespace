@@ -3,6 +3,7 @@ import { Checkbox, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useCallback, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
@@ -302,6 +303,9 @@ export function ReceiveScreen({
             {intl.formatMessage({ id: "money.receive.meansTitle" })}
           </Text>
           <Text>{intl.formatMessage({ id: "money.receive.meansGift" })}</Text>
+          {COLLABORATIONS_OFFERED && (
+            <Text>{intl.formatMessage({ id: "money.receive.meansWork" })}</Text>
+          )}
           <Text>{intl.formatMessage({ id: "money.receive.meansProvider" })}</Text>
           <Text>{intl.formatMessage({ id: "money.receive.meansShares" })}</Text>
           <Text>{intl.formatMessage({ id: `${words}.meansPublic` })}</Text>

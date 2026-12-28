@@ -169,6 +169,19 @@ it("keeps a request whose other account is deleted, without its words", async ()
   );
 });
 
+it("says of an accepted request whether both sides signed the terms", async () => {
+  const of = (id: string, agreed: boolean) => ({
+    ...request(id, MIRA, "Night Shift"),
+    state: "accepted" as const,
+    ...(agreed && { agreed }),
+  });
+  await open(hub([of("1", true), of("3", false)], []));
+  const [signed, unsigned] = await screen.findAllByTestId("request");
+  expect(signed).toHaveTextContent(new RegExp(en["collaborations.state.agreed"]));
+  expect(unsigned).toHaveTextContent(new RegExp(en["collaborations.state.accepted"]));
+  expect(unsigned).not.toHaveTextContent(/signed/);
+});
+
 it("says that a request was removed, not by whom, and still leads to its terms", async () => {
   const of = (id: string, account: string) => ({
     ...request(id, account, ""),

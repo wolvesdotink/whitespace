@@ -7531,7 +7531,7 @@ impl Till {
     async fn move_part(&self, index: u8, stage: PartStage) -> bool {
         let (part, now) = ([index; 32], UnixTime::from_secs(self.now.unsigned_abs()));
         let mut tx = begin_write(self.site.setup.state.pool()).await.unwrap();
-        let moved = move_part(&mut tx, (&REQUEST, &part), stage, now).await;
+        let moved = move_part(&mut tx, (&REQUEST, &part), (stage, None), now).await;
         tx.commit().await.unwrap();
         moved.unwrap()
     }
@@ -8545,8 +8545,10 @@ async fn a_paid_part_goes_live_or_its_money_goes_back(pool: PgPool) {
         till.work(0).await;
         assert_eq!(till.given_back().await, refunded);
     }
-    assert_eq!(work.money(&till).await, ["paid", "returned"]);
+    // The seven days begin with the publication, by the clock of the hub.
     till.work(8 * ONE_DAY).await;
+    assert_eq!(work.money(&till).await, ["paid", "returned"]);
+    till.work(12 * ONE_DAY).await;
     assert_eq!(work.money(&till).await, ["released", "returned"]);
     assert_eq!(till.given_back().await, refunded);
 
@@ -8668,6 +8670,54 @@ async fn staff_decide_where_the_money_of_a_month_goes_after_an_objection(pool: P
     );
 }
 
+/// The clock of the hub is ahead of the one of the database, by which the payments
+/// module works. An earlier hub let that module count from its own.
+#[sqlx::test(migrations = false)]
+async fn the_money_of_a_part_goes_at_the_second_that_whoever_paid_reads(pool: PgPool) {
+    let mut till = Till::start(pool.clone()).await;
+    let work = Work::start(&mut till).await;
+    let (setup, person) = (&till.site.setup, &till.site.reporter);
+    let mut read = Vec::new();
+    for index in 0..2 {
+        work.pay(&till, 1, index).await;
+        run(&pool, "UPDATE identity.clock SET value = value + 30").await;
+        let words = vec![Block::Text(TextBlock::new("At the harbour.").unwrap())];
+        let post = Post::new(person.account, setup.now(), None, words).unwrap();
+        let post = post.with_paid_partnership(true).sign(&person.key).unwrap();
+        let post_id = work.approve(&till, (1, index), post.as_bytes()).await;
+        let body = json!({"post": b64(post.as_bytes())}).to_string();
+        let live = put(setup, person, &(format!("/posts/{post_id}"), body)).await;
+        assert_eq!(live.status, StatusCode::CREATED, "{:?}", live.body);
+        if index == 0 {
+            let earlier = "UPDATE payments.parts SET live_at = live_at - 40 WHERE live_at > 0";
+            run(&pool, earlier).await;
+        }
+        let part = work.part(&till, index.into()).await;
+        let until = part["object_until"].as_i64().unwrap();
+        // A part that the hub withholds reads exactly these days too.
+        assert_eq!(part["drafts"][0]["live_at"], until - 7 * 86_400, "{part}");
+        read.push(until);
+    }
+    let told = "SELECT (payload ->> 'object_until')::bigint FROM ws_core.events \
+                WHERE topic = 'collaborations.part_live' ORDER BY 1";
+    let told: Vec<i64> = sqlx::query_scalar(told).fetch_all(&pool).await.unwrap();
+    assert_eq!(
+        told[1], read[1],
+        "the notice names the end that the page names"
+    );
+    for (until, before, after) in [
+        (read[0], ["paid", "paid"], ["released", "paid"]),
+        (read[1], ["released", "paid"], ["released", "released"]),
+    ] {
+        till.work(until - 1 - till.now).await;
+        assert_eq!(work.money(&till).await, before);
+        // The worker looks at each once an hour.
+        run(&pool, "UPDATE payments.transfer_intents SET next_try = 0").await;
+        till.work(until - till.now).await;
+        assert_eq!(work.money(&till).await, after);
+    }
+}
+
 /// The organisation objects to a live part and to the third draft of another. The
 /// reporter answers the first objection, and not the second. Staff who are there
 /// for money decide.
@@ -8709,7 +8759,13 @@ async fn staff_decide_where_the_money_of_a_part_goes_after_an_objection(pool: Pg
                 .await;
         }
         let part = site.own(owner, &of_org("parts")).await["parts"][usize::from(index)].clone();
-        assert_eq!(part["object_until"].is_i64(), index == 0, "{part}");
+        if index == 0 {
+            // As of one that is withheld: to the second since the publication.
+            let first_day = part["drafts"][0]["live_at"].as_i64().unwrap();
+            assert_eq!(part["object_until"], first_day + 7 * 86_400, "{part}");
+        } else {
+            assert_eq!(part["object_until"], Value::Null, "{part}");
+        }
         let body = json!({"part": part["key"], "text": "It names no studio."});
         worked(&tell(setup, owner, "POST", &of_org("objections"), &body).await);
         if index == 0 {
@@ -9295,6 +9351,17 @@ async fn the_money_of_a_part_waits_until_everybody_can_read_it(pool: PgPool) {
     let waits = work.part(&till, 0).await;
     let first_day = waits["drafts"][0]["live_at"].as_i64().unwrap();
     assert_eq!(waits["object_until"], first_day + 7 * 86_400, "{waits}");
+    let heard = async || {
+        site.run_outbox().await;
+        told(site, &site.owner, &as_org(NOTIFICATIONS, &till.org)).await
+    };
+    let live = json!({"kind": "part_live", "request": work.request,
+                      "object_until": first_day + 7 * 86_400})
+    .to_string();
+    let of_live = async || heard().await.into_iter().filter(|one| one == &live).count();
+    assert_eq!(of_live().await, 1);
+    let at_author = told(site, person, NOTIFICATIONS).await;
+    assert!(!at_author.contains(&live), "{at_author:?}");
 
     let cases = site.staff("GET", "/moderation/cases", None).await;
     let decision = json!({"outcome": "no_action", "explanation": "It shows a lake.",
@@ -9306,10 +9373,6 @@ async fn the_money_of_a_part_waits_until_everybody_can_read_it(pool: PgPool) {
     assert!(until.is_i64(), "{until}");
     assert_eq!(part, waits, "the side that paid reads no difference");
     let gone = json!({"kind": "part_gone", "request": work.request}).to_string();
-    let heard = async || {
-        site.run_outbox().await;
-        told(site, &site.owner, &as_org(NOTIFICATIONS, &till.org)).await
-    };
     assert!(!heard().await.contains(&gone));
 
     // A moderator closes the account of the author, and opens it again.
@@ -9337,6 +9400,12 @@ async fn the_money_of_a_part_waits_until_everybody_can_read_it(pool: PgPool) {
     let told = "SELECT count(*) FROM ws_core.events WHERE payload ->> 'change' = 'part_gone'";
     let told: i64 = sqlx::query_scalar(told).fetch_one(&pool).await.unwrap();
     assert_eq!(told, 2);
+    let live_again = "SELECT count(*) FROM ws_core.events WHERE topic = 'collaborations.part_live'";
+    let live_again: i64 = sqlx::query_scalar(live_again)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!((of_live().await, live_again), (1, 1), "once for each part");
     // Nobody objected in the seven days since the check.
     till.work(9 * ONE_DAY).await;
     assert_eq!(work.money(&till).await, ["released"]);

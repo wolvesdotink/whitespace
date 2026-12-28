@@ -81,7 +81,7 @@ async fn ended(
     let (mut posts, mut followers, mut inviting) = (Vec::new(), Vec::new(), Vec::new());
     let (mut projects, mut own, mut owned) = (Vec::new(), Vec::new(), Vec::new());
     let (mut requests, mut naming, mut threads) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut collected, mut shares) = (Vec::new(), Vec::new());
+    let (mut collected, mut shares, mut parts) = (Vec::new(), Vec::new(), Vec::new());
     // What stands, each with an account behind it.
     let mut stands: Vec<(Subject, Option<AccountId>)> = Vec::new();
     for row in rows {
@@ -117,6 +117,10 @@ async fn ended(
             | Subject::MonthNotCharged(id)
             | Subject::PartnershipEnded(id)
             | Subject::PartGone(id) => requests.push(id),
+            Subject::PartLive(part) => {
+                requests.extend(part.first_chunk());
+                parts.push(part);
+            }
             Subject::ThreadOffered(id) => threads.push(id),
             // What a person got stays theirs to read of, also when it went back.
             Subject::SupportReceived(_) => stands.push((row.subject, None)),
@@ -276,23 +280,27 @@ async fn ended(
         for (id, place) in places.await? {
             match place {
                 RequestPlace::Asked => stands.push((Subject::CollaborationRequested(id), None)),
-                RequestPlace::Side => stands.extend([
-                    (Subject::CollaborationAccepted(id), None),
-                    (Subject::TermsWritten(id), None),
-                    (Subject::TermsSigned(id), None),
-                    (Subject::DraftSubmitted(id), None),
-                    (Subject::DraftApproved(id), None),
-                    (Subject::DraftChangesAsked(id), None),
-                    (Subject::DraftAnswerDue(id), None),
-                    (Subject::PartPaid(id), None),
-                    (Subject::PartReturned(id), None),
-                    (Subject::PartObjected(id), None),
-                    (Subject::ObjectionDecided(id), None),
-                    (Subject::MonthOver(id), None),
-                    (Subject::MonthNotCharged(id), None),
-                    (Subject::PartnershipEnded(id), None),
-                    (Subject::PartGone(id), None),
-                ]),
+                RequestPlace::Side => {
+                    let of_it = parts.iter().filter(|part| part.starts_with(&id));
+                    stands.extend(of_it.map(|part| (Subject::PartLive(*part), None)));
+                    stands.extend([
+                        (Subject::CollaborationAccepted(id), None),
+                        (Subject::TermsWritten(id), None),
+                        (Subject::TermsSigned(id), None),
+                        (Subject::DraftSubmitted(id), None),
+                        (Subject::DraftApproved(id), None),
+                        (Subject::DraftChangesAsked(id), None),
+                        (Subject::DraftAnswerDue(id), None),
+                        (Subject::PartPaid(id), None),
+                        (Subject::PartReturned(id), None),
+                        (Subject::PartObjected(id), None),
+                        (Subject::ObjectionDecided(id), None),
+                        (Subject::MonthOver(id), None),
+                        (Subject::MonthNotCharged(id), None),
+                        (Subject::PartnershipEnded(id), None),
+                        (Subject::PartGone(id), None),
+                    ]);
+                }
             }
         }
     }

@@ -162,7 +162,7 @@ pub(crate) struct Request {
     pub(crate) expires_at: OffsetDateTime,
     pub(crate) ended_at: Option<OffsetDateTime>,
     /// Whether both sides signed a version of the terms.
-    agreed: bool,
+    pub(crate) agreed: bool,
     /// Whether a decision of a moderator withholds it.
     pub(crate) removed: bool,
     sender_is_organisation: bool,

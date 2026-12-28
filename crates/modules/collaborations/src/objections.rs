@@ -205,7 +205,7 @@ pub(crate) async fn object(
     let is_late = until.is_some_and(|until| at >= until);
     let money = prices::money(state)?;
     let to = PartStage::Objected;
-    if is_late || !money.move_to(&mut tx, request, part, to).await? {
+    if is_late || !money.move_to(&mut tx, request, part, to, None).await? {
         return Err(cannot("The time to object is over, or the money is gone."));
     }
     let mut id = [0u8; 16];
@@ -518,7 +518,7 @@ pub(crate) async fn decide(
     };
     let money = prices::money(state)?;
     if !money
-        .move_to(&mut tx, &request, &objection.part, to)
+        .move_to(&mut tx, &request, &objection.part, to, None)
         .await?
     {
         return Err(closed());

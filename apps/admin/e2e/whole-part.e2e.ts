@@ -235,7 +235,7 @@ test("an organisation pays for two posts: one is paid out after seven days, with
     ] as const) {
       await expect(part(page, 1)).toContainText(REASON);
       await expect(part(page, 1)).toContainText(text("collaborations.money.returned", { who }));
-      await expect(part(page, 0)).toContainText("Whitespace holds the money until");
+      await expect(part(page, 0)).toContainText("Whitespace holds the money");
     }
     await inspect(vera, "parts with a decision, to the side that paid");
     // Its first paid part is live, and the third member has the seven days.

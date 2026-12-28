@@ -566,8 +566,8 @@ impl Book {
     /// there: live needs money that is there and that nobody asks back, and waits
     /// asks whether it is so of a part that waits. An objection comes in time and
     /// needs money that is not over, done comes after one of the two, and what is
-    /// done does not go back.
-    pub(crate) fn move_part(&mut self, to: PartStage, now: i64) -> bool {
+    /// done does not go back. The days of one that goes live count from `at`.
+    pub(crate) fn move_part(&mut self, to: PartStage, at: i64, now: i64) -> bool {
         use PartStage::{Back, Done, Live, Objected, Waits};
         let has_money = self.is_charged() && !self.is_undecided() && !self.has_gone_back();
         let is_over = self.part_stage().is_none_or(|(stage, _)| stage == Back);
@@ -585,7 +585,7 @@ impl Book {
         if can {
             part.stage = to;
             if to == Live {
-                part.live_at.get_or_insert(now);
+                part.live_at.get_or_insert(at);
             }
             if self.is_charged() {
                 self.settle(now);
@@ -621,7 +621,7 @@ impl Book {
         let month = self.part.as_ref();
         let month = month.filter(|part| part.stage == PartStage::Waits);
         let is_over = month.is_some_and(|part| part.ends_at.is_some_and(|at| at <= until))
-            && self.move_part(PartStage::Live, now);
+            && self.move_part(PartStage::Live, now, now);
         if self.part_until().is_some_and(|until| now >= until) {
             let is_live = (self.part.as_ref()).is_some_and(|part| part.stage == PartStage::Live);
             let to = if is_live {
@@ -629,7 +629,7 @@ impl Book {
             } else {
                 PartStage::Back
             };
-            self.move_part(to, now);
+            self.move_part(to, now, now);
         }
         self.return_part(now);
         is_over
