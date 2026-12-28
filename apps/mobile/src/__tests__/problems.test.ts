@@ -5,7 +5,7 @@
 import { createApiClient, organisationProblemCodes } from "@whitespace/api-client";
 import type { MediaStoryRefusalCode } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
-import { problemOfMediaStory, problemOfRetry } from "../compose/refusals";
+import { problemOfApproved, problemOfMediaStory, problemOfRetry } from "../compose/refusals";
 import {
   messageOf,
   POST_TEXT_CODES,
@@ -249,6 +249,12 @@ describe("publishing a photo story", () => {
     ["unsupported_block", "not_yet"],
   ])("reads the refusal %s of a video story as %s", (code, fault) => {
     expect(problemOfMediaStory(code, false, "video")).toEqual({ kind: "story_video", fault });
+  });
+
+  it("says of an approved draft whose files are gone that it takes another one", () => {
+    for (const code of ["objects_missing", "unsupported_location"] as const)
+      expect(sentence(problemOfApproved(code, "video"))).toMatch(/Submit another one/);
+    expect(problemOfApproved("delisted", "photo")).toEqual({ kind: "refused" });
   });
 
   it("reads expired of a story the core still holds as one that is over", () => {

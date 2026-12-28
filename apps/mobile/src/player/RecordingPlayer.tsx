@@ -21,6 +21,9 @@ const FAILURES: Record<PlayerFailure, MessageId> = {
   platform: "recording.failed.platform",
 };
 
+/** Whether this build plays videos and sounds. */
+export const PLAYS = true;
+
 type Refused = { readonly state: ImageState; readonly relayed: boolean };
 
 export type RecordingPlayerProps = {

@@ -82,9 +82,17 @@ export async function acceptedRequest(
 /** What `acceptedRequest` answers. */
 type Accepted = Awaited<ReturnType<typeof acceptedRequest>>;
 
-/** The first version of the terms of an accepted request, written by the person, the first side, and signed by both. Answers the project, if they found one. */
+/**
+ * The first version of the terms of an accepted request, written by the person, the first side, and signed by both.
+ * Without an organisation `owner` signs for themselves. Answers the project, if they found one.
+ */
 export async function agreedTerms(
-  { organisation, request, owner, person }: Accepted,
+  {
+    organisation,
+    request,
+    owner,
+    person,
+  }: Pick<Accepted, "request" | "owner" | "person"> & { readonly organisation: string | null },
   words: Omit<components["schemas"]["CollaborationTermsInput"], "number">,
 ): Promise<string | null> {
   const terms = "/collaborations/requests/{id}/terms";
@@ -94,7 +102,7 @@ export async function agreedTerms(
   const bytes = Buffer.from(version?.terms ?? "", "base64url");
   for (const [by, side, query] of [
     [person, "first", {}],
-    [owner, "second", { organisation }],
+    [owner, "second", organisation === null ? {} : { organisation }],
   ] as const) {
     const signature = by.session.signTerms(bytes, side, { signedAt: systemClock() });
     const body = { number: 1, signature: Buffer.from(signature).toString("base64url") };
