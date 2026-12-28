@@ -11387,14 +11387,14 @@
         "tags": [
           "media"
         ],
-        "summary": "Load a photo of a post or a story in a private project through the hub.",
+        "summary": "Load a file of a post or a story in a private project through the hub.",
         "description": "As the unsigned route, and also for what the caller reads as a member of a\nproject. An app asks here only after the unsigned route said `not_found`\nabout something in a project, since the hub learns who asks.",
         "operationId": "get_relayed_for_member",
         "parameters": [
           {
             "name": "post_or_story_id",
             "in": "path",
-            "description": "The id of the post or the story that shows the photo, 66 lowercase hex digits.",
+            "description": "The id of the post or the story that shows the file, 66 lowercase hex digits.",
             "required": true,
             "schema": {
               "type": "string"
@@ -11403,7 +11403,7 @@
           {
             "name": "object_id",
             "in": "path",
-            "description": "The content id of the photo, 66 lowercase hex digits.",
+            "description": "The content id of the photo, the playlist or the segment, 66 lowercase hex digits.",
             "required": true,
             "schema": {
               "type": "string"
@@ -11412,7 +11412,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The photo, with the media type its manifest names.",
+            "description": "The file, with the media type its manifest or its derivation names.",
             "content": {
               "application/octet-stream": {
                 "schema": {
@@ -11447,7 +11447,7 @@
             }
           },
           "404": {
-            "description": "`relay_off`: this hub relays no photos; load it from its provider. `not_found`: whatever the reason, the hub relays no such photo to the caller.",
+            "description": "`relay_off`: this hub relays nothing; load the file from its provider. `not_found`: whatever the reason, the hub relays no such file to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11467,7 +11467,7 @@
             }
           },
           "503": {
-            "description": "`unavailable`: the computer does not answer, or the hub is busy with other photos.",
+            "description": "`unavailable`: the computer does not answer, or the hub is busy with other files.",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -11498,14 +11498,14 @@
         "tags": [
           "media"
         ],
-        "summary": "Load a photo from the computer it is stored on, through the hub.",
-        "description": "For a photo of a post or a story that everyone reads and whose author keeps\ntheir photos on a computer of their own. The hub fetches it there, so\nwhoever runs that computer does not see who looks. It checks the size and\nthe content id first and sends nothing else. It stores no copy, and nothing\nabout who asked: the request is not signed.",
+        "summary": "Load a file from the computer it is stored on, through the hub.",
+        "description": "For a photo of a post or a story that everyone reads and whose author keeps\ntheir files on a computer of their own, and for each playlist and segment\nthat the hub derived from a video or a sound of it, not for the original of\neither. The hub fetches it there, so\nwhoever runs that computer does not see who looks. It checks the size and\nthe content id first and sends nothing else. It stores no copy, and nothing\nabout who asked: the request is not signed.",
         "operationId": "get_relayed",
         "parameters": [
           {
             "name": "post_or_story_id",
             "in": "path",
-            "description": "The id of the post or the story that shows the photo, 66 lowercase hex digits.",
+            "description": "The id of the post or the story that shows the file, 66 lowercase hex digits.",
             "required": true,
             "schema": {
               "type": "string"
@@ -11514,7 +11514,7 @@
           {
             "name": "object_id",
             "in": "path",
-            "description": "The content id of the photo, 66 lowercase hex digits.",
+            "description": "The content id of the photo, the playlist or the segment, 66 lowercase hex digits.",
             "required": true,
             "schema": {
               "type": "string"
@@ -11523,7 +11523,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The photo, with the media type its manifest names.",
+            "description": "The file, with the media type its manifest or its derivation names.",
             "content": {
               "application/octet-stream": {
                 "schema": {
@@ -11558,7 +11558,7 @@
             }
           },
           "404": {
-            "description": "`relay_off`: this hub relays no photos; load it from its provider. `not_found`: whatever the reason, the hub relays no such photo to this reader: there is no such post or story, or not for everyone, or it does not show this photo, or no such computer holds it.",
+            "description": "`relay_off`: this hub relays nothing; load the file from its provider. `not_found`: whatever the reason, the hub relays no such file to this reader: there is no such post or story, or not for everyone, or it does not show this file, or no such computer holds it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11578,7 +11578,7 @@
             }
           },
           "503": {
-            "description": "`unavailable`: the computer does not answer, or the hub is busy with other photos.",
+            "description": "`unavailable`: the computer does not answer, or the hub is busy with other files.",
             "headers": {
               "Retry-After": {
                 "schema": {

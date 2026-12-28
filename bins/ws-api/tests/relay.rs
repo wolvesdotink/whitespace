@@ -168,6 +168,59 @@ async fn what_the_relay_does_not_serve_looks_like_nothing(pool: PgPool) {
     assert_eq!(node.asked(), asked);
 }
 
+/// No player loads the upload of a video, so it stays between the node and the
+/// hub.
+#[sqlx::test(migrations = false)]
+async fn what_a_player_streams_of_a_video_comes_through_the_hub_and_the_upload_does_not(
+    pool: PgPool,
+) {
+    let (mut setup, hosted, _dir) = start_hosted(&pool, None).await;
+    let node = Arc::new(PhotoNode::default());
+    relay_from(&mut setup, &hosted, node.clone());
+    let author = setup.device().await;
+    let photo = png(12_600, 1);
+    let post = photo_post(&setup, &author, &photo).await;
+    move_photos(&pool).await;
+    // The manifest as it is for a video: the upload, and what the hub made of it.
+    let upload = ContentId::of(&photo).to_bytes();
+    run(&pool, "UPDATE media.manifest_objects SET media_type = 16").await;
+    let pieces = [
+        (&b"playlist"[..], 19, "application/vnd.apple.mpegurl"),
+        (&b"segment"[..], 16, "video/mp4"),
+    ];
+    for (n, (bytes, code, _)) in (0..).zip(pieces) {
+        node.hold(bytes);
+        let row = sqlx::query(
+            "INSERT INTO media.manifest_objects
+                 (manifest_id, position, content_id, size, media_type, role, source)
+             SELECT manifest_id, 64 + $5, $1, $2, $3, 4, $4 FROM media.manifests",
+        )
+        .bind(&ContentId::of(bytes).to_bytes()[..])
+        .bind(i64::try_from(bytes.len()).unwrap())
+        .bind(code)
+        .bind(&upload[..])
+        .bind(n);
+        row.execute(&pool).await.unwrap();
+    }
+    for (bytes, _, mime) in pieces {
+        let reply = relayed(&setup, &post, bytes).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+        assert_eq!(reply.body, bytes);
+        assert_eq!(reply.header("content-type"), mime);
+    }
+    let asked = node.asked();
+    let whole = relayed(&setup, &post, &photo).await;
+    whole.assert_problem(StatusCode::NOT_FOUND);
+    // The video was taken down, so nothing of it goes out.
+    let delisted = sqlx::query("INSERT INTO media.delisted (content_id) VALUES ($1)");
+    delisted.bind(&upload[..]).execute(&pool).await.unwrap();
+    for (bytes, ..) in pieces {
+        let reply = relayed(&setup, &post, bytes).await;
+        reply.assert_problem(StatusCode::NOT_FOUND);
+    }
+    assert_eq!(node.asked(), asked);
+}
+
 /// Also at a hub without the relay, and while nobody reaches the node. It goes
 /// when the photo goes, and for whatever has none there is one answer.
 #[sqlx::test(migrations = false)]

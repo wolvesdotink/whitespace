@@ -21,6 +21,8 @@ const FAILURES: Record<PlayerFailure, MessageId> = {
   platform: "recording.failed.platform",
 };
 
+type Refused = { readonly state: ImageState; readonly relayed: boolean };
+
 export type RecordingPlayerProps = {
   recording: PostRecording;
   store: ImageStore;
@@ -67,7 +69,8 @@ function attachKept(
  * A video or a recording in its post, or the video of a story. Until a
  * person presses play, or `drive` says so, only the picture is fetched. Once
  * its post is no longer near, it neither plays nor loads.
- * If it lies on somebody's own computer without a yes, play asks.
+ * What lies on somebody's own computer comes through the hub's relay. Where
+ * the hub has none, or the relay fails, play asks before it goes there.
  */
 export function RecordingPlayer({
   recording,
@@ -85,12 +88,12 @@ export function RecordingPlayer({
   const { medium, title, altText, ratio, picture, open } = recording;
   const video = medium === "video";
   const frameRef = useRef<FocusTarget>(null);
-  /** Why the image store let the last play ask no node, if that ended it. */
-  const [refused, setRefused] = useState<ImageState | null>(null);
+  /** Why the image store let the last play ask no node, if that ended it, and whether the hub's relay failed. */
+  const [refused, setRefused] = useState<Refused | null>(null);
   const [peaks, setPeaks] = useState<Uint8Array | null>(null);
   const question =
-    typeof open !== "string" && "account" in open && refused?.kind === "asks"
-      ? { account: open.account, provider: refused.provider }
+    typeof open !== "string" && "account" in open && refused?.state.kind === "asks"
+      ? { account: open.account, provider: refused.state.provider }
       : null;
   // A yes may also come from elsewhere.
   const asks = () => question !== null && !store.nodes.allows(question.account, question.provider);
@@ -116,18 +119,18 @@ export function RecordingPlayer({
         const play = (address: string) => attach(element, address, from, begins, failed);
         if (typeof open === "string") return play(open);
         if ("file" in open) return attachKept(open.file, play, () => failed("unreachable"));
-        let last: ImageState | null = null;
-        const gate = store.recordingGate(open.account, (state) => {
-          last = state;
+        let last: Refused | null = null;
+        const way = store.recordingWay(open.account, (state, relayed) => {
+          last = { state, relayed: relayed === true };
         });
-        const heard = (reason: PlayerFailure, why: ImageState | null) => {
+        const heard = (reason: PlayerFailure, why: Refused | null) => {
           setRefused(why);
-          failed(why?.kind === "asks" ? null : reason);
+          failed(why?.state.kind === "asks" ? null : reason);
         };
         return attach(
           element,
           async (signal) => {
-            const read = await open.read(signal, gate);
+            const read = await open.read(signal, way);
             if (read.kind === "ready") setPeaks(read.peaks);
             return read;
           },
@@ -139,7 +142,19 @@ export function RecordingPlayer({
       {...(question !== null &&
         asking && {
           instead: (start) => (
-            <NodeQuestion store={store} {...question} onYes={start} onNo={() => setRefused(null)} />
+            <NodeQuestion
+              store={store}
+              {...question}
+              {...(refused?.relayed === true && {
+                relayed: say("recording.failed.notRelayed", { medium }),
+              })}
+              onYes={start}
+              onNo={() => {
+                setRefused(null);
+                // A story would start again at once, and ask again.
+                drive?.onPlaying(false);
+              }}
+            />
           ),
         })}
       words={{
