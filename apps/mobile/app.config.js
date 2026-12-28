@@ -37,7 +37,7 @@ const locale = (language) => ({
 const LINKS = ["/u/", "/post-comments/", "/organisation-page/", "/project-page/"];
 
 module.exports = ({ config }) => {
-  const { WS_WEB_APP_URL, WS_APP_VERSION, WS_APP_BUILD } = process.env;
+  const { WS_WEB_APP_URL, WS_APP_VERSION, WS_APP_BUILD, WS_PICTURES } = process.env;
   const host = WS_WEB_APP_URL && new URL(WS_WEB_APP_URL).host;
   return {
     ...config,
@@ -65,6 +65,8 @@ module.exports = ({ config }) => {
         ],
       }),
     },
+    // The screens of the picture comparison take the place of the app's own.
+    ...(WS_PICTURES && { extra: { router: { root: "e2e/pictures/app" } } }),
     plugins: [
       ...(config.plugins ?? []),
       [

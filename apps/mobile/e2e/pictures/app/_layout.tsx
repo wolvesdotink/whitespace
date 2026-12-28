@@ -1,0 +1,46 @@
+// The root of the build that the picture comparison draws. Its router root is
+// this folder (app.config.js), so nothing here is in the app that ships.
+
+import { type Locale, MESSAGES } from "@whitespace/i18n";
+import { type ColorScheme, type Direction, ThemeProvider, useTheme } from "@whitespace/ui";
+import { LocaleProvider, Slot, useGlobalSearchParams } from "expo-router";
+import { useEffect } from "react";
+import { IntlProvider } from "react-intl";
+import { View } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+
+export default function PicturesLayout() {
+  const params = useGlobalSearchParams<{
+    locale: Locale;
+    scheme: ColorScheme;
+    direction: Direction;
+  }>();
+  const { locale = "en", scheme = "light", direction = "ltr" } = params;
+  useEffect(() => {
+    document.getElementById("launch")?.remove();
+    document.documentElement.lang = locale;
+    document.documentElement.dir = direction;
+  }, [locale, direction]);
+  return (
+    <SafeAreaProvider>
+      <IntlProvider locale={locale} messages={MESSAGES[locale]}>
+        <LocaleProvider direction={direction}>
+          <View style={{ flex: 1, direction }}>
+            <ThemeProvider scheme={scheme} direction={direction}>
+              <Frame />
+            </ThemeProvider>
+          </View>
+        </LocaleProvider>
+      </IntlProvider>
+    </SafeAreaProvider>
+  );
+}
+
+function Frame() {
+  const { colors } = useTheme();
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.frame }}>
+      <Slot />
+    </View>
+  );
+}
