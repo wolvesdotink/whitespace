@@ -7,14 +7,14 @@ import type { CollaborationTerms, TermsRead } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { Stack } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
-import { AppState, Linking } from "react-native";
+import { AppState, Linking, Text } from "react-native";
 import FromProviderRoute from "../app/from-provider/support";
 import ObjectionRoute from "../app/request-objection/[request]";
 import type { DraftRead, PartMoney, PartsStand } from "../collaborations/api";
 import { DraftScreen } from "../collaborations/DraftScreen";
 import { PartDraftScreen } from "../collaborations/PartDraftScreen";
 import { PartsScreen } from "../collaborations/PartsScreen";
-import { moneyApi, storedPayment } from "../money/api";
+import { moneyApi, type Receiving, storedPayment } from "../money/api";
 import { leaveFor } from "../money/leaveFor";
 import { MoneyPanel } from "../money/ReceiveScreen";
 import type { Role } from "../organisations/api";
@@ -184,6 +184,42 @@ it("lets an owner of the side that pays read what the payment means, and opens t
   expect(screen.queryByRole("button", { name: PAY })).toBeNull();
 });
 
+it.each([
+  ["not_begun", /cannot pay yet.*check it first/],
+  ["pending", /cannot pay yet.*needs something from you/],
+  ["in_review", /cannot pay yet.*nothing for you to do/],
+  ["disabled", /cannot pay\. .*turned its account off/],
+] as const)("leads an owner to the setup while the organisation is %s", async (state, words) => {
+  const { api, queue, organisation } = hub("not_paid", { alike: 2 });
+  queue("readReceiving", answer({ state, countries: [], supporters: null }));
+  await renderScreens(api, {
+    index: () => <PartsScreen {...{ api, organisation }} request={REQUEST} />,
+    "organisation-money/[organisation]": () => <Text>the setup</Text>,
+  });
+  // Once, however many parts wait for a payment.
+  expect(await screen.findByTestId("payer-set-up")).toHaveTextContent(words);
+  await fireEvent.press(screen.getByRole("link", { name: en["collaborations.payer.open"] }));
+  expect(await screen.findByText("the setup")).toBeOnTheScreen();
+  expect(screen).toHavePathname(`/organisation-money/${NORTH}`);
+});
+
+it.each<[string, PartMoney, Parameters<typeof hub>[1], Receiving["state"], RegExp | null]>([
+  ["an owner once it is set up", "not_paid", {}, "enabled", null],
+  ["an owner once nothing is to pay", "paid", {}, "disabled", null],
+  ["who delivers", "not_paid", { role: null }, "disabled", null],
+  ["an admin", "not_paid", { role: "admin" }, "disabled", /sets that up, if nobody has yet/],
+])("tells %s no more of the setup than is theirs", async (_, money, of, state, words) => {
+  const memory = hub(money, of);
+  const read = jest.spyOn(memory.api.money, "readReceiving");
+  read.mockResolvedValue(answer({ state, countries: [], supporters: null }));
+  await open(memory);
+  await says();
+  if (words === null) expect(screen.queryByTestId("payer-set-up")).toBeNull();
+  else expect(screen.getByTestId("payer-set-up")).toHaveTextContent(words);
+  // The hub tells the state to owners alone.
+  expect(read).toHaveBeenCalledTimes(state === "enabled" ? 1 : 0);
+});
+
 it("closes the question once other terms hold, so nobody pays a price they did not read", async () => {
   const memory = hub("not_paid");
   await open(memory);
@@ -280,6 +316,7 @@ it.each<[PaymentRefusal, PartMoney, string]>([
   ["part_not_found", "not_paid", en["money.error.partGone"]],
   ["part_closed", "not_paid", en["money.error.partClosed"]],
   ["parts_limit_reached", "not_paid", en["money.error.partsLimit"]],
+  ["payer_not_set_up", "not_paid", en["money.error.payerNotSetUp"]],
 ])("says that nothing was paid, and reads the page again: %s", async (code, now, words) => {
   const memory = hub("not_paid");
   memory.queue("payPart", refused({ kind: "payment", code }));

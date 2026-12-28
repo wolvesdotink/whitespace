@@ -50,7 +50,7 @@ const LEAVING: Leaving<ProjectEntry> = {
   button: NAMED_LABELS.leaveProject,
 };
 
-/** The organisation, and whether the hub takes payments for it and lets the account divide them. */
+/** The organisation, and whether the hub takes support for it and lets the account divide it. */
 type Opened = Organisation & { readonly takesMoney: boolean };
 
 /**
@@ -68,17 +68,15 @@ export function OrganisationProjects({
 }) {
   const leave = useLeave(ORGANISATIONS_PATH);
   // Together, so that nothing moves once the list shows. The hub answers the
-  // second to the owners alone, and says whether it takes payments.
+  // second to the owners alone, and says whether it takes support.
   const read = useCallback(async (): Promise<Outcome<Opened>> => {
     const [page, money] = await Promise.all([
       api.organisations.read(organisation),
       api.money.receivingOf(organisation).readReceiving(),
     ]);
     if (!page.ok) return page;
-    return {
-      ok: true,
-      value: { ...page.value, takesMoney: money.ok && money.value.state !== "closed" },
-    };
+    const takesMoney = money.ok && money.value.state !== "closed" && !money.value.onlyPays;
+    return { ok: true, value: { ...page.value, takesMoney } };
   }, [api, organisation]);
   return (
     <Opening testID="organisation-projects" back={leave} read={read} loading={WORDS.loading}>

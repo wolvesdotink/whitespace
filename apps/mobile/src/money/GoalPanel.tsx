@@ -26,6 +26,8 @@ type Props = {
   of: "person" | "organisation" | "project";
   /** Whether they can receive money now. */
   able: boolean;
+  /** Whether nobody can support them on this hub. Then they can only take back what they set before. */
+  onlyPays?: boolean;
   /** Whether the reader sets the goal. The other members of a project read it. */
   isOwner?: boolean;
 };
@@ -37,7 +39,7 @@ type Props = {
  * hub that is not open for goals.
  */
 export function GoalPanel(props: Props) {
-  const { api, of, able, isOwner = true } = props;
+  const { api, of, able, onlyPays = false, isOwner = true } = props;
   const intl = useIntl();
   const [answer, again] = useRead(api.readRaising);
   if (answer === null) return null;
@@ -55,13 +57,14 @@ export function GoalPanel(props: Props) {
   const { goal, total } = answer.value;
   // A project that nobody can give to yet has nothing to say here.
   if (of === "project" && !goal && total === 0 && !(isOwner && able)) return null;
-  return <Raise {...{ api, of, able, isOwner, again }} raising={answer.value} />;
+  return <Raise {...{ api, of, able, onlyPays, isOwner, again }} raising={answer.value} />;
 }
 
 function Raise({
   api,
   of: whose,
   able,
+  onlyPays,
   isOwner,
   raising,
   again,
@@ -222,41 +225,43 @@ function Raise({
           )}
         </Panel>
       )}
-      <Panel gap="lg">
-        <Text variant="title" level={2}>
-          {intl.formatMessage({ id: "money.goal.sumTitle" })}
-        </Text>
-        <Text>{say("sum", raising.total)}</Text>
-        {isOwner && (
-          <Choices
-            testID="total"
-            question={intl.formatMessage({ id: "money.goal.sumQuestion" })}
-            description={[own("sumMeans")]}
-          >
-            {[true, false].map((shown) => (
-              <PillButton
-                key={`${shown}`}
-                label={intl.formatMessage({ id: shown ? "money.yes" : "money.no" })}
-                variant={raising.total_public === shown ? "primary" : "outline"}
-                active={raising.total_public === shown}
-                disabled={asking}
-                onPress={() =>
-                  void save("total", ({ goal }) => ({
-                    goal: goal ? { id: goal.id, amount: goal.amount, public: goal.public } : null,
-                    total_public: shown,
-                  }))
-                }
-              />
-            ))}
-          </Choices>
-        )}
-        {notice("total")}
-        {(["counts", "less"] as const).map((id) => (
-          <Text key={id} variant="caption" tone="muted">
-            {own(id)}
+      {(!onlyPays || raising.total_public === true) && (
+        <Panel gap="lg">
+          <Text variant="title" level={2}>
+            {intl.formatMessage({ id: "money.goal.sumTitle" })}
           </Text>
-        ))}
-      </Panel>
+          <Text>{say("sum", raising.total)}</Text>
+          {isOwner && (
+            <Choices
+              testID="total"
+              question={intl.formatMessage({ id: "money.goal.sumQuestion" })}
+              description={[own("sumMeans")]}
+            >
+              {[true, false].map((shown) => (
+                <PillButton
+                  key={`${shown}`}
+                  label={intl.formatMessage({ id: shown ? "money.yes" : "money.no" })}
+                  variant={raising.total_public === shown ? "primary" : "outline"}
+                  active={raising.total_public === shown}
+                  disabled={asking}
+                  onPress={() =>
+                    void save("total", ({ goal }) => ({
+                      goal: goal ? { id: goal.id, amount: goal.amount, public: goal.public } : null,
+                      total_public: shown,
+                    }))
+                  }
+                />
+              ))}
+            </Choices>
+          )}
+          {notice("total")}
+          {(["counts", "less"] as const).map((id) => (
+            <Text key={id} variant="caption" tone="muted">
+              {own(id)}
+            </Text>
+          ))}
+        </Panel>
+      )}
       {raising.shown && <RaisedView raised={raising.shown} titled="money.raised.own" />}
     </>
   );

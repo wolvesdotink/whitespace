@@ -136,6 +136,31 @@ it("saves the years of an organisation under its id, lets its owners set a goal,
   expect(await screen.findByText(en["money.error.notAnOwner"])).toBeOnTheScreen();
 });
 
+it.each([
+  [
+    1,
+    false,
+    /has checked the organisation\. It can pay for agreed work\. At the moment, people cannot/,
+  ],
+  [null, true, /can pay for agreed work once its page is public again/],
+] as const)(
+  "promises no support to an organisation that is set up to pay alone: verified %s",
+  async (verifiedAt, supporters, words) => {
+    const { api, queue } = hub("owner", verifiedAt);
+    const only = { ...receiving("enabled").value, supporters, onlyPays: true };
+    queue("readReceiving", answer(only));
+    const total_public = supporters || null;
+    queue("readRaising", answer({ ...NOTHING_RAISED, goal: { ...GOAL, raised: 0 }, total_public }));
+    await renderScreens(api, { index: () => <ReceiveScreen api={api} organisation={ID} /> });
+    expect(await screen.findByTestId("receiving")).toHaveTextContent(words);
+    expect(await screen.findByRole("button", { name: en["money.goal.end"] })).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["money.goal.set"] })).toBeNull();
+    // Only who said yes before still finds the questions, to take it back.
+    expect(screen.queryByText(en["money.goal.sumTitle"]) !== null).toBe(supporters);
+    expect(screen.queryByText(en["money.supporters.own"]) !== null).toBe(supporters);
+  },
+);
+
 it("says that nobody sees the way to support while the page is not public", async () => {
   const { api, queue } = hub("owner", null);
   queue("readReceiving", receiving("enabled"));
@@ -149,7 +174,7 @@ it("says that nobody sees the way to support while the page is not public", asyn
 it("asks the hub about the organisation, says that its owner may act, and tells its refusal apart", async () => {
   const sent: string[] = [];
   const answers: object[] = [
-    { state: null, countries: [] },
+    { state: null, countries: [], takes_support: false },
     { url: PAGE },
     { url: PAGE },
     { next: null, enough: 2500, payouts: [] },
@@ -177,7 +202,7 @@ it("asks the hub about the organisation, says that its owner may act, and tells 
   const device = { versionOf: () => "" };
   const all = moneyApi(client, storedPayment(undefined).of(OWN), device);
   const money = all.receivingOf(ID);
-  await money.readReceiving();
+  expect(await money.readReceiving()).toMatchObject({ value: { onlyPays: true } });
   await money.startReceiving("DE");
   await money.continueReceiving();
   await money.readPayouts();

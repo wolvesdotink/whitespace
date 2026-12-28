@@ -498,6 +498,9 @@ impl OfferedShares for PaymentService {
                 let project = project.into_bytes();
                 let members = self.projects.members(conn, &project).await?;
                 let me = members.iter().find(|member| member.account == *account);
+                // Nor can an organisation while the hub is closed for them.
+                let me =
+                    me.filter(|me| !me.is_organisation || self.opens(SupportKind::Organisations));
                 if me.is_some_and(|me| accepted_at.is_none_or(|at| at < me.since)) {
                     waiting.push(project);
                 }
@@ -537,6 +540,10 @@ async fn accept_share(
 ) -> Result<Json<SplitView>, Failure> {
     let service = opened(&state, SupportKind::Projects)?;
     let project = project_id(path, &signed)?;
+    // One that is set up to pay for work receives nothing with that.
+    if organisation_query::<Code>(&signed)? {
+        opened(&state, SupportKind::Organisations)?;
+    }
     let Ok(input) = serde_json::from_slice::<AcceptInput>(signed.body()) else {
         return Err(Failure::refuse(Code::Malformed, "The body names no share."));
     };

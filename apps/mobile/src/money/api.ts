@@ -20,6 +20,8 @@ export type Receiving = {
   readonly countries: readonly string[];
   /** Whether everybody reads who supports it, or `null` where the hub shows no such lists. */
   readonly supporters: boolean | null;
+  /** Whether the hub is closed for support to organisations and this one can only pay. */
+  readonly onlyPays?: boolean;
 };
 
 /** The terms of a payment made now, in euro cents and hundredths of a percent. */
@@ -299,7 +301,12 @@ function receivingApi(hub: ApiClient, organisation?: string): ReceivingApi {
       const answer = await hub.get("/payments/onboarding", { query });
       if (answer.ok) {
         const { state, countries, supporters_shown: supporters = null } = answer.data;
-        return { ok: true, value: { state: state ?? "not_begun", countries, supporters } };
+        // An older hub does not say it, and is open for support then.
+        const onlyPays = answer.data.takes_support === false;
+        return {
+          ok: true,
+          value: { state: state ?? "not_begun", countries, supporters, onlyPays },
+        };
       }
       const { error } = answer;
       return error.kind === "problem" && error.is("payments_off")

@@ -29,7 +29,8 @@ use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
     AccountStatus, AppState, BalanceOwner, BalanceTransactionKind, ChargeId, CheckoutId,
     CheckoutState, ConnectedAccountId, Currency, DisputeStatus, LookupFuture, Money, MonthMoney,
-    NextMonth, PaidMonths, PaymentProvider, SubscriptionId, WebhookEvent,
+    NextMonth, PaidMonths, PaidPart, PartMoney, PartStage, PaymentProvider, SubscriptionId,
+    WebhookEvent,
 };
 use ws_identity::{Clock, SystemClock};
 use ws_payments::{
@@ -104,6 +105,37 @@ impl MonthMoney for Months {
         request: &'a [u8; 16],
     ) -> LookupFuture<'a, ()> {
         MonthMoney::end(&PartPayments, conn, request)
+    }
+}
+
+/// The money of parts, for which a part goes live by the clock that
+/// [`Provider`] moves. The hub's own clock is behind it once days passed, also
+/// in another spec on the same hub, and the seven days would be over at once.
+pub struct Parts;
+
+impl PartMoney for Parts {
+    fn paid<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, Vec<PaidPart>> {
+        PartPayments.paid(conn, request)
+    }
+
+    fn move_to<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+        key: &'a [u8; 32],
+        to: PartStage,
+        at: Option<UnixTime>,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let ahead = sqlx::query_scalar("SELECT seconds FROM test_clock.ahead");
+            let ahead: i64 = ahead.fetch_one(&mut *conn).await?;
+            let at = at.map(|at| at.saturating_add(ahead.unsigned_abs()));
+            PartPayments.move_to(conn, request, key, to, at).await
+        })
     }
 }
 
@@ -337,21 +369,26 @@ async fn deliver(State((provider, _, hub)): Test) -> Result<StatusCode, Wrong> {
 }
 
 /// Lets time pass, has the worker do what is due, and answers what time it is
-/// for money, in Unix seconds, what the recipients have at the provider and
-/// what the last comparison of the ledger with the provider found.
+/// for money, in Unix seconds, what each account has at the provider, by its id
+/// on the hub, and what the last comparison of the ledger with the provider
+/// found.
 async fn later(
     State((provider, state, _)): Test,
     Path(seconds): Path<u32>,
 ) -> Result<Json<serde_json::Value>, Wrong> {
     let now = provider.pass(seconds.into()).await?;
     provider.work(&state, now).await?;
-    let mut balances = Vec::new();
-    for account in provider.double.list_connected_accounts(i64::MIN).await? {
-        let owner = BalanceOwner::Connected(account.id);
+    let accounts = "SELECT encode(account, 'hex'), connected_account FROM payments.payees \
+                    WHERE account IS NOT NULL AND connected_account IS NOT NULL";
+    let accounts: Vec<(String, String)> =
+        sqlx::query_as(accounts).fetch_all(&provider.pool).await?;
+    let mut balances = serde_json::Map::new();
+    for (account, connected) in accounts {
+        let owner = BalanceOwner::Connected(ConnectedAccountId::new(connected));
         let balance = provider
             .double
             .read_available_balance(&owner, Currency::Eur);
-        balances.push(balance.await?);
+        balances.insert(account, balance.await?.into());
     }
     let faults = "SELECT alerts FROM payments.reconciled";
     let faults: Vec<String> = sqlx::query_scalar(faults).fetch_one(&provider.pool).await?;

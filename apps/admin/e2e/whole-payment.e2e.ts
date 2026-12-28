@@ -14,6 +14,7 @@ import {
   secondAccount,
   signedInAccount,
 } from "../../mobile/e2e/support/app";
+import { hubAccountOf } from "../../mobile/e2e/support/hub";
 import { text } from "../../mobile/e2e/support/messages";
 import { answerProvider, leadToProvider, providerOf } from "../../mobile/e2e/support/provider";
 import { expect, test } from "./fixtures";
@@ -39,13 +40,10 @@ test("what a person gives reaches the other after seven days and their bank in t
       received: recipient.getByTestId("payment").first(),
     };
   };
-  /**
-   * Lets time pass. Answers what the recipient has at the provider, whose
-   * account is the newest there, and what the comparison found.
-   */
+  /** Lets time pass. Answers what the recipient has at the provider, and what the comparison found. */
   const later = async (seconds: number) => {
     const { balances, faults } = await provider(`later/${seconds}`);
-    return { balance: balances.at(-1), faults };
+    return { balance: balances[account], faults };
   };
   /** Two looks an hour apart, since the first allows for what is on its way. */
   const compare = async () => {
@@ -54,6 +52,7 @@ test("what a person gives reaches the other after seven days and their bank in t
   };
 
   const { page: recipient, profile } = await secondAccount(newContext);
+  const account = await hubAccountOf(admin.stack.hubUrl, profile.handle);
   const staff = await (await newContext()).newPage();
   await staff.setViewportSize({ width: 1280, height: 800 });
   await Promise.all([signedInAccount(giver), signInMember(staff, admin, ["finance"])]);

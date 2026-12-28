@@ -227,7 +227,7 @@ it("tells a closed hub from no statement, and opens no page but an https one", a
     });
   const none = { status: 200, body: { state: null, countries: ["DE"] } };
   expect(await asked(none).readReceiving()).toEqual(
-    answer({ state: "not_begun", countries: ["DE"], supporters: null }),
+    answer({ state: "not_begun", countries: ["DE"], supporters: null, onlyPays: false }),
   );
   expect(await asked(problem(503, "payments_off")).readReceiving()).toEqual(
     answer({ state: "closed", countries: [], supporters: null }),
