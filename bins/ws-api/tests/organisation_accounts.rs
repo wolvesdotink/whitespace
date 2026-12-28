@@ -35,8 +35,8 @@ use ws_core::{
     BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId, CheckoutState, ConnectedAccountId,
     Currency, DisputeStatus, FixedRate, ForPartnership, LimitClass, LookupError, LookupFuture,
     Money, MonthMoney, OrganisationAccounts, PaidWorkOpen, PartMoney, PartName, PartStage,
-    PartToPay, PaymentProvider, PayoutStatus, ProjectsOpen, SubscriptionId, SubscriptionState,
-    UsageKind, VoicesOpen, WebhookEvent, begin_write, parse_hex,
+    PartToPay, PaymentProvider, PayoutStatus, ProjectsOpen, ShareOffers, SubscriptionId,
+    SubscriptionState, UsageKind, VoicesOpen, WebhookEvent, begin_write, parse_hex,
 };
 use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
 use ws_fetch::{CheckedAddress, NodeObject, Pieces, Trial, Upload};
@@ -5596,7 +5596,9 @@ fn with_payments(state: &AppState, service: &PaymentService) -> axum::Router {
         rate: RateLimits::off(),
         ..Limits::default()
     };
+    let shares = ShareOffers(Arc::new(service.clone()));
     let state = state.clone().with_extension(service.clone());
+    let state = state.with_extension(shares);
     ws_api::app(&ws_app::registry().unwrap(), state, limits).unwrap()
 }
 
@@ -6458,6 +6460,103 @@ async fn takes_a_share(till: &Till, project: &str) {
     let accept = till.of_org(&format!("{split}/acceptance"));
     let share = json!({"share": 20, "of": 100});
     worked(&tell(setup, owner, "POST", &accept, &share).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_member_is_told_of_a_share_that_waits_until_they_answer_or_leave(pool: PgPool) {
+    let (till, members, project) = Till::film(pool).await;
+    let [first, second] = &members;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let about = json!({"kind": "share_offered", "project": project});
+    let hear = async |by: &Device| {
+        site.run_outbox().await;
+        let told = told(site, by, NOTIFICATIONS).await;
+        told.contains(&about.to_string())
+    };
+    let split = format!("/payments/projects/{project}/split");
+    let declare = async |shares: Value| {
+        let body = json!({"fund": 50, "shares": shares, "hidden": false});
+        worked(&tell(setup, owner, "PUT", &split, &body).await);
+    };
+    let share = |member: &Device, share: u8| json!({"member": id(member), "share": share});
+    // The first accepted theirs, and the owner has none.
+    let heard = [hear(first).await, hear(second).await, hear(owner).await];
+    assert_eq!(heard, [false, true, false]);
+    let newest = async |by: &Device| site.own(by, NOTIFICATIONS).await["notifications"][0].clone();
+    // The outbox has whole seconds of the system, in which nothing may move.
+    let age = async || {
+        let earlier = "UPDATE notifications.notifications SET made_at = 0";
+        sqlx::query(earlier)
+            .execute(setup.state.pool())
+            .await
+            .unwrap();
+    };
+    let of_second = newest(second).await;
+
+    // Another part of the whole needs another yes. The owner knows of their own.
+    declare(json!([share(first, 10), share(owner, 40)])).await;
+    let heard = [hear(first).await, hear(second).await, hear(owner).await];
+    assert_eq!(heard, [true, false, false]);
+    let of_first = newest(first).await;
+    age().await;
+    declare(json!([share(first, 20), share(owner, 30)])).await;
+    assert!(hear(first).await);
+    assert_eq!(newest(first).await["id"], of_first["id"]);
+    let accept = json!({"share": 20, "of": 100});
+    let acceptance = format!("{split}/acceptance");
+    worked(&tell(setup, first, "POST", &acceptance, &accept).await);
+    assert!(!hear(first).await);
+    // Whoever left and came back is asked again, and once.
+    let leave = format!("/projects/{project}/leave");
+    worked(&setup.call(first, "POST", &leave).await);
+    join(
+        setup,
+        owner,
+        first,
+        &format!("/projects/{project}"),
+        "admin",
+    )
+    .await;
+    let later =
+        "UPDATE projects.members SET joined_at = now() + interval '1 minute' WHERE member = $1";
+    let first_id = &first.account.as_bytes()[..];
+    let moved = sqlx::query(later).bind(first_id);
+    let moved = moved.execute(setup.state.pool()).await.unwrap();
+    assert_eq!(moved.rows_affected(), 1);
+    assert!(hear(first).await);
+    let again = newest(first).await;
+    declare(json!([share(first, 20), share(owner, 30)])).await;
+    assert!(hear(first).await);
+    assert_eq!(newest(first).await["id"], again["id"]);
+
+    declare(json!([share(second, 50)])).await;
+    assert!(hear(second).await);
+    assert_ne!(newest(second).await["id"], of_second["id"]);
+    worked(&setup.call(second, "POST", &leave).await);
+    assert!(!hear(second).await);
+
+    // Of an organisation only the owners read it, whose money it is.
+    let (partner, admin) = (setup.device().await, setup.device().await);
+    join(setup, owner, &partner, &path(&till.org), "owner").await;
+    join(setup, owner, &admin, &path(&till.org), "admin").await;
+    let place = invited(
+        setup,
+        owner,
+        &till.org,
+        &format!("/projects/{project}"),
+        "admin",
+    )
+    .await;
+    worked(
+        &setup
+            .call(owner, "POST", &till.of_org(&format!("{place}/accept")))
+            .await,
+    );
+    declare(json!([share(&till.org, 50)])).await;
+    site.run_outbox().await;
+    assert!(hears(site, &partner, &till.org, &about).await);
+    assert!(!hears(site, &admin, &till.org, &about).await);
+    assert!(!hear(&partner).await);
 }
 
 /// Each month is charged on, and what is on its way at a hand-over goes once,

@@ -29,14 +29,22 @@ use crate::years;
 /// How many payments the export reads at once.
 const EXPORT_PAGE: i64 = 100;
 
-/// The share an account has in the newest split of each project.
-const SHARES: &str = "SELECT jsonb_build_object('project', replace(project::text, '-', ''), \
-         'since', since, 'share', shares -> payee::text -> 'share', \
-         'accepted_at', shares -> payee::text -> 'accepted_at', 'of', fund + \
-             (SELECT sum((value ->> 'share')::bigint) FROM jsonb_each(shares))) \
-     FROM payments.payees JOIN (SELECT DISTINCT ON (project) * FROM payments.splits \
-         ORDER BY project, version DESC) s ON shares ? payee::text \
-     WHERE account = $1 ORDER BY project";
+/// Each share an account had in the splits of projects, from when until when. A
+/// split that changes nothing for them makes none.
+const SHARES: &str = "WITH states AS ( \
+         SELECT project, version, since, CASE WHEN shares ? payee::text THEN \
+             shares -> payee::text || jsonb_build_object('of', fund + \
+                 (SELECT sum((value ->> 'share')::bigint) FROM jsonb_each(shares))) END AS mine \
+         FROM payments.payees CROSS JOIN payments.splits s \
+         WHERE account = $1 AND EXISTS (SELECT FROM payments.splits o \
+             WHERE o.project = s.project AND o.shares ? payee::text)), \
+     changes AS (SELECT * FROM (SELECT *, lag(mine) OVER w AS earlier FROM states \
+             WINDOW w AS (PARTITION BY project ORDER BY version)) c \
+         WHERE mine IS DISTINCT FROM earlier) \
+     SELECT data FROM (SELECT project, version, mine, mine || jsonb_build_object( \
+             'project', replace(project::text, '-', ''), 'since', since, \
+             'until', lead(since) OVER (PARTITION BY project ORDER BY version)) AS data \
+         FROM changes) d WHERE mine IS NOT NULL ORDER BY project, version";
 
 /// The row of a person who made the statement, or of an organisation for which
 /// an owner did.

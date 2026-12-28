@@ -56,6 +56,10 @@ const PART_EXPECTED: &str = "project_part_expected";
 /// it. One project makes one, of a member who joined the organisation.
 const PROJECT_NAMED: &str = "project_named";
 
+/// The kind of a share of a project's money that waits for the yes of the
+/// account. One project makes one, and only of who joined it.
+const SHARE_OFFERED: &str = "share_offered";
+
 /// The kind of a key of an organisation that went to a new device. None may go
 /// unread, since the device can be a thief's, and one organisation makes one.
 const KEY_SHARED: &str = "key_shared";
@@ -98,10 +102,11 @@ const COLLECTED: &str = "post_collected";
 
 /// The kinds under the bound for decisions that a list leaves out once what
 /// they say has ended.
-const ENDING: [&str; 22] = [
+const ENDING: [&str; 23] = [
     ANNOUNCED,
     PART_EXPECTED,
     PROJECT_NAMED,
+    SHARE_OFFERED,
     KEY_SHARED,
     ACCEPTED,
     WRITTEN,
@@ -208,6 +213,9 @@ pub(crate) enum Subject {
     /// The project with this id, of which the account is a member, goes public
     /// with its first paid part.
     ProjectPartExpected([u8; 16]),
+    /// A share of the money of the project with this id waits for the yes of the
+    /// account.
+    ShareOffered([u8; 16]),
     /// The account got the payment with this id.
     SupportReceived([u8; 16]),
     /// Money that the account gave with the payment with this id goes back to
@@ -323,6 +331,7 @@ impl Subject {
             Self::ProjectNamed(_) => PROJECT_NAMED,
             Self::ProjectAnnounced(_) => ANNOUNCED,
             Self::ProjectPartExpected(_) => PART_EXPECTED,
+            Self::ShareOffered(_) => SHARE_OFFERED,
             Self::SupportReceived(_) => "support_received",
             Self::SupportGivenBack(_) => "support_given_back",
             Self::SupportTakenBack(_) => "support_taken_back",
@@ -386,6 +395,7 @@ impl Subject {
             | Self::ProjectNamed(id)
             | Self::ProjectAnnounced(id)
             | Self::ProjectPartExpected(id)
+            | Self::ShareOffered(id)
             | Self::SupportReceived(id)
             | Self::SupportGivenBack(id)
             | Self::SupportTakenBack(id)
@@ -461,6 +471,7 @@ impl Subject {
             PROJECT_NAMED => Self::ProjectNamed,
             ANNOUNCED => Self::ProjectAnnounced,
             PART_EXPECTED => Self::ProjectPartExpected,
+            SHARE_OFFERED => Self::ShareOffered,
             "support_received" => Self::SupportReceived,
             "support_given_back" => Self::SupportGivenBack,
             "support_taken_back" => Self::SupportTakenBack,
@@ -538,7 +549,8 @@ fn stored(rows: Vec<Row>) -> Result<Vec<Stored>, Failure> {
 /// moves the one of a post up for a later comment or collection, the one of a comment for
 /// the decision of its appeal, the one of a project that is announced
 /// again after its owner called it off, the one of an organisation when
-/// another new device gets a key or its website lacks the code again, and those
+/// another new device gets a key or its website lacks the code again, the one of
+/// a share that waits for a yes once more, and those
 /// of a request for later terms and signatures, or when the account is added to
 /// its thread again. Then removes what is beyond the bounds, [`ACTIVITY_KEPT`] and
 /// [`KEPT`]. A redelivery changes
@@ -612,7 +624,7 @@ async fn add_on(
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (account, kind, subject) DO UPDATE SET seq = $2, made_at = $5
          WHERE n.kind IN ('post_commented', 'post_collected', 'comment_decided', 'project_announced',
-                          'project_part_expected', 'project_named',
+                          'project_part_expected', 'project_named', 'share_offered',
                           'monthly_charge_failed', 'monthly_terms_changed',
                           'monthly_commission_changed', 'key_shared', 'organisation_payout_failed',
                           'organisation_login_open', 'terms_written',

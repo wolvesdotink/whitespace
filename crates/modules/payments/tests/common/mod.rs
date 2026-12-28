@@ -66,6 +66,14 @@ impl ProjectMembers for Team {
         let entries = Vec::new();
         Box::pin(async { Ok(FundRecord { purpose, entries }) })
     }
+
+    fn has_fund_purpose<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(true) })
+    }
 }
 
 /// The service of a hub that takes 10 percent, with caps that nobody reaches.

@@ -3814,7 +3814,7 @@ export interface paths {
          *     `suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
-         *     `project_owned`, `project_named`, `project_announced`, `project_part_expected`, `key_shared`,
+         *     `project_owned`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,
          *     `collaboration_requested`, `collaboration_accepted`, `terms_written`,
          *     `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
          *     `draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,
@@ -3824,7 +3824,7 @@ export interface paths {
          *     `monthly_terms_changed` and `monthly_commission_changed`.
          *     Those from `comment_not_published` to `part_gone` are left out while the
          *     comments, the mention, the follow, the invitation, the ownership, the announcement, the
-         *     role or the request do not stand, a mention, a follow, an invitation and a request that
+         *     share, the role or the request do not stand, a mention, a follow, an invitation and a request that
          *     waits for an answer also while a block stands between the caller and the
          *     other account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
          *     only the newer ones. The hub keeps no record of what the caller read,
@@ -7336,6 +7336,11 @@ export interface components {
              *     the Unix epoch. Absent in the account export.
              */
             part_from?: number | null;
+            /** @description The project's id, 32 lowercase hex digits. */
+            project: string;
+        } | {
+            /** @enum {string} */
+            kind: "share_offered";
             /** @description The project's id, 32 lowercase hex digits. */
             project: string;
         } | {

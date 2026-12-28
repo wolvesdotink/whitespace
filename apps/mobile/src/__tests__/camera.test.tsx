@@ -13,12 +13,14 @@ import { AppState } from "react-native";
 import { ComposeScreen } from "../compose/ComposeScreen";
 import type { Camera, Shot, Viewfinder } from "../photos/camera";
 import { nativeCamera } from "../photos/nativePhotos";
+import type { PhotoPrep } from "../photos/prepare";
 import type { RecordingKit } from "../recordings/prepare";
 import type { AccountApi } from "../session/controller";
-import { endStores } from "../state/accountStores";
+import { endStores, storesFor } from "../state/accountStores";
+import { STORY_ASPECT } from "../stories/localPicture";
 import { storedFlag } from "../stories/publishedHere";
 import { StoryWriter } from "../stories/StoryWriter";
-import { memoryApi } from "../testing/memoryApi";
+import { deferred, memoryApi } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { renderScreens } from "../testing/screens";
 
@@ -133,6 +135,38 @@ it("keeps a photo that the person takes while the choice of files is still open"
   await press(en["compose.addPhotos"]);
   await press(en["camera.take"]);
   expect(await taken()).toBeOnTheScreen();
+});
+
+it.each([
+  ["while the copy of a chosen file is still made", true],
+  ["after a chosen file came into the story", false],
+])("puts the photo that the person takes %s into the story", async (_, making) => {
+  let start = (_: Shot) => {};
+  const starting = new Promise<Shot>((resolve) => {
+    start = resolve;
+  });
+  const camera = { ...fakeCamera({ kind: "none" }, false).camera, open: () => starting };
+  const { memory, photos } = await setup(camera, "story");
+  const file = photos.holdPick();
+  const { storyDraft } = storesFor(memory.api);
+  const [copy, later] = [deferred<PhotoPrep>(), deferred<PhotoPrep>()];
+  const made = memory.api.photos?.prepare;
+  if (memory.api.photos === undefined || made === undefined) throw new Error("no photos");
+  const prepare = jest.spyOn(memory.api.photos, "prepare");
+  prepare.mockReturnValueOnce(copy.promise).mockReturnValueOnce(later.promise);
+  const chosen = { name: "chosen.png", blob: new Blob([png(90, 160, 2)]) };
+  const first = made(chosen.blob, STORY_ASPECT);
+  const taken = await made(PHOTO.blob, STORY_ASPECT);
+  if (!taken.ok) throw new Error("no copy");
+  await press(en["storyWriter.addPhoto"]);
+  await press(en["camera.take"]);
+  await act(async () => file(chosen));
+  if (!making) await act(async () => copy.resolve(await first));
+  await act(async () => start({ kind: "photo", photo: PHOTO }));
+  if (making) await act(async () => copy.resolve(await first));
+  expect(prepare.mock.calls.map(([blob]) => blob)).toEqual([chosen.blob, PHOTO.blob]);
+  await act(async () => later.resolve(taken));
+  expect(storyDraft.getSnapshot()).toMatchObject({ kind: "photo", photo: taken.photo });
 });
 
 it("lets the person cancel while the camera starts, and turns off one that starts after that", async () => {

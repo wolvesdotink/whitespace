@@ -280,6 +280,48 @@ async fn a_share_counts_only_while_its_member_agrees_to_what_it_is(pool: PgPool)
     assert_eq!(hub.accepted(1).await, [0; 0]);
 }
 
+/// A row of the split that changes nothing for the person makes no record.
+#[sqlx::test(migrations = false)]
+async fn an_export_holds_each_share_the_person_had_and_when_they_accepted_it(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    hub.agree().await;
+    hub.declare(1, 50, &[(2, 60), (3, 20)]).await;
+    hub.declare(1, 80, &[(3, 20)]).await;
+    let one_by_one = "UPDATE payments.splits SET since = $1 + version, shares = CASE \
+             WHEN shares -> p.id -> 'accepted_at' > '0' \
+             THEN jsonb_set(shares, ARRAY[p.id, 'accepted_at'], to_jsonb($1 + 2)) \
+             ELSE shares END \
+         FROM (SELECT payee::text AS id FROM payments.payees WHERE account = $2) p";
+    let start = i64::try_from(START).unwrap();
+    let one_by_one = sqlx::query(one_by_one).bind(start).bind(vec![2_u8; 16]);
+    one_by_one.execute(&hub.site.pool).await.unwrap();
+    let shares = async |who: u8| {
+        let mut export = hub.site.export(account(who)).await;
+        export.retain(|record| record["kind"] == "project_share");
+        let data = export.into_iter().map(|record| record["data"].clone());
+        data.collect::<Vec<_>>()
+    };
+    let had = |share: i64, of: i64, accepted: Option<i64>, [since, until]: [i64; 2]| {
+        json!({
+            "project": hex(&PROJECT), "share": share, "of": of,
+            "accepted_at": accepted.map(|at| start + at),
+            "since": start + since, "until": start + until,
+        })
+    };
+    let expected = [
+        had(30, 100, None, [1, 2]),
+        had(30, 100, Some(2), [2, 4]),
+        had(60, 130, None, [4, 5]),
+    ];
+    assert_eq!(shares(2).await, expected);
+    let now = shares(3).await.pop().unwrap();
+    assert_eq!(
+        (&now["of"], &now["since"], &now["until"]),
+        (&json!(100), &json!(start + 5), &Value::Null)
+    );
+    assert_eq!(shares(1).await, Vec::<Value>::new());
+}
+
 #[sqlx::test(migrations = false)]
 async fn only_the_owner_declares_and_only_for_members(pool: PgPool) {
     let hub = Hub::start(pool).await;

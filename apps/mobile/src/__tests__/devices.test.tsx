@@ -8,10 +8,12 @@ import { AppState, Linking, Text } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
 import { DevicesScreen } from "../devices/DevicesScreen";
 import { blockableFrom, type Device, noticesOf } from "../devices/devices";
+import { useRead } from "../money/useRead";
 import { PushControl } from "../push/PushControl";
 import { NO_PUSH, type PushMessage } from "../push/push";
-import type { AccountApi } from "../session/controller";
+import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
+import { type Page, PagedList } from "../state/pagedList";
 import { memoryApi, refused } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
 import { renderScreens } from "../testing/screens";
@@ -69,6 +71,12 @@ it.each<[string, Device, Partial<Device>, number | null]>([
 ])("a device can block %s from the right time", (_, other, mine, from) => {
   expect(blockableFrom(other, { ...own, ...mine })).toBe(from);
 });
+
+/** A screen that reads something of its own. */
+function Reads({ read }: { read: () => Promise<Outcome<string>> }) {
+  const [answer] = useRead(read);
+  return <Text>{answer?.ok ? answer.value : "Refused"}</Text>;
+}
 
 /** Brings the app to the front. The Jest preset records who listens for it. */
 const toFront = () =>
@@ -220,6 +228,36 @@ it("says that the words were replaced to a device they signed out", async () => 
   memory.queue("readDevices", refused({ kind: "unreachable" }));
   await toFront();
   expect(onStopped).not.toHaveBeenCalledWith(null);
+});
+
+it("reads again what a screen of its own asked for, once the block of this device is over", async () => {
+  const memory = memoryApi({ devices: [{ ...own, pausedUntil: AT + DAY }] });
+  const { devices, storyDraft } = storesFor(memory.api);
+  const paused = refused({ kind: "device_paused" });
+  const read = jest.fn(async (): Promise<Outcome<string>> => ({ ok: true, value: "Read" }));
+  const page = jest.fn(async (): Promise<Outcome<Page<{ id: string }>>> => paused);
+  page.mockResolvedValueOnce({ ok: true, value: { items: [{ id: "a" }], nextCursor: "b" } });
+  read.mockResolvedValueOnce(paused);
+  const list = new PagedList(page);
+  await list.load();
+  await list.loadMore();
+  memory.queue("publishStory", paused);
+  storyDraft.setText("Kept");
+  await storyDraft.publish(null, { set: () => {} });
+  expect(storyDraft.getSnapshot().status).toMatchObject({ problem: { kind: "device_paused" } });
+  await renderScreens(memory.api, { index: () => <Reads read={read} /> });
+  await screen.findByText("Refused");
+  await act(() => devices.refresh());
+  expect(read).toHaveBeenCalledTimes(1);
+
+  memory.world.devices = [own];
+  page.mockResolvedValueOnce({ ok: true, value: { items: [{ id: "b" }], nextCursor: null } });
+  await act(() => devices.refresh());
+  expect(await screen.findByText("Read")).toBeOnTheScreen();
+  expect(list.getSnapshot().items).toEqual([{ id: "a" }, { id: "b" }]);
+  expect(storyDraft.getSnapshot()).toMatchObject({ text: "Kept", status: { problem: null } });
+  await act(() => devices.refresh());
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 it("takes back what a block of this device refused, once the hub says that the block is over", async () => {

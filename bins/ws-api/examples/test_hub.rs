@@ -535,6 +535,9 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     let state = match &provider {
         Some(provider) => state
             .with_extension(provider.service.clone())
+            .with_extension(ws_core::ShareOffers(std::sync::Arc::new(
+                provider.service.clone(),
+            )))
             .with_extension(ws_core::MonthsMoney(std::sync::Arc::new(payments::Months))),
         None => state,
     };

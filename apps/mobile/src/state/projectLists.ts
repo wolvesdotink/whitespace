@@ -82,8 +82,4 @@ export class ProjectLists implements EntryLists<Role, ProjectEntry> {
   stopped(project: string, organisation: string): void {
     this.named.filter((entry) => entry.id !== rowOf(project, organisation));
   }
-
-  afterBlock(): void {
-    for (const list of [this.own, this.named, ...this.#of.values()]) list.afterBlock();
-  }
 }

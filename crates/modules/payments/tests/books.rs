@@ -127,6 +127,43 @@ async fn a_month_holds_its_own_entries_and_the_balances_around_them(pool: PgPool
     assert_eq!(moved(&april)["commission_earned"], 100);
 }
 
+/// The hub keeps the balances at the end of a month that was read.
+#[sqlx::test(migrations = false)]
+async fn a_month_says_the_same_whichever_was_read_before_and_after_a_late_entry(pool: PgPool) {
+    const MONTHS: [&str; 4] = ["2025-02", "2025-03", "2025-04", "2025-06"];
+    let site = Site::start(pool).await;
+    let payable = |books: &Value| {
+        ["opening", "closing"].map(|which| balances(books, which).get("payable").copied())
+    };
+    let read = async |months: [&'static str; 4]| {
+        let mut read = BTreeMap::new();
+        for month in months {
+            read.insert(month, books(&site, month).await);
+        }
+        read
+    };
+    let pay = async |at: u64| charged(&site, Recipient::Account(PAYEE), 1000, at).await;
+    pay(APRIL - 1).await;
+    pay(APRIL).await;
+    let last_first = read(["2025-06", "2025-04", "2025-03", "2025-02"]).await;
+    assert_eq!(last_first["2025-02"]["accounts"], json!([]));
+    let was = MONTHS.map(|month| payable(&last_first[month]));
+    let one = Some(-845);
+    let two = Some(-2 * 845);
+    assert_eq!(was, [[None, None], [Some(0), one], [one, two], [two, two]]);
+    assert_eq!(read(MONTHS).await, last_first);
+
+    pay(APRIL + 1).await;
+    let late = read(MONTHS).await;
+    assert_eq!(late["2025-03"], last_first["2025-03"]);
+    let three = Some(-3 * 845);
+    let now = MONTHS.map(|month| payable(&late[month]));
+    assert_eq!(
+        now,
+        [[None, None], [Some(0), one], [one, three], [three, three]]
+    );
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_month_that_is_over_is_read_with_an_entry_in_the_log(pool: PgPool) {
     let site = Site::start(pool).await;

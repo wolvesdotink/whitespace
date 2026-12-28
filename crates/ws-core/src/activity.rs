@@ -4,6 +4,7 @@
 //! [`PublishedComments`](crate::PublishedComments) say.
 
 use std::any::Any;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
@@ -402,6 +403,45 @@ impl Event for PayoutFailed {
         parse_account(&self.recipient).into_iter().collect()
     }
 }
+
+/// `payments.share_offered`: the owner of `project` offers `account`, a member,
+/// a share of its money that waits for their yes. The payments module publishes
+/// it in the transaction that declares the share, and none for one that waited
+/// before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareOffered {
+    /// The project's id, as 32 lowercase hex digits.
+    pub project: String,
+    /// The member, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl Event for ShareOffered {
+    const TOPIC: &'static str = "payments.share_offered";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
+}
+
+/// Which shares of projects' money wait for the yes of a member. The payments
+/// module implements it.
+pub trait OfferedShares: Any + Send + Sync + 'static {
+    /// Those of `projects` of which `account` is a member now and in whose
+    /// newest split it has a share that it did not accept. Runs in the caller's
+    /// transaction and locks nothing.
+    fn offered_shares<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        projects: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<[u8; 16]>>;
+}
+
+/// In the [`AppState`] of a hub that takes payments: what knows
+/// the shares that wait.
+#[derive(Clone)]
+pub struct ShareOffers(pub Arc<dyn OfferedShares>);
 
 /// `collaborations.changed`: the other side of the request `request` did
 /// something that `account` has to know of. The collaborations module publishes

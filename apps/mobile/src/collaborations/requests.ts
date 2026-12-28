@@ -39,10 +39,6 @@ export class RequestLists {
     this.#made.set(organisation, made);
     return made;
   }
-
-  all() {
-    return [...this.#made.values()].flatMap(({ received, sent, ended }) => [received, sent, ended]);
-  }
 }
 
 type Sided = {

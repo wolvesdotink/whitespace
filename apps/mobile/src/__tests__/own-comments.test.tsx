@@ -235,12 +235,51 @@ describe("a comment that waits for review", () => {
     await reviewed("published");
     await pass(3);
     expect(screen.queryByTestId("own-comment")).toBeNull();
-    expect(card()).toHaveTextContent(`${en["comments.state.published"]}Words of o1.`);
+    expect(card()).toHaveTextContent(
+      `${en["comments.state.published"]}${en["comments.seen"]}Words of o1.`,
+    );
     expect(said.mock.calls).toEqual([["comments.published"]]);
     await press(en["comments.loadMore"]);
     expect(await screen.findByText("No profile here.")).toBeOnTheScreen();
     expect(screen.getAllByText("Words of o1.")).toHaveLength(1);
     expect(card()).toBeNull();
+  });
+
+  it("leaves the place above the list once the person read that it is published", async () => {
+    await reviewed("published");
+    await pass(3);
+    await press(en["comments.seenName"].replace("{text}", inSentence("Words of o1.")));
+    expect(card()).toBeNull();
+    expect(screen.queryByText("Words of o1.")).toBeNull();
+  });
+
+  it.each([
+    ["published", [], "comments.published"],
+    [
+      "rejected",
+      [{ ...own("o1", "held", "threat"), appeal: "rejected" }],
+      "comments.appealRejected",
+    ],
+  ] as const)("says once that a moderator decided its appeal: %s", async (end, left, sentence) => {
+    const memory = memoryApi(
+      { ...world(), ownComments: new Map([[P, [own("o1", "held", "threat")]]]) },
+      { pageSize: 2 },
+    );
+    await renderComments(memory);
+    await fireEvent.press(await screen.findByTestId("appeal-comment"));
+    await confirm(en["comments.appeal"]);
+    await screen.findByTestId("appeal-open");
+    expect(said.mock.calls).toEqual([["comments.appealOpen"]]);
+    memory.world.ownComments.set(P, [...left]);
+    if (end === "published") {
+      memory.world.comments.get(P)?.push(comment("o1", OWN, "Words of o1."));
+    }
+    for (const text of ["Another.", "One more."]) {
+      await write(text);
+      await press(en["comments.send"]);
+    }
+    expect(said.mock.calls.filter(([id]) => id === sentence)).toHaveLength(1);
+    expect(screen.queryAllByTestId("published-comment")).toHaveLength(end === "published" ? 1 : 0);
   });
 
   it("leaves without a word when it was deleted on another device", async () => {

@@ -46,6 +46,7 @@ import { CommentWriter, useCommentMode } from "./CommentWriter";
 import {
   canAppeal,
   canReplace,
+  namedBy,
   OwnCard,
   OwnComments,
   type OwnCommentsState,
@@ -285,7 +286,8 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
  * Above the list, the account writes a comment (`CommentWriter`) and sees
  * its own comments that others do not (`OwnComments`); one that the review
  * publishes meanwhile moves into the list by itself, or stands above it,
- * marked as published, until the pages read so far hold it. For the post's
+ * marked as published, until the pages read so far hold it or the person
+ * read that. For the post's
  * `author`, when it is this account, each comment of another account
  * offers "Hide" beside "Report", every one "Pin" or "Unpin", and
  * `AuthorControls` stands above, and `PostTopic` and `PostArea` under the post. The same on a post by `organisation`, of
@@ -606,7 +608,21 @@ export function CommentsScreen({
                     state="comments.state.published"
                     text={text}
                     onDelete={() => deleteComment(id)}
-                  />
+                  >
+                    <View style={{ alignItems: "flex-start" }}>
+                      <PillButton
+                        label={intl.formatMessage({ id: NAMED_LABELS.seenComment.label })}
+                        name={intl.formatMessage(
+                          { id: NAMED_LABELS.seenComment.name },
+                          namedBy({ text }),
+                        )}
+                        onPress={() => {
+                          own.seen(id);
+                          focus(start.current);
+                        }}
+                      />
+                    </View>
+                  </OwnCard>
                 ))}
             {settled && (
               <OwnComments
