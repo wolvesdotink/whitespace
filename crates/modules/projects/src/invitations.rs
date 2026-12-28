@@ -479,6 +479,25 @@ impl ProjectPlaces for PlaceRecords {
         Box::pin(holds(conn, project, author, i16::MIN, false))
     }
 
+    fn is_private<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            // Not `now()`: the project may have gone public while the caller's
+            // transaction waited for its lock.
+            let private: Option<bool> = sqlx::query_scalar(
+                "SELECT coalesce(public_at > clock_timestamp(), TRUE)
+                 FROM projects.projects WHERE id = $1",
+            )
+            .bind(&project[..])
+            .fetch_optional(conn)
+            .await?;
+            Ok(private.unwrap_or(false))
+        })
+    }
+
     fn manages<'a>(
         &'a self,
         conn: &'a mut PgConnection,

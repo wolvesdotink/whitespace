@@ -30,6 +30,9 @@ pub(crate) struct Places {
     pub(crate) highlight: bool,
     /// Whether its author left the project while it was private.
     pub(crate) author_left: bool,
+    /// Of a request alone: whether the author was told that only the members of
+    /// the project read it.
+    pub(crate) members_only: bool,
 }
 
 /// The columns of [`Places`].
@@ -63,6 +66,7 @@ impl Places {
         on_timeline: true,
         highlight: false,
         author_left: false,
+        members_only: false,
     };
 
     /// The place of a highlight.
@@ -72,6 +76,7 @@ impl Places {
         on_timeline: false,
         highlight: true,
         author_left: false,
+        members_only: false,
     };
 
     pub(crate) fn from_db(
@@ -84,6 +89,7 @@ impl Places {
             on_timeline,
             highlight,
             author_left,
+            members_only: false,
         })
     }
 
@@ -341,7 +347,8 @@ pub(super) async fn lock_standing(
 /// deleted nor removed, and no highlight. `page_not_found` for a page the caller is no member
 /// of or that ended meanwhile, and `page_not_public` for an organisation they are one of. For a
 /// paid part whose money may still go back also `page_not_public` for a project that not everybody
-/// reads, and `project_opens_later` for its own while that waits.
+/// reads, and `project_opens_later` for its own while that waits. `project_public` as [`lock_new`]
+/// says.
 pub(crate) async fn place(
     state: &AppState,
     signed: &SignedRequest,
@@ -668,8 +675,10 @@ pub(crate) async fn author_left(
 /// for a project alone, is no member of and that the post is not on `now`. Locks the rows of the
 /// others, so that they take the post until the transaction ends, and with
 /// `draft` the project that this one takes public, which shows no paid part
-/// before its day, as no other project does that is not public. The caller holds
-/// the standing of an author who names pages.
+/// before its day, as no other project does that is not public. If the author was
+/// told that only the members of the project read the post, refuses one that is
+/// public, unless the request shows the post nowhere new. The caller
+/// holds the standing of an author who names pages.
 pub(super) async fn lock_new(
     state: &AppState,
     tx: &mut Transaction<'static, Postgres>,
@@ -695,15 +704,29 @@ pub(super) async fn lock_new(
         }
     }
     let (project, old) = (wanted.project, now.and_then(|now| now.project));
-    let leaves = old.filter(|_| old != project);
+    // Whether it shows somewhere new: also in the project that its author left.
+    let adds = old != project
+        || now.is_none_or(|now| {
+            let organisation = wanted.organisation.is_some();
+            now.author_left
+                || (wanted.on_timeline && !now.on_timeline)
+                || (organisation && wanted.organisation != now.organisation)
+        });
+    let private = project.filter(|_| wanted.members_only && adds);
+    // One that the post stays in is locked too when the request depends on it.
+    let leaves = old.filter(|_| old != project || private.is_some());
     let project = project.filter(|_| old != project);
     let is_open = open_pages(state, PageKind::Project).and(state.project_places());
     if project.is_some() && is_open.is_none() {
         return Err(page_not_found());
     }
     let (to, from) = (project.as_ref(), leaves.as_ref());
-    match lock_projects_to_publish(state, tx, author, to, from, draft).await? {
+    match lock_projects_to_publish(state, tx, author, to, private.as_ref(), from, draft).await? {
         PlaceToPublish::Open => Ok(()),
+        PlaceToPublish::Public => Err(Failure::refuse(
+            Code::ProjectPublic,
+            "The project is public now, and the author was told that only its members read the post.",
+        )),
         PlaceToPublish::Closed => Err(page_not_found()),
         PlaceToPublish::OpensAt(at) => Err(Failure::opens_later(at)),
         PlaceToPublish::Hidden => Err(Failure::refuse(

@@ -230,6 +230,9 @@ pub enum PlaceToPublish {
     /// Not everybody reads another project, and what is published there is a paid
     /// part. Whoever paid for it would wait for readers who cannot come.
     Hidden,
+    /// Its author was told that only the members of the project read it, and the
+    /// project is public.
+    Public,
 }
 
 /// Locks the projects that a publication needs until the caller's transaction
@@ -237,7 +240,8 @@ pub enum PlaceToPublish {
 /// publishes or that its author moves, the project that a paid part takes public.
 /// So with `leaves`, the project it shows in and no more: whoever takes a name
 /// back there waits for it, or was before. Answers whether `author` may show it
-/// in `place` now.
+/// in `place` now. `members_only` is the one of `place` and `leaves` that only its
+/// members may read then: not one that is public, or that the draft takes public.
 ///
 /// Call it after the locks of accounts and organisations. It locks in ascending
 /// order of the ids, so that two publications never wait for each other.
@@ -250,6 +254,7 @@ pub async fn lock_projects_to_publish(
     conn: &mut PgConnection,
     author: &AccountId,
     place: Option<&AccountId>,
+    members_only: Option<&AccountId>,
     leaves: Option<&AccountId>,
     draft: Option<&ContentId>,
 ) -> Result<PlaceToPublish, LookupError> {
@@ -277,6 +282,12 @@ pub async fn lock_projects_to_publish(
         }
         if to == Some(project) && !places.may_post(conn, author, project).await? {
             return Ok(PlaceToPublish::Closed);
+        }
+        let opens_now = opens.as_ref() == Some(project) && opens_at.is_none();
+        if members_only.map(AccountId::as_bytes) == Some(project)
+            && (opens_now || !places.is_private(conn, project).await?)
+        {
+            return Ok(PlaceToPublish::Public);
         }
     }
     let (Some(place), Some(own)) = (place, opens) else {

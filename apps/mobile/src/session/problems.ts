@@ -504,14 +504,14 @@ export type Problem =
    * The hub puts no post of this account on the page: the account is no
    * member there or the project is archived (404 `page_not_found`), or the
    * page of the organisation, or of the project for a paid part, is not public
-   * (409 `page_not_public`).
+   * (409 `page_not_public`), or the project is, and the person read that only its
+   * members see the post (409 `project_public`).
    */
-  | { readonly kind: "not_placed"; readonly why: "no_member" | "not_public" }
+  | { readonly kind: "not_placed"; readonly why: "no_member" | "not_public" | "now_public" }
   /** The post is a paid part, and its project is public only from `until` on (409 `project_opens_later`). */
   | { readonly kind: "not_placed"; readonly why: "opens_later"; readonly until: number }
   /**
-   * The hub publishes no new post for a page, for the reasons of `not_placed`, or the
-   * app did not send it, because the project went public after the person chose it.
+   * The hub publishes no new post for a page, for the reasons of `not_placed`.
    */
   | { readonly kind: "not_published"; readonly why: "no_member" | "not_public" | "now_public" }
   /**
@@ -944,6 +944,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "place" && code === "page_not_public") {
         return { kind: "not_placed", why: "not_public" };
       }
+      if (context === "place" && code === "project_public") {
+        return { kind: "not_placed", why: "now_public" };
+      }
       if (context === "place" && code === "project_opens_later" && data.until !== null) {
         return { kind: "not_placed", why: "opens_later", until: data.until };
       }
@@ -1082,6 +1085,12 @@ const HIGHLIGHT_MESSAGES = {
   over: "highlights.over",
 } as const;
 
+const NOT_PLACED = {
+  no_member: "places.error.member",
+  not_public: "places.error.public",
+  now_public: "places.error.nowPublic",
+} as const satisfies Record<string, MessageId>;
+
 const NOT_PUBLISHED = {
   no_member: "compose.error.noMember",
   not_public: "compose.error.notPublic",
@@ -1180,7 +1189,7 @@ export function messageOf(problem: Problem): {
           values: { date: new Date(problem.until * 1000) },
         };
       }
-      return { id: problem.why === "no_member" ? "places.error.member" : "places.error.public" };
+      return { id: NOT_PLACED[problem.why] };
     case "not_published":
       return { id: NOT_PUBLISHED[problem.why] };
     case "voice":

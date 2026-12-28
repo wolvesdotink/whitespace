@@ -102,6 +102,9 @@ pub enum Code {
     /// public: its website is not verified, a moderator removed it, or none of
     /// its owners has an open account.
     PageNotPublic,
+    /// `project_public`: the author was told that only the members of the
+    /// project read the post, and the project is public.
+    ProjectPublic,
     /// `draft_not_approved`: the post is a draft of a collaboration that the
     /// other side did not approve, or whose approval counts no longer.
     DraftNotApproved,
@@ -159,7 +162,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 52] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -191,6 +194,7 @@ impl Code {
         Self::PostIdMismatch,
         Self::PostDeleted,
         Self::PageNotPublic,
+        Self::ProjectPublic,
         Self::DraftNotApproved,
         Self::ProjectOpensLater,
         Self::PartnershipNotRunning,
@@ -247,6 +251,7 @@ impl Code {
             Self::PostIdMismatch => "post_id_mismatch",
             Self::PostDeleted => "post_deleted",
             Self::PageNotPublic => "page_not_public",
+            Self::ProjectPublic => "project_public",
             Self::DraftNotApproved => "draft_not_approved",
             Self::ProjectOpensLater => "project_opens_later",
             Self::PartnershipNotRunning => "partnership_not_running",
@@ -324,6 +329,7 @@ impl Code {
             | Self::InvalidWords => StatusCode::UNPROCESSABLE_ENTITY,
             Self::PostDeleted
             | Self::PageNotPublic
+            | Self::ProjectPublic
             | Self::DraftNotApproved
             | Self::ProjectOpensLater
             | Self::PartnershipNotRunning

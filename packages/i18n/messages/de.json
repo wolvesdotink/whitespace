@@ -524,6 +524,7 @@
   "places.saved": "Die App hat gespeichert, wo dein Beitrag steht.",
   "places.error.member": "Der Beitrag steht dort nicht: Du bist nicht mehr Mitglied, oder das Projekt ist archiviert.",
   "places.error.public": "Die Seite dieser Organisation oder dieses Projekts ist gerade nicht öffentlich. Deshalb kann dieser Beitrag dort nicht stehen.",
+  "places.error.nowPublic": "Es hat sich nichts geändert: Das Projekt ist inzwischen öffentlich. Alle würden den Beitrag dort sehen. Wähle es noch einmal, wenn du das möchtest.",
   "places.error.opensLater": "Dieses Projekt wird am {date, date, long} öffentlich, und ein bezahlter Teil kann erst ab dann dort stehen.",
   "compose.alsoProfile": "Der Beitrag steht auch auf deinem Profil. Sobald er gepostet ist, änderst du in seinem Menü dort, wo er steht.",
   "compose.error.noMember": "Der Beitrag ist nicht veröffentlicht: Du bist auf der gewählten Seite nicht mehr Mitglied, oder das Projekt ist archiviert. Wähle eine andere oder keine.",
