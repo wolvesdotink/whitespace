@@ -20,6 +20,11 @@ export function organisationDevicesHref(id: string): Href {
   return { pathname: "/organisation-devices/[organisation]", params: { organisation: id } };
 }
 
+/** The main key of an organisation, for its owners and admins, by id. */
+export function organisationKeyHref(id: string): Href {
+  return { pathname: "/organisation-key/[organisation]", params: { organisation: id } };
+}
+
 /** The accounts an organisation blocks, for its owners and admins, by id. */
 export function organisationBlocksHref(id: string): Href {
   return { pathname: "/organisation-blocks/[organisation]", params: { organisation: id } };

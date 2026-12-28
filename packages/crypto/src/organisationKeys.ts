@@ -468,30 +468,34 @@ export class OrganisationKeys {
   }
 
   /**
-   * Gives the organisation the root key of `nextCode`, for one of its owners:
-   * `planned` with the old root key, which this device holds, or `lost` without
-   * it, once the website shows the code. It holds at once, and nobody but this
-   * device has the new key yet. A call that breaks off goes on when it is
-   * repeated. `other_owner` says that this device does not hold the root key
-   * that counts now, because another owner changed it: only `lost` helps then.
-   * While `read` asks about a replacement it throws `root_key_replaced`, and
-   * after a no `lost` takes its place.
+   * Gives the organisation the root key with the `code` of `nextCode`, for one
+   * of its owners: `planned` with the old root key, which this device holds, or
+   * `lost` without it, once the website shows the code. It holds at once, and
+   * nobody but this device has the new key yet. A call that breaks off goes on
+   * when it is repeated, and one whose key counts already changes nothing.
+   * `other_owner` says that this device does not hold the root key that counts
+   * now, because another owner changed it: only `lost` helps then. `asked` says
+   * that `read` asks about a replacement first. After a no `lost` takes its place.
    */
   async changeRootKey(
     organisation: string,
     how: "planned" | "lost",
+    code: string,
     viewer?: ViewerInUse,
-  ): Promise<"done" | "other_owner"> {
-    await this.nextCode(organisation);
+  ): Promise<"done" | "other_owner" | "asked"> {
     const shown = await this.#refresh(organisation, null, viewer);
     const kept = await this.#kept(organisation);
+    const has = (key: string | null | undefined) =>
+      key != null && compareCode(this.#options.crypto, fromBase64(key)) === code;
+    // Whether a replacement is the owners' own, the person says first. After a
+    // no, only another replacement takes its place.
+    if (kept.asked?.declined === false) return "asked";
+    if (!has(kept.next?.key))
+      return kept.asked === undefined && has(kept.rootKey) ? "done" : "other_owner";
     if (kept.next === undefined || shown === null) throw new CryptoError("invalid_input");
     if (kept.rootKey !== kept.next.key) {
-      // Whether a replacement is the owners' own, the person says first. After a
-      // no, only another replacement takes its place.
-      if (kept.asked !== undefined && (how === "planned" || !kept.asked.declined))
-        throw new CryptoError("root_key_replaced");
-      if (how === "planned" && kept.keys.root === undefined) return "other_owner";
+      if (how === "planned" && (kept.asked !== undefined || kept.keys.root === undefined))
+        return "other_owner";
       await this.#sendChange(organisation, how, kept, shown);
       await this.#refresh(organisation, null, viewer);
     }

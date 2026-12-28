@@ -27,6 +27,7 @@ import {
   organisationDecisionsHref,
   organisationDevicesHref,
   organisationHref,
+  organisationKeyHref,
   organisationPageHref,
   organisationProjectsHref,
   organisationReportsHref,
@@ -691,6 +692,22 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       members: new Set(["kind", "organisation"]),
       sentence: "notifications.keyShared",
       links: [{ label: "voice.seeDevices", href: (id) => organisationDevicesHref(id) }],
+    },
+  ],
+  [
+    "organisation_key_changed",
+    {
+      members: new Set(["kind", "organisation"]),
+      sentence: "notifications.organisationKeyChanged",
+      links: [{ label: "mainKey.title", href: (id) => organisationKeyHref(id) }],
+    },
+  ],
+  [
+    "organisation_key_replaced",
+    {
+      members: new Set(["kind", "organisation"]),
+      sentence: "notifications.organisationKeyReplaced",
+      links: [{ label: "mainKey.title", href: (id) => organisationKeyHref(id) }],
     },
   ],
   [

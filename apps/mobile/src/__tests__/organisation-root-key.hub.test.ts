@@ -105,7 +105,9 @@ async function organisation(crypto: core.WhitespaceCrypto, handle: string, setUp
     const sent = await core.publishStory({ client, story: signed, organisation: id });
     expect(sent).toEqual({ ok: true });
   };
-  return { id, client, session, keys, post, story };
+  /** Replaces the root key, as somebody who lost the old one. */
+  const replaces = async () => keys.changeRootKey(id, "lost", await keys.nextCode(id));
+  return { id, client, session, keys, post, story, replaces };
 }
 
 /** A browser profile, in which the app can start again and again. */
@@ -147,8 +149,7 @@ it("shows a follower no post under a root key that nobody asked them about", asy
   await api.voice.receiveAll();
   expect(await kept()).toMatchObject({ [north.id]: { keptFor: ["follow"] } });
 
-  await north.keys.nextCode(north.id);
-  expect(await north.keys.changeRootKey(north.id, "lost")).toBe("done");
+  expect(await north.replaces()).toBe("done");
   expect(await newest(await start())).toBe("text");
   expect(await north.keys.replace(north.id)).toBe("done");
   await north.post("North is back.");
@@ -183,8 +184,7 @@ it("shows a follower no post under a root key that nobody asked them about", asy
 
 it("reads on under the root key a follow kept, also when nothing else was read", async () => {
   const early = await organisation(await core.loadCrypto(), "early");
-  await early.keys.nextCode(early.id);
-  expect(await early.keys.changeRootKey(early.id, "lost")).toBe("done");
+  expect(await early.replaces()).toBe("done");
   expect(await early.keys.replace(early.id)).toBe("done");
   await early.post("Early is back.");
   const { start } = await browser();
@@ -211,15 +211,62 @@ async function question(kept: () => Promise<Record<string, { asked?: unknown }>>
   }
 }
 
+it("reads on in the session in which an owner replaced the root key", async () => {
+  const mine = await organisation(await core.loadCrypto(), "mine");
+  const { start } = await browser();
+  const api = await start();
+  const invited = done(
+    await mine.client.post("/organisations/{id}/invitations", {
+      path: { id: mine.id },
+      body: { account: api.account, role: "owner" },
+    }),
+  );
+  await api.organisations.acceptInvitation(mine.id, invited.id);
+  await api.voice.receiveAll();
+  const newest = async () => {
+    const page = await api.readPostsOf(mine.id, null);
+    return page.ok ? page.value.posts[0]?.kind : page.problem;
+  };
+  expect(await newest()).toBe("text");
+  // The hub leaves out a post that came in the second in which its key ended.
+  const second = async () => (await fetch(`${hub.url}/directory/hub-keys`)).headers.get("date");
+  const posted = await second();
+  while (!over && (await second()) === posted) {
+    // Lets the test's time limit have its turn.
+    await new Promise((next) => setTimeout(next));
+  }
+  const next = await api.voice.readNextCode(mine.id);
+  if (!next.ok) throw new Error("no main key");
+  expect(await api.voice.changeMainKey(mine.id, "lost", next.value)).toEqual({
+    ok: true,
+    value: "done",
+  });
+  // Now only the new root key vouches for the posts.
+  expect(await api.voice.replace(mine.id)).toEqual({ ok: true, value: "done" });
+  expect(await newest()).toBe("text");
+}, 60_000);
+
 it("asks about a replaced root key once the person opens the page", async () => {
   const east = await organisation(await core.loadCrypto(), "east");
   const { start, kept } = await browser();
   const api = await start();
   expect(await api.setFollow(east.id, true, "organisation")).toMatchObject({ ok: true });
-  await east.keys.nextCode(east.id);
-  expect(await east.keys.changeRootKey(east.id, "lost")).toBe("done");
+  expect(await east.replaces()).toBe("done");
   expect(await api.organisations.readPublicPage(east.id)).toMatchObject({ ok: true });
   await question(kept, east.id);
+
+  // The answer holds in the running session.
+  expect(await east.keys.replace(east.id)).toBe("done");
+  await east.post("East is back.");
+  const newest = async () => {
+    const posts = await api.readPostsOf(east.id, null);
+    return posts.ok ? posts.value.posts[0]?.kind : posts.problem;
+  };
+  expect(await newest()).toBe("unverified");
+  const held = await api.voice.read(east.id);
+  const code = (held.ok && held.value.asked?.code) || "";
+  expect(await api.voice.agree(east.id, code)).toEqual({ ok: true, value: true });
+  expect(await newest()).toBe("text");
 }, 60_000);
 
 it("asks about a replaced root key once a story needs it", async () => {
@@ -227,8 +274,7 @@ it("asks about a replaced root key once a story needs it", async () => {
   const { start, kept } = await browser();
   const api = await start();
   expect(await api.setFollow(south.id, true, "organisation")).toMatchObject({ ok: true });
-  await south.keys.nextCode(south.id);
-  expect(await south.keys.changeRootKey(south.id, "lost")).toBe("done");
+  expect(await south.replaces()).toBe("done");
   expect(await south.keys.replace(south.id)).toBe("done");
   await south.story("South tells.");
   const { signal } = new AbortController();
@@ -286,6 +332,23 @@ it("keeps the root key of a followed organisation once it has one, until the org
   await api.voice.receiveAll();
   expect(await api.setFollow(own.value.id, true, "organisation")).toMatchObject({ ok: true });
   expect(await kept()).toMatchObject({ [own.value.id]: { keptFor: ["member", "follow"] } });
+  // Its owner changes the root key, and reads who did it.
+  expect(await api.voice.setUp(own.value.id)).toEqual({ ok: true, value: "done" });
+  for (const how of ["planned", "lost"] as const) {
+    const next = await api.voice.readNextCode(own.value.id);
+    if (!next.ok) throw new Error("no main key");
+    const changed = await api.voice.changeMainKey(own.value.id, how, next.value);
+    expect(changed).toEqual({ ok: true, value: "done" });
+  }
+  const by = api.account;
+  const at = expect.any(Number);
+  expect(await api.voice.readMainKeyChanges(own.value.id)).toEqual({
+    ok: true,
+    value: [
+      { at, by, replacement: true },
+      { at, by, replacement: false },
+    ],
+  });
   expect(await api.organisations.delete(own.value.id)).toMatchObject({ ok: true });
   expect(await kept()).toEqual({});
 });

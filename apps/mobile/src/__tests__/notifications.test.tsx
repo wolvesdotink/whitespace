@@ -247,6 +247,18 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     [`/organisation-devices/${CASE}`],
   ],
   [
+    "a main key that the old one confirmed",
+    { kind: "organisation_key_changed", organisation: CASE },
+    "notifications.organisationKeyChanged",
+    [`/organisation-key/${CASE}`],
+  ],
+  [
+    "a main key that the website confirmed",
+    { kind: "organisation_key_replaced", organisation: CASE },
+    "notifications.organisationKeyReplaced",
+    [`/organisation-key/${CASE}`],
+  ],
+  [
     "a request to work together",
     { kind: "collaboration_requested", request: CASE },
     "notifications.collaborationRequested",

@@ -1,4 +1,4 @@
-import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
+import { Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -13,7 +13,7 @@ import { useConfirmation } from "../onboarding/Confirm";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { isPublic, type LegalNotice, type Organisation, type WebsiteCode } from "./api";
-import { CopyButton } from "./CopyButton";
+import { CodePlaces } from "./CodePlaces";
 import { organisationPageHref } from "./routes";
 import { NoticeText } from "./WebsiteMark";
 
@@ -287,7 +287,7 @@ function WebsitePanel({
       )}
       {website !== null &&
         (proof?.website === website ? (
-          <Proof key={proof.code} proof={proof} />
+          <CodePlaces key={proof.code} proof={proof} />
         ) : (
           <PillButton
             label={intl.formatMessage({ id: "organisation.showCode" })}
@@ -316,29 +316,6 @@ function WebsitePanel({
         </>
       )}
     </Panel>
-  );
-}
-
-/** What to put where. It takes focus: it shows because the person asked for it. */
-function Proof({ proof: { file, record, code } }: { proof: WebsiteCode }) {
-  const intl = useIntl();
-  const theme = useTheme();
-  const start = useRef<FocusTarget>(null);
-  useEffect(() => focus(start.current), []);
-  return (
-    <View style={{ gap: theme.space.md }} testID="website-code">
-      <View ref={start} tabIndex={-1}>
-        <Text>{intl.formatMessage({ id: "organisation.putCode" })}</Text>
-      </View>
-      <Text selectable>{code}</Text>
-      <CopyButton text={code} copy="organisation.copyCode" share="organisation.shareCode" />
-      <Text>{intl.formatMessage({ id: "organisation.putFile" })}</Text>
-      <Text selectable>{file}</Text>
-      <CopyButton text={file} copy="organisation.copyFile" share="organisation.shareFile" />
-      <Text>{intl.formatMessage({ id: "organisation.putRecord" })}</Text>
-      <Text selectable>{record}</Text>
-      <CopyButton text={record} copy="organisation.copyRecord" share="organisation.shareRecord" />
-    </View>
   );
 }
 
