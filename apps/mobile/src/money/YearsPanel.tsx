@@ -1,5 +1,5 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { csvOf, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
@@ -37,7 +37,7 @@ export function YearsPanel({
       await saveFile?.({
         name: `whitespace-${year.year}.csv`,
         mediaType: "text/csv",
-        bytes: new TextEncoder().encode(fileOf(intl, account, year)),
+        bytes: fileOf(intl, account, year),
       });
     } catch {
       setFailed({ year: year.year, problem: { kind: "unexpected" } });
@@ -98,18 +98,12 @@ export function YearsPanel({
   );
 }
 
-/**
- * The months of `year` as a table that spreadsheet programs open: they take
- * the decimal comma of German with semicolons, and need the mark at the start
- * to read the letters as UTF-8.
- */
-function fileOf(intl: IntlShape, account: string, of: ReceivedYear): string {
+/** The months of `year` as a table. */
+function fileOf(intl: IntlShape, account: string, of: ReceivedYear): Uint8Array {
   const { year, months, total } = of;
   const sums = sumsOf(of);
-  const comma = intl.locale.startsWith("de");
-  const amount = (cents: number) => (cents / 100).toFixed(2).replace(".", comma ? "," : ".");
   const words = (id: MessageId) => intl.formatMessage({ id });
-  const rows = [
+  return csvOf(intl.locale, [
     [
       words("money.years.month"),
       ...sums.map((sum) => words(`money.years.${sum}`)),
@@ -117,15 +111,13 @@ function fileOf(intl: IntlShape, account: string, of: ReceivedYear): string {
     ],
     ...months.map(({ month, moved }) => [
       `${year}-${`${month}`.padStart(2, "0")}`,
-      ...sums.map((sum) => amount(moved[sum])),
+      ...sums.map((sum) => moved[sum]),
       "EUR",
     ]),
-    [words("money.years.whole"), ...sums.map((sum) => amount(total[sum])), "EUR"],
+    [words("money.years.whole"), ...sums.map((sum) => total[sum]), "EUR"],
     [],
     [words("money.years.account"), account],
     [words("money.years.asOf"), new Date().toISOString().slice(0, 10)],
     [words("money.years.counts")],
-  ];
-  const cell = (text: string) => `"${text.replaceAll('"', '""')}"`;
-  return `\uFEFF${rows.map((row) => row.map(cell).join(comma ? ";" : ",")).join("\r\n")}\r\n`;
+  ]);
 }

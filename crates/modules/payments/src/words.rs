@@ -6,7 +6,8 @@ use uuid::Uuid;
 
 /// What an entry is about. Section 2 of the decision says which object
 /// names each kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = LedgerEntryKind)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Kind {
     Charge,
@@ -258,6 +259,31 @@ pub(crate) enum Account {
     SupportPlatform,
     FeesPlatform,
     Losses,
+    PlatformBank,
+}
+
+/// The accounts of the ledger without the ids, as an accountant reads them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = LedgerAccount)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AccountKind {
+    /// The platform's balance at the payment provider.
+    ProviderBalance,
+    /// What the platform owes recipients.
+    Payable,
+    /// What it owes projects as their funds.
+    Fund,
+    /// What is not divided yet of payments to projects.
+    Split,
+    /// What it owes supporters after refunds that failed.
+    RefundsOwed,
+    CommissionEarned,
+    /// What people gave to the platform itself.
+    SupportPlatform,
+    /// The provider's fees that the platform bears.
+    FeesPlatform,
+    Losses,
+    /// The platform's account at its bank.
     PlatformBank,
 }
 

@@ -37,6 +37,7 @@ Without a provider in its settings (`WS_STRIPE_KEY`) a hub takes no payments, an
 | `GET /payments/cases` | The payments staff must look at | 200, 401, 403, 429 |
 | `GET /payments/cases/{id}` | Any payment, for staff | 200, 400, 401, 403, 404, 429 |
 | `POST /payments/cases/{id}/actions` | Does what a staff member decided about a payment | 200, 400, 401, 403, 404, 409, 413, 429 |
+| `GET /payments/books/{month}` | The accounts of a month and its commission by country, for staff | 200, 400, 401, 403, 409, 429 |
 | `POST /payments/webhook` | Verifies the provider's signature over the raw body, reads the object the event names from the provider, and applies it | 204, 400, 413, 429, 503 |
 
 ## The webhook
@@ -404,6 +405,19 @@ A reason of `apply` stays until staff close the case, because a later read does 
 | `close_case` | For a reason of `apply` or a reversal refused for 90 days, but not while the supporter is owed a failed refund or the money of a refused or failed one is held | Clears it. Money that is held stays held. The payee keeps what the hub asked back, and the hub asks again only if more has to go back, or if they got to keep it by a late win and a later dispute takes it |
 
 An action needs a reason of 1 to 500 characters, and an `id` the client made. The hub checks and stores it under the payment's lock, with its entry in the staff log in the same transaction, and calls the provider only afterwards. So of two members who decide at once, the second gets `action_not_possible`, and a repeat with the same `id` answers the payment and does nothing. `actions` lists what staff did about the payment, and also each time they held back or let go the money of its recipient by another payment, so whoever ends a hold can read why it began. The staff log holds no text, so the reason is here, in `payments.staff_actions`, and stays after a deletion: it must name nobody.
+
+## What an accountant gets
+
+`GET /payments/books/{month}` answers what the ledger holds of a month, for staff with `enter_costs`. The section Payments of the admin app saves it as two tables (CSV): `accounts` and `commission`. An entry counts in the month in which the hub entered it, in UTC, as in the yearly summary.
+
+- **`accounts`** has each account of the ledger with its balance before the month, the debits and credits of each kind of entry, and its balance after. A balance is the debits less the credits. All `payable` accounts are one, and so are all `fund` and all `split` accounts, so the table names nobody.
+- **`commission`** has what the platform kept and gave back for the recipients of each country, by the country that they stated. Its sum is what moved on `commission_earned`. Payments to projects are one row without a country. Rejected: to divide their commission among the countries of the members, before a tax adviser says whose purchase it is.
+
+**A month can be read from the second day after it**, as on the cost page, and never changes: entries stay, and the country of a recipient is fixed, also after their account is deleted. Before that the answer is `month_not_over`. Rejected: the running month, of which two files could say different things.
+
+**Each read writes `books_read`** with the month to the staff log and fails without it, because a country with a single recipient shows what they got. Rejected: to hold such a country back, as the cost page does, since a tax return needs every sum.
+
+**The app writes the tables**, in the language and with the decimal comma of whoever saves them. Rejected: files from the hub, which would then hold these words too.
 
 ## The refunds the hub asks for
 

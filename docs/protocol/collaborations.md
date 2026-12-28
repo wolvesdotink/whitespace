@@ -117,14 +117,14 @@ Terms with a paid part have the extension type 2. Terms without one do not have 
 | Field | Type | Rule |
 |---|---|---|
 | payer | `u8` | the side that pays for all paid parts: 1 first, 2 second |
-| commission | `u16` | what the platform keeps of each price, in hundredths of a percent, at most 10,000 |
+| commission | `u16` | what the platform keeps of each price, any VAT included, in hundredths of a percent, at most 10,000 |
 | prices | one `u32` for each part | in the order of the parts, in euro cents, 0 for a part without a price |
 
 Any other payer, a commission above 10,000, prices that are all 0, a price for a part that the payer delivers, a short read and trailing bytes are `malformed`. The whole extension list is read before this value, so beside an unknown critical extension the answer is `unknown_critical_extension`.
 
 The commission on a price is rounded down to a whole cent. The side that delivers gets the rest, less the fee of the payment provider. The terms cannot name that fee, because it depends on how the payment is made.
 
-Before a person signs, an app MUST show who pays, each price, the commission, and what is left of each price after it. It MUST say that the provider's fee comes off that, and that the project becomes public when the first paid part goes live.
+Before a person signs, an app MUST show who pays, each price, the commission, and what is left of each price after it. It MUST say that any VAT on the commission is in it, that the provider's fee comes off what is left, and that the project becomes public when the first paid part goes live.
 
 ### 5.5 Decision: prices are a critical extension
 
@@ -136,6 +136,8 @@ Rejected alternative: version 2 of the terms. Every app would refuse it too, but
 
 Both sides sign what the platform keeps. Rejected alternative: only the prices, and the commission from the hub on the day of the payment. The side that delivers would agree to work without knowing what arrives, and nothing it holds would show a change.
 
+Any VAT that the platform owes on its commission is in the commission, so nothing else comes off the price for it. Rejected alternative: VAT on top. It depends on the country and the business of the side that delivers, so what both sides sign would not say what arrives.
+
 ### 5.7 Partnerships
 
 Terms that are a partnership have the extension type 4. Its value:
@@ -143,7 +145,7 @@ Terms that are a partnership have the extension type 4. Its value:
 | Field | Type | Rule |
 |---|---|---|
 | payer | `u8` | the side that pays: 1 first, 2 second |
-| commission | `u16` | what the platform keeps of each fee, in hundredths of a percent, at most 10,000 |
+| commission | `u16` | what the platform keeps of each fee, any VAT included, in hundredths of a percent, at most 10,000 |
 | fee | `u32` | what the payer pays for one month, in euro cents, not 0 |
 | last start | day | the last day on which a month begins, 0 for a partnership without an end |
 
@@ -151,7 +153,7 @@ The parts are what the other side delivers in each month. The rest of the terms 
 
 The last month runs on to its end after the last start. The commission on a fee is rounded down to a whole cent, as in section 5.4.
 
-Before a person signs, an app MUST show who pays, the fee, the commission, what is left after it, what is owed in each month and when the last month begins, or that there is no end. It MUST say that each month is paid in advance, that either side ends the partnership to the end of the paid month, and that silence for seven days after a month confirms it. An app that cannot show a partnership refuses its terms with `unknown_critical_extension`.
+Before a person signs, an app MUST show who pays, the fee, the commission, what is left after it, what is owed in each month and when the last month begins, or that there is no end. It MUST say that any VAT on the commission is in it, that each month is paid in advance, that either side ends the partnership to the end of the paid month, and that silence for seven days after a month confirms it. An app that cannot show a partnership refuses its terms with `unknown_critical_extension`.
 
 ### 5.8 Decision: a partnership is a kind of terms
 

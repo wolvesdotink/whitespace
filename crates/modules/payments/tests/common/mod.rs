@@ -345,15 +345,18 @@ impl StaffLog for Log {
 
 /// Sends a request of a staff member to `/cases` and what is below it.
 pub async fn ask(pool: &PgPool, member: u8, path: &str, body: Option<Value>) -> (u16, Value) {
+    ask_staff(pool, member, &format!("/cases{path}"), body).await
+}
+
+/// Sends a request of a staff member.
+pub async fn ask_staff(pool: &PgPool, member: u8, path: &str, body: Option<Value>) -> (u16, Value) {
     let table = "CREATE TABLE IF NOT EXISTS log (at bigserial, entry text)";
     // Of two requests at once one can fail here. The other made the table.
     let _ = sqlx::query(table).execute(pool).await;
     let state = AppState::new(pool.clone());
     let state = state.with_staff_verifier(Staff).with_staff_log(Log);
     let method = if body.is_some() { "POST" } else { "GET" };
-    let request = Request::builder()
-        .method(method)
-        .uri(format!("/cases{path}"));
+    let request = Request::builder().method(method).uri(path);
     let body = body.map_or_else(Body::empty, |body| Body::from(body.to_string()));
     let request = request.header("staff", member.to_string()).body(body);
     let router = Payments::new().routes().split_for_parts().0;

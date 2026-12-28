@@ -4,15 +4,13 @@
 // does on the hub's side: a header first, record lines, and an end line
 // whose count matches (identity module README, "Bundle format, version 1").
 
+import type { SavedFile } from "@whitespace/ui";
+
 /** The media type of the file: JSON Lines, one JSON object per line. */
 export const EXPORT_MEDIA_TYPE = "application/jsonl";
 
 /** What the person keeps: the bundle as the hub sealed it, under a name that says what it is. */
-export type ExportFile = {
-  readonly name: string;
-  readonly mediaType: string;
-  readonly bytes: Uint8Array;
-};
+export type ExportFile = SavedFile;
 
 /** What the screen says about a saved export. */
 export type ExportSummary = {

@@ -7,6 +7,7 @@ import { useDevice } from "../../device/DeviceProvider";
 import { useText } from "../../i18n";
 import { when } from "../../moderation/words";
 import { type List, useCases } from "../../payments/cases";
+import { MonthBooks } from "../../payments/MonthBooks";
 import { paymentIdIn, reasonText } from "../../payments/words";
 import { Heading } from "../../screens/Heading";
 
@@ -107,6 +108,7 @@ export default function PaymentCases() {
         </Panel>
       )}
       <FindPayment />
+      <MonthBooks />
     </>
   );
 }

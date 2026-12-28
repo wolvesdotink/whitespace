@@ -19279,6 +19279,95 @@
         "x-whitespace-limit-class": "website_check"
       }
     },
+    "/payments/books/{month}": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "The accounts of a month, for an accountant. Requires `enter_costs`.",
+        "description": "An entry counts in the month in which the hub entered it, in UTC. Each read\nwrites `books_read` with the month to the staff log, since a country with\none recipient shows what they got.",
+        "operationId": "read_month_books",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "path",
+            "description": "The month, `YYYY-MM`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The month.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonthBooks"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the month is not written as `YYYY-MM`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see\ndocs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `enter_costs`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`month_not_over`: a month can be read from the second day after it, in UTC.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
     "/payments/cases": {
       "get": {
         "tags": [
@@ -34389,6 +34478,37 @@
           }
         }
       },
+      "AccountMonth": {
+        "type": "object",
+        "description": "An account of the ledger in a month. What the hub owes recipients is one\naccount here, and so are the funds of all projects.",
+        "required": [
+          "account",
+          "opening",
+          "moved",
+          "closing"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/LedgerAccount"
+          },
+          "closing": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`opening` and the debits of the month less its credits."
+          },
+          "moved": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindMoved"
+            }
+          },
+          "opening": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The debits before the month less the credits."
+          }
+        }
+      },
       "AccountPage": {
         "type": "object",
         "description": "One page of a list of accounts.",
@@ -38066,6 +38186,33 @@
           }
         }
       },
+      "CountryCommission": {
+        "type": "object",
+        "description": "The commission on payments to recipients in a country.",
+        "required": [
+          "kept",
+          "given_back"
+        ],
+        "properties": {
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ISO 3166-1 code that the recipient stated. `null` stands for all\npayments to projects, whose members can be in several countries."
+          },
+          "given_back": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What it gave back when a payment went back, also one of an earlier month."
+          },
+          "kept": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the platform kept."
+          }
+        }
+      },
       "CountsView": {
         "type": "object",
         "description": "The caller's own counts. Nobody else can read them.",
@@ -39668,6 +39815,28 @@
           }
         }
       },
+      "KindMoved": {
+        "type": "object",
+        "description": "What the entries of a kind moved on an account.",
+        "required": [
+          "kind",
+          "debit",
+          "credit"
+        ],
+        "properties": {
+          "credit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "debit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LedgerEntryKind"
+          }
+        }
+      },
       "KnownImageView": {
         "type": "object",
         "description": "A picture that a list knows, as the list says it.",
@@ -39715,6 +39884,51 @@
             "description": "A Remove proposal for each leaf of the caller's account, each an MLS\n`PublicMessage` in base64url without padding."
           }
         }
+      },
+      "LedgerAccount": {
+        "type": "string",
+        "description": "The accounts of the ledger without the ids, as an accountant reads them.",
+        "enum": [
+          "provider_balance",
+          "payable",
+          "fund",
+          "split",
+          "refunds_owed",
+          "commission_earned",
+          "support_platform",
+          "fees_platform",
+          "losses",
+          "platform_bank"
+        ]
+      },
+      "LedgerEntryKind": {
+        "type": "string",
+        "description": "What an entry is about. Section 2 of the decision says which object\nnames each kind.",
+        "enum": [
+          "charge",
+          "fee",
+          "commission",
+          "split",
+          "split_reversal",
+          "transfer",
+          "transfer_reversal",
+          "reversal_failed",
+          "refund",
+          "refund_failed",
+          "refund_settled",
+          "fee_retained",
+          "commission_reversal",
+          "dispute",
+          "dispute_fee",
+          "dispute_excess",
+          "dispute_won",
+          "undo",
+          "platform_payout",
+          "platform_payout_failed",
+          "provider_fee",
+          "negative_balance",
+          "top_up"
+        ]
       },
       "LegalBlock": {
         "oneOf": [
@@ -40399,6 +40613,30 @@
           "device_key_id": {
             "type": "string",
             "description": "The id of the device key, 64 hex digits."
+          }
+        }
+      },
+      "MonthBooks": {
+        "type": "object",
+        "description": "A month of the ledger, in euro cents. It never changes.",
+        "required": [
+          "accounts",
+          "commission"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountMonth"
+            },
+            "description": "Every account with an entry before the end of the month."
+          },
+          "commission": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CountryCommission"
+            },
+            "description": "Together what moved on `commission_earned`."
           }
         }
       },
@@ -46494,6 +46732,7 @@
           "transfers_suspend",
           "transfers_resume",
           "payment_close",
+          "books_read",
           "objection_read",
           "objection_decide",
           "order_enter",

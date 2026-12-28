@@ -154,7 +154,7 @@ it("says who pays, the commission and what is left of a price before anybody sig
   await open(hub([version(2, terms), version(1)]));
   const lines = screen.getByTestId("terms-lines");
   expect(lines).toHaveTextContent(
-    /Every part that has a price is paid by .*Mira.* keeps 5% of it.* the project becomes public/,
+    /Every part that has a price is paid by .*Mira.* keeps 5% of it as its commission, any VAT included.* the project becomes public/,
   );
   expect(lines).toHaveTextContent(/Before: .*No part has a price\./);
   const [paid, free, gone] = screen.getAllByTestId("terms-part");
@@ -181,7 +181,7 @@ it("says of a partnership what each month costs and brings, and how it ends, bef
   await open(hub([partnership(2, 20_900), partnership(1, null)]));
   const lines = screen.getByTestId("terms-lines");
   expect(lines).toHaveTextContent(
-    /Mira.* pays €300\.00 for each month, in advance\..* keeps €15\.00 .*\(5%\).* rest: €285\.00 less the fee/,
+    /Mira.* pays €300\.00 for each month, in advance\..* keeps €15\.00 .*\(5%, any VAT included\).* rest: €285\.00 less the fee/,
   );
   expect(lines).toHaveTextContent(/last month begins by the end of March 23, 2027/);
   expect(lines).toHaveTextContent(/Before: .*No last month is agreed/);
