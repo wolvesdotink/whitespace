@@ -43,6 +43,7 @@ mod partnership_routes;
 mod parts;
 mod prices;
 mod routes;
+mod shown;
 mod store;
 mod submitted;
 mod terms;
@@ -212,6 +213,11 @@ impl Module for Collaborations {
                 "posts of partnerships",
                 include_str!("../migrations/0020_partnership_posts.sql"),
             ),
+            Migration::new(
+                21,
+                "shown parts",
+                include_str!("../migrations/0021_shown_parts.sql"),
+            ),
         ]
     }
 
@@ -245,6 +251,9 @@ impl Module for Collaborations {
             }),
             Task::every("take_figures", FIGURES_INTERVAL, |state| async move {
                 take_figures(&state).await
+            }),
+            Task::every("watch_live_parts", ANSWER_INTERVAL, |state| async move {
+                watch_live_parts(&state).await
             }),
         ]
     }
@@ -295,6 +304,18 @@ pub async fn answer_drafts(state: &AppState) -> Result<(), String> {
 /// As [`answer_drafts`].
 pub async fn take_figures(state: &AppState) -> Result<(), String> {
     figures::take_due(state)
+        .await
+        .map_err(|failure| failure.into_handler_error().to_string())
+}
+
+/// One round of the task that looks whether everybody can read the live parts
+/// whose money can still go either way.
+///
+/// # Errors
+///
+/// As [`answer_drafts`].
+pub async fn watch_live_parts(state: &AppState) -> Result<(), String> {
+    shown::watch(state)
         .await
         .map_err(|failure| failure.into_handler_error().to_string())
 }

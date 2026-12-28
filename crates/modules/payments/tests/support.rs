@@ -93,7 +93,7 @@ impl Hub {
              SELECT account, 'acct_' || get_byte(account, 0), 'enabled' \
              FROM test_identity.accounts WHERE get_byte(account, 0) > 1";
         site.run(&[set_up]).await;
-        let now = site.count("SELECT extract(epoch FROM now())::bigint");
+        let now = site.count("SELECT floor(extract(epoch FROM now()))::bigint");
         let now = now.await;
         provider.set_time(now);
         provider.move_balance(BalanceTransactionKind::TopUp, 100_000, Currency::Eur);

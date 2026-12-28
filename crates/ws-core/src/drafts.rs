@@ -148,7 +148,10 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
 
     /// Notes that the approved draft `content` is public from `at` on, in the
     /// transaction that publishes it, or `story`, which shows the same. A part with
-    /// a price takes the project of the collaboration public. Call it after
+    /// a price takes the project of the collaboration public.
+    /// With `is_withheld` the hub withholds it at once, because it shows a known
+    /// picture: the seven days of its money begin once everybody can read it.
+    /// Call it after
     /// [`lock_draft`](Self::lock_draft) or [`lock_story`](Self::lock_story) and
     /// after the locks of device keys.
     fn draft_goes_live<'a>(
@@ -158,6 +161,7 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
         content: &'a ContentId,
         story: Option<&'a ContentId>,
         at: UnixTime,
+        is_withheld: bool,
     ) -> LookupFuture<'a, GoesLive>;
 
     /// Takes the likes and views of the parts among `ended`, the stories that

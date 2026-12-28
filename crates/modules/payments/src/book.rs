@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use ws_core::{
     BasisPoints, Charge, ChargeId, ConnectedAccountId, CreateTransfer, Currency, Dispute,
-    DisputeStatus, Money, PartStage, Refund, RefundStatus, Transfer,
+    DisputeStatus, Money, OBJECT_FOR, PartStage, Refund, RefundStatus, Transfer,
 };
 
 use crate::store::Seen;
@@ -50,9 +50,7 @@ pub(crate) const GIVE_UP: i64 = 60 * 24 * 60 * 60 - TRANSFER_DELAY;
 /// charge. The app says so in the sentences `collaborations.money.*`.
 const PART_LIVE_BY: i64 = 62 * 24 * 60 * 60 - TRANSFER_DELAY;
 
-/// For how many seconds after a part went live its money waits for an objection.
-/// The app repeats it in `MoneyOfPart.tsx` and in its sentences.
-pub(crate) const OBJECT_FOR: i64 = 7 * 24 * 60 * 60;
+const DAY: i64 = 24 * 60 * 60;
 
 /// How many seconds after its transfer was due the money of a part goes back
 /// that is done and that the recipient still cannot receive, or to which the
@@ -219,6 +217,26 @@ pub(crate) struct Part {
     pub(crate) live_at: Option<i64>,
     /// When the month of a partnership ends.
     ends_at: Option<i64>,
+    /// Since when the giver's bank asks for the money, while it does.
+    pub(crate) asks_since: Option<i64>,
+    /// How many days began while it asked before that and the part waited.
+    pub(crate) asked_days: i32,
+}
+
+impl Part {
+    /// Notes whether the giver's bank asks for the money at `now`.
+    fn count_the_bank(&mut self, asks: bool, now: i64) {
+        if asks {
+            self.asks_since.get_or_insert(now);
+        } else if let Some(since) = self.asks_since.take() {
+            let days = now.div_euclid(DAY).saturating_sub(since.div_euclid(DAY));
+            let days = i32::try_from(days.max(0)).unwrap_or(i32::MAX);
+            // Once the part is live or objected to, no last day waits any more.
+            if self.stage == PartStage::Waits {
+                self.asked_days = self.asked_days.saturating_add(days);
+            }
+        }
+    }
 }
 
 /// One payment with everything the hub knows about it.
@@ -282,6 +300,10 @@ impl Book {
             Seen::ReversalRefused(transfer) => self.reversal_refused(transfer),
             Seen::Refund(refund) => self.refund(refund),
             Seen::Dispute(dispute) => self.dispute(dispute),
+        }
+        let asks = self.supporter_state() == SupportState::Disputed;
+        if let Some(part) = &mut self.part {
+            part.count_the_bank(asks, now);
         }
         if self.is_charged() {
             self.settle(now);
@@ -541,9 +563,10 @@ impl Book {
     }
 
     /// Moves a part of signed terms to `to`. Answers `false` if it cannot go
-    /// there: live needs money that is there and that nobody asks back, an
-    /// objection comes in time and needs money that is not over, done comes after
-    /// one of the two, and what is done does not go back.
+    /// there: live needs money that is there and that nobody asks back, and waits
+    /// asks whether it is so of a part that waits. An objection comes in time and
+    /// needs money that is not over, done comes after one of the two, and what is
+    /// done does not go back.
     pub(crate) fn move_part(&mut self, to: PartStage, now: i64) -> bool {
         use PartStage::{Back, Done, Live, Objected, Waits};
         let has_money = self.is_charged() && !self.is_undecided() && !self.has_gone_back();
@@ -554,7 +577,7 @@ impl Book {
             return false;
         };
         let can = match (part.stage, to) {
-            (Waits | Live, Live) => has_money,
+            (Waits, Waits) | (Waits | Live, Live) => has_money,
             (Waits | Live | Objected, Objected) | (Objected, Done) => can_decide,
             (Live | Done, Done) | (Waits | Live | Objected | Back, Back) => true,
             _ => false,
@@ -612,19 +635,19 @@ impl Book {
         is_over
     }
 
-    /// Where the part is for its two sides, and whether the giver's bank asks for
-    /// its money. They read that it went back or is about to, and never why. One
-    /// that went live is not over while a dispute that is lost in part leaves the
+    /// Where the part is for its two sides, and since when the giver's bank asks
+    /// for its money, if that still matters. They read that it went back or is
+    /// about to, and never why. One that went live is not over while a dispute that is lost in part leaves the
     /// recipient something.
-    pub(crate) fn part_stage(&self) -> Option<(PartStage, bool)> {
-        let stage = self.part.as_ref().map(|part| part.stage)?;
+    pub(crate) fn part_stage(&self) -> Option<(PartStage, Option<i64>)> {
+        let part = self.part.as_ref()?;
+        let stage = part.stage;
         let has_rest =
             stage != PartStage::Waits && self.lost_part().is_some() && self.entitled() > 0;
         let is_over = self.give_back || self.has_gone_back() && !has_rest;
         let stage = if is_over { PartStage::Back } else { stage };
         let waits = !matches!(stage, PartStage::Done | PartStage::Back);
-        let is_disputed = waits && self.supporter_state() == SupportState::Disputed;
-        Some((stage, is_disputed))
+        Some((stage, part.asks_since.filter(|_| waits)))
     }
 
     /// Gives the money of a part back if the part is over without a transfer.

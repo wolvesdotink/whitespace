@@ -28,16 +28,14 @@ const isPayable = ({ shown, isOpen }: PartsShown, { part, money, isOwn }: PartSh
   part.lastDay <= today() + PAY_AHEAD;
 
 /**
- * How many days the money waits once the part is live, in the hub `OBJECT_FOR`.
- * The sentences name it too, and the 62 days of `PART_LIVE_BY`.
+ * Whether the side that reads can take back what it paid: the part did not come in
+ * time. Of one that is live the hub says until when that side can object. The sentences
+ * name the 7 days of `OBJECT_FOR` in the hub and the 62 of `PART_LIVE_BY`.
  */
-const WAITS = 7;
-
-/** Whether the side that reads can take back what it paid: the part did not come in time. */
 const isReturnable = (shown: PartShown) =>
   shown.money === "paid" &&
   !shown.isOwn &&
-  shown.drafts[0]?.live_at == null &&
+  shown.objectUntil === null &&
   isLate(shown) &&
   !isHeldByDraft(shown);
 
@@ -63,11 +61,9 @@ function wordsOf(
   if (money === "disputed")
     return [intl.formatMessage({ id: "collaborations.money.disputed" }, { by, who: other })];
   if (money === "paid") {
-    const live = drafts[0]?.live_at ?? null;
-    if (live !== null) {
-      const date = new Date((live + WAITS * 86_400) * 1000);
-      const id = "collaborations.money.waits";
-      return [intl.formatMessage({ id }, { by, who: other, date })];
+    if (drafts[0]?.live_at != null) {
+      const date = (shown.objectUntil ?? 0) * 1000;
+      return [intl.formatMessage({ id: "collaborations.money.waits" }, { by, who: other, date })];
     }
     if (isLate(shown)) {
       const id = isHeldByDraft(shown)

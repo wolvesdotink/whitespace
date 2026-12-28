@@ -146,7 +146,11 @@ pub(crate) async fn submit(
     if account != party.account() {
         return Err(unverified(Error::WrongAccount));
     }
-    if u64::from(agreed.last_day) < now.as_secs() / DAY {
+    let stages = prices::stages(state, &mut party.tx, request, &terms).await?;
+    let paid = stages
+        .get(&key.of_money())
+        .filter(|_| agreed.price.is_some());
+    if prices::last_day(agreed, paid, now) < now.as_secs() / DAY {
         return Err(last_day_passed());
     }
     if agreed.price.is_some() && !content.is_labelled()? {
@@ -174,8 +178,6 @@ pub(crate) async fn submit(
         ));
     }
     if agreed.price.is_some() {
-        let stages = prices::stages(state, &mut party.tx, request, &terms).await?;
-        let paid = stages.get(&key.of_money());
         if paid.is_some_and(|paid| paid.stage == PartStage::Objected) {
             return Err(prices::objected());
         }
@@ -184,7 +186,7 @@ pub(crate) async fn submit(
             Code::PartNotPaid,
             "The money for this part is not there.",
         ))?;
-        if paid.is_disputed {
+        if paid.asks_since.is_some() {
             return Err(Failure::refuse(
                 Code::PartDisputed,
                 "The bank of whoever paid asks for the money for this part, and has not decided yet.",
@@ -301,9 +303,12 @@ pub(crate) struct Draft {
     pub(crate) figures: Option<Figures>,
     /// The record of `figures` that the hub signed for whoever reads the parts.
     pub(crate) record: Option<Vec<u8>>,
+    /// Since when nobody but its author can read what it became. That is
+    /// `live_at` for one that the hub withholds since its publication.
+    pub(crate) gone_at: Option<i64>,
 }
 
-/// The columns of a [`Draft`]. The last is the array that
+/// The columns of a [`Draft`]. The array is the one that
 /// [`Figures::from_row`] reads.
 type DraftRow = (
     Vec<u8>,
@@ -315,11 +320,23 @@ type DraftRow = (
     Option<i64>,
     Option<i64>,
     Option<[i64; 3]>,
+    Option<i64>,
 );
 
 impl Draft {
     fn from_row(row: DraftRow) -> Result<Self, Failure> {
-        let (id, submitted_at, answer_by, answer, answered_at, note, live_at, due, figures) = row;
+        let (
+            id,
+            submitted_at,
+            answer_by,
+            answer,
+            answered_at,
+            note,
+            live_at,
+            due,
+            figures,
+            gone_at,
+        ) = row;
         let answer = answer.map(Answer::from_row).transpose()?;
         Ok(Self {
             id: read_id(&id)?,
@@ -331,6 +348,7 @@ impl Draft {
             figures_due: due,
             figures: figures.map(Figures::from_row).transpose()?,
             record: None,
+            gone_at,
         })
     }
 }
@@ -353,6 +371,8 @@ pub(crate) struct PartNow {
     /// The key and where the money is of a part with a price: `None` before
     /// somebody paid.
     pub(crate) money: Option<([u8; 32], Option<PaidPart>)>,
+    /// Its last day, if it is another than the one in the terms.
+    pub(crate) last_day: Option<u32>,
     /// Until when the reader can object to it, if it is live.
     pub(crate) object_until: Option<i64>,
     /// What one side has against it.
@@ -380,6 +400,10 @@ pub(crate) async fn read(
     };
     let mut parts = Vec::new();
     if let Some(terms) = &terms {
+        let directory = state
+            .key_directory()
+            .ok_or(Failure::Internal("the app has no key directory"))?;
+        let now = directory.peek_hub_clock(&mut tx).await?;
         let mut drafts = if versions.removed {
             HashMap::new()
         } else {
@@ -388,18 +412,29 @@ pub(crate) async fn read(
         };
         figures::fill(state, &mut tx, terms, &mut drafts).await?;
         let stages = prices::stages(state, &mut tx, request, terms).await?;
+        let live = prices::live_parts(&mut tx, request).await?;
         let mut objections = objections::of(&mut tx, request).await?;
         let hides = versions.removed || versions.other_gone;
         for (key, part) in keys(terms).into_iter().zip(&terms.fields().parts) {
             let name = part.price.map(|_| key.of_money());
             let paid = name.and_then(|name| stages.get(&name).copied());
+            let live = name.and_then(|name| live.get(&name).copied());
+            let waits = paid.filter(|paid| paid.stage == PartStage::Waits && live.is_none());
+            let last_day = prices::moved_day(part, waits.as_ref(), now);
             let objection = name.and_then(|name| objections.remove(&name));
-            let live = paid.filter(|paid| paid.stage == PartStage::Live);
-            let own = live.filter(|paid| paid.payer == Some(account));
+            let own = paid.filter(|paid| paid.payer == Some(account));
+            let mut drafts = drafts.remove(&key).unwrap_or_default();
+            if part.by != versions.side {
+                // Only its author reads that the hub withholds it since then.
+                for draft in &mut drafts {
+                    draft.gone_at = draft.gone_at.filter(|_| draft.gone_at != draft.live_at);
+                }
+            }
             parts.push(PartNow {
-                drafts: drafts.remove(&key).unwrap_or_default(),
+                drafts,
                 money: name.map(|name| (name, paid)),
-                object_until: own.and_then(|paid| paid.until),
+                last_day: last_day.filter(|day| u64::from(*day) >= now.as_secs() / DAY),
+                object_until: own.and_then(|paid| prices::object_until(&paid, live)),
                 objection: objection.map(|objection| {
                     if hides {
                         objection.without_other(versions.side)
@@ -430,6 +465,7 @@ type Row = (
     Option<i64>,
     Option<i64>,
     Option<[i64; 3]>,
+    Option<i64>,
 );
 
 /// The drafts of `request` by their part, the newest first. With `only`, those
@@ -442,7 +478,8 @@ pub(crate) async fn drafts_of(
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT part, nth, content_id, submitted_at, answer_by, answer, answered_at,
                 CASE WHEN $2::smallint IS NULL THEN note END AS note, live_at, figures_due,
-                CASE WHEN figures_at IS NOT NULL THEN ARRAY[figures_at, likes, views] END
+                CASE WHEN figures_at IS NOT NULL THEN ARRAY[figures_at, likes, views] END,
+                gone_at
          FROM collaborations.drafts
          WHERE request = $1 AND ($2::smallint IS NULL OR side = $2) ORDER BY number DESC",
     )
@@ -451,9 +488,9 @@ pub(crate) async fn drafts_of(
     .fetch_all(conn)
     .await?;
     let mut drafts = HashMap::<PartKey, Vec<Draft>>::new();
-    for (words, nth, id, submitted, by, answer, answered, note, live, due, figures) in rows {
+    for (words, nth, id, submitted, by, answer, answered, note, live, due, figures, gone) in rows {
         let row = (
-            id, submitted, by, answer, answered, note, live, due, figures,
+            id, submitted, by, answer, answered, note, live, due, figures, gone,
         );
         let key = PartKey { words, nth };
         let draft = Draft::from_row(row)?;
@@ -622,9 +659,10 @@ impl CollaborationDrafts for DraftRecords {
         content: &'a ContentId,
         story: Option<&'a ContentId>,
         at: UnixTime,
+        is_withheld: bool,
     ) -> LookupFuture<'a, GoesLive> {
         Box::pin(async move {
-            let live = parts::go_live(state, conn, content, story, at);
+            let live = parts::go_live(state, conn, content, story, at, is_withheld);
             live.await.map_err(lookup)
         })
     }
@@ -726,6 +764,7 @@ type ExportedRow = (
     Option<i64>,
     Option<Vec<u8>>,
     Option<[i64; 3]>,
+    Option<i64>,
 );
 
 /// The drafts of `request` for the export of `account`, the oldest first: all
@@ -742,7 +781,8 @@ pub(crate) async fn exported(
                 d.content_id, d.submitted_at, d.answer_by, d.answer, d.answered_at,
                 CASE WHEN own.side <> d.side OR r.removed_by = '{}' THEN d.note END, d.live_at,
                 CASE WHEN own.side = d.side THEN d.mention END,
-                CASE WHEN d.figures_at IS NOT NULL THEN ARRAY[d.figures_at, d.likes, d.views] END
+                CASE WHEN d.figures_at IS NOT NULL THEN ARRAY[d.figures_at, d.likes, d.views] END,
+                CASE WHEN own.side = d.side OR d.gone_at > d.live_at THEN d.gone_at END
          FROM collaborations.requests r
          CROSS JOIN LATERAL (SELECT CASE WHEN r.sender = $2 THEN 1 ELSE 2 END AS side) own
          JOIN collaborations.drafts d ON d.request = r.id
@@ -754,9 +794,24 @@ pub(crate) async fn exported(
     .fetch_all(conn)
     .await?;
     let read = |row: ExportedRow| {
-        let (side, last_day, envelope, id, submitted, by, answer, at, note, live, mention, figures) =
-            row;
-        let draft = (id, submitted, by, answer, at, note, live, None, figures);
+        let (
+            side,
+            last_day,
+            envelope,
+            id,
+            submitted,
+            by,
+            answer,
+            at,
+            note,
+            live,
+            mention,
+            figures,
+            gone,
+        ) = row;
+        let draft = (
+            id, submitted, by, answer, at, note, live, None, figures, gone,
+        );
         Ok(Exported {
             by: read_side(side)?,
             last_day,

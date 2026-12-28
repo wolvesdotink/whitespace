@@ -104,6 +104,7 @@ impl Notice for CollaborationChanged {
             CollaborationChange::MonthOver => Subject::MonthOver,
             CollaborationChange::MonthNotCharged => Subject::MonthNotCharged,
             CollaborationChange::PartnershipEnded => Subject::PartnershipEnded,
+            CollaborationChange::PartGone => Subject::PartGone,
         };
         let request = parse_hex(self.request.as_bytes())?;
         Some((account(&self.account)?, subject(request)))

@@ -317,8 +317,13 @@ const COLLABORATION_MESSAGES = {
   part_not_paid: "collaborations.error.partNotPaid",
   part_disputed: "collaborations.error.partDisputed",
   part_open: "collaborations.error.partOpen",
-  // The app's own: see `refusalOf` in collaborations/PartDraftScreen.tsx.
+  part_objected: "collaborations.error.partObjected",
+  cannot_object: "collaborations.error.cannotObject",
+  objection_not_found: "collaborations.error.objectionGone",
+  objection_closed: "collaborations.error.objectionClosed",
+  // The app's own, both: see `refusalOf` in collaborations/PartDraftScreen.tsx.
   part_over: "collaborations.error.partOver",
+  part_done: "collaborations.error.partDone",
   // The app's own: `draft_not_approved` of a part with a price, see collaborations/DraftScreen.tsx.
   part_money_away: "collaborations.error.partMoneyAway",
   // The app's own: see `sendRequest` in collaborations/api.ts.
@@ -333,6 +338,7 @@ const COLLABORATION_MESSAGES = {
     | "figures_not_reachable"
     | "part_post_gone"
     | "part_over"
+    | "part_done"
     | "part_money_away"
     | "story_mention_refused"
     | "draft_not_approved"

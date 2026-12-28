@@ -342,6 +342,8 @@ it.each([
   });
   await api.readParts("1");
   await api.takeBackMoney("1", 2, 0);
+  await api.objectToPart("1", "9", "Too dark.");
+  await api.answerObjection("1", "9", "As agreed.");
   await api.readDraft({ request: "1", draft: "2", author: MIRA });
   const unreachable = { problem: { code: "draft_not_reachable" } };
   expect(await api.approveDraft("1", "2")).toMatchObject(unreachable);
@@ -384,6 +386,8 @@ it.each([
     `second signs 1 for ${by}`,
     at("GET /collaborations/requests/1/parts"),
     at("POST /collaborations/requests/1/parts/return"),
+    at("POST /collaborations/requests/1/objections"),
+    at("POST /collaborations/requests/1/objections/answer"),
     `2 for ${by}`,
     at("POST /collaborations/requests/1/drafts/2/approval"),
     at("POST /collaborations/requests/1/drafts/2/changes"),

@@ -126,6 +126,10 @@ pub enum PartStage {
     Back,
 }
 
+/// For how many seconds after a part went live whoever paid can object to it. The app
+/// repeats it in its sentences.
+pub const OBJECT_FOR: i64 = 7 * 24 * 60 * 60;
+
 /// A part that was paid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PaidPart {
@@ -141,11 +145,14 @@ pub struct PaidPart {
     /// part, or staff can decide about an [`Objected`](PartStage::Objected) one,
     /// in seconds since the Unix epoch.
     pub until: Option<i64>,
-    /// Whether the bank of whoever paid asks for the money, of a part that is
-    /// neither done nor back. Until the bank has decided, the money goes to
-    /// nobody, except back to whoever paid if the bank only inquires and has taken
-    /// nothing yet.
-    pub is_disputed: bool,
+    /// Since when the bank of whoever paid asks for the money, of a part that is
+    /// neither done nor back, in seconds since the Unix epoch. Until the bank has
+    /// decided, the money goes to nobody, except back to whoever paid if the bank
+    /// only inquires and has taken nothing yet.
+    pub asks_since: Option<i64>,
+    /// How many days began while the bank asked before that and the money
+    /// [`Waits`](PartStage::Waits). The last day of the part waits meanwhile.
+    pub asked_days: u32,
 }
 
 /// The money of the parts of signed terms, for the collaborations module.
@@ -164,11 +171,13 @@ pub trait PartMoney: Send + Sync + 'static {
 
     /// Moves the money of the part to where the part is now, and answers
     /// `false` if it cannot go there. Then nothing changed: [`Live`] needs money
-    /// that is there, [`Objected`] too, and of a [`Live`] part only for seven
-    /// days, [`Done`] comes after one of the two, and what is [`Done`] does not
-    /// go [`Back`]. A repeat answers the same. A part that nobody paid goes
-    /// [`Back`] too: nobody can pay it any more in a page that is open.
+    /// that is there, and [`Waits`] asks only whether it is. [`Objected`] needs it
+    /// too, and of a [`Live`] part comes only for seven days. [`Done`] comes after
+    /// one of the two, and what is [`Done`] does not go [`Back`]. A repeat answers
+    /// the same. A part that nobody paid goes [`Back`] too: nobody can pay it any
+    /// more in a page that is open.
     ///
+    /// [`Waits`]: PartStage::Waits
     /// [`Live`]: PartStage::Live
     /// [`Objected`]: PartStage::Objected
     /// [`Done`]: PartStage::Done

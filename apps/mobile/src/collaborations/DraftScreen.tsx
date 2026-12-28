@@ -19,7 +19,7 @@ import { isolate } from "../i18n/isolate";
 import type { PostImage } from "../images/read";
 import { FormButtons } from "../members/form";
 import { type Change, ChangeNotice, useChange, useEntered } from "../members/useChange";
-import { useRead } from "../money/useRead";
+import { useRead, useReadOnReturn } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { postItem } from "../page/lists";
@@ -35,8 +35,8 @@ import { StoryMention } from "../stories/StoryMention";
 import { ActsFor } from "./ActsFor";
 import type { ApprovedDraft, DraftRead } from "./api";
 import { DraftState } from "./PartsScreen";
-import { isApproved, type PartsShown, readParts } from "./parts";
-import { partsPath } from "./routes";
+import { isApproved, mayObject, type PartsShown, readParts } from "./parts";
+import { objectionHref, partsPath } from "./routes";
 import { whoOf } from "./TermsScreen";
 import { PartWords } from "./TermsText";
 import { isTooLong, LIMITS } from "./termsDraft";
@@ -122,6 +122,7 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
     useCallback(() => readDraft(api, request, id, organisation), [api, request, id, organisation]),
     false,
   );
+  useReadOnReturn(again);
   const change = useChange(again);
   const last = useRef<DraftShown>(null);
   // What the person pressed is gone after an answer, so the state of the draft takes the focus.
@@ -196,10 +197,12 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
   const byline =
     isOwn || shown.other === null ? undefined : personByline(shown.other, intl, linkTo);
   const story = read?.kind === "story" ? read : null;
+  // Not why: one of the reasons is for its author alone.
+  const missing = intl.formatMessage({ id: "collaborations.draft.notShown" });
   const item =
     read === null || read.kind === "story"
       ? null
-      : postItem(read, intl, { ...(byline !== undefined && { byline }) });
+      : postItem(read, intl, { ...(byline !== undefined && { byline }) }, missing);
   // Nobody says yes to what this app cannot show. `Answer` waits for the photos and the name.
   const isWhole =
     read?.kind === "text"
@@ -279,6 +282,11 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
           : draft.answer == null && (
               <Answer
                 {...{ ...acts, rounds, naming }}
+                object={
+                  mayObject(of) && of.key !== null
+                    ? linkTo(objectionHref(request, of.key, organisation))
+                    : null
+                }
                 mayApprove={isWhole && !isNameGone}
                 draft={read}
               />
@@ -333,6 +341,7 @@ function Answer({
   mayApprove,
   naming,
   rounds,
+  object,
 }: Acts & {
   draft: ApprovedDraft;
   /** Whether this app can show all of it, and it can still run. */
@@ -341,6 +350,8 @@ function Answer({
   naming: { readonly isRead: boolean; readonly again: (() => void) | null };
   /** How many more times the terms let somebody ask for changes. */
   rounds: number;
+  /** Opens the form that objects to it, or `null` where nobody can. */
+  object: ReturnType<ReturnType<typeof useLinkTo>> | null;
 }) {
   const intl = useIntl();
   const { confirming, ask, cancel, trigger } = useConfirmation(change.failed);
@@ -429,6 +440,15 @@ function Answer({
         />
       ) : (
         <Text>{intl.formatMessage({ id: "collaborations.error.noRounds" })}</Text>
+      )}
+      {object !== null && (
+        <>
+          <Text>{intl.formatMessage({ id: "collaborations.objection.toDraft" })}</Text>
+          <PillButton
+            label={intl.formatMessage({ id: "collaborations.objection.object" })}
+            {...object}
+          />
+        </>
       )}
     </>
   );

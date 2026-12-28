@@ -15,6 +15,8 @@ use ws_protocol::terms::PartKind;
 
 use crate::drafts_routes::CollaborationMoney;
 use crate::error::{Code, Failure};
+use crate::objections::Objection;
+use crate::objections_routes::{CollaborationObjection, objection_view};
 use crate::partnership::{self, Counted, Stand};
 use crate::routes::ORGANISATION;
 use crate::terms_routes::{CollaborationSide, malformed, request_id};
@@ -115,16 +117,23 @@ pub struct CollaborationMonth {
     /// What counts for it, the newest first. The terms say what it owes, and
     /// more than that is no fault.
     pub posts: Vec<CollaborationMonthPost>,
+    /// What the side that pays has against it.
+    pub objection: Option<CollaborationObjection>,
 }
 
 impl CollaborationMonth {
-    fn new(month: &PaidMonth, posts: &[Counted]) -> Self {
+    fn new(
+        month: &PaidMonth,
+        posts: &[Counted],
+        objection: Option<(Objection, Option<i64>)>,
+    ) -> Self {
         Self {
+            objection: objection.map(|(objection, by)| objection_view(objection, by)),
             posts: posts.iter().map(CollaborationMonthPost::from).collect(),
             id: hex(&month.key),
             begins_at: month.begins_at,
             ends_at: month.ends_at,
-            money: CollaborationMoney::of(month.stage, month.is_disputed),
+            money: CollaborationMoney::of(month.stage, month.asks_since.is_some()),
             confirm_by: month.confirm_by,
         }
     }
@@ -179,7 +188,7 @@ async fn read(
     signed: &SignedRequest,
     request: &[u8; 16],
 ) -> Result<Json<CollaborationPartnership>, Failure> {
-    let now = partnership::read(state, signed, request).await?;
+    let mut now = partnership::read(state, signed, request).await?;
     let months = now.paid.months.iter().zip(&now.posts);
     Ok(Json(CollaborationPartnership {
         holds: now.number,
@@ -188,7 +197,9 @@ async fn read(
         ended_by: now.ended_by.map(CollaborationSide::from),
         shown: now.is_shown,
         months: months
-            .map(|(month, posts)| CollaborationMonth::new(month, posts))
+            .map(|(month, posts)| {
+                CollaborationMonth::new(month, posts, now.objections.remove(&month.key))
+            })
             .collect(),
     }))
 }
@@ -278,7 +289,7 @@ async fn end_partnership(
         (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`request_not_found`, `organisation_not_found`, `partnership_not_found`. `month_not_found`: the caller paid for no such month.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`month_open`: it is not over. `part_not_paid`: its money went back. `part_disputed`: the payer's bank asks for it.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`month_open`: it is not over. `part_not_paid`: its money went back. `part_objected`: the caller objected to it. `part_disputed`: the payer's bank asks for it.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
     ),

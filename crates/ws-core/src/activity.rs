@@ -424,6 +424,9 @@ pub enum CollaborationChange {
     /// The other side ended the partnership, or the hub asks for no further
     /// month. Then both sides hear of it.
     PartnershipEnded,
+    /// A live part that `account` paid for is not public any more, and its money
+    /// can still go either way.
+    PartGone,
 }
 
 impl Event for CollaborationChanged {

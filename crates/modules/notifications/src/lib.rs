@@ -356,6 +356,11 @@ impl Module for Notifications {
                 "partnerships",
                 include_str!("../migrations/0042_partnerships.sql"),
             ),
+            Migration::new(
+                43,
+                "a part that is gone",
+                include_str!("../migrations/0043_part_gone.sql"),
+            ),
         ]
     }
 

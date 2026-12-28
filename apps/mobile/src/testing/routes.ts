@@ -78,6 +78,7 @@ import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
 import DraftScreen from "../app/request-draft/[request]";
 import ThreadScreen from "../app/request-messages/[request]";
+import ObjectionScreen from "../app/request-objection/[request]";
 import PartsScreen from "../app/request-parts/[request]";
 import TermsScreen from "../app/request-terms/[request]";
 import SignInScreen from "../app/sign-in-with-phrase";
@@ -161,6 +162,7 @@ export const ROUTES = {
   "request-parts/[request]": PartsScreen,
   "new-draft/[request]": NewDraftScreen,
   "request-draft/[request]": DraftScreen,
+  "request-objection/[request]": ObjectionScreen,
   "new-project": NewProjectScreen,
   "project/[project]": ProjectScreen,
   "project-page/[project]": ProjectPageScreen,
