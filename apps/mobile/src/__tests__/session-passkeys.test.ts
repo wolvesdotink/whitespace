@@ -535,11 +535,17 @@ describe("an act that needs the key to the account", () => {
     [{ ok: false, step: "closed" }, "closed"],
     [{ ok: false, step: "other_account" }, "other_account"],
     [{ ok: false, step: "unverified", code: "broken_chain" }, "not_done"],
-  ] as const)("does nothing after %j", async (answer, why) => {
+  ] as const)("does nothing after %j, and wipes what opened it", async (answer, why) => {
     const { controller, api, passkey, place } = await without(async () => answer);
     const problem = { kind: "passkey", why };
-    expect(await api.blockDevice("a".repeat(64), passkey)).toEqual({ ok: false, problem });
-    await controller.deleteAccount(passkey);
+    const secrets = [passkey, passkey, passkey].map(({ secret }) => secret.slice());
+    const [blocks, adds, deletes] = secrets.map((secret) => ({ ...passkey, secret }));
+    if (!blocks || !adds || !deletes) throw new Error("no passkey");
+    expect(await api.blockDevice("a".repeat(64), blocks)).toEqual({ ok: false, problem });
+    const change = { before: null, add: adds };
+    expect(await api.passkeys.sign("", change)).toEqual({ ok: false, problem });
+    await controller.deleteAccount(deletes);
+    expect(secrets).toEqual(Array(3).fill(new Uint8Array(32)));
     expect(signedIn(controller)).toMatchObject({ busy: null, problem });
     expect(place.hub.count("POST /identity/accounts/{account}/deletion")).toBe(0);
   });

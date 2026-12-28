@@ -2362,6 +2362,10 @@ export class SessionController {
    * says so.
    */
   deleteAccount(from: KeyFrom | null = null): Promise<void> {
+    return spending(from, () => this.#deleteAccount(from));
+  }
+
+  #deleteAccount(from: KeyFrom | null): Promise<void> {
     return this.#action("signed_in", async (env, crypto) => {
       const state = this.#state;
       const session = this.#session;
@@ -4551,18 +4555,20 @@ export class SessionController {
         },
         fresh: () => phraseOf(crypto.generateRootKey()),
         replace: async ({ from, fresh, keep, keepPasskeys, loseBackups }) => {
-          const answer = await replacing(true, async () => {
-            const held = from === null ? await env.core.loadRootKey(crypto, env.store) : null;
-            const replaced = await env.core.replaceRootKey(crypto, {
-              ...this.#options(env),
-              from: from ?? (held === null ? "" : phraseOf(held)),
-              newPhrase: fresh,
-              keep: keep.map(({ id, signedInAt }) => ({ key_id: id, recorded_at: signedInAt })),
-              keepOpeners: keepPasskeys.map(({ id }) => id),
-              loseEarlierBackups: loseBackups === true,
-            });
-            return answerOf(replaced);
-          });
+          const answer = await spending(from, () =>
+            replacing(true, async () => {
+              const held = from === null ? await env.core.loadRootKey(crypto, env.store) : null;
+              const replaced = await env.core.replaceRootKey(crypto, {
+                ...this.#options(env),
+                from: from ?? (held === null ? "" : phraseOf(held)),
+                newPhrase: fresh,
+                keep: keep.map(({ id, signedInAt }) => ({ key_id: id, recorded_at: signedInAt })),
+                keepOpeners: keepPasskeys.map(({ id }) => id),
+                loseEarlierBackups: loseBackups === true,
+              });
+              return answerOf(replaced);
+            }),
+          );
           // A store that failed says nothing of the change.
           return answer.kind === "waiting" && fresh === null
             ? { ...answer, byPasskey: true }
@@ -4632,11 +4638,14 @@ export class SessionController {
       },
       withRootKey,
       blockDevice: async (device, from) => {
-        if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
-        const answer = await withRootKey(from, async (rootKey) => {
-          if (rootKey === null) throw new Error("no session");
-          return env.core.blockDevice(crypto, { ...this.#options(env), device, rootKey });
+        const answer = await spending(from, async () => {
+          if (!live() || !(await stored())) return null;
+          return withRootKey(from, async (rootKey) => {
+            if (rootKey === null) throw new Error("no session");
+            return env.core.blockDevice(crypto, { ...this.#options(env), device, rootKey });
+          });
         });
+        if (answer === null) return { ok: false, problem: { kind: "unexpected" } };
         if (!answer.ok) return answer;
         const blocked = answer.value;
         if (blocked.ok) return { ok: true, value: "dueAt" in blocked ? blocked.dueAt : null };
@@ -4676,15 +4685,17 @@ export class SessionController {
             : { ok: false, problem: problemOfPasskey(made) };
         },
         sign: async (from, { before, add, remove }) => {
-          const signed = await withRootKey(from, async (rootKey) => {
-            if (rootKey === null) throw new Error("no root key");
-            const passkey = add && { ...add, account: env.core.fromHex(account) };
-            return env.core.signOpeners(crypto, {
-              ...{ ...this.#options(env), rootKey, before },
-              add: passkey === undefined ? null : { passkey, name: deviceName() },
-              remove: remove === undefined ? [] : [remove],
-            });
-          });
+          const signed = await spending(add, () =>
+            withRootKey(from, async (rootKey) => {
+              if (rootKey === null) throw new Error("no root key");
+              const passkey = add && { ...add, account: env.core.fromHex(account) };
+              return env.core.signOpeners(crypto, {
+                ...{ ...this.#options(env), rootKey, before },
+                add: passkey === undefined ? null : { passkey, name: deviceName() },
+                remove: remove === undefined ? [] : [remove],
+              });
+            }),
+          );
           if (!signed.ok) return signed;
           const { value } = signed;
           return value.ok
@@ -5670,6 +5681,21 @@ type CoreLoad = { readonly promise: Promise<LoadedCore>; timeouts: number };
 
 class TimedOut extends Error {
   override name = "TimedOut";
+}
+
+/**
+ * Runs `act` with what the person used for it, and wipes the secret of a
+ * passkey after that, also if the act ends before anything reads it.
+ */
+async function spending<T>(
+  used: string | { readonly secret: Uint8Array } | null | undefined,
+  act: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await act();
+  } finally {
+    if (typeof used === "object") used?.secret.fill(0);
+  }
 }
 
 /** Runs `run`, and fails with `TimedOut` if it takes longer than `limit` milliseconds. */

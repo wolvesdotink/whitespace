@@ -5,10 +5,12 @@
 //
 // A password manager keeps one passkey for each account, and a new one takes
 // the place of the old. So the root key leaves this device only in a press
-// that used the passkey itself, and one tab at a time is at the passkey, for as
-// long as its page is open. This browser alone holds the root key, so nobody
-// else changes the list that the page read when it opened. A press then opens
-// the sheet at once: Safari refuses one that comes after an answer of the hub.
+// that used the passkey itself, and one tab at a time is at this page, for as
+// long as it is open. A press opens the sheet at once, over the list that the
+// page read when it opened: Safari refuses a sheet that comes after an answer of
+// the hub. Another device, or the page of the passkeys in another tab, can
+// still change that list. Then the hub refuses the next one with
+// `broken_chain`, and the page reads it again.
 
 import type { ApiError } from "@whitespace/api-client";
 import type { NewOpeners, OpenerInfo, WhitespaceCrypto } from "@whitespace/crypto";
