@@ -61,8 +61,11 @@ function askAgain(ask: () => void): () => void {
 
 const isWaiting = (comment: OwnComment) => comment.state === "waiting";
 
+/** Whether the review or a moderator still decides about it. */
+const isUndecided = (comment: OwnComment) => isWaiting(comment) || comment.appeal === "open";
+
 /** The start of a comment's text, for the names of its buttons. */
-function namedBy(comment: OwnComment) {
+export function namedBy(comment: Pick<OwnComment, "text">) {
   return { text: isolate(excerptOf(comment.text.replace(/\s+/g, " "), 40)) };
 }
 
@@ -94,11 +97,13 @@ export function canReplace(comment: OwnComment): boolean {
  * may be over before the read.
  *
  * While `asking` and one waits for review, it asks again (`ASK_AFTER_MS`).
- * Whichever read finds that one no longer waits, it says so once.
+ * Whichever read finds that one no longer waits, or that a moderator decided
+ * its appeal, it says so once.
  * `onReviewed` hears of those that left the list, before the list shows it,
  * so that they can take their place among the published ones first, and
  * answers which did. The hub is asked for each of the others, since it may
  * stand on a page not read yet: `published` keeps those it has published.
+ * `seen` takes one from there once the person read that.
  * One that was deleted on another device or removed leaves without a word,
  * and one the hub gave no answer about is asked for again with the next read.
  */
@@ -114,7 +119,7 @@ export function useOwnComments(
   const [published, setPublished] = useState<readonly Pick<OwnComment, "id" | "text">[]>([]);
   const reads = useRef(0);
   const deleted = useRef(new Set<string>());
-  /** The ids that waited for review when the hub last answered, to a read or to a send. */
+  /** The ids that waited for review or a moderator when the hub last answered, to a read or to a send. */
   const waited = useRef<readonly string[]>([]);
   const doReload = useCallback(
     async (quiet: boolean) => {
@@ -138,15 +143,19 @@ export function useOwnComments(
         // One can be deleted while the hub is asked.
         comments = kept();
         const reviewed = comments.filter(
-          ({ id, state }) => state !== "waiting" && waited.current.includes(id),
+          (comment) => !isUndecided(comment) && waited.current.includes(comment.id),
         );
-        const news = new Set(reviewed.map((comment) => STATES[comment.state]));
+        const news = new Set(
+          reviewed.map(({ appeal, state }) =>
+            appeal === "rejected" ? "comments.appealRejected" : STATES[state],
+          ),
+        );
         const found = asked.flatMap(({ id, answer }) =>
           answer.ok && answer.value !== null && !deleted.current.has(id) ? [answer.value] : [],
         );
         if (listed.length + found.length > 0) news.add("comments.published");
         const unanswered = asked.filter(({ answer }) => !answer.ok);
-        waited.current = [...comments.filter(isWaiting), ...unanswered].map(({ id }) => id);
+        waited.current = [...comments.filter(isUndecided), ...unanswered].map(({ id }) => id);
         // What this read lists is no longer published, such as one the post's author hid.
         // One sent again after a lost answer can be found twice.
         setPublished((current) => {
@@ -185,6 +194,10 @@ export function useOwnComments(
         : current,
     );
   }, []);
+  const seen = useCallback(
+    (id: string) => setPublished((current) => current.filter((comment) => comment.id !== id)),
+    [],
+  );
   const markAppealed = useCallback((id: string) => {
     setState((current) =>
       current.kind === "ready"
@@ -206,7 +219,7 @@ export function useOwnComments(
     if (waiting === "") return;
     return askAgain(() => void tryReload());
   }, [waiting, tryReload]);
-  return { state, published, reload, reloadSent, tryReload, remove, markAppealed };
+  return { state, published, seen, reload, reloadSent, tryReload, remove, markAppealed };
 }
 
 /**

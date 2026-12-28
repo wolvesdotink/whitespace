@@ -5,6 +5,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
 use sqlx::types::Json as Jsonb;
 use time::{Date, Duration, Month};
 use utoipa::ToSchema;
@@ -21,7 +22,9 @@ use crate::store::{begin, clock, seconds};
 use crate::words::{AccountKind, Kind};
 
 /// How long a month waits after its end. An entry carries the time at which
-/// its step began, and a step can end after midnight.
+/// its step began, and a step can end after midnight. The wait also keeps
+/// [`store_month_end`] from missing an entry that is not committed yet: the
+/// trigger on the entries does not see an end that is stored meanwhile.
 const WAITS: i64 = 24 * 60 * 60;
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
@@ -104,22 +107,23 @@ async fn read_month_books(
     let log = log.ok_or(Failure::Internal("the app has no staff log"))?;
 
     let mut tx = begin(state.pool()).await?;
+    store_month_end(&mut tx, from).await?;
+    store_month_end(&mut tx, until).await?;
     let accounts = sqlx::query_scalar(
-        "WITH sides AS ( \
-             SELECT split_part(account, ':', 1) AS account, kind, entered_at < $1 AS before, \
-                 debit, credit \
+        "WITH moved AS ( \
+             SELECT split_part(side.account, ':', 1) AS account, kind, \
+                 sum(debit) AS debit, sum(credit) AS credit \
              FROM payments.entries, LATERAL (VALUES \
                  (debit_account, amount, 0), (credit_account, 0, amount) \
-             ) AS side (account, debit, credit) WHERE entered_at < $2), \
-         moved AS ( \
-             SELECT account, kind, sum(debit) AS debit, sum(credit) AS credit \
-             FROM sides WHERE NOT before GROUP BY account, kind) \
-         SELECT jsonb_build_object('account', account, \
-             'opening', coalesce(sum(debit - credit) FILTER (WHERE before), 0), \
+             ) AS side (account, debit, credit) \
+             WHERE entered_at >= $1 AND entered_at < $2 GROUP BY 1, kind) \
+         SELECT jsonb_build_object('account', c.account, 'opening', coalesce(o.balance, 0), \
              'moved', (SELECT coalesce(jsonb_agg(to_jsonb(m) ORDER BY kind), '[]') \
-                 FROM moved m WHERE m.account = sides.account), \
-             'closing', sum(debit - credit)) \
-         FROM sides GROUP BY account ORDER BY account",
+                 FROM moved m WHERE m.account = c.account), \
+             'closing', c.balance) \
+         FROM payments.month_ends c \
+             LEFT JOIN payments.month_ends o ON o.ends = $1 AND o.account = c.account \
+         WHERE c.ends = $2 ORDER BY c.account",
     );
     let accounts = accounts.bind(from).bind(until);
     let accounts: Vec<Jsonb<AccountMonth>> = accounts.fetch_all(&mut *tx).await?;
@@ -153,6 +157,29 @@ async fn read_month_books(
             .collect(),
     };
     Ok(Json(books).into_response())
+}
+
+/// Stores the balance of each account at `ends`, a month's end, if it is not
+/// there yet. It adds the entries since the last end before it that is stored.
+async fn store_month_end(conn: &mut PgConnection, ends: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "WITH known AS (SELECT coalesce(max(ends), 0) AS ends FROM payments.month_ends \
+             WHERE ends <= $1) \
+         INSERT INTO payments.month_ends (ends, account, balance) \
+         SELECT $1, account, sum(balance) FROM ( \
+             SELECT account, balance FROM payments.month_ends \
+             WHERE ends = (SELECT ends FROM known) \
+             UNION ALL \
+             SELECT split_part(side.account, ':', 1), change \
+             FROM payments.entries, LATERAL (VALUES \
+                 (debit_account, amount), (credit_account, -amount)) AS side (account, change) \
+             WHERE entered_at >= (SELECT ends FROM known) AND entered_at < $1) moved \
+         GROUP BY account ORDER BY account ON CONFLICT DO NOTHING",
+    )
+    .bind(ends)
+    .execute(conn)
+    .await
+    .map(|_| ())
 }
 
 /// The digits of a month two to a byte, when it begins and when it ends.

@@ -14,8 +14,9 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 use ws_core::{
-    AppState, FundRecord, LimitClass, LookupError, PathId, Problem, ProjectMember, SignedRequest,
-    Standing, begin_read_as, hex, limited, organisation_query, parse_hex, path_id,
+    AppState, FundRecord, LimitClass, LookupError, LookupFuture, OfferedShares, PathId, Problem,
+    ProjectMember, ShareOffered, SignedRequest, Standing, begin_read_as, hex, limited,
+    organisation_query, parse_hex, path_id, publish,
 };
 use ws_protocol::AccountId;
 
@@ -270,8 +271,7 @@ pub(crate) async fn says_enough(
     service: &PaymentService,
     project: [u8; 16],
 ) -> Result<bool, Failure> {
-    let record = service.projects.fund(conn, &project).await?;
-    if !record.purpose.is_empty() {
+    if service.projects.has_fund_purpose(conn, &project).await? {
         return Ok(true);
     }
     let project = Uuid::from_bytes(project);
@@ -435,9 +435,76 @@ async fn set_split(
     };
     store(&mut tx, project, &split).await?;
     let team = members(&mut tx, service, project).await?;
+    tell_of_shares(&mut tx, project, &caller, (&before, &split), &team).await?;
     let view = split.view(&mut tx, service, project, &team).await?;
     tx.commit().await?;
     Ok(Json(view))
+}
+
+/// Tells each member of `team` but `caller`, who declares `now`, that a share
+/// waits for their yes, unless one waited in the split `before` already.
+async fn tell_of_shares(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    caller: &AccountId,
+    (before, now): (&Declared, &Declared),
+    team: &[Member],
+) -> Result<(), Failure> {
+    let (earlier, accepted) = (before.accepted(team), now.accepted(team));
+    let waited = |payee| before.shares.contains_key(payee) && !earlier.contains_key(payee);
+    for (member, payee) in team {
+        let Some(payee) = payee.as_ref().filter(|p| now.shares.contains_key(p)) else {
+            continue;
+        };
+        if accepted.contains_key(payee) || waited(payee) || member.account == *caller {
+            continue;
+        }
+        let offered = ShareOffered {
+            project: hex(project.as_bytes()),
+            account: hex(member.account.as_bytes()),
+        };
+        let told = publish(tx, &offered).await;
+        told.map_err(|_| Failure::Internal("publishing an event failed"))?;
+    }
+    Ok(())
+}
+
+impl OfferedShares for PaymentService {
+    fn offered_shares<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        projects: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<[u8; 16]>> {
+        Box::pin(async move {
+            // Nobody can accept a share while the hub is closed for projects.
+            if !self.opens(SupportKind::Projects) {
+                return Ok(Vec::new());
+            }
+            let ids: Vec<Uuid> = projects.iter().map(|id| Uuid::from_bytes(*id)).collect();
+            let shares: Vec<(Uuid, Option<i64>)> = sqlx::query_as(
+                "SELECT s.project, (s.shares -> payee::text ->> 'accepted_at')::bigint \
+                 FROM payments.payees, LATERAL (SELECT DISTINCT ON (project) project, shares \
+                     FROM payments.splits WHERE project = ANY($2) \
+                     ORDER BY project, version DESC) s \
+                 WHERE account = $1 AND s.shares ? payee::text",
+            )
+            .bind(&account.as_bytes()[..])
+            .bind(ids)
+            .fetch_all(&mut *conn)
+            .await?;
+            let mut waiting = Vec::new();
+            for (project, accepted_at) in shares {
+                let project = project.into_bytes();
+                let members = self.projects.members(conn, &project).await?;
+                let me = members.iter().find(|member| member.account == *account);
+                if me.is_some_and(|me| accepted_at.is_none_or(|at| at < me.since)) {
+                    waiting.push(project);
+                }
+            }
+            Ok(waiting)
+        })
+    }
 }
 
 /// Accept the caller's share of a project's money.

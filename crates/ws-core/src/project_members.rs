@@ -73,6 +73,14 @@ pub trait ProjectMembers: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         project: &'a [u8; 16],
     ) -> LookupFuture<'a, FundRecord>;
+
+    /// Whether the owner says what the fund of `project` is for, without a read
+    /// of all that it was spent on. `false` for one that is gone. Locks nothing.
+    fn has_fund_purpose<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, bool>;
 }
 
 /// One of the two accounts that a new project belongs to from the start.

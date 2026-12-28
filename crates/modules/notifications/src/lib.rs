@@ -60,7 +60,9 @@
 //! [`ws_core::SupportReceived`]. [`About::SupportGivenBack`] and
 //! [`About::SupportTakenBack`] say that money went back, from
 //! [`ws_core::SupportWentBack`]. [`About::PayoutFailed`] says that a bank
-//! returned a payout of the account's money, from [`ws_core::PayoutFailed`]. The
+//! returned a payout of the account's money, from [`ws_core::PayoutFailed`], and
+//! [`About::ShareOffered`] that a share of a project's money waits for the yes of
+//! the account, from [`ws_core::ShareOffered`]. The
 //! owners of an organisation get [`About::OrganisationPayoutFailed`] of its own, and
 //! [`About::OrganisationLoginOpen`] once somebody no longer owns it, from
 //! [`ws_core::FormerOwnerLogin`].
@@ -141,8 +143,9 @@ use ws_core::{
     MonthlySupportChanged, OrganisationKeyChanged, OrganisationRemoved, PayoutFailed,
     PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved,
     ProjectAnnounced, ProjectNamed, ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved,
-    RemovalFell, ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved,
-    Subscription, SupportReceived, SupportWentBack, SuspensionEnded, Task, WebsiteUnproven,
+    RemovalFell, ReportDecided, RequestRemoved, ShareOffered, StoryEnded, StoryMentionChanged,
+    StoryRemoved, Subscription, SupportReceived, SupportWentBack, SuspensionEnded, Task,
+    WebsiteUnproven,
 };
 
 pub use messages::{MessageChoice, MessageTargets};
@@ -390,6 +393,11 @@ impl Module for Notifications {
                 "data that an authority got",
                 include_str!("../migrations/0047_data_given.sql"),
             ),
+            Migration::new(
+                48,
+                "a share that waits for a yes",
+                include_str!("../migrations/0048_share_offered.sql"),
+            ),
         ]
     }
 
@@ -430,6 +438,7 @@ impl Module for Notifications {
             events::notify::<SupportWentBack>("notify_support_went_back"),
             events::notify::<MonthlySupportChanged>("notify_monthly_support"),
             events::notify::<PayoutFailed>("notify_payout_failed"),
+            events::notify::<ShareOffered>("notify_share_offered"),
             events::notify::<KeyShared>("notify_key_shared"),
             events::notify::<OrganisationKeyChanged>("notify_organisation_key"),
             events::notify::<FormerOwnerLogin>("notify_former_owner_login"),

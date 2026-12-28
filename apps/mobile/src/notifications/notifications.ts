@@ -18,6 +18,7 @@ import {
   GIVEN_PATH,
   MONTHLY_PATH,
   organisationMoneyHref,
+  projectSharesHref,
   RECEIVE_PATH,
   RECEIVED_PATH,
 } from "../money/routes";
@@ -731,6 +732,18 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       members: new Set(["kind", "project"]),
       sentence: "notifications.projectNamed",
       links: [{ label: "projects.link", href: PROJECTS_PATH }],
+    },
+  ],
+  [
+    "share_offered",
+    {
+      members: new Set(["kind", "project"]),
+      sentence: "notifications.shareOffered",
+      links: [{ label: "money.shares.title", href: (project) => projectSharesHref(project) }],
+      voice: {
+        sentence: "notifications.voice.shareOffered",
+        links: [{ label: "money.shares.title", href: projectSharesHref }],
+      },
     },
   ],
   [

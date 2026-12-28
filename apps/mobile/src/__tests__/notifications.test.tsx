@@ -313,6 +313,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     ["/your-projects"],
   ],
   [
+    "a share that waits for a yes",
+    { kind: "share_offered", project: CASE },
+    "notifications.shareOffered",
+    [`/project-shares/${CASE}`],
+  ],
+  [
     "a project of the account that goes public",
     { kind: "project_announced", project: CASE, public_at: 1_800_000_000 },
     "notifications.projectAnnounced",
@@ -605,6 +611,13 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
   ["a month without a charge", "month_not_charged", { request: CASE }, /not go through/, [PARTS]],
   ["an ended partnership", "partnership_ended", { request: CASE }, /no further month/, [PARTS]],
   ["a part that is gone", "part_gone", { request: CASE }, /organisation can object/, [PARTS]],
+  [
+    "a share that waits",
+    "share_offered",
+    { project: CASE },
+    /waits until an owner/,
+    [`/project-shares/${CASE}?organisation=${NORTH}`],
+  ],
   ["what no organisation gets", "followed", { account: ADA }, /this version of the app/, []],
 ])(
   "an entry of an organisation for %s does not speak of the reader",

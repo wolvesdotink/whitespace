@@ -29,6 +29,7 @@ import { type PageKind, pageRefusal } from "../session/problems";
 import { readStatementsPage, type StatementEntry } from "../statements/read";
 import { keptImages } from "../stories/localPicture";
 import { OpenedStories } from "../stories/opened";
+import { forgetRefused, unblocked } from "./afterBlock";
 import { Announcer } from "./announcer";
 import { BlockStore } from "./blocks";
 import { type Draft, DraftStore, type PartToDeliver, platformClock, unfinished } from "./draft";
@@ -353,19 +354,9 @@ export function storesFor(api: AccountApi): AccountStores {
     const own = meta?.devices.find((device) => device.own);
     if (first.kind !== "ready" || refreshing || own?.pausedUntil !== null) return;
     // The hub takes this device's requests, so no refusal of a block still holds.
-    const { statements, reports, notifications, organisations, projects } = made;
-    const lists = [
-      feed,
-      ownPosts,
-      highlights,
-      statements,
-      reports,
-      notifications,
-      organisations,
-      projects,
-    ];
-    const drafts = [draft, ...partDrafts.all()];
-    for (const held of [...lists, ...made.requests.all(), ...drafts]) held.afterBlock();
+    unblocked();
+    const stories = [storyDraft, ...partStories.all(), ...projectStories.all()];
+    for (const held of [draft, ...partDrafts.all(), ...stories]) held.afterRefusal("device_paused");
   });
   stores.set(api, made);
   return made;
@@ -383,6 +374,7 @@ export function storesFor(api: AccountApi): AccountStores {
  */
 export function endStores(api: AccountApi): void {
   const ended = stores.get(api);
+  forgetRefused();
   picturesFor(api).end();
   ended?.images.end();
   ended?.keptImages.end();

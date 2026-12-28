@@ -1,5 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
+import { AppState } from "react-native";
 import type { AccountApi, StatementsPage } from "../session/controller";
 import type { Problem } from "../session/problems";
 
@@ -25,23 +26,44 @@ function standingBy(page: StatementsPage, now: number): Problem | null {
   return until > now ? { kind: "account_suspended", until } : null;
 }
 
+/** The longest that a timer waits, in milliseconds: 24 days. */
+const LONGEST_WAIT = 2 ** 31 - 1;
+
 /**
- * Why the account can publish nothing now, read each time the screen comes
- * into view, so the person learns it before they write. Null while nothing
- * is known: the hub decides, and refuses what this misses.
+ * Why the account can publish nothing now, read each time the screen or the
+ * app comes into view and when a suspension ends, so the person learns it
+ * before they write. Null while nothing
+ * is known: the hub decides, and refuses what this misses. `over` hears of
+ * each read that finds nothing.
  */
-export function useStanding(api: AccountApi): Problem | null {
+export function useStanding(api: AccountApi, over: () => void): Problem | null {
   const [standing, setStanding] = useState<Problem | null>(null);
   useFocusEffect(
     useCallback(() => {
       let live = true;
-      void api.readStatements(null).then((read) => {
-        if (live) setStanding(read.ok ? standingBy(read.value, Date.now() / 1000) : null);
+      let ends: ReturnType<typeof setTimeout> | undefined;
+      const read = async () => {
+        const answer = await api.readStatements(null);
+        if (!live) return;
+        const now = answer.ok ? standingBy(answer.value, Date.now() / 1000) : null;
+        setStanding(now);
+        if (answer.ok && now === null) over();
+        clearTimeout(ends);
+        if (now?.kind === "account_suspended" && now.until !== undefined) {
+          const left = now.until * 1000 - Date.now();
+          ends = setTimeout(() => void read(), Math.min(left, LONGEST_WAIT));
+        }
+      };
+      void read();
+      const front = AppState.addEventListener("change", (state) => {
+        if (state === "active") void read();
       });
       return () => {
         live = false;
+        clearTimeout(ends);
+        front.remove();
       };
-    }, [api]),
+    }, [api, over]),
   );
   return standing;
 }

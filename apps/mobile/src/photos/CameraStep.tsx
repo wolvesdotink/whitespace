@@ -105,7 +105,8 @@ export function CameraStep({
     finder?.stop();
     setState("starting");
     const shot = await camera.open(use, facing);
-    if (mine === run.current && !stopped.current) return taken(shot);
+    // A photo counts also once a chosen file took the place of this button.
+    if (mine === run.current && (!stopped.current || shot.kind === "photo")) return taken(shot);
     if (shot.kind === "viewfinder") shot.finder.stop();
     if (shot.kind === "photo") shot.photo.blob.release?.();
   };
