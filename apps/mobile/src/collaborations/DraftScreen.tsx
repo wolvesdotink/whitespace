@@ -33,6 +33,7 @@ import { storesFor } from "../state/accountStores";
 import type { ImageStore } from "../state/images";
 import { PREVIEW_HEIGHT, StoryFrame, VIDEO_HEIGHT } from "../stories/StoryFrame";
 import { StoryMention } from "../stories/StoryMention";
+import { OpenMainKeys } from "../voice/OpenMainKeys";
 import { ActsFor } from "./ActsFor";
 import type { ApprovedDraft, DraftRead } from "./api";
 import { DraftState } from "./PartsScreen";
@@ -239,6 +240,9 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
         ) : (
           <Text role="alert">{intl.formatMessage({ id: "collaborations.draft.unverified" })}</Text>
         ))}
+      {read?.kind === "unverified" && (
+        <OpenMainKeys api={api} after={read} only={of.author} means="mainKey.openDraft" />
+      )}
       {story !== null && <StoryShown {...{ api, story }} />}
       {mentioned !== null && (
         <StoryMention

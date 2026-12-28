@@ -149,6 +149,9 @@ const NO_VOICE: VoiceApi = {
   receiveAll: async () => {},
   keepFollow: async () => {},
   lookAgain: async () => ({ ok: true, value: undefined }),
+  lookAtKept: async () => ({ ok: true, value: new Set() }),
+  readReplaced: async () => ({ ok: true, value: { asked: null, last: null } }),
+  readOpenQuestions: async () => ({ ok: true, value: [] }),
   forget: async () => {},
   read: async () => ({
     ok: true,

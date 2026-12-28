@@ -25,6 +25,7 @@ import type { AccountApi } from "../session/controller";
 import { bylinesOf } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import { StoriesLink } from "../stories/StoriesLink";
+import { ReplacedMainKey } from "../voice/ReplacedMainKey";
 import type { PublicPage as PublicPageOf } from "./api";
 import { reportOrganisationHref } from "./routes";
 import { edits, voiceMenu } from "./voiceMenu";
@@ -52,8 +53,11 @@ export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
       voiceMenu={menu}
       edits={({ role }) => edits(role)}
     >
-      {({ name, website, verifiedAt, legalNotice, role }) => (
+      {({ name, website, verifiedAt, legalNotice, role }, refresh) => (
         <>
+          {VOICES_OFFERED && (
+            <ReplacedMainKey api={api} id={id} page={{ name, website }} onAgreed={refresh} />
+          )}
           <SupportLink api={api} of={id} href={supportOrganisationHref(id)} />
           <SupportersLink api={api} account={id} />
           <WebsiteMark website={website} verifiedAt={verifiedAt} />

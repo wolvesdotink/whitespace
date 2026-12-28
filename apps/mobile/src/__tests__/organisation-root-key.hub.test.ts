@@ -55,6 +55,8 @@ function done<T>(answer: { ok: true; data: T } | { ok: false; error: Error }): T
   return answer.data;
 }
 
+const hubDate = async () => (await fetch(`${hub.url}/directory/hub-keys`)).headers.get("date");
+
 /** An organisation with a public page, the keys of its owner, and with `setUp` one post. */
 async function organisation(crypto: core.WhitespaceCrypto, handle: string, setUp = true) {
   const owner = await imageAuthor(crypto, hub, { handle, name: "Owner" });
@@ -115,8 +117,11 @@ async function browser() {
   globals.indexedDB = new IDBFactory();
   const env = defaultEnvironment();
   if (env.kind !== "available") throw new Error(`the environment is ${env.reason}`);
-  const start = async () => {
-    const session = new SessionController({ ...env, loadCore: async () => core });
+  const start = async (loaded: Partial<typeof core> = {}) => {
+    const session = new SessionController({
+      ...env,
+      loadCore: async () => ({ ...core, ...loaded }),
+    });
     await session.start();
     if (session.getState().status === "none") await session.create();
     const state = session.getState();
@@ -140,6 +145,9 @@ it("shows a follower no post under a root key that nobody asked them about", asy
     const page = await api.readPostsOf(north.id, null);
     return page.ok ? page.value.posts[0]?.kind : page.problem;
   };
+  // As a second tab, which hears nothing of the follow.
+  const tab = await start();
+  expect(await tab.readFeed(null)).toMatchObject({ ok: true, value: { posts: [] } });
   let api = await start();
   expect(await api.setFollow(north.id, true, "organisation")).toMatchObject({ ok: true });
   expect(await newest(api)).toBe("text");
@@ -156,14 +164,27 @@ it("shows a follower no post under a root key that nobody asked them about", asy
   api = await start();
   expect(await newest(api)).toBe("unverified");
   expect(await kept()).toMatchObject({ [north.id]: { asked: { declined: false } } });
+  expect(await newest(tab)).toBe("unverified");
+  // A device that cannot read what it keeps does not take that for nothing.
+  const get = store.get.bind(store);
+  const broken = jest.spyOn(store, "get").mockImplementation((name) => {
+    if (name === "organisation-keys") throw new Error("broken");
+    return get(name);
+  });
+  expect(await newest(tab)).toBe("unverified");
+  broken.mockRestore();
 
   // Without the follow nothing stays, so who follows again has nothing to compare.
   expect(await api.setFollow(north.id, false)).toMatchObject({ ok: true });
   expect(await kept()).toEqual({});
   expect(await newest(api)).toBe("text");
+
+  // Whoever knows no root key of it believes the hub, but only of an organisation.
   api = await start();
-  // Known limit until step 19e: a reader who does not follow it.
+  lies.set(`/organisations/${north.id}/page`, {});
   expect(await newest(api)).toBe("unverified");
+  lies.clear();
+  expect(await newest(api)).toBe("text");
   expect(await api.setFollow(north.id, true, "organisation")).toMatchObject({ ok: true });
   expect(await newest(api)).toBe("text");
 
@@ -194,6 +215,83 @@ it("reads on under the root key a follow kept, also when nothing else was read",
   expect(await api.setFollow(early.id, true, "organisation")).toMatchObject({ ok: true });
   const page = await api.readPostsOf(early.id, null);
   expect(page.ok && page.value.posts[0]?.kind).toBe("text");
+
+  // The follow can keep it just after another read found no root key.
+  await early.story("Early tells.");
+  for (const what of ["checkWithPins", "readAccountStories"] as const) {
+    let follow = async () => {};
+    const held = async (...given: unknown[]) => {
+      const answer = await (core[what] as (...given: unknown[]) => Promise<unknown>)(...given);
+      await follow();
+      return answer;
+    };
+    const slow = await (await browser()).start({ [what]: held });
+    follow = async () => {
+      follow = async () => {};
+      const followed = await slow.setFollow(early.id, true, "organisation");
+      expect(followed).toMatchObject({ ok: true });
+    };
+    if (what === "checkWithPins") {
+      const read = await slow.readPostsOf(early.id, null);
+      expect(read.ok && read.value.posts[0]?.kind).toBe("text");
+    } else {
+      const told = await slow.readStories(early.id, new AbortController().signal);
+      expect(told).toMatchObject({ ok: true, value: { failed: false } });
+    }
+  }
+}, 60_000);
+
+it("asks about each organisation in a list, whatever the directory shows of another", async () => {
+  const crypto = await core.loadCrypto();
+  const asks = await organisation(crypto, "asks");
+  const broken = await organisation(crypto, "broken");
+  const { start, kept } = await browser();
+  const api = await start();
+  for (const { id, replaces, keys, post } of [asks, broken]) {
+    expect(await api.setFollow(id, true, "organisation")).toMatchObject({ ok: true });
+    expect(await replaces()).toBe("done");
+    expect(await keys.replace(id)).toBe("done");
+    await post("Back again.");
+  }
+  // The answer about one is that of the other, so nothing follows from its root key.
+  const of = (id: string) => `/directory/accounts/${id}/root-key`;
+  lies.set(of(broken.id), await (await fetch(`${hub.url}${of(asks.id)}`)).json());
+  const page = await api.readFeed(null);
+  expect(page.ok && page.value.posts[0]?.kind).toBe("unverified");
+  expect(await kept()).toMatchObject({ [asks.id]: { asked: { declined: false } } });
+  expect(await api.voice.readOpenQuestions()).toEqual({ ok: true, value: [asks.id] });
+}, 60_000);
+
+it("reads a draft of an organisation under the root key that its posts have", async () => {
+  const works = await organisation(await core.loadCrypto(), "works");
+  const { start, kept } = await browser();
+  const api = await start();
+  expect(await api.setFollow(works.id, true, "organisation")).toMatchObject({ ok: true });
+  expect(await works.replaces()).toBe("done");
+  expect(await works.keys.replace(works.id)).toBe("done");
+  await works.post("The draft.");
+  // A post says nothing of being a draft, so one stands for the other here.
+  const path = { account: works.id };
+  const { posts, directory } = done(
+    await works.client.get("/posts/by-account/{account}", { path }),
+  );
+  const [view] = posts;
+  if (view === undefined) throw new Error("no post");
+  const request = "0".repeat(32);
+  lies.set(`/collaborations/requests/${request}/drafts/${view.post_id}`, {
+    ...{ post: view.post, delisted: [], derivations: [], directory },
+    submitted_at: Date.parse((await hubDate()) ?? "") / 1000,
+  });
+  const of = { request, draft: view.post_id, author: works.id };
+  const stranger = await (await browser()).start();
+  expect(await stranger.collaborations.of(null).readDraft(of)).toMatchObject({
+    ok: true,
+    value: { kind: "text" },
+  });
+  // Who keeps the old one is asked first.
+  const read = await api.collaborations.of(null).readDraft(of);
+  expect(read).toMatchObject({ ok: true, value: { kind: "unverified" } });
+  expect(await kept()).toMatchObject({ [works.id]: { asked: { declined: false } } });
 }, 60_000);
 
 let over = false;
@@ -203,13 +301,6 @@ beforeEach(() => {
 afterEach(() => {
   over = true;
 });
-/** Waits until the device asks which root key counts, or the test ran out of time. */
-async function question(kept: () => Promise<Record<string, { asked?: unknown }>>, id: string) {
-  while (!over && (await kept())[id]?.asked === undefined) {
-    // Lets the requests and the test's time limit have their turn.
-    await new Promise((next) => setTimeout(next));
-  }
-}
 
 it("reads on in the session in which an owner replaced the root key", async () => {
   const mine = await organisation(await core.loadCrypto(), "mine");
@@ -229,9 +320,8 @@ it("reads on in the session in which an owner replaced the root key", async () =
   };
   expect(await newest()).toBe("text");
   // The hub leaves out a post that came in the second in which its key ended.
-  const second = async () => (await fetch(`${hub.url}/directory/hub-keys`)).headers.get("date");
-  const posted = await second();
-  while (!over && (await second()) === posted) {
+  const posted = await hubDate();
+  while (!over && (await hubDate()) === posted) {
     // Lets the test's time limit have its turn.
     await new Promise((next) => setTimeout(next));
   }
@@ -248,25 +338,36 @@ it("reads on in the session in which an owner replaced the root key", async () =
 
 it("asks about a replaced root key once the person opens the page", async () => {
   const east = await organisation(await core.loadCrypto(), "east");
-  const { start, kept } = await browser();
+  const stranger = await (await browser()).start();
+  const seen = async (by: typeof stranger) => {
+    const posts = await by.readPostsOf(east.id, null);
+    return posts.ok ? posts.value.posts[0]?.kind : posts.problem;
+  };
+  expect(await seen(stranger)).toBe("text");
+  const { start } = await browser();
   const api = await start();
   expect(await api.setFollow(east.id, true, "organisation")).toMatchObject({ ok: true });
   expect(await east.replaces()).toBe("done");
-  expect(await api.organisations.readPublicPage(east.id)).toMatchObject({ ok: true });
-  await question(kept, east.id);
+  const read = async () => {
+    const replaced = await api.voice.readReplaced(east.id);
+    if (!replaced.ok) throw new Error(replaced.problem.kind);
+    return replaced.value;
+  };
+  const { asked, last } = await read();
+  const code = asked?.code ?? "";
+  expect(last).toEqual({ code, at: asked?.replacedAt });
+  expect(await api.voice.readOpenQuestions()).toEqual({ ok: true, value: [east.id] });
 
   // The answer holds in the running session.
   expect(await east.keys.replace(east.id)).toBe("done");
   await east.post("East is back.");
-  const newest = async () => {
-    const posts = await api.readPostsOf(east.id, null);
-    return posts.ok ? posts.value.posts[0]?.kind : posts.problem;
-  };
-  expect(await newest()).toBe("unverified");
-  const held = await api.voice.read(east.id);
-  const code = (held.ok && held.value.asked?.code) || "";
+  // Nor does a session go by it that knew the old one from reading alone.
+  expect(await seen(stranger)).toBe("unverified");
+  expect(await seen(api)).toBe("unverified");
   expect(await api.voice.agree(east.id, code)).toEqual({ ok: true, value: true });
-  expect(await newest()).toBe("text");
+  expect(await seen(api)).toBe("text");
+  expect(await read()).toEqual({ asked: null, last });
+  expect(await api.voice.readOpenQuestions()).toEqual({ ok: true, value: [] });
 }, 60_000);
 
 it("asks about a replaced root key once a story needs it", async () => {
@@ -278,8 +379,18 @@ it("asks about a replaced root key once a story needs it", async () => {
   expect(await south.keys.replace(south.id)).toBe("done");
   await south.story("South tells.");
   const { signal } = new AbortController();
-  expect(await api.readStories(south.id, signal)).toMatchObject({ ok: true });
-  await question(kept, south.id);
+  expect(await api.readStories(south.id, signal)).toMatchObject({
+    ok: true,
+    value: { failed: true },
+  });
+  expect(await kept()).toMatchObject({ [south.id]: { asked: { declined: false } } });
+
+  const stranger = await (await browser()).start();
+  const told = await stranger.readStories(south.id, signal);
+  expect(told).toMatchObject({
+    ok: true,
+    value: { failed: false, stories: [{ account: south.id }] },
+  });
 }, 60_000);
 
 it("keeps no root key of a person or of itself on the word of the hub, and reads on", async () => {

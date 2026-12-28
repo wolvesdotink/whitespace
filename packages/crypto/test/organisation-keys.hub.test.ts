@@ -611,7 +611,9 @@ test("an owner who said no to a replacement makes another one, which followers a
   const stolen = (await thief.keys().rootKeys()).get(org) ?? new Uint8Array();
   const code = await owner.keys().nextCode(org);
   expect(await change(owner.keys(), org, "lost")).toBe("asked");
+  expect(await owner.keys().open()).toEqual([org]);
   await owner.keys().decline(org);
+  expect(await owner.keys().open()).toEqual([]);
   // The new key takes the place of the one that the directory shows, whichever it is.
   const sent: Buffer[] = [];
   const before: FetchFunction = async (input, init) => {

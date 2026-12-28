@@ -34,7 +34,7 @@ A member's own post stays signed by the member. Which organisation and project i
 |---|---|---|---|
 | Former editor, honest hub | Refused at once | Refused at once | Refused at once |
 | Former editor working with a dishonest or stolen hub | Until their key is revoked, then only with a receipt time before the revocation | The same, until the voice key is rotated | No need for the editor: the hub can post alone |
-| Former owner | Knows the root key until an organisation can replace it (step 19). The hub's role check stops them until then | The same as A | Nothing left |
+| Former owner | Knows the root key until an owner changes it (step 19). The hub's role check stops them until then | The same as A | Nothing left |
 | Stolen device of an editor | Until the device is revoked or the role ends | The same. The thief may also copy the voice key, which then needs rotation | Until the device is revoked or the role ends |
 | Hub or stolen hub alone | Cannot sign. Can show a false root key to a reader without a pin | The same as A | Can post as every organisation |
 | What a reader verifies | The organisation's root key certified the signer | The same as A | That the hub says so |
@@ -80,7 +80,7 @@ Revoking a voice key therefore goes through a request signed by a current owner'
 
 The voice key is an exception to identity section 6, which forbids exporting a device key **[text]**. It is a software key, encrypted at rest, and never lives in the Secure Enclave.
 
-Rejected: admins hold the root key too. An organisation cannot replace its root key before step 19, so it should have few copies.
+Rejected: admins hold the root key too. Whoever has it decides who posts for the organisation. After a loss only its website helps, so it should have few copies, on the devices of owners.
 
 ### Setting it up
 
@@ -160,7 +160,7 @@ Identity section 20.6 and directory section 8.7 hold the formats and the rules. 
 
 **No change, but another root key.** If the hub shows a follower another root key without a change that leads to it, the app refuses and says so, as for a person today, and never asks.
 
-**Only for organisations.** A person's root key cannot be replaced without the old one. If the hub serves a replacement for a person, the app refuses it as a changed root key and asks nothing. A dishonest hub could otherwise tell a person's followers that the person lost their key. What counts is what kind of account the app knew when it pinned the root key, and not what the hub says then. The app knows the kind from the page on which the person followed. Of a follow that the device did not see, such as one from another device, only the hub's list of follows says it. Known limit: a dishonest hub can call a person an organisation there, and the app then takes a replacement of that person's root key at first contact and asks about a later one.
+**Only for organisations.** A person's root key cannot be replaced without the old one. If the hub serves a replacement for a person, the app refuses it as a changed root key and asks nothing. A dishonest hub could otherwise tell a person's followers that the person lost their key. What counts is what kind of account the app knew when it pinned the root key, and not what the hub says then. The app knows the kind from the page on which the person followed. Of a follow that the device did not see, such as one from another device, only the hub's list of follows says it. Known limit: a dishonest hub can call a person an organisation there, and the app then takes a replacement of that person's root key at first contact and asks about a later one. Of an account whose root key the device does not keep, the app believes the hub that it is an organisation, also in a list (directory section 8.7).
 
 **No voice key is left out.** The hub refuses a change or a replacement that does not name every voice key that no earlier one ended. The current one goes on. So old posts go on verifying for everybody who takes the new root key, whoever made the change. The price: posts that a thief signed with the voice key verify too, until the organisation deletes them. So after a replacement the owner's app says that posts the organisation did not write stay up until it deletes them, and leads to its posts. Rejected: letting an owner leave out the thief's voice keys, because then a thief can leave out the organisation's, and all its old posts stop verifying.
 
@@ -450,7 +450,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 19b | `root-change-hub`: the route for both, the website with the new code, the notification, races, the places kept free for replacements and the limit on voice keys. **Built**: "Another root key" in the README of the organisations module. The apps follow in 19c to 19e | 17, 19a | 450 |
 | 19c | `root-change-keys`: owners' and members' devices, and the root keys that the app keeps. **Built**: `OrganisationKeys` in `packages/crypto/README.md`. The stored viewer state keeps its name, because no replacement gets into it | 19a | 450 |
 | 19d | `root-change-app`: the owner's screens, the question to everybody who can post for the organisation, and the way to the posts a thief may have written. **Built**: the page "The main key" (`/organisation-key/<id>`) in the README of the app | 19b, 19c | 450 |
-| 19e | `root-change-readers`: the question, and the line on the public page | 19b, 19c | 450 |
+| 19e | `root-change-readers`: the question to followers, the line on the public page, and first contact with an organisation whose main key was replaced. **Built**: "The keys of organisations" in the README of the app | 19b, 19c | 450 |
 | 20 | An organisation's export. **Built** | 18 | 400 |
 
 If an app step grows past the limit, split it by screen.
@@ -476,7 +476,7 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Export and deletion by the operator without a signature | Answered as for an unknown account | |
 | Root key and key standing in the directory | Shown. A reader needs them to verify a post | |
 
-Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which the operator turns on with `WS_OPEN_VOICES`. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Following an organisation and the routes of step 4 ask for the same switch. The other routes that act for an organisation do not: they answer 404 because no organisation has an account. It has to be the same in the hub and in `ws-worker`, which does not run beside a hub that opened something else: without the switch the worker passes the project of an account that ended to no organisation. **The switch keeps out what is new, and hides nothing.** A post or story that an organisation published goes with its page whether the switch is on or off. Rejected: leaving the pages of organisations out everywhere without it, as we did first. The hub then took an organisation for a person, and its posts stayed after a moderator had removed its page. The routes stay shut although a voice key alone can publish nothing, because an account is for good: until step 19 a lost or stolen root key cannot be replaced, and an organisation that lost its own could only be closed.
+Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which the operator turns on with `WS_OPEN_VOICES`. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Following an organisation and the routes of step 4 ask for the same switch. The other routes that act for an organisation do not: they answer 404 because no organisation has an account. It has to be the same in the hub and in `ws-worker`, which does not run beside a hub that opened something else: without the switch the worker passes the project of an account that ended to no organisation. **The switch keeps out what is new, and hides nothing.** A post or story that an organisation published goes with its page whether the switch is on or off. Rejected: leaving the pages of organisations out everywhere without it, as we did first. The hub then took an organisation for a person, and its posts stayed after a moderator had removed its page. The routes stay shut although a voice key alone can publish nothing, because an account is for good: an organisation that lost its root key and cannot prove its website can only be closed.
 
 ### Publishing a project
 
@@ -505,7 +505,7 @@ The plan also lets members draft posts together before verification. Drafts shar
 
 ## 6. Questions for the owner
 
-1. **May organisations start to post before a lost or stolen main key can be replaced (step 19)?** The main key is a secret on the owners' devices that proves who the organisation is. Until step 19, only our server keeps out a former owner who still has it. An organisation whose owners all lose their devices can go on posting, but can no longer lock out a stolen device. Recommendation: no. The steps are being built, and an app from before step 19e refuses the posts of an organisation whose main key was replaced.
+1. **From when on may organisations post?** Our recommendation was to wait until a lost or stolen main key can be replaced (step 19). The main key is a secret on the owners' devices that proves who the organisation is. That step is built now. Recommendation: open it once everybody's app has step 19e, because an older one refuses the posts of an organisation whose main key was replaced.
 2. **Should the code an organisation puts on its website be the fingerprint of its main key?** Today it is a random code. With the fingerprint, anyone could check on the website that posts really come from this organisation, even if our server were broken into. The organisation would then have to set up its keys before its page goes public, and one that is verified already would check again. Recommendation: yes.
 3. **When an organisation had to replace a lost main key, must each follower agree before they see its new posts?** Recommendation: yes, with a plain message. Otherwise somebody who breaks into our server could post in its name unnoticed. Followers who do not answer see no new posts.
 4. **May an organisation comment?** Recommendation: not in version 1. The plan names posts and stories only, and it can follow later.
