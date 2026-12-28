@@ -23,7 +23,10 @@ declare namespace NodeJS {
     readonly EXPO_PUBLIC_PROJECTS?: string;
     /** `on` offers following an organisation and posting as one (`src/members/offered.ts`). */
     readonly EXPO_PUBLIC_VOICES?: string;
-    /** The web app's address, whose links a phone app opens and shares. Without it, it does neither. */
+    /**
+     * The web app's address. Its host is the one that passkeys belong to, for good, and a phone
+     * app opens and shares its links. Only the development server runs without it.
+     */
     readonly EXPO_PUBLIC_WEB_APP_URL?: string;
   }
 }

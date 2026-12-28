@@ -111,6 +111,11 @@ const plainOnThisPhone = (config) =>
 
 module.exports = ({ config }) => {
   const { WS_WEB_APP_URL, WS_APP_VERSION, WS_APP_BUILD, WS_PICTURES } = process.env;
+  const { NODE_ENV, EXPO_PUBLIC_WEB_APP_URL } = process.env;
+  // Passkeys belong for good to the host that the build names. `expo export`
+  // and Gradle set NODE_ENV, and the development server does not.
+  if (NODE_ENV === "production" && !EXPO_PUBLIC_WEB_APP_URL)
+    throw new Error("Set EXPO_PUBLIC_WEB_APP_URL to the web app's address, or to http://localhost");
   const host = WS_WEB_APP_URL && new URL(WS_WEB_APP_URL).host;
   return {
     ...config,

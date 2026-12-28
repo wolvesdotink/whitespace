@@ -45,6 +45,10 @@ if [ -n "$android" ]; then
 fi
 
 (cd "$release" && sha256sum --quiet --check SHA256SUMS)
+if has hub && ! grep -rqF "\"https://$APP_HOST\"" "$release/app/_expo"; then
+  echo "setup.sh: the web app in this release was not built for https://$APP_HOST: pack it with this address, see \"Pack the release\" in docs/deploy.md" >&2
+  exit 1
+fi
 chown -R root:root /etc/whitespace
 find /etc/whitespace -type f -exec chmod 600 {} +
 # The path to the public files is open; the secrets are root's, and systemd

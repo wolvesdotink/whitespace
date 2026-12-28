@@ -84,10 +84,10 @@ dig +short hub.example.org app.example.org admin.example.org
 # build machine, in a clean checkout of the commit you want to run
 pnpm install --frozen-lockfile
 mkdir -p ~/releases
-deploy/release.sh https://hub.example.org /media/stick/root.public ~/releases
+deploy/release.sh https://hub.example.org https://app.example.org /media/stick/root.public ~/releases
 ```
 
-The web apps carry the hub's address and root key, so an archive serves this hub alone. It holds the hub's programs, the two apps, the scripts of `deploy`, the public root key, Whitespace's licence and, in `NOTICES.txt`, the licence texts of the free software in the programs.
+The web apps carry the hub's address and root key, and the app its own address, so an archive serves this hub alone. `setup.sh hub` stops if the app was built for another address than `APP_HOST`: its passkeys would belong to a host where it does not run. It holds the hub's programs, the two apps, the scripts of `deploy`, the public root key, Whitespace's licence and, in `NOTICES.txt`, the licence texts of the free software in the programs.
 
 It also holds ffmpeg, which converts videos, under a licence of its own (`ffmpeg-licence.txt`). `deploy/ffmpeg.sh` builds it from the sources it names and keeps it in `target/ffmpeg`, so a release waits for it only when the script or the compiler changed, about two minutes. Its sources lie beside the archive in `whitespace-<version>-ffmpeg-source.tar`. The servers do not need that file. Keep it with the archive: whoever gives the archive to somebody else gives them this file too.
 
@@ -210,7 +210,7 @@ A lost server is set up anew: it holds nothing. Without it, videos play as befor
    ```sh
    # build machine
    export EXPO_PUBLIC_OPS_URL=https://ops.example.org
-   deploy/release.sh https://hub.example.org /media/stick/root.public ~/releases
+   deploy/release.sh https://hub.example.org https://app.example.org /media/stick/root.public ~/releases
    ```
 
 4. Delete `~/whitespace-tools`, copy it anew as in step 1 and run `pack`. Carry `database`, `hub` and the release over as in step 6, and run `setup.sh database` first: it makes the login. Then run `setup.sh hub worker`.
@@ -354,7 +354,7 @@ For each part:
    export EXPO_PUBLIC_PROJECTS=on
    export EXPO_PUBLIC_VOICES=on
    export EXPO_PUBLIC_COLLABORATIONS=on
-   deploy/release.sh https://hub.example.org /media/stick/root.public ~/releases
+   deploy/release.sh https://hub.example.org https://app.example.org /media/stick/root.public ~/releases
    ```
 
    The builds for phones take the same switches, and wait for the hub in the same way.
@@ -505,7 +505,7 @@ Keep the old version with its dates, change the file in `~/whitespace-keys/legal
 
 ```sh
 # build machine
-deploy/release.sh https://hub.example.org /media/stick/root.public ~/releases
+deploy/release.sh https://hub.example.org https://app.example.org /media/stick/root.public ~/releases
 rsync ~/releases/whitespace-<version>.tar.gz root@<hub>:
 ssh root@<hub> 'tar xzf whitespace-<version>.tar.gz && whitespace-<version>/deploy/setup.sh hub worker'
 ```
