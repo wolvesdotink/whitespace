@@ -1,0 +1,8 @@
+appId: ink.wolves.whitespace
+---
+- inputText: ${WORDS}
+- tapOn: ${signIn_submit}
+- extendedWaitUntil:
+    visible:
+      id: tab-profile
+    timeout: 60000

@@ -1,0 +1,11 @@
+# Android ends the app, and the person opens it again.
+appId: ink.wolves.whitespace
+---
+- launchApp:
+    stopApp: true
+    permissions:
+      all: unset
+- extendedWaitUntil:
+    visible:
+      id: tab-profile
+    timeout: 60000

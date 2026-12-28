@@ -1,0 +1,18 @@
+appId: ink.wolves.whitespace
+---
+- extendedWaitUntil:
+    visible: ${welcome_create}
+    timeout: 30000
+- tapOn: ${welcome_create}
+- extendedWaitUntil:
+    visible:
+      id: recovery
+    timeout: 60000
+- scrollUntilVisible:
+    element: ${recovery_show}
+    centerElement: true
+- tapOn: ${recovery_show}
+- extendedWaitUntil:
+    visible:
+      id: recovery-words
+    timeout: 20000

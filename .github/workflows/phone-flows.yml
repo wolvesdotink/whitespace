@@ -1,0 +1,177 @@
+name: Phone flows
+
+# Drives the Android app on an emulator against a real test hub: what neither
+# Jest nor Chromium can see (apps/mobile/e2e/phone/README.md). Each night and
+# by hand, never on a pull request, and nothing waits for it.
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+    inputs:
+      flows:
+        description: Only these flows, such as "sign-up sign-in"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        # Keep the image in step with compose.yaml.
+        image: postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+        env:
+          POSTGRES_USER: whitespace
+          POSTGRES_PASSWORD: whitespace
+          POSTGRES_DB: whitespace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U whitespace -d whitespace"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DATABASE_URL: postgres://whitespace:whitespace@localhost:5432/whitespace
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      WS_TEST_HUB_BIN: ${{ github.workspace }}/target/debug/examples/test_hub
+      EXPO_NO_TELEMETRY: "1"
+      MAESTRO_CLI_NO_ANALYTICS: "true"
+      MAESTRO_DISABLE_UPDATE_CHECK: "true"
+      # As in android.yml, which says where they come from.
+      NDK_SHA256: 33e16af1a6bbabe12cad54b2117085c07eab7e4fa67cdd831805f0e94fd826c1
+      GRADLE_SHA256: 2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb
+      # The digest is the one GitHub gives for the release archive.
+      MAESTRO_VERSION: 2.14.0
+      MAESTRO_SHA256: 8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500
+      # The newest Android that the app names as its target.
+      ANDROID_IMAGE: system-images;android-36;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      # The app of an earlier run, if nothing changed that it is made of.
+      - name: Look for the app
+        id: app
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app.apk
+          key: >-
+            phone-flows-app-${{ env.NDK_SHA256 }}-${{ hashFiles(
+            'apps/mobile/**', '!apps/mobile/e2e/**', '!apps/mobile/**/__tests__/**', '!apps/mobile/**/*.md',
+            'apps/mobile/e2e/phone/build-android.sh', 'apps/mobile/e2e/phone/hub.json',
+            'packages/**', '!packages/*/test/**', '!packages/**/*.md',
+            'crates/ws-native/**', 'crates/ws-ffi/**', 'crates/ws-crypto/**', 'crates/ws-protocol/**',
+            'crates/ws-mls/**', 'crates/ws-video/**', '!crates/*/tests/**', '!crates/**/*.md',
+            'pnpm-lock.yaml', 'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: client-e2e
+          save-if: false
+      - name: Install the emulator, Maestro and the dependencies, and build the test hub
+        env:
+          CACHED: ${{ steps.app.outputs.cache-hit }}
+        run: |
+          # Else avdmanager writes the phone to a folder where the emulator does
+          # not look.
+          export ANDROID_AVD_HOME=$RUNNER_TEMP/phones
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          fetch() { curl --proto '=https' --tlsv1.2 --retry 4 --retry-all-errors -sSfL -o "$2" "$1" && echo "$3  $2" | sha256sum --check --strict; }
+          mkdir "$RUNNER_TEMP/tools"
+          (
+            set -euo pipefail
+            cd "$RUNNER_TEMP/tools"
+            fetch "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip" \
+              maestro.zip "$MAESTRO_SHA256"
+            unzip -q maestro.zip
+            rm maestro.zip
+            if [ "$CACHED" != true ]; then
+              ndk=$ANDROID_HOME/ndk/27.1.12297006
+              fetch https://dl.google.com/android/repository/android-ndk-r27b-linux.zip ndk.zip "$NDK_SHA256"
+              unzip -q ndk.zip
+              rm ndk.zip
+              mkdir -p "$ANDROID_HOME/ndk"
+              rm -rf "$ndk"
+              mv -T android-ndk-r27b "$ndk"
+            fi
+          ) > "$RUNNER_TEMP/tools.log" 2>&1 &
+          tools=$!
+          (
+            set -euo pipefail
+            # Without KVM the emulator is too slow to use.
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+              sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            bin=$ANDROID_HOME/cmdline-tools/latest/bin
+            mkdir "$ANDROID_AVD_HOME"
+            (yes || true) | "$bin/sdkmanager" --install emulator platform-tools "$ANDROID_IMAGE"
+            echo no | "$bin/avdmanager" create avd --name flows --package "$ANDROID_IMAGE" --device pixel_6
+          ) > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator=$!
+          pnpm install --frozen-lockfile
+          rustup toolchain install
+          rustup target add x86_64-linux-android
+          cargo build --locked -p ws-api --example test_hub
+          wait "$tools" || { cat "$RUNNER_TEMP/tools.log"; exit 1; }
+          wait "$emulator" || { tail -n 50 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          {
+            echo "$RUNNER_TEMP/tools/maestro/bin"
+            echo "$ANDROID_HOME/platform-tools"
+          } >> "$GITHUB_PATH"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        if: steps.app.outputs.cache-hit != 'true'
+      - name: Build the app
+        if: steps.app.outputs.cache-hit != 'true'
+        run: ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006 apps/mobile/e2e/phone/build-android.sh .
+      # At once, so that a flow that fails does not cost the app.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          path: app.apk
+          key: ${{ steps.app.outputs.cache-primary-key }}
+      - name: Start the phone
+        timeout-minutes: 10
+        run: |
+          nohup "$ANDROID_HOME/emulator/emulator" -avd flows -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 3 > "$RUNNER_TEMP/phone.log" 2>&1 &
+          phone=$!
+          until [ "$(adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ]; do
+            kill -0 "$phone" || { cat "$RUNNER_TEMP/phone.log"; exit 1; }
+            sleep 1
+          done
+          # The keyboard shows, as on a phone without keys.
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+          adb install app.apk
+      - name: Run the flows
+        timeout-minutes: 30
+        env:
+          FLOWS: ${{ inputs.flows }}
+        # Unquoted, for a list of names.
+        run: pnpm --filter @whitespace/mobile test:phone $FLOWS
+      - name: Keep the report and what failed
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phone-flows-android
+          path: |
+            apps/mobile/e2e/output/phone
+            ${{ runner.temp }}/phone.log
+          if-no-files-found: ignore
+          retention-days: 7

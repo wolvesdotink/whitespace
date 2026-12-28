@@ -3,7 +3,9 @@
 // Without those settings the app has no version of its own and opens no web
 // address.
 
-const { withAndroidManifest } = require("expo/config-plugins");
+const { mkdir, writeFile } = require("node:fs/promises");
+const { join } = require("node:path");
+const { AndroidConfig, withAndroidManifest, withDangerousMod } = require("expo/config-plugins");
 
 const catalogue = (language) => require(`../../packages/i18n/messages/phone/${language}.json`);
 
@@ -57,6 +59,33 @@ const withoutCameraToo = (config) =>
     return mod;
   });
 
+/**
+ * For the flows on an emulator (e2e/phone): the test hub speaks plain HTTP at
+ * the phone's own address, which a release build refuses. Every other address
+ * stays closed to plain HTTP.
+ */
+const hubOnThisPhone = (config) =>
+  withDangerousMod(
+    withAndroidManifest(config, (mod) => {
+      const app = AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
+      app.$["android:networkSecurityConfig"] = "@xml/network_security_config";
+      return mod;
+    }),
+    [
+      "android",
+      async (mod) => {
+        const folder = join(mod.modRequest.platformProjectRoot, "app/src/main/res/xml");
+        await mkdir(folder, { recursive: true });
+        const rule =
+          '<network-security-config><domain-config cleartextTrafficPermitted="true">' +
+          '<domain includeSubdomains="false">127.0.0.1</domain>' +
+          "</domain-config></network-security-config>\n";
+        await writeFile(join(folder, "network_security_config.xml"), rule);
+        return mod;
+      },
+    ],
+  );
+
 module.exports = ({ config }) => {
   const { WS_WEB_APP_URL, WS_APP_VERSION, WS_APP_BUILD, WS_PICTURES } = process.env;
   const host = WS_WEB_APP_URL && new URL(WS_WEB_APP_URL).host;
@@ -99,6 +128,7 @@ module.exports = ({ config }) => {
         },
       ],
       withoutCameraToo,
+      ...(process.env.WS_HUB_ON_THIS_PHONE ? [hubOnThisPhone] : []),
     ],
     locales: { en: locale("en"), de: locale("de") },
   };
