@@ -23,6 +23,7 @@ import {
   organisationSupportHref,
   RECEIVE_PATH,
   RECEIVED_PATH,
+  UNDER_WAY_HREF,
 } from "./routes";
 import { SupportersPanel } from "./Supporters";
 import { useRead } from "./useRead";
@@ -61,7 +62,7 @@ export function MoneyPanel({ api, disabled }: { api: AccountApi; disabled: boole
       {api.money.underWay() !== null && (
         <PillButton
           label={intl.formatMessage({ id: "money.payment.title" })}
-          {...linkTo("/from-provider/support")}
+          {...linkTo(UNDER_WAY_HREF)}
           disabled={disabled}
         />
       )}

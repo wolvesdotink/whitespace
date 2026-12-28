@@ -228,7 +228,13 @@ const NODE_MESSAGES = {
 
 /** What other modules refuse to who asks for the money of an organisation. */
 type OrganisationMoney = "device_too_new" | "organisation_not_found";
-type OwnRefusal = "page_not_public" | "receive_first" | "no_goal" | "no_page" | "not_kept";
+type OwnRefusal =
+  | "page_not_public"
+  | "receive_first"
+  | "no_goal"
+  | "no_page"
+  | "not_kept"
+  | "part_closed";
 
 /** The refusals of a request about money that a person can meet. */
 const PAYMENT_MESSAGES = {
@@ -251,12 +257,17 @@ const PAYMENT_MESSAGES = {
   goal_ended: "money.error.goalEnded",
   goal_words_invalid: "money.error.goalWords",
   goal_words_removed: "money.error.goalWordsRemoved",
-  // The app's own: see `startReceiving`, `acceptShare`, `raise` and `pay` in money/api.ts and the form.
+  paid_work_closed: "collaborations.error.paidWorkClosed",
+  part_not_found: "money.error.partGone",
+  part_paid: "money.error.partPaid",
+  parts_limit_reached: "money.error.partsLimit",
+  // The app's own: see `startReceiving`, `acceptShare`, `raise`, `pay` and `payPart` in money/api.ts and the form.
   page_not_public: "money.error.pageNotPublic",
   receive_first: "money.error.receiveFirst",
   no_goal: "money.error.noGoal",
   no_page: "money.give.noPage",
   not_kept: "money.give.notKept",
+  part_closed: "money.error.partClosed",
 } as const satisfies Partial<
   Record<PaymentProblemCode | OrganisationMoney | OwnRefusal, MessageId>
 >;
@@ -269,6 +280,8 @@ const COLLABORATION_MESSAGES = {
   terms_changed: "collaborations.error.termsChanged",
   last_day_passed: "collaborations.error.lastDay",
   version_limit_reached: "collaborations.error.versionLimit",
+  price_fixed: "collaborations.error.priceFixed",
+  paid_work_closed: "collaborations.error.paidWorkClosed",
   invalid_title: "collaborations.error.text",
   invalid_terms: "collaborations.error.text",
   invalid_note: "collaborations.error.text",
@@ -287,6 +300,7 @@ const COLLABORATION_MESSAGES = {
   part_not_found: "collaborations.error.partGone",
   draft_waits: "collaborations.error.draftWaits",
   part_live: "collaborations.error.partLive",
+  missing_partnership_label: "collaborations.error.missingLabel",
   draft_not_found: "collaborations.error.draftGone",
   // The app's own: `not_reachable` of a draft, see `collaborationRefusal`, and see collaborations/api.ts.
   draft_not_reachable: "collaborations.error.draftNotReachable",
@@ -300,6 +314,13 @@ const COLLABORATION_MESSAGES = {
   no_rounds_left: "collaborations.error.noRounds",
   // The posts module's, for a draft that its author publishes.
   draft_not_approved: "collaborations.error.notApproved",
+  part_not_paid: "collaborations.error.partNotPaid",
+  part_disputed: "collaborations.error.partDisputed",
+  part_open: "collaborations.error.partOpen",
+  // The app's own: see `refusalOf` in collaborations/PartDraftScreen.tsx.
+  part_over: "collaborations.error.partOver",
+  // The app's own: `draft_not_approved` of a part with a price, see collaborations/DraftScreen.tsx.
+  part_money_away: "collaborations.error.partMoneyAway",
   // The app's own: see `sendRequest` in collaborations/api.ts.
   cannot_ask: "collaborations.error.cannotAsk",
   // The app's own: see `readThread` there.
@@ -311,6 +332,8 @@ const COLLABORATION_MESSAGES = {
     | "draft_not_reachable"
     | "figures_not_reachable"
     | "part_post_gone"
+    | "part_over"
+    | "part_money_away"
     | "story_mention_refused"
     | "draft_not_approved"
     | "cannot_ask"

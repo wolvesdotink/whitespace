@@ -278,6 +278,8 @@ export type StoryShown =
       /** Read as a string, as a comment's. */
       readonly state: string;
       readonly markedAsAd: boolean;
+      /** The organisation that paid for it, by id. */
+      readonly paidBy?: string;
       readonly delisted: readonly string[];
       readonly recordings: CasePostRead["recordings"];
     }

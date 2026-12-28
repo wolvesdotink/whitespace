@@ -11,6 +11,7 @@ import {
   maxUnixSeconds,
   type RootKey,
   readPost,
+  StaffClient,
   signInWithPhrase,
   toBase64Url,
   toHex,
@@ -483,4 +484,29 @@ describe("protocol times at the JavaScript bound", () => {
       "invalid_input",
     );
   });
+});
+
+test("a moderator's read of a post says who paid for it, and nobody where it does not verify", async () => {
+  const signer = crypto
+    .generateStaffKey()
+    .staffSigner({ hubRootKey: f.hubRootKey, staffId: "5f".repeat(16) });
+  const read = async (postId: string) => {
+    const body = {
+      ...{ author: toHex(f.account), state: "published", manifest: null, delisted: [] },
+      post: toBase64Url(f.active.post),
+      record: toBase64Url(f.active.record),
+      directory: { key_standings: [toBase64Url(f.active.standing)], hub_key_certificates: [] },
+      paid_by: "0b".repeat(16),
+    };
+    const fetch = async () => Response.json(body);
+    const staff = new StaffClient({ baseUrl: "https://hub.example", signer, fetch });
+    const directory = createApiClient({ baseUrl: "https://hub.example", fetch });
+    const author = toHex(f.account);
+    const viewer = ready();
+    return staff.casePost({ caseId: "9a".repeat(16), postId, author, viewer, directory });
+  };
+  const paid = await read(f.active.postIdText);
+  expect([paid.read.kind, paid.paidBy]).toEqual(["verified", "0b".repeat(16)]);
+  const other = await read("01".repeat(33));
+  expect([other.read.kind, other.paidBy]).toEqual(["unverified", undefined]);
 });

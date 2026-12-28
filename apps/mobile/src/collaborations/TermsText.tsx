@@ -66,7 +66,8 @@ function linesOf(terms: CollaborationTerms, intl: IntlShape, who: Who): Line[] {
   ];
 }
 
-function paid(
+/** Who pays, what the platform keeps, and what a price means for the project. */
+export function paid(
   { payer, commissionRate }: NonNullable<CollaborationTerms["payment"]>,
   intl: IntlShape,
   who: Who,
@@ -183,6 +184,19 @@ function PartPanel({
   );
 }
 
+/** What a price says to its reader: what the platform keeps of it, and what is left for `name`, `null` for the reader. */
+export function priceWords(intl: IntlShape, price: number, rate: number, name: string | null) {
+  const { kept, left } = shares(price, rate);
+  const money = {
+    amount: euros(intl, price),
+    kept: euros(intl, kept),
+    left: euros(intl, left),
+  };
+  return name === null
+    ? intl.formatMessage({ id: "collaborations.terms.priceYou" }, money)
+    : intl.formatMessage({ id: "collaborations.terms.price" }, { ...money, who: name });
+}
+
 /** What a part is, who delivers it, what it shows, until when it goes live, and its price. */
 export function PartWords({
   part: { kind, by, lastDay, shows, price },
@@ -197,12 +211,6 @@ export function PartWords({
   const intl = useIntl();
   const name = who(by);
   const day = dateOf(intl, lastDay);
-  const { kept, left } = shares(price ?? 0, payment?.commissionRate ?? 0);
-  const money = {
-    amount: euros(intl, price ?? 0),
-    kept: euros(intl, kept),
-    left: euros(intl, left),
-  };
   return (
     <>
       <Text variant="label" level={3}>
@@ -214,13 +222,7 @@ export function PartWords({
       <Text tone="muted">
         {intl.formatMessage({ id: "collaborations.terms.partUntil" }, { day })}
       </Text>
-      {price !== null && (
-        <Text>
-          {name === null
-            ? intl.formatMessage({ id: "collaborations.terms.priceYou" }, money)
-            : intl.formatMessage({ id: "collaborations.terms.price" }, { ...money, who: name })}
-        </Text>
-      )}
+      {price !== null && <Text>{priceWords(intl, price, payment?.commissionRate ?? 0, name)}</Text>}
       {kind === "story" && (
         <Text tone="muted">{intl.formatMessage({ id: "collaborations.terms.storyKept" })}</Text>
       )}

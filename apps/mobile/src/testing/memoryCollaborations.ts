@@ -204,12 +204,14 @@ function memorySide(
           sharesFigures: input.shares_figures,
           title,
           agreed,
-          parts: input.parts.map(({ last_day: lastDay, ...part }) => ({
+          parts: input.parts.map(({ last_day: lastDay, price = null, ...part }) => ({
             ...part,
             lastDay,
-            price: null,
+            price,
           })),
-          payment: null,
+          payment: input.payer
+            ? { payer: input.payer, commissionRate: parts.get(request)?.commission ?? 0 }
+            : null,
         };
         const version = {
           number,
@@ -266,6 +268,15 @@ function memorySide(
       const stand = structuredClone(parts.get(request) ?? none);
       return (await hub.queued<PartsStand>("readParts")) ?? { ok: true, value: stand };
     },
+    takeBackMoney: (request, number, at) =>
+      write(
+        "takeBackMoney",
+        `POST /collaborations/requests/${request}/parts/return ${number} ${at}`,
+        () => {
+          const part = parts.get(request)?.parts[at];
+          if (part !== undefined) part.money = "returned";
+        },
+      ),
     readDraft: async ({ request, draft, author }) => {
       hub.requests.push(`GET /collaborations/requests/${request}/drafts/${draft} by ${author}`);
       const read = drafts.get(draft);

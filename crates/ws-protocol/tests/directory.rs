@@ -8,6 +8,7 @@ use support::directory::*;
 use support::{DAY, NOW};
 use ws_crypto::SigningKey;
 use ws_protocol::comment::{Comment, CommentRecord};
+use ws_protocol::figures::FiguresRecord;
 use ws_protocol::{
     AccountId, ContentId, Error, Extension, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole,
     UnixTime,
@@ -241,6 +242,29 @@ fn standing_is_resolved_at_the_time_of_post_verification() {
         t(later),
     );
     assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
+}
+
+/// The likes and views that the hub signed reach a side of the work through the
+/// keys its device knows, for the post it asked about alone.
+#[test]
+fn chain_from_hub_root_to_the_figures_of_a_post() {
+    let post = ContentId::of(b"a post");
+    let signed_by = |key: &str| {
+        let record = FiguresRecord::new(post, account(), (12, 340), t(NOW));
+        record.sign(&dkey(key)).unwrap().as_bytes().to_vec()
+    };
+    let mut state = state();
+    let mut read = |record: &[u8], asked: &ContentId| {
+        let shown = state.verify_figures(record, asked, &account(), t(NOW))?;
+        let shown = shown.contents();
+        Ok((shown.likes(), shown.views(), shown.taken_at()))
+    };
+    let record = signed_by("hub-media");
+    assert_eq!(read(&record, &post), Ok((12, 340, t(NOW))));
+    let other = ContentId::of(b"another post");
+    assert_eq!(read(&record, &other), Err(Error::PublicationMismatch));
+    let of_a_device = signed_by("device");
+    assert_eq!(read(&of_a_device, &post), Err(Error::WrongSigner));
 }
 
 /// A comment by `device` on one fixed post, received at `received`,

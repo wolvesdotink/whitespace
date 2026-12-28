@@ -840,6 +840,7 @@ export const collaborationProblemCodes = [
   "draft_changed",
   "no_rounds_left",
   "part_live",
+  "missing_partnership_label",
   "draft_used",
   "figures_agreed",
   "page_not_public",

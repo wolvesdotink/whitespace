@@ -350,7 +350,7 @@ Whether erasure and the retention duty can both be met is a question for the law
 | Each transfer and reversal | The ledger | On the recipient's account too |
 | The sums of a year | Nothing: added up from the ledger when somebody reads them | Its papers for the recipient show only the transfers, and what it paid to their bank |
 
-**The yearly summary** is built for people and, on the hub, for the owners of an organisation. A recipient reads, for each year and month, what came in, the provider's fee, the commission, what went back and what was sent to their account at the provider, and saves it as a table (CSV) that spreadsheet programs open. It names no giver. Money that goes back counts in the month in which it goes back. The payments module's README says how each movement counts.
+**The yearly summary** is built for people and, on the hub, for the owners of an organisation. A recipient reads, for each year and month, what came in as support and for parts of collaborations, the provider's fee, the commission, what went back and what was sent to their account at the provider, and saves it as a table (CSV) that spreadsheet programs open. It names no giver. Money that goes back counts in the month in which it goes back. The payments module's README says how each movement counts.
 
 Rejected: asking for the VAT ID and whether somebody is a business at the hub too, which people would fill in twice and which could contradict the provider. The owner confirms this one: it means that a second provider has to bring these fields or the hub has to ask then. Rejected: a PDF, from which an adviser would copy the numbers by hand.
 

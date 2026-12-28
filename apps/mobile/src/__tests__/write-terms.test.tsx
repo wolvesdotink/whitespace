@@ -1,7 +1,7 @@
 // Writing a version of the terms: what the form begins with, what it asks
 // for, what it sends, and what becomes of a draft when something else happens.
 
-import type { CollaborationTerms, TermsRead, TermsVersion } from "@whitespace/crypto";
+import type { CollaborationTerms, TermsPart, TermsRead, TermsVersion } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import type { TermsInput } from "../collaborations/api";
@@ -53,8 +53,19 @@ const version = (
   };
 };
 
-function hub(versions: TermsVersion[], of: Partial<TermsRead> = {}) {
+/** With `commission` the hub is open for paid work. */
+function hub(
+  versions: TermsVersion[],
+  of: Partial<TermsRead> = {},
+  commission: number | null = null,
+) {
   const memory = memoryApi({
+    parts: new Map([
+      [
+        REQUEST,
+        { paid_work_open: commission !== null, holds: of.holds ?? null, parts: [], commission },
+      ],
+    ]),
     profiles: new Map([
       [OWN, profileOf(OWN, "quill", "Quill")],
       [MIRA, profileOf(MIRA, "mira", "Mira")],
@@ -290,4 +301,118 @@ it("offers no new version over one this app cannot show", async () => {
   });
   await screen.findByText(/This app cannot show version 2/);
   expect(screen.queryByRole("button", { name: en["collaborations.write.new"] })).toBeNull();
+});
+
+/** Mira delivers, and the organisation for which the reader writes pays. */
+const PAID = {
+  parts: [{ ...TERMS.parts[0], price: 40_000 } as TermsPart],
+  payment: { payer: "second", commissionRate: 500 } as const,
+};
+const PAYS = { organisations: { first: false, second: true } };
+
+it.each([
+  ["on a hub that takes none", PAYS, null],
+  ["where nobody is an organisation", {}, 500],
+] as const)("asks for no price %s", async (_, of, commission) => {
+  await open(hub([version()], of, commission));
+  expect(screen.queryByTestId("part-price")).toBeNull();
+  expect(screen.queryByTestId("terms-commission")).toBeNull();
+});
+
+it("says what is kept of a price before it sends it", async () => {
+  const memory = hub([version()], PAYS, 500);
+  await open(memory);
+  expect(screen.getByTestId("terms-commission")).toHaveTextContent(
+    /^Your side pays.* keeps 5% of it as its commission\..* the project becomes public\..*7 days first\.$/,
+  );
+  await enter("part-price", "5");
+  expect(screen.getByText(/Write an amount from €10\.00 to €2,000\.00/)).toBeOnTheScreen();
+  expect(sends(2)).toBeDisabled();
+  await enter("part-price", "400");
+  expect(
+    screen.getByText(/keeps €20\.00 of that.*Mira.*: €380\.00 less the fee/),
+  ).toBeOnTheScreen();
+  await press("Send version 2");
+  await waitFor(() => expect(memory.written).toHaveLength(1));
+  expect(memory.written[0]).toMatchObject({ payer: "second", parts: [{ price: 40_000 }] });
+});
+
+it("keeps the field of a price that the person takes out on a hub that closed meanwhile", async () => {
+  const memory = hub([version(PAID)], PAYS, 500);
+  await open(memory);
+  memory.queue("writeTerms", refused({ kind: "collaboration", code: "paid_work_closed" }));
+  const stand = memory.world.parts.get(REQUEST);
+  if (stand === undefined) throw new Error("no parts");
+  memory.world.parts.set(REQUEST, { ...stand, paid_work_open: false, commission: null });
+  await press("Send version 2");
+  await waitFor(() => expect(screen.queryByTestId("terms-commission")).toBeNull());
+  await enter("part-price", "");
+  expect(screen.getByTestId("part-price")).toBeOnTheScreen();
+  await press("Send version 2");
+  await waitFor(() => expect(memory.written).toHaveLength(2));
+  expect(memory.written[1]?.parts[0]?.price).toBeUndefined();
+});
+
+it("sends no price for a part of the side that pays", async () => {
+  const memory = hub([version(PAID)], PAYS, 500);
+  await open(memory);
+  expect(screen.getByTestId("part-price")).toHaveDisplayValue("400");
+  await choose(within(screen.getByTestId("part-by")), en["collaborations.write.you"]);
+  expect(screen.getByText(en["collaborations.write.noPrice"])).toBeOnTheScreen();
+  await press("Send version 2");
+  await waitFor(() => expect(memory.written).toHaveLength(1));
+  expect(memory.written[0]?.payer).toBeUndefined();
+  expect(memory.written[0]?.parts[0]?.price).toBeUndefined();
+});
+
+it("lets the writer choose who pays between two organisations", async () => {
+  const both = { organisations: { first: true, second: true } };
+  const memory = hub([version()], both, 500);
+  await open(memory);
+  await choose(within(screen.getByTestId("part-by")), en["collaborations.write.you"]);
+  await enter("part-price", "10,50");
+  await choose(within(screen.getByTestId("terms-payer")), en["collaborations.write.you"]);
+  expect(screen.queryByTestId("part-price")).toBeNull();
+  await choose(within(screen.getByTestId("terms-payer")), en["collaborations.write.otherSide"]);
+  await press("Send version 2");
+  await waitFor(() => expect(memory.written).toHaveLength(1));
+  expect(memory.written[0]).toMatchObject({ payer: "first", parts: [{ price: 1050 }] });
+});
+
+it("asks before it replaces prices that came while the person wrote", async () => {
+  const memory = hub([version()], PAYS, 500);
+  await open(memory);
+  memory.queue("writeTerms", refused({ kind: "collaboration", code: "terms_changed" }));
+  const read = memory.world.terms.get(REQUEST);
+  if (read === undefined) throw new Error("no terms");
+  const versions = [version({ ...PAID, number: 2 }), version()];
+  memory.world.terms.set(REQUEST, { ...read, versions });
+  await press("Send version 2");
+  await screen.findByTestId("terms-newer");
+  await press("Send version 3");
+  expect(await screen.findByTestId("confirm-question")).toHaveTextContent(
+    "Version 2 has a price that your version does not have: €400.00. Send yours without it?",
+  );
+  expect(memory.written).toHaveLength(1);
+  // With the same price nothing is lost, so nothing asks.
+  await enter("part-price", "400");
+  expect(screen.queryByTestId("confirm-question")).toBeNull();
+  await enter("part-price", "");
+  await press("Send version 3");
+  await press("Send version 3");
+  await waitFor(() => expect(memory.written).toHaveLength(2));
+  expect(memory.written[1]?.payer).toBeUndefined();
+});
+
+it("replaces no version that came meanwhile and that this app cannot show", async () => {
+  const memory = hub([version()]);
+  await open(memory);
+  memory.queue("writeTerms", refused({ kind: "collaboration", code: "terms_changed" }));
+  const read = memory.world.terms.get(REQUEST);
+  if (read === undefined) throw new Error("no terms");
+  const versions = [version({}, { terms: null, number: 2 }), version()];
+  memory.world.terms.set(REQUEST, { ...read, versions });
+  await press("Send version 2");
+  await screen.findByTestId("terms-newer");
+  expect(sends(3)).toBeDisabled();
 });

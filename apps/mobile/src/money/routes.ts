@@ -5,6 +5,15 @@ export const RECEIVE_PATH = "/receive-money";
 /** Where a person supports the platform itself. */
 export const PLATFORM_PATH = "/support-platform";
 
+/**
+ * The payment under way on this device. The provider sends the browser back to the same address
+ * without `of`, which then shows the part that the tab left to pay for.
+ */
+export const UNDER_WAY_HREF: Href = {
+  pathname: "/from-provider/support",
+  params: { of: "account" },
+};
+
 /** What the account got, what it gave, and what it gives each month. */
 export const RECEIVED_PATH = "/support-received";
 export const GIVEN_PATH = "/support-given";

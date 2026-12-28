@@ -290,8 +290,15 @@ export function speaking({ unreadVoice, language }: Spoken, voice: Speaker | nul
   return { voice, unreadVoice: null, language: same ? language : undefined };
 }
 
-/** The part of a collaboration that a store writes for, and the organisation that delivers it, if one does. */
-export type PartToDeliver = PartOfTerms & { readonly organisation: string | null };
+/**
+ * The part of a collaboration that a store writes for, the organisation that
+ * delivers it, if one does, and whether the other side pays for it. Then its
+ * draft says that it is advertising, whatever the person chose.
+ */
+export type PartToDeliver = PartOfTerms & {
+  readonly organisation: string | null;
+  readonly isPaid: boolean;
+};
 
 /** What a sign-out learns from giving up the pending post first. */
 export type SignOutGate = { readonly ok: true } | { readonly ok: false; readonly problem: Problem };
@@ -741,7 +748,7 @@ export class DraftStore {
           {
             text,
             language,
-            paidPartnership,
+            paidPartnership: paidPartnership || this.#part?.isPaid === true,
             photos: this.#composed(),
             recording: recording && this.#recording.composed(recording),
             places: placesOfNew(pages),

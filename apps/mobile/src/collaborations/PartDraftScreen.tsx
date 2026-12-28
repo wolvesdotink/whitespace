@@ -12,7 +12,7 @@ import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 import { StoryWriter } from "../stories/StoryWriter";
 import { ActsFor } from "./ActsFor";
-import { isApproved, type PartsShown, partKey, readParts } from "./parts";
+import { isApproved, isLate, type PartsShown, partKey, readParts } from "./parts";
 import { partsPath } from "./routes";
 import { whoOf } from "./TermsScreen";
 import { PartWords } from "./TermsText";
@@ -30,6 +30,12 @@ function refusalOf({ shown, parts }: PartsShown, at: number): Problem | null {
   const part = parts[at];
   if (shown.removed) return { kind: "collaboration", code: "request_removed" };
   if (part === undefined || !part.isOwn) return { kind: "collaboration", code: "part_not_found" };
+  if (part.money === "not_paid") return { kind: "collaboration", code: "part_not_paid" };
+  if (part.money === "disputed") return { kind: "collaboration", code: "part_disputed" };
+  if (part.money === "returned") return { kind: "collaboration", code: "part_over" };
+  if (part.money === "released") return { kind: "collaboration", code: "part_live" };
+  if (part.money === "paid" && isLate(part))
+    return { kind: "collaboration", code: "last_day_passed" };
   const [newest] = part.drafts;
   if (newest === undefined) return null;
   if (newest.live_at != null) return { kind: "collaboration", code: "part_live" };
@@ -84,9 +90,11 @@ function Writer({
   const who = whoOf(shown, intl, "collaborations.terms.nobody");
   const part = parts[at]?.part;
   const payment = parts[at]?.payment ?? null;
+  const isPaid = part?.price != null;
   const newest = parts[at]?.drafts[0];
   const [post, story] = useMemo(() => {
-    const to = { request, number: holds ?? 0, part: at, organisation };
+    const isPaid = parts[at]?.part.price != null;
+    const to = { request, number: holds ?? 0, part: at, organisation, isPaid };
     const key = partKey(request, parts, at);
     const { partDrafts, partStories } = storesFor(api);
     return parts[at]?.part.kind === "story"
@@ -109,8 +117,8 @@ function Writer({
     </>
   );
   return post === null ? (
-    <StoryWriter api={api} part={{ store: story, about, leave, organisation }} />
+    <StoryWriter api={api} part={{ store: story, about, isPaid, leave, organisation }} />
   ) : (
-    <ComposeScreen api={api} part={{ store: post, about, leave }} />
+    <ComposeScreen api={api} part={{ store: post, about, isPaid, leave }} />
   );
 }
