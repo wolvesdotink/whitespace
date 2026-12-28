@@ -294,7 +294,9 @@ it("says of a deleted account what only the hub says, and not whether the terms 
   const memory = hub([version(1, {}, { signatures: { first: "gone", second: "verified" } })]);
   memory.world.profiles.delete(MIRA);
   await open(memory);
-  expect(state()).toHaveTextContent(/the other side signed this version\. The account is deleted/);
+  expect(state()).toHaveTextContent(
+    /“The other side” signed this version\. The account is deleted/,
+  );
   expect(state()).not.toHaveTextContent(/hold/);
 });
 

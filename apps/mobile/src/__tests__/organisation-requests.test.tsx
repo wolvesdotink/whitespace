@@ -23,6 +23,7 @@ import type { VoiceApi } from "../voice/api";
 
 jest.mock("../collaborations/offered", () => ({ COLLABORATIONS_OFFERED: true }));
 jest.mock("../members/offered", () => ({ VOICES_OFFERED: true }));
+jest.mock("../messages/offered", () => ({ MESSAGES_OFFERED: true }));
 
 let mockApi: AccountApi | null = null;
 jest.mock("../session/SessionProvider", () => ({ useAccountApi: () => mockApi }));
@@ -345,6 +346,22 @@ it("offers to report for the organisation what it can answer no more", async () 
   await press(en["collaborations.ended.open"]);
   await follow(`Report the request ${inSentence("Old Mill")}`);
   expect(screen).toHavePathnameWithParams(`/report/request/${NOA}?organisation=${HARBOUR}`);
+});
+
+it("says to a member who hides who of a request still sees them, and what they are taken out of", async () => {
+  const { api } = hub("member");
+  await renderScreens(api, { index: () => <OrganisationScreen api={api} id={HARBOUR} /> });
+  await press(en["organisation.hide"]);
+  const question = await screen.findByTestId("confirm-question");
+  await waitFor(() =>
+    expect(question).toHaveTextContent(new RegExp(en["organisation.hideThreads"])),
+  );
+  await press(en["organisation.hide"]);
+  await waitFor(() =>
+    expect(screen.getByTestId("organisation-note")).toHaveTextContent(
+      new RegExp(en["organisation.hiddenInRequests"]),
+    ),
+  );
 });
 
 it("offers to report the terms that the other side wrote for the organisation", async () => {
