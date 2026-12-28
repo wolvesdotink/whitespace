@@ -60,6 +60,7 @@ const SENTENCES: Record<StaffAction, AdminMessageId> = {
   order_answer: "log.action.order_answer",
   order_silence: "log.action.order_silence",
   order_end: "log.action.order_end",
+  crime_report: "log.action.crime_report",
   information_enter: "log.action.information_enter",
   information_answer: "log.action.information_answer",
   information_silence: "log.action.information_silence",

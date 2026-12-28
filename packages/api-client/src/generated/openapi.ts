@@ -2818,6 +2818,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/cases/{case_id}/crime-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Note that the case was reported to the police or another authority.
+         *     Requires `moderate`.
+         * @description The hub sends nothing: a moderator did, by phone or mail (article 18 of the
+         *     Digital Services Act). Staff read the note in the case and nobody else
+         *     learns of it, neither the author nor a reporter. Writes `crime_report` to
+         *     the staff log. The same note again gets the first, and another stands beside
+         *     it, such as one with the number that the office gave later.
+         */
+        post: operations["note_crime_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/cases/{case_id}/decision": {
         parameters: {
             query?: never;
@@ -8216,6 +8241,11 @@ export interface components {
             complaints_left_to?: string[];
             /** @description What the case names. */
             content: components["schemas"]["ContentRef"];
+            /**
+             * @description What moderators told the police about the case, the first note first.
+             *     Absent when nothing was noted.
+             */
+            crime_reports?: components["schemas"]["CrimeReportView"][];
             decision?: components["schemas"]["DecisionView"] | null;
             /**
              * @description The pictures of the content that a list of known pictures of child abuse
@@ -9685,6 +9715,38 @@ export interface components {
              *     or emoji, same character rules as a display name.
              */
             name: string;
+        };
+        /** @description What a moderator told the police or another authority about a case. */
+        CrimeReport: {
+            /** @description The office, never an official's name: 1 to 200 characters on one line. */
+            authority: string;
+            /**
+             * @description The number the office gave it, 1 to 200 characters on one line, or null
+             *     while there is none.
+             */
+            reference?: string | null;
+            /**
+             * Format: int64
+             * @description When, in seconds since the Unix epoch, not in the future.
+             */
+            reported_at: number;
+            /**
+             * @description What was sent, 1 to 2000 characters of plain text: which links, words
+             *     and ids, not the content itself.
+             */
+            sent: string;
+        };
+        /** @description A note that a case was reported to the police, as staff read it. */
+        CrimeReportView: {
+            /**
+             * Format: int64
+             * @description When, in seconds since the Unix epoch.
+             */
+            noted_at: number;
+            /** @description What they noted. */
+            report: components["schemas"]["CrimeReport"];
+            /** @description Who noted it: a staff id, 32 lowercase hex digits. */
+            staff: string;
         };
         /** @description The current voice key of an organisation. */
         CurrentVoiceKey: {
@@ -14629,7 +14691,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "legal_notice_remove" | "picture_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "books_read" | "objection_read" | "objection_decide" | "order_enter" | "order_answer" | "order_silence" | "order_end" | "information_enter" | "information_answer" | "information_silence" | "information_tell" | "transparency_publish" | "match_tell" | "match_view" | "collection_open" | "collection_edit" | "collection_order" | "collection_close" | "collection_add" | "collection_take";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "legal_notice_remove" | "picture_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "books_read" | "objection_read" | "objection_decide" | "order_enter" | "order_answer" | "order_silence" | "order_end" | "crime_report" | "information_enter" | "information_answer" | "information_silence" | "information_tell" | "transparency_publish" | "match_tell" | "match_view" | "collection_open" | "collection_edit" | "collection_order" | "collection_close" | "collection_add" | "collection_take";
         /**
          * @description What started a case.
          * @enum {string}
@@ -23397,6 +23459,72 @@ export interface operations {
             };
             /** @description `hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again. */
             503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    note_crime_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CrimeReport"];
+            };
+        };
+        responses: {
+            /** @description Somebody noted the same before: the first. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CrimeReportView"];
+                };
+            };
+            /** @description The hub keeps the note now. */
+            201: {
+                content: {
+                    "application/json": components["schemas"]["CrimeReportView"];
+                };
+            };
+            /** @description `malformed`: the case id does not parse, or the body is not JSON of this shape. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no case has this id. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_report`: a member breaks a rule; `pointer` names it. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

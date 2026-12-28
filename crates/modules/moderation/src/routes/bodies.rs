@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use ws_core::{AreaView, DerivationView, PageWords, ProfileField, RequestWords};
 
+use super::crime::CrimeReportView;
 use super::orders::{Order, OrderView};
 use crate::{
     CaseState, Category, Closing, Complaint, ComplaintOutcome, ContentKind, Ground, NotFollowed,
@@ -758,6 +759,10 @@ pub struct CaseView {
     /// The orders of authorities that name the content, the one entered last
     /// first.
     pub orders: Vec<OrderView>,
+    /// What moderators told the police about the case, the first note first.
+    /// Absent when nothing was noted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crime_reports: Vec<CrimeReportView>,
     /// The pictures of the content that a list of known pictures of child abuse
     /// knows. The hub withholds the content while the case is open. Then no
     /// action says that the pictures are none of those, and shows it. Absent

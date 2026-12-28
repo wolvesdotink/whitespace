@@ -227,6 +227,7 @@ export function ReportScreen({
         </View>
         {actsFor}
         <Text>{intl.formatMessage({ id: words.intro })}</Text>
+        <Text>{intl.formatMessage({ id: "report.danger" })}</Text>
         {words.notice !== undefined && <Text>{intl.formatMessage({ id: words.notice })}</Text>}
         {choose?.({ sending, changed: () => change({ goodFaith: false }) })}
         {messagesError !== undefined && (

@@ -1003,6 +1003,15 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/cases/{case_id}/crime-reports": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/moderation/cases/{case_id}/decision": {
     "post": {
       "signed": true,

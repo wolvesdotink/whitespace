@@ -42,6 +42,8 @@ import {
   useRequest,
   useStory,
 } from "../../moderation/content";
+import { type CrimeReportView, withNote } from "../../moderation/crime";
+import { Danger } from "../../moderation/Danger";
 import { DecisionForm } from "../../moderation/DecisionForm";
 import { caseOutcomesFor } from "../../moderation/decision";
 import { delistedOf } from "../../moderation/images";
@@ -189,6 +191,13 @@ function CaseScreen({ caseId }: { caseId: string }) {
             setDecided("here");
             announce(done);
           }}
+          onNoted={(note) =>
+            setRead((now) =>
+              typeof now === "object" && now
+                ? { ...now, crime_reports: withNote(now.crime_reports ?? [], note) }
+                : now,
+            )
+          }
           focusDecision={decided !== null}
           complaints={(content) =>
             read.complaints.map((complaint) => {
@@ -275,6 +284,7 @@ function CaseBody({
   form,
   owner,
   onChanged,
+  onNoted,
   focusDecision,
   complaints,
 }: {
@@ -287,6 +297,8 @@ function CaseBody({
   owner: boolean;
   /** The decision holds something else now, and what to announce. */
   onChanged: (decision: Decision, done: "suspension.done" | "notice.done") => void;
+  /** What a moderator told the police now. */
+  onNoted: (note: CrimeReportView) => void;
   focusDecision: boolean;
   /** The complaints, given what the case names, `null` for a kind this version does not know. */
   complaints: (content: Shown | null) => readonly ReactNode[];
@@ -389,6 +401,7 @@ function CaseBody({
       )}
       <CaseOrders orders={view.orders} open={!closed(view)} />
       <KnownImages view={view} />
+      <Danger client={client} view={view} onNoted={onNoted} />
       {view.reports.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.reports")}

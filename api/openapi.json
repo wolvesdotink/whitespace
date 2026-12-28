@@ -13650,6 +13650,125 @@
         "x-whitespace-limit-class": "staff"
       }
     },
+    "/moderation/cases/{case_id}/crime-reports": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Note that the case was reported to the police or another authority.\nRequires `moderate`.",
+        "description": "The hub sends nothing: a moderator did, by phone or mail (article 18 of the\nDigital Services Act). Staff read the note in the case and nobody else\nlearns of it, neither the author nor a reporter. Writes `crime_report` to\nthe staff log. The same note again gets the first, and another stands beside\nit, such as one with the number that the office gave later.",
+        "operationId": "note_crime_report",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "description": "The case id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrimeReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Somebody noted the same before: the first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrimeReportView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The hub keeps the note now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrimeReportView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the case id does not parse, or the body is not JSON of this shape.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`case_not_found`: no case has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_report`: a member breaks a rule; `pointer` names it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
     "/moderation/cases/{case_id}/decision": {
       "post": {
         "tags": [
@@ -38063,6 +38182,13 @@
             "$ref": "#/components/schemas/ContentRef",
             "description": "What the case names."
           },
+          "crime_reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CrimeReportView"
+            },
+            "description": "What moderators told the police about the case, the first note first.\nAbsent when nothing was noted."
+          },
           "decision": {
             "oneOf": [
               {
@@ -40724,6 +40850,62 @@
           "name": {
             "type": "string",
             "description": "The name: 1 to 60 grapheme clusters, at least one letter, number\nor emoji, same character rules as a display name."
+          }
+        }
+      },
+      "CrimeReport": {
+        "type": "object",
+        "description": "What a moderator told the police or another authority about a case.",
+        "required": [
+          "authority",
+          "reported_at",
+          "sent"
+        ],
+        "properties": {
+          "authority": {
+            "type": "string",
+            "description": "The office, never an official's name: 1 to 200 characters on one line."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The number the office gave it, 1 to 200 characters on one line, or null\nwhile there is none."
+          },
+          "reported_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When, in seconds since the Unix epoch, not in the future."
+          },
+          "sent": {
+            "type": "string",
+            "description": "What was sent, 1 to 2000 characters of plain text: which links, words\nand ids, not the content itself."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CrimeReportView": {
+        "type": "object",
+        "description": "A note that a case was reported to the police, as staff read it.",
+        "required": [
+          "staff",
+          "noted_at",
+          "report"
+        ],
+        "properties": {
+          "noted_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When, in seconds since the Unix epoch."
+          },
+          "report": {
+            "$ref": "#/components/schemas/CrimeReport",
+            "description": "What they noted."
+          },
+          "staff": {
+            "type": "string",
+            "description": "Who noted it: a staff id, 32 lowercase hex digits."
           }
         }
       },
@@ -49787,6 +49969,7 @@
           "order_answer",
           "order_silence",
           "order_end",
+          "crime_report",
           "information_enter",
           "information_answer",
           "information_silence",
