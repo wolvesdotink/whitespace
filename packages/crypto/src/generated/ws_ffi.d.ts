@@ -37,6 +37,27 @@ export class ApprovedDevice {
 }
 
 /**
+ * The backup keys that somebody with the root key has in hand.
+ */
+export class BackupKeys {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Opens the index of a backup.
+     */
+    open(sealed: Uint8Array | number[], device_key: Uint8Array | number[], now: number): Uint8Array;
+    /**
+     * Seals the index of a backup to another key.
+     */
+    reseal(sealed: Uint8Array | number[], device_key: Uint8Array | number[], now: number, backup_key: Uint8Array | number[]): Uint8Array;
+    /**
+     * All of them, sealed for the next root key.
+     */
+    sealFor(new_root_key: RootKey): Uint8Array;
+}
+
+/**
  * A clean copy.
  */
 export class CleanFile {
@@ -655,6 +676,10 @@ export class RootKey {
      * The public half of the backup key pair.
      */
     backupKey(): Uint8Array;
+    /**
+     * The backup keys of the account, with the earlier ones that the hub keeps.
+     */
+    backupKeys(account: Uint8Array | number[], earlier?: Uint8Array | number[] | null): BackupKeys;
     /**
      * Signs a device certificate.
      */
@@ -1637,6 +1662,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_approveddevice_free: (a: number, b: number) => void;
+    readonly __wbg_backupkeys_free: (a: number, b: number) => void;
     readonly __wbg_cleanfile_free: (a: number, b: number) => void;
     readonly __wbg_cleanvideo_free: (a: number, b: number) => void;
     readonly __wbg_collaborationterms_free: (a: number, b: number) => void;
@@ -1683,6 +1709,9 @@ export interface InitOutput {
     readonly approveddevice_certificate: (a: number) => [number, number];
     readonly approveddevice_rootKey: (a: number) => [number, number];
     readonly approveddevice_session: (a: number) => number;
+    readonly backupkeys_open: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly backupkeys_reseal: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
+    readonly backupkeys_sealFor: (a: number, b: number) => [number, number, number, number];
     readonly checkPostDraft: (a: number) => number;
     readonly cleanSound: (a: any) => [number, number, number];
     readonly cleanVideo: (a: any, b: number) => [number, number, number];
@@ -1802,6 +1831,7 @@ export interface InitOutput {
     readonly readCode: (a: number, b: number, c: number, d: number) => [number, number];
     readonly readTerms: (a: number, b: number) => [number, number, number];
     readonly rootkey_backupKey: (a: number) => [number, number, number, number];
+    readonly rootkey_backupKeys: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly rootkey_certifyDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly rootkey_change: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number, number];
     readonly rootkey_deleteAccount: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
@@ -1980,9 +2010,9 @@ export interface InitOutput {
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __externref_table_dealloc: (a: number) => void;
     readonly __externref_drop_slice: (a: number, b: number) => void;
-    readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_start: () => void;
 }

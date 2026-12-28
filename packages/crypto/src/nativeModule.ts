@@ -154,6 +154,18 @@ const shownApproval = (approval: native.ShownApproval): wasm.ShownApproval =>
     approval,
   );
 
+const backupKeys = (keys: native.BackupKeys): wasm.BackupKeys =>
+  owned(
+    {
+      sealFor: (next: wasm.RootKey) => run(() => keys.sealFor(handleOf(nativeKeys, next))),
+      open: (sealed: Uint8Array, device: Uint8Array, at: number) =>
+        run(() => keys.open(sealed, device, BigInt(at))),
+      reseal: (sealed: Uint8Array, device: Uint8Array, at: number, backupKey: Uint8Array) =>
+        run(() => keys.reseal(sealed, device, BigInt(at), backupKey)),
+    },
+    keys,
+  );
+
 function rootKey(key: native.RootKey): wasm.RootKey {
   const made: wasm.RootKey = owned(
     {
@@ -180,6 +192,8 @@ function rootKey(key: native.RootKey): wasm.RootKey {
         at: number,
         backupKey: Uint8Array,
       ) => run(() => key.resealBackup(sealed, device, account, BigInt(at), backupKey)),
+      backupKeys: (account: Uint8Array, earlier: Uint8Array | null | undefined) =>
+        backupKeys(run(() => key.backupKeys(account, earlier ?? undefined))),
       signOpeners: (before: wasm.OpenerList, keep: Uint8Array[], at: number) =>
         signedOpeners(run(() => key.signOpeners(handleOf(nativeLists, before), keep, BigInt(at)))),
       signOpenersWith: (...given: Given<Parameters<wasm.RootKey["signOpenersWith"]>>) => {
@@ -189,8 +203,7 @@ function rootKey(key: native.RootKey): wasm.RootKey {
       },
       change: (...given: Given<Parameters<wasm.RootKey["change"]>>) => {
         const [account, hub, next, previous, keep, end, at] = given;
-        const newKey = nativeKeys.get(next);
-        if (newKey === undefined) throw new TypeError("a root key of another module");
+        const newKey = handleOf(nativeKeys, next);
         const before = previous ?? undefined;
         return run(() => key.change(account, hub, newKey, before, keep, end, BigInt(at)));
       },

@@ -1314,6 +1314,20 @@ export class RootKey {
   }
 
   /**
+   * The keys that open the backups of `account`, whose root key this is:
+   * `backupKey` and those of the root keys before it. `earlier` is what the hub
+   * keeps sealed of them, or `null`. If it does not open, this throws
+   * (`bad_signature`, `wrong_signer`, `wrong_account`), and the call with
+   * `null` still gives this root key's own.
+   */
+  backupKeys(account: Uint8Array, earlier: Uint8Array | null): BackupKeys {
+    return new BackupKeys(
+      token,
+      call(() => this.#key.backupKeys(account, earlier)),
+    );
+  }
+
+  /**
    * Signs the list of openers that follows `before` (identity protocol section
    * 21.4): those of it that `keep` names by id, and `add`. Seals this root key
    * to each opener whose copy the hub does not have: to `add`, and to every one
@@ -1351,7 +1365,7 @@ export class RootKey {
   }
 
   /**
-   * @internal For `OfferedDevice.approve`.
+   * @internal For `OfferedDevice.approve` and `BackupKeys.sealFor`.
    */
   use<T>(run: (key: wasm.RootKey) => T): T {
     return call(() => run(this.#key));
@@ -2005,6 +2019,59 @@ const openerInfo = (made: wasm.OpenerInfo): OpenerInfo =>
   freed(made, ({ id, credentialId, name, madeOn }) =>
     Object.freeze({ id, credentialId: credentialId ?? null, name, madeOn }),
   );
+
+/**
+ * The keys that open every backup of an account, from `RootKey.backupKeys`.
+ * They have no stored form. Make them for the act that needs them, and dispose
+ * of them with the root key.
+ */
+export class BackupKeys {
+  #keys: wasm.BackupKeys;
+
+  /** @internal */
+  constructor(given: symbol, keys: wasm.BackupKeys) {
+    check(given);
+    this.#keys = keys;
+  }
+
+  /**
+   * All of them, sealed for `next`, which is about to take the place of the root
+   * key they came from: `earlier_backups` in the body of the root key change.
+   */
+  sealFor(next: RootKey): Uint8Array {
+    return next.use((key) => this.#keys.sealFor(key));
+  }
+
+  /** @internal Opens an index as `RootKey.openBackup` does, whichever of the keys it is sealed to. */
+  open(sealed: Uint8Array, deviceKey: Uint8Array, now: UnixSeconds): Uint8Array {
+    const time = unixSeconds(now);
+    return call(() => this.#keys.open(sealed, deviceKey, time));
+  }
+
+  /** @internal Seals an index that `open` opens to `backupKey`. The device's signature stays. */
+  reseal(
+    sealed: Uint8Array,
+    deviceKey: Uint8Array,
+    now: UnixSeconds,
+    backupKey: Uint8Array,
+  ): Uint8Array {
+    const time = unixSeconds(now);
+    return call(() => this.#keys.reseal(sealed, deviceKey, time, backupKey));
+  }
+
+  /** Disposal wipes the keys, after which every call fails. */
+  dispose(): void {
+    this.#keys.free();
+  }
+
+  toJSON(): { readonly type: "BackupKeys" } {
+    return { type: "BackupKeys" };
+  }
+
+  [inspect](): string {
+    return "BackupKeys";
+  }
+}
 
 /**
  * What the holder of a passkey or a key file has in hand (identity protocol

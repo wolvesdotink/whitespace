@@ -3983,6 +3983,197 @@ const uniffiTypeClientErrorObjectFactory: UniffiObjectFactory<ClientErrorLike> =
 const FfiConverterTypeClientError = new FfiConverterObject(uniffiTypeClientErrorObjectFactory);
 const FfiConverterTypeClientError__as_error = new FfiConverterObjectAsError("ClientError", FfiConverterTypeClientError);
 
+export type BackupKeysLike = BackupKeys;
+
+
+/**
+ * The backup keys of an account that somebody with its root key has in hand:
+ * that of the root key itself and those of the root keys before it (identity
+ * section 21.8).
+ *
+ * They open every backup of the account and have no stored form. Make them for
+ * the act that needs them, and drop them.
+ */
+export class BackupKeys extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "BackupKeys";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeBackupKeysObjectFactory.bless(pointer);
+}
+
+    
+
+    
+/**
+ * Opens an index as [`RootKey::open_backup`] does, whichever of the keys
+ * it is sealed to.
+ *
+ * # Errors
+ *
+ * [`BadSignature`](ErrorCode::BadSignature) for an index that is sealed to
+ * none of them, and the other errors of that call.
+ */
+    open(sealed: Uint8Array, deviceKey: Uint8Array, now: bigint): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_backupkeys_open(
+                uniffiTypeBackupKeysObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(deviceKey, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Seals an index that [`open`](Self::open) opens to `backup_key`, as
+ * [`RootKey::reseal_backup`] does.
+ *
+ * # Errors
+ *
+ * Those of [`open`](Self::open), and
+ * [`InvalidInput`](ErrorCode::InvalidInput) for a key that does not decode.
+ */
+    reseal(sealed: Uint8Array, deviceKey: Uint8Array, now: bigint, backupKey: Uint8Array): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_backupkeys_reseal(
+                uniffiTypeBackupKeysObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(deviceKey, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(backupKey, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * All of them, sealed for `new_root_key`, which is about to take the place
+ * of the root key they came from: `earlier_backups` of the change.
+ *
+ * # Errors
+ *
+ * [`SigningFailed`](ErrorCode::SigningFailed) if the random source fails.
+ */
+    sealFor(newRootKey: RootKeyLike): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_backupkeys_seal_for(
+                uniffiTypeBackupKeysObjectFactory.clonePointer(this),
+        FfiConverterTypeRootKey.lower(newRootKey, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeBackupKeysObjectFactory.pointer(this);
+            uniffiTypeBackupKeysObjectFactory.freePointer(pointer);
+            uniffiTypeBackupKeysObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is BackupKeys {
+        return uniffiTypeBackupKeysObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeBackupKeysObjectFactory: UniffiObjectFactory<BackupKeysLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeBackupKeysObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): BackupKeysLike {
+        const instance = Object.create(BackupKeys.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "BackupKeys";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: BackupKeysLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: BackupKeysLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_backupkeys(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_backupkeys(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is BackupKeysLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "BackupKeys";
+    },
+}})();
+const FfiConverterTypeBackupKeys = new FfiConverterObject(uniffiTypeBackupKeysObjectFactory);
+
 export type OpenerListLike = OpenerList;
 
 
@@ -4341,6 +4532,33 @@ private constructor(pointer: UniffiHandle) {
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
+    }
+    
+/**
+ * The backup keys of `account`, whose root key this is. `earlier` is what
+ * the hub keeps sealed for this root key, if anything.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes. For `earlier` the parse errors of identity section 21.8,
+ * [`WrongAccount`](ErrorCode::WrongAccount),
+ * [`WrongSigner`](ErrorCode::WrongSigner) if it is sealed for another
+ * root key, and [`BadSignature`](ErrorCode::BadSignature) if it does not
+ * open. Without `earlier` the call then still gives this root key's own.
+ */
+    backupKeys(account: Uint8Array, earlier: Uint8Array | undefined): BackupKeysLike /*throws*/ {
+    return FfiConverterTypeBackupKeys.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_rootkey_backup_keys(
+                uniffiTypeRootKeyObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(earlier, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
     }
     
 /**
@@ -10110,6 +10328,15 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_approveddevice_session() !== 3389) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_approveddevice_session");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_backupkeys_open() !== 22826) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_backupkeys_open");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_backupkeys_reseal() !== 16072) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_backupkeys_reseal");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_backupkeys_seal_for() !== 48902) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_backupkeys_seal_for");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_exportrequest_generate() !== 35434) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_exportrequest_generate");
     }
@@ -10334,6 +10561,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_backup_key() !== 41742) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_backup_key");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_backup_keys() !== 7063) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_backup_keys");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_certify_device() !== 25825) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_certify_device");
@@ -10573,6 +10803,7 @@ export default Object.freeze({
   initialize: uniffiEnsureInitialized,
   converters: {
     FfiConverterTypeApprovedDevice,
+    FfiConverterTypeBackupKeys,
     FfiConverterTypeBlockKind,
     FfiConverterTypeCleanFile,
     FfiConverterTypeCleanVideo,

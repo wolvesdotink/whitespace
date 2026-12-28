@@ -718,6 +718,41 @@ impl RootKey {
                 .reseal_backup(sealed, device_key, account, now, backup_key),
         )
     }
+
+    /// The backup keys of the account, with the earlier ones that the hub keeps.
+    #[wasm_bindgen(js_name = backupKeys)]
+    pub fn backup_keys(&self, account: &[u8], earlier: Option<Vec<u8>>) -> JsResult<BackupKeys> {
+        wrap(self.0.backup_keys(account, earlier)).map(BackupKeys)
+    }
+}
+
+/// The backup keys that somebody with the root key has in hand.
+#[wasm_bindgen]
+pub struct BackupKeys(crate::BackupKeys);
+
+#[wasm_bindgen]
+impl BackupKeys {
+    /// All of them, sealed for the next root key.
+    #[wasm_bindgen(js_name = sealFor)]
+    pub fn seal_for(&self, new_root_key: &RootKey) -> JsResult<Vec<u8>> {
+        wrap(self.0.seal_for(&new_root_key.0))
+    }
+
+    /// Opens the index of a backup.
+    pub fn open(&self, sealed: &[u8], device_key: &[u8], now: f64) -> JsResult<Vec<u8>> {
+        wrap(self.0.open(sealed, device_key, time(now)?))
+    }
+
+    /// Seals the index of a backup to another key.
+    pub fn reseal(
+        &self,
+        sealed: &[u8],
+        device_key: &[u8],
+        now: f64,
+        backup_key: &[u8],
+    ) -> JsResult<Vec<u8>> {
+        wrap(self.0.reseal(sealed, device_key, time(now)?, backup_key))
+    }
 }
 
 /// The root key or the voice key of an organisation.
