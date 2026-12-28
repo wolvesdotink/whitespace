@@ -701,11 +701,15 @@ export const nativeModule: Module = {
   sha256Text: native.sha256Text,
   postIdText: (envelope) => run(() => native.postIdText(envelope)),
   readTerms: (bytes) => {
-    const { parts, payer, commissionRate, ...terms } = run(() => native.readTerms(bytes));
+    const { parts, payer, commissionRate, monthlyFee, lastStart, ...terms } = run(() =>
+      native.readTerms(bytes),
+    );
     return owned({
       ...terms,
       payer,
       commissionRate,
+      monthlyFee,
+      lastStart,
       parts: parts.map(({ price, ...part }) => owned({ ...part, price })),
     });
   },

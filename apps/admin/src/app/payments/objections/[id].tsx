@@ -22,7 +22,7 @@ export default function Objection() {
   return <ObjectionScreen key={id} id={id} client={step.client} hub={step.hub} />;
 }
 
-/** One objection to a paid part: everything to decide by, and the decision. Each read is in the staff log. */
+/** One objection to a paid part or month: everything to decide by, and the decision. Each read is in the staff log. */
 function ObjectionScreen({ id, client, hub }: { id: string; client: StaffClient; hub: Hub }) {
   const t = useText();
   const theme = useTheme();
@@ -63,6 +63,7 @@ function ObjectionScreen({ id, client, hub }: { id: string; client: StaffClient;
     if (told !== null) webElement(note.current)?.focus();
   }, [told]);
   const livePost = shown && livePostOf(shown.view, shown.agreed);
+  const of = shown === null ? "none" : shown.view.month == null ? "part" : "month";
   const end = (text: "objections.done" | "objections.first") => {
     setTold(text);
     again(false);
@@ -70,7 +71,7 @@ function ObjectionScreen({ id, client, hub }: { id: string; client: StaffClient;
   };
   return (
     <>
-      <Heading>{t("objections.one_title")}</Heading>
+      <Heading>{t("objections.one_title", { of })}</Heading>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
         <PillButton
           role="link"
@@ -100,10 +101,11 @@ function ObjectionScreen({ id, client, hub }: { id: string; client: StaffClient;
             <LivePost key={request.count} id={livePost} client={client} hub={hub} />
           )}
           {/* What was decided here stands, also while the page reads it. */}
-          {shown.view.can_decide && told === null && (
+          {of !== "none" && shown.view.can_decide && told === null && (
             <DecideForm
               client={client}
               id={id}
+              of={of}
               onDone={() => end("objections.done")}
               onFirst={() => end("objections.first")}
             />

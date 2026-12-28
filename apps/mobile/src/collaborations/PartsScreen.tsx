@@ -6,16 +6,15 @@ import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useRead, useReadOnReturn } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
-import { BylineView } from "../page/Timeline";
-import { personByline } from "../people/PeopleList";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import { dateOf } from "../statements/sentences";
-import { ActsFor } from "./ActsFor";
+import { WithOther } from "./ActsFor";
 import type { PartDraft } from "./api";
 import { FiguresOfPart } from "./FiguresOfPart";
 import { MoneyOfPart } from "./MoneyOfPart";
 import { ObjectionOfPart } from "./ObjectionOfPart";
+import { PartnershipPage } from "./PartnershipPage";
 import { isApproved, isLate, type PartShown, readParts } from "./parts";
 import { draftHref, newDraftHref, objectionHref, requestsPath } from "./routes";
 import { type Shown, whoOf } from "./TermsScreen";
@@ -36,8 +35,8 @@ export function PartsScreen({
   request: string;
   /** For which organisation the account acts, if it is not a side itself. */
   organisation?: string | null;
-  /** The place of the part that the browser comes back from paying for. */
-  paidFor?: number | null;
+  /** The place of the part that the browser comes back from paying for, or a month of the partnership. */
+  paidFor?: number | "month" | null;
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
@@ -48,10 +47,21 @@ export function PartsScreen({
   // Whoever comes back from the form reads what became of the part.
   useReadOnReturn(again);
   const read = answer?.ok ? answer.value : null;
+  if (read !== null && read.partnership !== null)
+    return (
+      <PartnershipPage
+        {...{ api, request, organisation, read, again, leave }}
+        partnership={read.partnership}
+        isBack={paidFor === "month"}
+      />
+    );
   return (
     <ActionScreen testID="parts" back={leave}>
       <Text variant="title" level={1}>
-        {intl.formatMessage({ id: "collaborations.parts.title" })}
+        {/* Until the answer is there, it can be a partnership. */}
+        {intl.formatMessage({
+          id: read === null ? "collaborations.title" : "collaborations.parts.title",
+        })}
       </Text>
       {answer === null && (
         <Text tone="muted" aria-live="polite">
@@ -69,18 +79,7 @@ export function PartsScreen({
       )}
       {read !== null && (
         <>
-          {read.shown.own !== null && <ActsFor name={read.shown.own} />}
-          {read.shown.other !== null && (
-            <View>
-              <Text variant="caption" tone="muted">
-                {intl.formatMessage({ id: "collaborations.terms.with" })}
-              </Text>
-              <BylineView byline={personByline(read.shown.other, intl, linkTo)} />
-            </View>
-          )}
-          {read.shown.removed && (
-            <Text>{intl.formatMessage({ id: "collaborations.removed" })}</Text>
-          )}
+          <WithOther shown={read.shown} />
           {read.holds === null && (
             <Text>{intl.formatMessage({ id: "collaborations.terms.holdsNothing" })}</Text>
           )}

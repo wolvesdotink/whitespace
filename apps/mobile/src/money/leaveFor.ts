@@ -55,13 +55,13 @@ export function leaveToReceive(page: string, organisation?: string): Promise<boo
 /** The organisation this tab left for last, if it did. */
 export const leftFor = () => kept(RECEIVER);
 
-/** A part of signed terms that an organisation pays for. */
+/** What an organisation pays for by signed terms: a part, or the first month of a partnership. */
 export type PaidPart = {
   readonly organisation: string;
   /** The request whose terms name it. */
   readonly request: string;
-  /** Its place in the terms, from 0. */
-  readonly at: number;
+  /** The place of the part in the terms, from 0. */
+  readonly at: number | "month";
 };
 
 /** Leaves to pay for `part`. The provider sends the browser back to the address for every payment. */
@@ -73,5 +73,7 @@ export function leaveToPay(page: string, { organisation, request, at }: PaidPart
 /** The part this tab left to pay for, if it was the last payment it left for. */
 export function leftToPay(): PaidPart | undefined {
   const [organisation, request, at] = kept(PART)?.split("/") ?? [];
-  return organisation && request ? { organisation, request, at: Number(at) } : undefined;
+  return organisation && request
+    ? { organisation, request, at: at === "month" ? at : Number(at) }
+    : undefined;
 }

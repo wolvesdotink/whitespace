@@ -14,6 +14,7 @@ import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { TermsInput } from "./api";
 import { dateOf, paid, priceWords, type Who } from "./TermsText";
 import {
+  centsIn,
   dayIn,
   inputOf,
   isLate,
@@ -24,6 +25,7 @@ import {
   type PartDraft,
   priceOf,
   pricesBeyond,
+  startsLate,
   type TermsDraft,
 } from "./termsDraft";
 
@@ -75,12 +77,14 @@ export function TermsForm({
   const partsStart = useRef<FocusTarget>(null);
   // Parts that were there when the form opened take no focus.
   const added = useRef<number>(null);
-  const { parts, payer } = draft;
+  const { parts, payer, isMonthly } = draft;
   // Prices that were there before the hub closed show, or they would go out unseen,
   // and their fields stay while the person takes the last one out.
   const hadPrices = useRef(false);
   hadPrices.current ||= parts.some(({ price }) => price);
-  const hasPrices = payer !== null && (commission !== null || hadPrices.current);
+  const hasPrices = !isMonthly && payer !== null && (commission !== null || hadPrices.current);
+  // One organisation pays and a person delivers. What holds stays what it is.
+  const mayBeMonthly = held === null && payers.length === 1 && commission !== null;
   const disabled = change.busy;
   const set = (changed: Partial<TermsDraft>) => enter({ ...draft, ...changed });
   const setPart = (part: PartDraft) =>
@@ -133,14 +137,37 @@ export function TermsForm({
         <TextField
           testID="terms-title"
           label={say("collaborations.write.title")}
-          hint={say("collaborations.write.titleHint")}
+          {...(!isMonthly && { hint: say("collaborations.write.titleHint") })}
           value={draft.title}
           onChangeText={(title) => set({ title })}
           autoComplete="off"
           {...tooLong(draft.title, LIMITS.title)}
           disabled={disabled}
         />
-        {held === null ? (
+        {mayBeMonthly && (
+          <Choices
+            question={say("collaborations.write.agreeOn")}
+            description={isMonthly ? [say("collaborations.write.monthlyMeans")] : []}
+            testID="terms-kind"
+          >
+            {[false, true].map((monthly) => (
+              <Choice
+                key={String(monthly)}
+                label={say(`collaborations.write.${monthly ? "monthly" : "once"}`)}
+                selected={isMonthly === monthly}
+                choose={() => set({ isMonthly: monthly })}
+                disabled={disabled}
+              />
+            ))}
+          </Choices>
+        )}
+        {isMonthly && payer !== null && (
+          <MonthlyFields
+            {...{ draft, held, commission, set, disabled }}
+            name={named(payer === "first" ? "second" : "first")}
+          />
+        )}
+        {isMonthly ? null : held === null ? (
           <Choices question={say("collaborations.write.owner")} testID="terms-owner">
             {sides(draft.owner, (owner) => set({ owner }))}
           </Choices>
@@ -157,15 +184,17 @@ export function TermsForm({
             {paid({ payer, commissionRate: commission }, intl, named)}
           </Text>
         )}
-        {numberField("answerDays")}
-        {numberField("changeRounds")}
+        {!isMonthly && numberField("answerDays")}
+        {!isMonthly && numberField("changeRounds")}
         {parts.some(({ kind }) => kind === "post") && numberField("publicDays")}
-        <Checkbox
-          label={say("collaborations.terms.figuresYes")}
-          checked={draft.figures}
-          onChange={(figures) => set({ figures })}
-          disabled={disabled}
-        />
+        {!isMonthly && (
+          <Checkbox
+            label={say("collaborations.terms.figuresYes")}
+            checked={draft.figures}
+            onChange={(figures) => set({ figures })}
+            disabled={disabled}
+          />
+        )}
         <TextField
           testID="terms-agreed"
           label={say("collaborations.terms.field.agreed")}
@@ -176,7 +205,10 @@ export function TermsForm({
           disabled={disabled}
         />
       </Panel>
-      <Section title={say("collaborations.terms.parts")} start={partsStart}>
+      <Section
+        title={say(isMonthly ? "collaborations.terms.monthParts" : "collaborations.terms.parts")}
+        start={partsStart}
+      >
         {parts.map((part, at) => (
           <PartFields key={part.key} at={at} isNew={added.current === part.key}>
             <Choices question={say("collaborations.write.kind")} testID="part-kind">
@@ -190,9 +222,11 @@ export function TermsForm({
                 />
               ))}
             </Choices>
-            <Choices question={say("collaborations.write.by")} testID="part-by">
-              {sides(part.by, (by) => setPart({ ...part, by }))}
-            </Choices>
+            {!isMonthly && (
+              <Choices question={say("collaborations.write.by")} testID="part-by">
+                {sides(part.by, (by) => setPart({ ...part, by }))}
+              </Choices>
+            )}
             <TextField
               testID="part-shows"
               label={say("collaborations.write.shows")}
@@ -202,7 +236,7 @@ export function TermsForm({
               {...tooLong(part.shows, LIMITS.part)}
               disabled={disabled}
             />
-            <DaysField {...{ part, payer, held, setPart, disabled }} />
+            {!isMonthly && <DaysField {...{ part, payer, held, setPart, disabled }} />}
             {hasPrices && (
               <PriceField
                 {...{ part, payer, commission, setPart, disabled }}
@@ -244,7 +278,13 @@ export function TermsForm({
           {...tooLong(draft.note, LIMITS.note)}
           disabled={disabled}
         />
-        {input === null && <Text tone="muted">{say("collaborations.write.missing")}</Text>}
+        {input === null && (
+          <Text tone="muted">
+            {say(
+              isMonthly ? "collaborations.write.monthlyMissing" : "collaborations.write.missing",
+            )}
+          </Text>
+        )}
         {confirming && question !== null && input !== null && !lost ? (
           <Confirm
             question={question}
@@ -289,6 +329,80 @@ function Choice({
       onPress={choose}
       disabled={disabled}
     />
+  );
+}
+
+/** What each month of a partnership costs, with what is left of it, and when the last one begins. */
+function MonthlyFields({
+  draft,
+  held,
+  commission,
+  name,
+  set,
+  disabled,
+}: {
+  draft: TermsDraft;
+  held: CollaborationTerms | null;
+  commission: number | null;
+  /** Who delivers, `null` for the reader. */
+  name: string | null;
+  set: (changed: Partial<TermsDraft>) => void;
+  disabled: boolean;
+}) {
+  const intl = useIntl();
+  const { fee, lastDays, lastStart } = draft;
+  const cents = centsIn(fee);
+  const [least, most] = LIMITS.price;
+  const limits = { minimum: euros(intl, least), maximum: euros(intl, most) };
+  const [first, last] = LIMITS.days;
+  const error =
+    lastStart === undefined
+      ? intl.formatMessage({ id: "collaborations.write.limits" }, { least: first, most: last })
+      : startsLate(draft, held) && intl.formatMessage({ id: "collaborations.write.late" });
+  return (
+    <>
+      <TextField
+        testID="terms-fee"
+        label={intl.formatMessage({ id: "collaborations.write.fee" })}
+        value={fee}
+        onChangeText={(text) => set({ fee: text })}
+        inputMode="decimal"
+        autoComplete="off"
+        hint={
+          cents === undefined || commission === null
+            ? intl.formatMessage({ id: "collaborations.write.feeHint" }, limits)
+            : priceWords(intl, cents, commission, name)
+        }
+        {...(cents === undefined &&
+          fee.trim() !== "" && {
+            error: intl.formatMessage({ id: "money.give.outside" }, limits),
+          })}
+        disabled={disabled}
+      />
+      <TextField
+        testID="terms-lastDays"
+        label={intl.formatMessage({ id: "collaborations.write.lastMonth" })}
+        value={lastDays}
+        onChangeText={(text) =>
+          set({
+            lastDays: text,
+            lastStart: text.trim() === "" ? null : (dayIn(text) ?? undefined),
+          })
+        }
+        inputMode="numeric"
+        autoComplete="off"
+        hint={
+          lastStart == null
+            ? intl.formatMessage({ id: "collaborations.write.lastMonthHint" })
+            : intl.formatMessage(
+                { id: "collaborations.terms.lastMonth" },
+                { day: dateOf(intl, lastStart) },
+              )
+        }
+        {...(error !== false && { error })}
+        disabled={disabled}
+      />
+    </>
   );
 }
 

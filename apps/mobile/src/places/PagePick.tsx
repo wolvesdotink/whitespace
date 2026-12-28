@@ -5,21 +5,23 @@ import { Choice } from "../components/Choice";
 import type { FocusTarget } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
-import type { Entry } from "../members/api";
 import type { Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { useSnapshot } from "../state/accountStores";
 import type { ListSnapshot, PagedList } from "../state/pagedList";
 
 /**
- * The choice of one page, or of none, among those of `list` that the account
- * is a member of. A page is read when it is picked, so what stands under the
+ * The choice of one page, or of none, among those of `list`, such as those
+ * that the account is a member of. A page is read when it is picked, so what stands under the
  * choice is known before anything is sent. One that `read` refuses is not
  * chosen, and a sentence says why. Shows nothing while there is nothing to
  * choose, unless something is `needed` or an `unread` one was chosen before,
  * which it reads.
  */
-export function PagePick<E extends Entry<string>, T extends { readonly name: string | null }>({
+export function PagePick<
+  E extends { readonly id: string; readonly name: string },
+  T extends { readonly name: string | null },
+>({
   list,
   offered,
   shows,

@@ -7,6 +7,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { type IntlShape, useIntl } from "react-intl";
 import { Platform, View } from "react-native";
 import { AreaChoice } from "../areas/AreaChoice";
+import { PartnershipChoice } from "../collaborations/PartnershipChoice";
 import { inWords } from "../collections/words";
 import { commentChoices } from "../comments/AuthorControls";
 import { ActionScreen } from "../components/ActionScreen";
@@ -253,7 +254,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   // Where focus goes when the control that holds it leaves the screen or
   // turns off: the README's section "The composer by keyboard". Controls
   // are named "text", "language", "languages" for the language block,
-  // "topic", "area", "voice", "advertising", "organisation", "project" and "comments" for the
+  // "topic", "area", "voice", "partnership", "advertising", "organisation", "project" and "comments" for the
   // blocks of those choices,
   // "add", "addRecording", "recording:card" for the video or the sound,
   // "bar:<control>" for the action bar with "bar:status" for the
@@ -797,28 +798,42 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
             blockRef={focusRef("area")}
           />
         )}
+        {voice === null && unreadVoice === null && part === undefined && (
+          <PartnershipChoice
+            api={api}
+            partnership={state.partnership}
+            editable={editable}
+            onChoose={(chosen) => {
+              draft.setPartnership(chosen);
+              if (chosen !== null) setPickingPage({ organisation: false, project: false });
+            }}
+            blockRef={focusRef("partnership")}
+          />
+        )}
         <AdvertisingChoice
           words="compose"
           checked={state.paidPartnership}
-          isPaidPart={part?.isPaid === true}
+          paidFor={state.partnership !== null ? "partnership" : part?.isPaid ? "part" : null}
           editable={editable}
           onChange={(paid) => draft.setPaidPartnership(paid)}
           blockRef={focusRef("advertising")}
         />
-        {(voice === null && part === undefined ? PAGE_KINDS : []).map((kind) => (
-          <PageChoice
-            key={kind}
-            api={api}
-            kind={kind}
-            page={pages[kind]}
-            unread={unread[kind]}
-            hidden={hidden && kind === "organisation"}
-            editable={editable}
-            onOpen={(on) => setPickingPage((now) => ({ ...now, [kind]: on }))}
-            onChoose={(page) => draft.setPage(kind, page)}
-            blockRef={focusRef(kind)}
-          />
-        ))}
+        {(voice === null && part === undefined && state.partnership === null ? PAGE_KINDS : []).map(
+          (kind) => (
+            <PageChoice
+              key={kind}
+              api={api}
+              kind={kind}
+              page={pages[kind]}
+              unread={unread[kind]}
+              hidden={hidden && kind === "organisation"}
+              editable={editable}
+              onOpen={(on) => setPickingPage((now) => ({ ...now, [kind]: on }))}
+              onChoose={(page) => draft.setPage(kind, page)}
+              blockRef={focusRef(kind)}
+            />
+          ),
+        )}
         {!hidden && (pages.organisation !== null || pages.project !== null) && (
           <Text variant="caption" tone="muted">
             {intl.formatMessage({ id: "compose.alsoProfile" })}

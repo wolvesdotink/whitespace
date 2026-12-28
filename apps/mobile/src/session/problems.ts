@@ -321,6 +321,13 @@ const COLLABORATION_MESSAGES = {
   cannot_object: "collaborations.error.cannotObject",
   objection_not_found: "collaborations.error.objectionGone",
   objection_closed: "collaborations.error.objectionClosed",
+  partnership_not_found: "collaborations.error.partnershipGone",
+  // The posts and the stories modules', for one that counts for a partnership.
+  partnership_not_running: "collaborations.error.partnershipNotRunning",
+  month_not_found: "collaborations.error.monthGone",
+  month_open: "collaborations.error.monthOpen",
+  // The app's own: see `confirmMonth` in collaborations/api.ts.
+  month_money_away: "collaborations.error.monthMoneyAway",
   // The app's own, both: see `refusalOf` in collaborations/PartDraftScreen.tsx.
   part_over: "collaborations.error.partOver",
   part_done: "collaborations.error.partDone",
@@ -340,6 +347,8 @@ const COLLABORATION_MESSAGES = {
     | "part_over"
     | "part_done"
     | "part_money_away"
+    | "month_money_away"
+    | "partnership_not_running"
     | "story_mention_refused"
     | "draft_not_approved"
     | "cannot_ask"

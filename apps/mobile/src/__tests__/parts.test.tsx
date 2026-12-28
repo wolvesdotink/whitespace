@@ -71,6 +71,7 @@ function hub(
     payment: parts.some(([{ price }]) => price !== null)
       ? { payer: "first", commissionRate: 500 }
       : null,
+    monthly: null,
   };
   const read: TermsRead = {
     side: "second",

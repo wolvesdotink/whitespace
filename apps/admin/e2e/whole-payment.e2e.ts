@@ -15,8 +15,9 @@ import {
   signedInAccount,
 } from "../../mobile/e2e/support/app";
 import { text } from "../../mobile/e2e/support/messages";
+import { answerProvider, leadToProvider, providerOf } from "../../mobile/e2e/support/provider";
 import { expect, test } from "./fixtures";
-import { answerProvider, leadToProvider, link, press, providerOf, signInMember } from "./support";
+import { link, press, signInMember } from "./support";
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -29,7 +30,7 @@ test("what a person gives reaches the other after seven days and their bank in t
   newContext,
   shoot,
 }) => {
-  const provider = providerOf(admin);
+  const provider = providerOf(admin.stack);
   /** What the two lists say of the newest payment, each read anew. */
   const newest = async () => {
     await Promise.all([openApp(giver, "/support-given"), openApp(recipient, "/support-received")]);
@@ -56,7 +57,7 @@ test("what a person gives reaches the other after seven days and their bank in t
   const staff = await (await newContext()).newPage();
   await staff.setViewportSize({ width: 1280, height: 800 });
   await Promise.all([signedInAccount(giver), signInMember(staff, admin, ["finance"])]);
-  await Promise.all([leadToProvider(admin, giver), leadToProvider(admin, recipient)]);
+  await Promise.all([leadToProvider(admin.stack, giver), leadToProvider(admin.stack, recipient)]);
 
   await test.step("set up receiving", async () => {
     await answerProvider(recipient);

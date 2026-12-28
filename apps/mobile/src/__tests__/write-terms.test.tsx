@@ -33,6 +33,7 @@ const TERMS: CollaborationTerms = {
     { kind: "post", by: "first", lastDay: TODAY + 6, shows: "The loft at night.", price: null },
   ],
   payment: null,
+  monthly: null,
 };
 
 const version = (
@@ -363,6 +364,38 @@ it("sends no price for a part of the side that pays", async () => {
   await waitFor(() => expect(memory.written).toHaveLength(1));
   expect(memory.written[0]?.payer).toBeUndefined();
   expect(memory.written[0]?.parts[0]?.price).toBeUndefined();
+});
+
+it("writes a partnership with a fee in place of prices, drafts and a project", async () => {
+  const memory = hub([version()], PAYS, 500);
+  await open(memory);
+  await choose(within(screen.getByTestId("terms-kind")), en["collaborations.write.monthly"]);
+  for (const gone of ["terms-owner", "terms-answerDays", "part-by", "part-days", "part-price"])
+    expect(screen.queryByTestId(gone)).toBeNull();
+  expect(sends(2)).toBeDisabled();
+  await enter("terms-fee", "300");
+  expect(
+    screen.getByText(/keeps €15\.00 of that.*Mira.*: €285\.00 less the fee/),
+  ).toBeOnTheScreen();
+  await enter("terms-lastDays", "400");
+  expect(sends(2)).toBeDisabled();
+  await enter("terms-lastDays", "31");
+  await press("Send version 2");
+  await waitFor(() => expect(memory.written).toHaveLength(1));
+  expect(memory.written[0]).toMatchObject({
+    ...{ owner: "second", payer: "second", answer_days: 0, change_rounds: 0 },
+    monthly: { fee: 30_000, last_start: TODAY + 31 },
+    parts: [{ kind: "post", by: "first", last_day: 0, shows: "The loft at night." }],
+  });
+});
+
+it.each([
+  ["once parts are agreed", PAYS, 1, 500],
+  ["where no person delivers", { organisations: { first: true, second: true } }, null, 500],
+  ["on a hub that takes no paid work", PAYS, null, null],
+] as const)("offers no partnership %s", async (_, of, holds, commission) => {
+  await open(hub([version()], { ...of, holds }, commission));
+  expect(screen.queryByTestId("terms-kind")).toBeNull();
 });
 
 it("lets the writer choose who pays between two organisations", async () => {

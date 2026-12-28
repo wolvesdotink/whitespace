@@ -7,8 +7,9 @@ import { openApp, secondAccount, signedInAccount } from "../../mobile/e2e/suppor
 import { expectAccessible, expectNoHorizontalOverflow } from "../../mobile/e2e/support/checks";
 import { walkScreen } from "../../mobile/e2e/support/keyboard";
 import { text } from "../../mobile/e2e/support/messages";
+import { answerProvider, leadToProvider, providerOf } from "../../mobile/e2e/support/provider";
 import { expect, test } from "./fixtures";
-import { answerProvider, leadToProvider, press, providerOf } from "./support";
+import { press } from "./support";
 
 const DAY = 24 * 3600;
 
@@ -20,11 +21,11 @@ test("a person sets a goal, somebody gives towards it, and a stranger sees the b
   newContext,
   shoot,
 }) => {
-  const provider = providerOf(admin);
+  const provider = providerOf(admin.stack);
   const { page: recipient, profile } = await secondAccount(newContext);
   await signedInAccount(giver);
   const stranger = await (await newContext()).newPage();
-  await Promise.all([leadToProvider(admin, giver), leadToProvider(admin, recipient)]);
+  await Promise.all([leadToProvider(admin.stack, giver), leadToProvider(admin.stack, recipient)]);
   await answerProvider(recipient);
   await provider("events");
   for (const page of [giver, recipient, stranger]) {

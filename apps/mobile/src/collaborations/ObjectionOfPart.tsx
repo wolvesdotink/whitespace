@@ -5,15 +5,27 @@ import { isolate } from "../i18n/isolate";
 import type { useLinkTo } from "../navigation/useLinkTo";
 import { dateOf } from "../statements/sentences";
 import type { PartObjection } from "./api";
-import { mayAnswer, mayObject, type PartShown } from "./parts";
+import { type MonthShown, mayAnswer, mayObject, type PartShown } from "./parts";
 
 /** What one side wrote about the part and when, or that the hub does not show its words any more. */
-export function Said({ who, says, text }: { who: string; says: string; text: string | null }) {
+export function Said({
+  of,
+  who,
+  says,
+  text,
+}: {
+  of: "part" | "month";
+  who: string;
+  says: string;
+  text: string | null;
+}) {
   const intl = useIntl();
   return (
     <View>
       <Text variant="label">{says}</Text>
-      <Text>{text ?? intl.formatMessage({ id: "collaborations.objection.hidden" }, { who })}</Text>
+      <Text>
+        {text ?? intl.formatMessage({ id: "collaborations.objection.hidden" }, { of, who })}
+      </Text>
     </View>
   );
 }
@@ -37,7 +49,7 @@ function stateOf(
 }
 
 /**
- * What the side that paid has against the part, what the other side says to
+ * What the side that paid has against the part, or the month, what the other side says to
  * it, and what Whitespace decided about the money. Each side goes on from here
  * to write its one text, as long as it can.
  */
@@ -48,7 +60,7 @@ export function ObjectionOfPart({
   number,
   write,
 }: {
-  shown: PartShown;
+  shown: PartShown | MonthShown;
   /** The organisation for which the reader acts, or `null` for themselves. */
   own: string | null;
   /** What names the other side. */
@@ -61,11 +73,12 @@ export function ObjectionOfPart({
   const intl = useIntl();
   const theme = useTheme();
   const { isOwn, money, objection, objectUntil } = shown;
+  const of = "month" in shown ? "month" : "part";
   if (money === null) return null;
   const by = isOwn ? "you" : "other";
   const payer = isOwn ? other : isolate(own ?? "");
   const button = (id: "collaborations.objection.object" | "collaborations.objection.answer") => {
-    const label = intl.formatMessage({ id });
+    const label = intl.formatMessage({ id }, { of });
     const name =
       number !== null &&
       intl.formatMessage({ id: "collaborations.money.ofPart" }, { number, label });
@@ -80,7 +93,7 @@ export function ObjectionOfPart({
               ? intl.formatMessage({ id: "collaborations.objection.toDraft" })
               : intl.formatMessage(
                   { id: "collaborations.objection.until" },
-                  { date: dateOf(objectUntil) },
+                  { of, date: dateOf(objectUntil) },
                 )}
           </Text>
           {button("collaborations.objection.object")}
@@ -89,7 +102,7 @@ export function ObjectionOfPart({
     // A part can be live without a last day to object. Why that is concerns only its author,
     // so the page says nothing of it (decision 0011, "Withheld from the start").
     const isOver = money === "released" || (money !== "returned" && objectUntil !== null);
-    if (isOwn || !isOver) return null;
+    if (of === "month" || isOwn || !isOver) return null;
     return (
       <Text testID="part-objection">
         {intl.formatMessage({ id: "collaborations.objection.over" })}
@@ -101,6 +114,7 @@ export function ObjectionOfPart({
     intl.formatMessage(
       { id },
       {
+        of,
         by: isOwn === (id === "collaborations.objection.answered") ? "you" : "other",
         who: other,
         date: dateOf(
@@ -111,12 +125,14 @@ export function ObjectionOfPart({
   return (
     <View testID="part-objection" style={{ gap: theme.space.md }}>
       <Said
+        of={of}
         who={other}
         says={said("collaborations.objection.objected")}
         text={objection.text ?? null}
       />
       {stated_at !== null && (
         <Said
+          of={of}
           who={other}
           says={said("collaborations.objection.answered")}
           text={objection.statement ?? null}
@@ -128,6 +144,7 @@ export function ObjectionOfPart({
         ))
       ) : (
         <Said
+          of={of}
           who={other}
           says={intl.formatMessage(
             { id: "collaborations.objection.decided" },

@@ -264,7 +264,7 @@ The entry and the list live in the section's state and go with the screen; nothi
 
 ## Payments
 
-The section, for a member with `enter_costs`, lists the objections to paid parts of collaborations, then the payments the hub cannot decide alone, and opens any payment by its id. The page of a payment says why it needs somebody, where its money is and what staff did, in plain words, and offers what the hub's `possible` allows now. The payments [README](../../crates/modules/payments/README.md), "What staff do", says what each reason and action means. Until payments open, the list is empty and says so.
+The section, for a member with `enter_costs`, lists the objections to paid parts of collaborations and paid months of partnerships, then the payments the hub cannot decide alone, and opens any payment by its id. The page of a payment says why it needs somebody, where its money is and what staff did, in plain words, and offers what the hub's `possible` allows now. The payments [README](../../crates/modules/payments/README.md), "What staff do", says what each reason and action means. Until payments open, the list is empty and says so.
 
 | What | When | What it tells the hub |
 | --- | --- | --- |
@@ -278,7 +278,7 @@ The section, for a member with `enter_costs`, lists the objections to paid parts
 
 An action sends as the form of a case's decision does. Its question names the amount: what the platform owes for `settle_refund`, otherwise the whole payment. "Try again" after a lost answer sends the same body, whose `id` lets the hub do it only once. After `action_not_possible` the page reads the payment again and says that nothing was done. Neither person is named, since the hub does not name them.
 
-The page of an objection shows both texts, the terms from their exact bytes with the one part that it is about, and every draft with its times and answers. A live post stands below as everybody reads it. It names the two sides by their account ids and says when the case closes by itself. The hub shows staff no photo, video or recording of a draft that nobody published or of a story, and the page says so. Somebody can decide once the other side answered or its days are over: the money goes out or back as a whole, with a reason that both sides read. The [collaborations module](../../crates/modules/collaborations/README.md#objections) holds the rules.
+The page of an objection shows both texts, the terms from their exact bytes with the one part that it is about, and every draft with its times and answers. A live post stands below as everybody reads it. Where the bank of the side that paid moved the last day, the page names the new one beside the one in the terms, and it says of a draft that the hub withheld from the start that nobody could read it. For a month of a partnership it shows, in place of a part and its drafts, when the month was and the ids of what was published for it, beside the fee and what each month owes. The list does not say which objection is about a month, because the hub does not. It names the two sides by their account ids and says when the case closes by itself. The hub shows staff no photo, video or recording of a draft that nobody published or of a story, and the page says so. Somebody can decide once the other side answered or its days are over: the money goes out or back as a whole, with a reason that both sides read. The [collaborations module](../../crates/modules/collaborations/README.md#objections) holds the rules.
 
 ### Decisions
 

@@ -1,9 +1,12 @@
 // A test hub, the web build made for it, and the server that serves it:
 // with the hub's routes on the app's origin, or with the hub on its own.
 
+import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
+import { join } from "node:path";
 import { startHub, type TestHub, withHandlers } from "@whitespace/crypto/test-hub";
 import { buildExport } from "./export";
+import { buildsDir } from "./paths";
 import { serveApp } from "./server";
 
 /**
@@ -55,6 +58,12 @@ export interface StackOptions {
   readonly pages?: boolean;
   /** Whether the app offers requests to work together. */
   readonly collaborations?: boolean;
+  /**
+   * Whether the hub takes payments, through the provider double whose pages
+   * `support/provider.ts` leads to. The app then calls the hub at its own
+   * address, also with `hubOrigin` left at `same`.
+   */
+  readonly payments?: boolean;
 }
 
 /**
@@ -112,17 +121,25 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
     );
   }
   const ownAddress = options.hubOrigin === "other" || options.hubOrigin === "named";
+  // The provider's pages lead back to the app, so a hub that takes payments
+  // needs its origin first. The server reads the folder at each request.
+  const paidDir = join(buildsDir, `payments-${randomBytes(8).toString("hex")}`);
+  const early = options.payments === true ? await serveApp(paidDir, null) : null;
   const hub: TestHub = await startHub({
     env: {
       WS_TEST_HUB_ROOT_SEED: ROOT_SEED,
       ...(ownAddress && { WS_TEST_HUB_PORT: chosenPort() }),
       ...options.hubEnv,
+      ...(early !== null && { WS_TEST_HUB_PAYMENTS: early.url }),
     },
     ...(options.handlers === true && withHandlers),
+  }).catch(async (error) => {
+    await early?.close();
+    throw error;
   });
   try {
     const named = options.hubOrigin === "named";
-    const other = named || options.hubOrigin === "other";
+    const other = named || early !== null || options.hubOrigin === "other";
     const hubUrl = named ? hub.url.replace("127.0.0.1", "localhost") : hub.url;
     const hubRootKey = Buffer.from(hub.rootKey).toString("base64url");
     const build = await buildExport({
@@ -133,8 +150,9 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
       messages: options.messages === true,
       pages: options.pages === true,
       collaborations: options.collaborations === true,
+      ...(early !== null && { dir: paidDir }),
     });
-    const server = await serveApp(build.dir, other ? null : hub.url);
+    const server = early ?? (await serveApp(build.dir, other ? null : hub.url));
     return {
       url: server.url,
       hubUrl: other ? hubUrl : server.url,
@@ -152,6 +170,7 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
       },
     };
   } catch (error) {
+    await early?.close();
     await hub.stop();
     throw error;
   }

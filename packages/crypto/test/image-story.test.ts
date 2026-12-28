@@ -368,6 +368,14 @@ test("a value of another image or device key is ignored", async () => {
   }
 });
 
+test("the hub is told for which partnership a story counts", async () => {
+  const world = new StoryWorld(START);
+  const partnership = "0b".repeat(16);
+  expect((await publish(world, { partnership })).kind).toBe("published");
+  const bodies = world.sent(PUBLISH).map(({ body }) => new TextDecoder().decode(body ?? undefined));
+  expect(bodies.map((body) => JSON.parse(body).partnership)).toEqual([partnership]);
+});
+
 describe("the part of a collaboration", () => {
   const request = "1f".repeat(16);
   const SUBMIT = `POST /collaborations/requests/${request}/drafts`;
