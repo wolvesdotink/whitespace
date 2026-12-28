@@ -92,8 +92,8 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   const vera = newProfile("Vera Viewer");
   await openApp(page);
   await createAccount(page);
-  const phrase = await confirmRecovery(page);
   await chooseProfile(page, vera);
+  const phrase = await confirmRecovery(page);
   const other = await secondAccount(newContext, newProfile("عدا الكاتبة"));
   const ada = other.profile;
   const name = isolated(ada.name);

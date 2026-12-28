@@ -39,8 +39,8 @@ test("new words lock out whoever learned the old ones", async ({ page, newContex
   };
   await openApp(page);
   await createAccount(page);
-  const old = await confirmRecovery(page);
   await chooseProfile(page, newProfile());
+  const old = await confirmRecovery(page);
 
   const thief = await startSignIn();
   await signIn(thief, old);

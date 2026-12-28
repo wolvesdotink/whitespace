@@ -85,7 +85,6 @@ async function accountScreen(
   await renderApp(device, hub, { tag, extras });
   const m = tag.startsWith("de") ? de : en;
   await fireEvent.press(await button(m["welcome.create"]));
-  await putPhraseOff(m);
   await heading(m["profileSetup.title"]);
   if (handle === null) {
     // Profile setup offers the account screen before there is a profile.
@@ -94,6 +93,7 @@ async function accountScreen(
     await fireEvent.changeText(await screen.findByLabelText(m["profileForm.handle"]), handle);
     await fireEvent.changeText(await screen.findByLabelText(m["profileForm.name"]), "Quill");
     await fireEvent.press(await button(m["profileSetup.save"]));
+    await putPhraseOff(m);
     await fireEvent.press(await screen.findByRole("button", { name: /^(Profile|Profil), Tab/i }));
     await fireEvent.press(await button(m["ownProfile.account"]));
   }

@@ -152,9 +152,6 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
   await renderApp(browser);
 
   await fireEvent.press(await button(en["welcome.create"]));
-  await heading(en["recovery.title"]);
-  await typePhrase(en);
-  await fireEvent.press(screen.getByRole("button", { name: en["recovery.finish"] }));
   // The step shows its heading while it reads the profile; the form follows.
   await heading(en["profileSetup.title"]);
   await fireEvent.changeText(
@@ -163,6 +160,9 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
   );
   await fireEvent.changeText(screen.getByLabelText(en["profileForm.name"]), "Flow Test");
   await fireEvent.press(screen.getByRole("button", { name: en["profileSetup.save"] }));
+  await heading(en["recovery.title"]);
+  await typePhrase(en);
+  await fireEvent.press(screen.getByRole("button", { name: en["recovery.finish"] }));
 
   // Onboarding ends on the home tab.
   await fireEvent.press(await button("Profile, tab, 4 of 4"));

@@ -9,7 +9,14 @@ import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Linking, StyleSheet } from "react-native";
 import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { SessionChannel } from "../session/environment-types";
-import { createAccount, fillProfile, openAppAt, press } from "../testing/app";
+import {
+  createAccount,
+  fillProfile,
+  finishProfile,
+  keepWords,
+  openAppAt,
+  press,
+} from "../testing/app";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
 import { confirmSignOut, putPhraseOff, typePhrase } from "../testing/phrase";
@@ -148,7 +155,7 @@ it("shows a visitor an account's page and a post, keeps nothing of it, and leads
 
   await press("link", "create an account");
   await createAccount(en);
-  await fillProfile(en, "quill", "Quill");
+  await finishProfile(en, "quill", "Quill");
   expect(await screen.findByTestId("comment-writer")).toBeOnTheScreen();
   expect(screen).toHavePathname(POST);
   await first.unmount();
@@ -182,7 +189,7 @@ it.each([
   await open(url);
   expect(await screen.findByText(en["welcome.pageNeedsAccount"])).toBeOnTheScreen();
   await createAccount(en);
-  await fillProfile(en, "quill", "Quill");
+  await finishProfile(en, "quill", "Quill");
   expect(await screen.findByText(shown)).toBeOnTheScreen();
   expect(screen).toHavePathname(url);
 });
@@ -205,7 +212,7 @@ it("says that the deletion needs an account, promises no way there, and leads ho
   expect(await screen.findByText(en["welcome.formNeedsAccount"])).toBeOnTheScreen();
   expect(screen.queryByRole("link", { name: en["visitor.report"] })).toBeNull();
   await createAccount(en);
-  await fillProfile(en, "quill", "Quill");
+  await finishProfile(en, "quill", "Quill");
   expect(await screen.findByText(en["feed.emptyTitle"])).toBeOnTheScreen();
   expect(screen).toHavePathname("/");
 });
@@ -225,7 +232,7 @@ it("forgets the page once the visitor goes back from it, and once a session ends
   await screen.findByText(TEXT);
   await press("button", en["common.back"]);
   await createAccount(en);
-  await fillProfile(en, "quill", "Quill");
+  await finishProfile(en, "quill", "Quill");
   await waitFor(() => expect(screen).toHavePathname("/"));
 });
 
@@ -235,10 +242,8 @@ it("gives the reason instead of a visitor's page when another tab ends the sessi
   const channels = memoryChannels();
   await open(PAGE, hub, device, channels.open());
   await press("link", "create an account");
-  await press("button", en["welcome.create"]);
-  await typePhrase(en);
-  await press("button", en["recovery.finish"]);
-  await fillProfile(en, "quill", "Quill");
+  await createAccount(en);
+  await keepWords(en, "quill", "Quill");
   await screen.findByTestId("follow-control");
   const other = await startedController(environmentOf(hub, device, channels.open()));
   await act(() => other.signOut());
@@ -251,14 +256,14 @@ it("keeps a link that reaches the running app while the 24 words are still to co
   Object.assign(process.env, { EXPO_PUBLIC_WEB_APP_URL: "https://app.example.org" });
   const links = jest.spyOn(Linking, "addEventListener");
   await open("/");
-  await press("button", en["welcome.create"]);
+  await createAccount(en);
+  await fillProfile(en, "quill", "Quill");
   await screen.findByTestId("recovery");
   await act(async () => {
     for (const [, opened] of links.mock.calls) opened({ url: `https://app.example.org${PAGE}` });
   });
   await typePhrase(en);
   await press("button", en["recovery.finish"]);
-  await fillProfile(en, "quill", "Quill");
   expect(await screen.findByText(TEXT)).toBeOnTheScreen();
   expect(screen).toHavePathname(PAGE);
 });
@@ -269,10 +274,8 @@ describe("on a device with an account", () => {
     const hub = hubWithAuthor();
     const device = newDevice();
     const first = await open("/", hub, device);
-    await press("button", en["welcome.create"]);
-    await typePhrase(en);
-    await press("button", en["recovery.finish"]);
-    await fillProfile(en, "quill", "Quill");
+    await createAccount(en);
+    await keepWords(en, "quill", "Quill");
     await screen.findByText(en["feed.emptyTitle"]);
     await first.unmount();
     await open(url, hub, device, undefined, push);

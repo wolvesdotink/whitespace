@@ -183,15 +183,15 @@ describe("two tabs that do not hear each other", () => {
     };
     const a = await tab(device, hub, {}, slow);
     await a.create();
-    a.putPhraseOff();
     a.finishOnboarding();
+    a.putPhraseOff();
     const x = accountOf(a);
     const b = await tab(device, hub);
     const aSignedOut = a.signOut();
     await held;
 
     // In tab B the person signs X out, removes it and creates Y, which
-    // stands at the recovery step.
+    // stands at the profile step.
     const y = await replaceAccount(b);
     expect(device.progress.get(y)).toBe("profile");
 
@@ -199,7 +199,7 @@ describe("two tabs that do not hear each other", () => {
     release();
     await aSignedOut;
     expect(device.progress.get(y)).toBe("profile");
-    expect(a.getState()).toMatchObject({ status: "signed_in", account: y, step: "recovery" });
+    expect(a.getState()).toMatchObject({ status: "signed_in", account: y, step: "profile" });
     expect(await readAccountRecord(device.store)).toMatchObject({ account: y, state: "finalized" });
     expect(x).not.toBe(y);
   });

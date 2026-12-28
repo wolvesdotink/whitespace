@@ -27,7 +27,7 @@ test("a creation while the hub does not answer says so, and creating works once 
 
   await back();
   await page.getByRole("button", { name: text("welcome.create") }).click();
-  await expect(page.getByTestId("recovery")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("profile-handle")).toBeVisible({ timeout: 30_000 });
 });
 
 test("the profile tab says the hub did not answer, and Try again works once it is back", async ({

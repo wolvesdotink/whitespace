@@ -29,8 +29,8 @@ test("a shared page and a shared post open without an account", async ({
   const profile = newProfile("Ada Author");
   await openApp(author);
   await createAccount(author);
-  const phrase = await confirmRecovery(author);
   await chooseProfile(author, profile);
+  const phrase = await confirmRecovery(author);
   await writePost(author, "Low tide at seven.");
   const account = await hubAccountOf(stack.hubUrl, profile.handle);
   const [post = ""] = await hubPostIds(stack.hubUrl, account);

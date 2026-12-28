@@ -1467,7 +1467,10 @@ export type SessionState =
       readonly status: "signed_in";
       readonly record: string;
       readonly account: string;
-      /** `recovery` while this device has the recovery phrase, until the person puts it off. */
+      /**
+       * `recovery` once the account has its profile and while this device has the
+       * recovery phrase, until the person puts it off.
+       */
       readonly step: "recovery" | OnboardingStep;
       /** Whether this device still has the recovery phrase, which the person then has to write down. */
       readonly phraseDue: boolean;
@@ -2043,7 +2046,7 @@ export class SessionController {
     const state = this.#state;
     if (env === undefined || state.status !== "signed_in" || state.step !== "profile") return;
     env.progress.set(state.account, "done");
-    this.#set({ ...state, step: "done" });
+    this.#set({ ...state, step: this.#stepAfter(state.record, state.phraseDue, "done") });
   }
 
   /**
@@ -2372,6 +2375,15 @@ export class SessionController {
     return "profile";
   }
 
+  /** `step`, or before the app opens the one for a way back into the account. */
+  #stepAfter(
+    record: string,
+    phraseDue: boolean,
+    step: OnboardingStep,
+  ): OnboardingStep | "recovery" {
+    return step === "done" && phraseDue && this.#putOff !== record ? "recovery" : step;
+  }
+
   /**
    * Reads the record. If the store fails, it moves to the state the store
    * leaves and returns `undefined`.
@@ -2637,7 +2649,7 @@ export class SessionController {
       status: "signed_in",
       record: record.id,
       account: record.account,
-      step: phraseDue && this.#putOff !== record.id ? "recovery" : step,
+      step: this.#stepAfter(record.id, phraseDue, step),
       phraseDue,
       api: this.#accountApi(env, crypto, client, record),
       storageKept: kept,

@@ -9,16 +9,5 @@ appId: ink.wolves.whitespace
 - tapOn: ${recovery_finish}
 - extendedWaitUntil:
     visible:
-      id: profile-handle
-    timeout: 30000
-- tapOn:
-    id: profile-handle
-- inputText: ${HANDLE}
-- tapOn:
-    id: profile-name
-- inputText: ${NAME}
-- tapOn: ${profileSetup_save}
-- extendedWaitUntil:
-    visible:
       id: tab-profile
     timeout: 30000

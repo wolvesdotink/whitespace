@@ -9,11 +9,11 @@ import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
-import { createAccount, fillProfile, openAppAt } from "../testing/app";
+import { createAccount, fillProfile, finishProfile, openAppAt } from "../testing/app";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
 import { nodePhotoEncoder } from "../testing/nodePhotos";
-import { confirmSignOut, typePhrase } from "../testing/phrase";
+import { confirmSignOut, putPhraseOff, typePhrase } from "../testing/phrase";
 import { environmentFor, newDevice, type TestDevice } from "../testing/session";
 import { systemBack } from "../testing/systemBack";
 
@@ -83,7 +83,7 @@ it("creates an account, sets up the profile, shows it and signs out", async () =
   await fillProfile(en, "taken", "Quill");
   expect(await screen.findByText(en["profileForm.error.handleTaken"])).toBeOnTheScreen();
 
-  await fillProfile(en, "Quill.Fern", "Quill Fern");
+  await finishProfile(en, "Quill.Fern", "Quill Fern");
   await heading(en["feed.emptyTitle"]);
   await openProfile();
   expect(await heading("Quill Fern")).toBeOnTheScreen();
@@ -110,7 +110,8 @@ it("comes back to the recovery step after a restart", async () => {
   const device = newDevice();
   const hub = fakeHub(crypto);
   const first = await renderApp(device, hub);
-  await fireEvent.press(await button(en["welcome.create"]));
+  await createAccount(en);
+  await fillProfile(en, "quill", "Quill");
   await heading(en["recovery.title"]);
   await first.unmount();
   await renderApp(device, hub);
@@ -120,7 +121,8 @@ it("comes back to the recovery step after a restart", async () => {
 it("goes back from the check to the words on Android's button, and asks before it goes on without them", async () => {
   const back = systemBack();
   await renderApp(newDevice(), fakeHub(crypto));
-  await fireEvent.press(await button(en["welcome.create"]));
+  await createAccount(en);
+  await fillProfile(en, "quill", "Quill");
   await typePhrase(en);
   await back.button();
   expect(await button(en["recovery.written"])).toBeOnTheScreen();
@@ -147,7 +149,7 @@ it("shows a creation whose answer was lost and finishes it on request", async ()
   await renderApp(device, hub);
   expect(await heading(en["pending.title"])).toBeOnTheScreen();
   await fireEvent.press(await button(en["pending.tryAgain"]));
-  expect(await heading(en["recovery.title"])).toBeOnTheScreen();
+  expect(await heading(en["profileSetup.title"])).toBeOnTheScreen();
 });
 
 it("starts over from an unfinished creation after asking", async () => {
@@ -190,7 +192,7 @@ it("takes the code of an invitation link to the hub, and tells a member that it 
   expect(screen.getByLabelText(en["welcome.invitation"])).toHaveDisplayValue("10AB-CDEF-GH23");
   await createAccount(en);
   expect(hub.invitations).toEqual(Array(3).fill("10AB-CDEF-GH23"));
-  await fillProfile(en, "quill", "Quill");
+  await finishProfile(en, "quill", "Quill");
   await button("Home, tab, 1 of 4");
   await act(async () => router.push(link));
   expect(await heading(en["invitation.title"])).toBeOnTheScreen();
@@ -203,7 +205,7 @@ it("keeps the device signed in when the hub does not take the sign-out", async (
   const hub = fakeHub(crypto);
   await renderApp(device, hub);
   await createAccount(en);
-  await fillProfile(en, "quill", "Quill");
+  await finishProfile(en, "quill", "Quill");
   await openProfile();
   await heading("Quill");
   await fireEvent.press(await button(en["ownProfile.account"]));
@@ -226,7 +228,7 @@ it("gives an unfinished post up before signing out, and stays signed in while a 
     environment: environmentFor(device, { fetch: hub.fetch, hubRootKey }, { now }),
   });
   await createAccount(en);
-  await fillProfile(en, "quill", "Quill");
+  await finishProfile(en, "quill", "Quill");
   await heading(en["feed.emptyTitle"]);
   await act(() => router.navigate("/create"));
   hub.queue("PUT /posts/{post_id}", "lost");
@@ -281,7 +283,7 @@ it("gives up a post with photos that nothing signed yet before signing out", asy
   );
   await renderApp(device, hub, { environment });
   await createAccount(en);
-  await fillProfile(en, "quill", "Quill");
+  await finishProfile(en, "quill", "Quill");
   await heading(en["feed.emptyTitle"]);
   await act(() => router.navigate("/create"));
   await fireEvent.press(await button(en["compose.addPhotos"]));
@@ -325,7 +327,7 @@ it("closes the sign-out question when the post at stake ends while it is open", 
   });
   await renderApp(device, hub, { environment });
   await createAccount(en);
-  await fillProfile(en, "quill", "Quill");
+  await finishProfile(en, "quill", "Quill");
   await heading(en["feed.emptyTitle"]);
   await act(() => router.navigate("/create"));
   await fireEvent.changeText(await screen.findByLabelText(en["compose.label"]), "In flight");
@@ -374,7 +376,7 @@ it("edits the profile, with a bio, and shows it on the tab", async () => {
   const hub = fakeHub(crypto);
   await renderApp(device, hub);
   await createAccount(en);
-  await fillProfile(en, "quill", "Quill");
+  await finishProfile(en, "quill", "Quill");
   await openProfile();
   await heading("Quill");
   await fireEvent.press(await button(en["ownProfile.edit"]));
@@ -514,33 +516,48 @@ describe("the profile step", () => {
 
   /** A fetch that holds every read of the own profile until `release`. */
   function holdingProfileReads(hub: FakeHub) {
-    const held: (() => void)[] = [];
+    let held: (() => void)[] | null = [];
     const fetch: typeof hub.fetch = async (url, init) => {
       if ((init.method ?? "GET") === "GET" && new URL(url).pathname === "/profiles/me") {
-        await new Promise<void>((resolve) => held.push(resolve));
+        await new Promise<void>((resolve) => (held === null ? resolve() : held.push(resolve)));
       }
       return hub.fetch(url, init);
     };
     return {
       fetch,
       release: () => {
-        for (const resolve of held.splice(0)) resolve();
+        for (const resolve of held ?? []) resolve();
+        held = null;
       },
     };
   }
 
-  async function toProfileStep() {
+  /** Creates an account, up to the profile step's first read, which `release` lets go. */
+  async function toProfileStep(hub: FakeHub) {
+    const holding = holdingProfileReads(hub);
+    await renderApp(newDevice(), hub, {
+      environment: environmentFor(newDevice(), { fetch: holding.fetch, hubRootKey }),
+    });
     await fireEvent.press(await button(en["welcome.create"]));
-    await heading(en["recovery.title"]);
-    await typePhrase(en);
+    // The frame, the step's heading and the line show before the hub answers.
+    expect(await screen.findByText(en["profileSetup.checking"])).toBeOnTheScreen();
+    return () => act(async () => holding.release());
   }
+
+  it("shows the screen at once and no form to save while the read is slow", async () => {
+    await toProfileStep(fakeHub(crypto));
+    expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
+    expect(screen.getByTestId("profile-setup")).toBeOnTheScreen();
+    expect(screen.queryByLabelText(en["profileForm.handle"])).toBeNull();
+    expect(screen.queryByRole("button", { name: en["profileSetup.save"] })).toBeNull();
+  });
 
   it("ends onboarding when the account already has a profile, and sends nothing", async () => {
     const hub = fakeHub(crypto);
-    await renderApp(newDevice(), hub);
-    await toProfileStep();
+    const release = await toProfileStep(hub);
     existingProfile(hub, lastAccount(hub));
-    await fireEvent.press(await button(en["recovery.finish"]));
+    await release();
+    await putPhraseOff(en);
     expect(await heading(en["feed.emptyTitle"])).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: /Home, tab/ })).toBeOnTheScreen();
     expect(screen.queryByText(en["profileSetup.title"])).toBeNull();
@@ -550,10 +567,9 @@ describe("the profile step", () => {
 
   it("shows no form when the read fails, and reads again on request", async () => {
     const hub = fakeHub(crypto);
-    await renderApp(newDevice(), hub);
-    await toProfileStep();
+    const release = await toProfileStep(hub);
     hub.queue("GET /profiles/me", "lost");
-    await fireEvent.press(await button(en["recovery.finish"]));
+    await release();
     expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
     expect(screen.queryByLabelText(en["profileForm.handle"])).toBeNull();
     expect(screen.queryByRole("button", { name: en["profileSetup.save"] })).toBeNull();
@@ -566,10 +582,9 @@ describe("the profile step", () => {
 
   it("offers to sign out when the read says the hub no longer accepts the device", async () => {
     const hub = fakeHub(crypto);
-    await renderApp(newDevice(), hub);
-    await toProfileStep();
+    const release = await toProfileStep(hub);
     hub.queue("GET /profiles/me", problem(401, "wrong_signer"));
-    await fireEvent.press(await button(en["recovery.finish"]));
+    await release();
     expect(await screen.findByText(en["problem.deviceNotAccepted"])).toBeOnTheScreen();
     expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
     expect(screen.queryByLabelText(en["profileForm.handle"])).toBeNull();
@@ -577,33 +592,12 @@ describe("the profile step", () => {
     expect(await screen.findByText(en["account.dataTitle"])).toBeOnTheScreen();
   });
 
-  it("shows the screen at once and no form to save while the read is slow", async () => {
-    const device = newDevice();
-    const hub = fakeHub(crypto);
-    const holding = holdingProfileReads(hub);
-    await renderApp(device, hub, {
-      environment: environmentFor(device, { fetch: holding.fetch, hubRootKey }),
-    });
-    await toProfileStep();
-    existingProfile(hub, lastAccount(hub));
-    await fireEvent.press(await button(en["recovery.finish"]));
-    // The frame, the step's heading and the line show before the hub answers.
-    expect(await screen.findByText(en["profileSetup.checking"])).toBeOnTheScreen();
-    expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
-    expect(screen.getByTestId("profile-setup")).toBeOnTheScreen();
-    expect(screen.queryByLabelText(en["profileForm.handle"])).toBeNull();
-    expect(screen.queryByRole("button", { name: en["profileSetup.save"] })).toBeNull();
-    await act(async () => holding.release());
-    expect(await heading(en["feed.emptyTitle"])).toBeOnTheScreen();
-    expect(hub.count("PUT /profiles/me")).toBe(0);
-  });
-
   it("walks an account whose step was lost from the recovery screen to the home tab", async () => {
     const device = newDevice();
     const hub = fakeHub(crypto);
     const first = await renderApp(device, hub);
     await createAccount(en);
-    await fillProfile(en, "fern", "Fern");
+    await finishProfile(en, "fern", "Fern");
     await heading(en["feed.emptyTitle"]);
     await first.unmount();
     const account = lastAccount(hub);
