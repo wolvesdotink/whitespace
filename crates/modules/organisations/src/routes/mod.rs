@@ -89,6 +89,10 @@ pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> 
         ))
         .layer(Extension(reader))
         .routes(limited(
+            LimitClass::OrganisationWrite,
+            routes!(verification::end_verification),
+        ))
+        .routes(limited(
             LimitClass::InvitationWrite,
             routes!(invitations::accept_invitation),
         ))

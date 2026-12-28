@@ -1021,6 +1021,43 @@ async fn an_organisation_that_nobody_leads_ends_with_its_last_owner(pool: PgPool
     assert!(ended(&setup, &org).await);
 }
 
+/// The outbox, too, forgets who was a member of it.
+#[sqlx::test(migrations = false)]
+async fn the_other_members_hear_that_their_organisation_is_deleted(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let (owner, member) = (setup.device().await, setup.device().await);
+    let hears = async |who: &Device| {
+        let heard = setup.call(who, "GET", NOTIFICATIONS).await.json();
+        let heard = heard["notifications"].as_array().unwrap().iter();
+        let about = heard.map(|one| one["about"].clone());
+        about
+            .filter(|about| about["kind"] == "organisation_deleted")
+            .collect::<Vec<_>>()
+    };
+    let (by_an_owner, _) = organisation(&setup, &owner).await;
+    let (with_its_owner, _) = organisation(&setup, &owner).await;
+    for org in [&by_an_owner, &with_its_owner] {
+        join(&setup, &owner, &member, &path(org), "editor").await;
+    }
+    let gone = |org| json!({"kind": "organisation_deleted", "organisation": id(org)});
+    let deleted = setup.call(&owner, "DELETE", &path(&by_an_owner)).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{:?}", deleted.body);
+    run_outbox(&pool).await;
+    assert_eq!(hears(&member).await, [gone(&by_an_owner)]);
+    assert_eq!(hears(&owner).await, [] as [Value; 0]);
+
+    let deleted = setup.send(setup.deletion(&owner)).await;
+    assert_eq!(deleted.status, StatusCode::ACCEPTED);
+    run_outbox(&pool).await;
+    assert_eq!(
+        hears(&member).await,
+        [&with_its_owner, &by_an_owner].map(gone)
+    );
+    let kept = "SELECT count(*) FROM ws_core.events WHERE topic = 'organisations.deleted'";
+    let kept: i64 = sqlx::query_scalar(kept).fetch_one(&pool).await.unwrap();
+    assert_eq!(kept, 0);
+}
+
 pub(crate) const NOTIFICATIONS: &str = "/notifications/mine";
 const STATEMENTS: &str = "/moderation/statements";
 const COMPLAINTS: &str = "/moderation/complaints";

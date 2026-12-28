@@ -8,6 +8,7 @@ import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Text } from "react-native";
 import { ComposeScreen } from "../compose/ComposeScreen";
 import type { Role } from "../organisations/api";
+import type { RecordingKit } from "../recordings/prepare";
 import type { AccountValue } from "../session/deviceValue";
 import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
@@ -83,11 +84,13 @@ async function open({
   kept,
   problem = null,
   projects = new Map(),
+  recordings,
 }: {
   role?: Role;
   kept?: AccountValue<Kept>;
   problem?: Problem | null;
   projects?: Map<string, StoredProject>;
+  recordings?: RecordingKit;
 } = {}) {
   const photos = memoryPhotos();
   const newest = { ...textPost("1".repeat(64), NORTH, "Dusk", 1), language: "fr" };
@@ -102,7 +105,7 @@ async function open({
   };
   const memory = memoryApi(
     { posts: new Map([[NORTH, [newest]]]), organisations: new Map([[NORTH, studio]]), projects },
-    { photos: photos.kit, ...(kept && { kept }) },
+    { photos: photos.kit, ...(kept && { kept }), ...(recordings && { recordings }) },
   );
   const held: readonly KeyKind[] = ["voice"];
   const world = { studio, held, problem };
@@ -388,3 +391,31 @@ it("names the photo that the person already posted as themselves", async () => {
   await choose("Studio North");
   expect(await screen.findByText(/already posted this yourself: photo 2\./)).toBeOnTheScreen();
 });
+
+it.each([
+  ["video", "compose.voiceVideo", { width: 320, height: 240 }],
+  ["sound", "compose.voiceSound", null],
+] as const)(
+  "says that the person already posted the %s as themselves",
+  async (medium, said, picture) => {
+    const file = { contentId: "copy", blob: new Blob(["walk"]), uri: "copy", release: () => {} };
+    const facts = { size: 4, durationMillis: 20_000, hiddenStart: false };
+    const recordings: RecordingKit = {
+      stories: false,
+      pick: async () => null,
+      copy: async () => ({ ...file, ...facts, picture }),
+      poster: async () => ({ ...file, contentId: "poster", width: 320, height: 240 }),
+    };
+    const { memory, draft } = await open({ recordings });
+    const recording = {
+      ...{ medium, original: "copy", title: "", altText: "", picture: null, ratio: 1 },
+      ...{ seconds: 20, removed: false, open: "copy" },
+    };
+    const own = imagePost("2".repeat(64), OWN, [{ kind: "recording", recording }], 2);
+    memory.world.posts.set(OWN, [own]);
+    await act(async () => void draft.addRecording({ name: "walk", blob: file.blob }));
+    await waitFor(() => expect(draft.getSnapshot().recording?.copy.kind).toBe("ready"));
+    await choose("Studio North");
+    expect(await screen.findByText(en[said])).toBeOnTheScreen();
+  },
+);

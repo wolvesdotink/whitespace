@@ -85,6 +85,11 @@ export type AccountStores = {
    * device published, or may have published, makes it read again.
    */
   readonly ownPosts: PagedList<Post>;
+  /**
+   * The lists of what an organisation published that are on screen, by its
+   * id. Each screen puts its own in and takes it out as it closes.
+   */
+  readonly voicePosts: Map<string, PagedList<Post>>;
   /** The account's own highlights, which its profile tab shows in a row. */
   readonly highlights: PagedList<Post>;
   /** Makes a highlight of a story. */
@@ -302,6 +307,7 @@ export function storesFor(api: AccountApi): AccountStores {
   const made: AccountStores = {
     feed,
     ownPosts,
+    voicePosts: new Map(),
     highlights,
     keeper,
     followStore,

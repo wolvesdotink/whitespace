@@ -171,3 +171,41 @@ pub(super) async fn check_website(
         Checked::TooSoon(refusal) => refusal.into_response(),
     })
 }
+
+/// Take the page off the public.
+///
+/// An owner ends the verification. The page is its members' alone from then on,
+/// as after a verification that ended because the code was gone. The website and
+/// its code stay, so a check of the website brings the page back. Changes nothing
+/// if the organisation is not verified.
+#[utoipa::path(
+    delete, path = "/{id}/website/verification", tag = "organisations",
+    params(("id" = String, Path, description = "The organisation, 32 hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The organisation after the change.", body = OrganisationView),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(super) async fn end_verification(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<OrganisationView>, Failure> {
+    let org = org_id(path)?;
+    no_query::<Code>(&signed)?;
+    let caller = signed.caller().account();
+    let changed = verification::end(state.pool(), standing(&state)?, &caller, &org).await?;
+    Ok(Json(view(&state, changed).await?))
+}

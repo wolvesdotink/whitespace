@@ -306,6 +306,8 @@ pub(crate) enum Subject {
     /// Another organisation took over the website of the organisation with this
     /// id, which the account owned then.
     WebsiteTaken([u8; 16]),
+    /// The organisation with this id, of which the account was a member, is deleted.
+    OrganisationDeleted([u8; 16]),
     /// The account's post with this id was taken off the organisation whose id
     /// follows it.
     PostOffOrganisation([u8; 49]),
@@ -384,6 +386,7 @@ impl Subject {
             Self::WebsiteUnproven(_) => "website_unproven",
             Self::VerificationEnded(_) => "verification_ended",
             Self::WebsiteTaken(_) => "website_taken",
+            Self::OrganisationDeleted(_) => "organisation_deleted",
             Self::PostOffOrganisation(_) => "post_off_organisation",
             Self::PostOffProject(_) => POST_OFF_PROJECT,
             Self::StoryOffProject(_) => STORY_OFF_PROJECT,
@@ -451,7 +454,8 @@ impl Subject {
             | Self::ThreadOffered(id)
             | Self::WebsiteUnproven(id)
             | Self::VerificationEnded(id)
-            | Self::WebsiteTaken(id) => id,
+            | Self::WebsiteTaken(id)
+            | Self::OrganisationDeleted(id) => id,
             Self::PostCommented(id)
             | Self::PostCollected(id)
             | Self::CommentDecided(id)
@@ -532,6 +536,7 @@ impl Subject {
             "website_unproven" => Self::WebsiteUnproven,
             "verification_ended" => Self::VerificationEnded,
             "website_taken" => Self::WebsiteTaken,
+            "organisation_deleted" => Self::OrganisationDeleted,
             "post_off_organisation" | POST_OFF_PROJECT | STORY_OFF_PROJECT => {
                 let make = match kind {
                     POST_OFF_PROJECT => Self::PostOffProject,

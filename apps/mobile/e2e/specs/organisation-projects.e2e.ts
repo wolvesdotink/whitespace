@@ -1,7 +1,8 @@
 // What the owner of an organisation does with its projects, against the real
 // hub: they make one in its name, find another organisation by its name and
-// invite it, post in its voice for the members and delete that, announce the project and call
-// that off, and hand it over.
+// invite it, post in its voice for the members, move that post to the page of
+// the organisation and delete it, announce the project and call that off, hand
+// it over, and take the page of the organisation off the public.
 
 import { randomBytes } from "node:crypto";
 import { loadCrypto } from "@whitespace/crypto";
@@ -139,9 +140,22 @@ test("an owner makes a project for their organisation, invites another one and h
   await openApp(page, `/organisation-page/${north}`);
   await expect(page.getByRole("heading", { name: NORTH, exact: true })).toBeVisible();
   await expect(page.getByText(text("timeline.emptyTitle"))).toBeVisible();
-  // Its members still find the post, and an owner can delete it, as the composer said.
+  // Its members still find the post, and an owner can move it or delete it.
   await openApp(page, `/organisation-posts/${north}`);
   await expect(page.getByTestId("post-places")).toContainText(text("places.membersOnly"));
+  await button(text("postMenu.label")).click();
+  await page.getByRole("link", { name: text("places.title"), exact: true }).click();
+  await button(text("places.changeProject")).click();
+  await button(text("places.none")).click();
+  const onPage = text("places.voice.profile", { name: isolated(NORTH) });
+  await page.getByRole("checkbox", { name: onPage }).click();
+  await expect(page.getByTestId("becomes-public")).toContainText(
+    text("places.after.members", { name: isolated("Night Shift") }),
+  );
+  await inspectBoth("where a post of an organisation shows");
+  await button(text("places.save")).click();
+  await expectAnnounced(page, "announcements", text("places.saved"));
+  await expect(page.getByTestId("post-places")).toHaveCount(0);
   await button(text("postMenu.label")).click();
   await button(text("postMenu.delete")).click();
   await answer(text("postMenu.delete"));
@@ -164,4 +178,12 @@ test("an owner makes a project for their organisation, invites another one and h
   await expectAnnounced(page, "announcements", text("projects.acting.handedOver", named));
   await expect(standing("admin")).toBeVisible();
   await expect(button(text("project.archive"))).toHaveCount(0);
+
+  await openApp(page, `/organisation/${north}`);
+  await button(text("organisation.takeOff")).click();
+  await expect(page.getByTestId("confirm-question")).toBeFocused();
+  await inspectBoth("asked to take a page off the public");
+  await answer(text("organisation.takeOff"));
+  await expectAnnounced(page, "announcements", text("organisation.takenOff"));
+  await expect(button(text("organisation.takeOff"))).toHaveCount(0);
 });

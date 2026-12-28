@@ -2,14 +2,16 @@ import { Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { type FocusTarget, focus } from "../components/focus";
 import { useFormGuard } from "../compose/UnloadGuard";
+import { isolate } from "../i18n/isolate";
 import { FormButtons, Warning } from "../members/form";
 import { VOICES_OFFERED } from "../members/offered";
 import { Section } from "../members/Section";
 import { type Change, useEntered, useRefusedField } from "../members/useChange";
 import { PageFollowers, WayToPage } from "../members/WayToPage";
-import { useConfirmation } from "../onboarding/Confirm";
+import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { isPublic, type LegalNotice, type Organisation, type WebsiteCode } from "./api";
@@ -179,7 +181,7 @@ function WebsitePanel({
   edit,
   toStart,
 }: PartProps & {
-  /** Moves focus to the part's heading, once the page is public. */
+  /** Moves focus to the part's heading, once the page is public or not any more. */
   toStart: () => void;
 }) {
   const intl = useIntl();
@@ -285,6 +287,7 @@ function WebsitePanel({
       {website !== null && verifiedAt !== null && (
         <Text>{intl.formatMessage({ id: "organisation.codeStays" })}</Text>
       )}
+      {isPublic(page) && <TakeOff {...{ api, page, change, edit, toStart }} />}
       {website !== null &&
         (proof?.website === website ? (
           <CodePlaces key={proof.code} proof={proof} />
@@ -316,6 +319,47 @@ function WebsitePanel({
         </>
       )}
     </Panel>
+  );
+}
+
+/**
+ * Takes the page off the public, once the owner read what stops with it: what
+ * stops when the code was gone for two weeks, since the hub knows one state.
+ */
+function TakeOff({ api, page, change, edit, toStart }: PartProps & { toStart: () => void }) {
+  const intl = useIntl();
+  const { confirming, ask, cancel, trigger } = useConfirmation();
+  const label = intl.formatMessage({ id: "organisation.takeOff" });
+  if (!confirming)
+    return <PillButton ref={trigger} label={label} onPress={ask} disabled={change.busy} />;
+  const question = [
+    "organisation.takeOffConfirm" as const,
+    ...(VOICES_OFFERED
+      ? (["organisation.takeOffVoice", "organisation.takeOffSupport"] as const)
+      : []),
+    ...(COLLABORATIONS_OFFERED ? ["organisation.takeOffWork" as const] : []),
+  ];
+  return (
+    <Confirm
+      question={question
+        .map((id) => intl.formatMessage({ id }, { name: isolate(page.name) }))
+        .join("\n\n")}
+      confirmLabel={label}
+      cancelLabel={intl.formatMessage({ id: "common.cancel" })}
+      onConfirm={() =>
+        void change.run(
+          () => api.organisations.endVerification(page.id),
+          (changed) => {
+            edit(() => changed);
+            toStart();
+            storesFor(api).announcer.say("organisation.takenOff");
+          },
+        )
+      }
+      onCancel={cancel}
+      busy={change.busy}
+      inScroll
+    />
   );
 }
 

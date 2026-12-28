@@ -35,9 +35,12 @@ export function storyLikersHref(storyId: string, organisation?: string): Href {
   };
 }
 
-/** Where one of the account's own posts shows. */
-export function postPagesHref(postId: string): Href {
-  return { pathname: "/post-pages/[post]", params: { post: postId } };
+/** Where one of the account's own posts shows, or with `organisation` one in its voice. */
+export function postPagesHref(postId: string, organisation?: string): Href {
+  return {
+    pathname: "/post-pages/[post]",
+    params: { post: postId, ...(organisation !== undefined && { organisation }) },
+  };
 }
 
 /**

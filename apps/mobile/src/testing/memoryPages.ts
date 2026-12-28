@@ -75,6 +75,7 @@ export type PagesMethod =
   | "setLegalNotice"
   | "setWebsite"
   | "checkWebsite"
+  | "endVerification"
   | "setHidden"
   | `projects.${Method}`;
 
@@ -117,7 +118,13 @@ export function memoryOrganisations(
   });
   /** Changes what the hub stores, also when only its answer is lost, as `change` below does. */
   const write = async <T>(
-    method: "deleteOrganisation" | "setLegalNotice" | "setWebsite" | "checkWebsite" | "setHidden",
+    method:
+      | "deleteOrganisation"
+      | "setLegalNotice"
+      | "setWebsite"
+      | "checkWebsite"
+      | "endVerification"
+      | "setHidden",
     request: string,
     id: string,
     apply: (stored: StoredOrganisation) => T,
@@ -229,6 +236,11 @@ export function memoryOrganisations(
     checkWebsite: (id) =>
       write("checkWebsite", `POST /organisations/${id}/website/check`, id, (stored) => {
         stored.verifiedAt = 1_800_000_000;
+        return viewOf(id, stored, "owner");
+      }),
+    endVerification: (id) =>
+      write("endVerification", `DELETE /organisations/${id}/website/verification`, id, (stored) => {
+        delete stored.verifiedAt;
         return viewOf(id, stored, "owner");
       }),
   };

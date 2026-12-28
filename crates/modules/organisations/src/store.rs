@@ -22,11 +22,12 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
     AccountStanding, Caller, Event, LegalNotice, LookupError, MemberChanged, OrganisationAccounts,
-    OwnerLeft, Page, Position, begin_read_as, begin_write, begin_write_as, hex, publish,
+    OrganisationDeleted, OwnerLeft, Page, Position, begin_read_as, begin_write, begin_write_as,
+    hex, publish, publish_all,
 };
 use ws_protocol::AccountId;
 
-use crate::error::{Code, Failure};
+use crate::error::{Code, Failure, unpublished};
 use crate::verification::lock_for_owner;
 use crate::voice::begin_as_owner;
 
@@ -487,20 +488,37 @@ pub(crate) async fn delete(
     let Some(mut tx) = begin_as_owner(pool, standing, accounts, caller, org).await? else {
         return Ok(());
     };
-    close(&mut tx, accounts, &[*org]).await?;
+    close(&mut tx, accounts, &caller.account(), &[*org]).await?;
     tx.commit().await?;
     Ok(())
 }
 
 /// Closes organisations: every row about one goes with its own, and so does
-/// its account. The caller must hold the locks of their accounts and the
-/// `FOR UPDATE` locks of their rows, and takes no other lock afterwards.
+/// its account. Every member hears of it but `by`, who closes them. The caller
+/// must hold the locks of their accounts and the `FOR UPDATE` locks of their
+/// rows, and takes no other lock afterwards.
 async fn close(
     tx: &mut Transaction<'static, Postgres>,
     accounts: &dyn OrganisationAccounts,
+    by: &AccountId,
     orgs: &[[u8; 16]],
 ) -> Result<(), Failure> {
     let ids: Vec<&[u8]> = orgs.iter().map(|org| &org[..]).collect();
+    let members: Vec<([u8; 16], [u8; 16])> = sqlx::query_as(
+        "SELECT organisation, account FROM organisations.members
+         WHERE organisation = ANY($1) AND account <> $2 ORDER BY organisation, account",
+    )
+    .bind(&ids)
+    .bind(id(by))
+    .fetch_all(&mut **tx)
+    .await?;
+    let told = members.iter().map(|(org, member)| OrganisationDeleted {
+        organisation: hex(org),
+        account: hex(member),
+    });
+    publish_all(tx, &told.collect::<Vec<_>>())
+        .await
+        .map_err(unpublished)?;
     sqlx::query("DELETE FROM organisations.organisations WHERE id = ANY($1)")
         .bind(ids)
         .execute(&mut **tx)
@@ -694,7 +712,7 @@ pub(crate) async fn erase(
         for org in owned.iter().filter(|org| !closing.contains(org)) {
             tell_owner_left(&mut tx, org).await?;
         }
-        close(&mut tx, accounts, &closing).await?;
+        close(&mut tx, accounts, account, &closing).await?;
         tx.commit().await?;
     }
 

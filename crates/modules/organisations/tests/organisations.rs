@@ -209,6 +209,15 @@ async fn an_owner_deletes_every_record_of_one_organisation(pool: PgPool) {
     for (table, _) in rows {
         assert_eq!(site.count(table).await, 1, "{table}");
     }
+    // The others hear of it once, and neither its name nor who did it.
+    let told: Vec<Value> = sqlx::query_scalar(
+        "SELECT payload FROM ws_core.events WHERE topic = 'organisations.deleted' ORDER BY payload",
+    )
+    .fetch_all(&site.pool)
+    .await
+    .unwrap();
+    let gone = |member: u8| json!({"organisation": org, "account": hex(&[member; 16])});
+    assert_eq!(told, [1, 3].map(gone));
 }
 
 #[sqlx::test]

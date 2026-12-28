@@ -1908,14 +1908,15 @@ export function memoryApi(
     push: NO_PUSH,
     ...(options.photos !== undefined && { photos: options.photos }),
     ...(options.recordings !== undefined && { recordings: options.recordings }),
-    placePost: async (postId, places) => {
-      requests.push(`PUT /posts/${postId}/pages ${JSON.stringify(places)}`);
+    placePost: async (postId, places, organisation) => {
+      const query = ofOrganisation(organisation);
+      requests.push(`PUT /posts/${postId}/pages${query} ${JSON.stringify(places)}`);
       const answer = queued<null>("placePost");
       if (answer !== undefined) return answer;
-      const posts = state.posts.get(OWN) ?? [];
+      const author = organisation ?? OWN;
       state.posts.set(
-        OWN,
-        posts.map((post) =>
+        author,
+        (state.posts.get(author) ?? []).map((post) =>
           post.id === postId && post.kind === "text" ? { ...post, places } : post,
         ),
       );

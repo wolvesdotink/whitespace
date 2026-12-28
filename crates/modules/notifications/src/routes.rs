@@ -514,6 +514,12 @@ pub enum About {
         /// The id of the caller's organisation, 32 lowercase hex digits.
         organisation: String,
     },
+    /// An organisation that the caller was a member of is deleted. Its name went
+    /// with it, and nothing says who deleted it.
+    OrganisationDeleted {
+        /// The id it had, 32 lowercase hex digits.
+        organisation: String,
+    },
     /// An owner or admin of an organisation took a post of the caller off its
     /// page. Nothing says who. The caller says where it shows at
     /// `PUT /posts/{post_id}/pages`.
@@ -797,6 +803,9 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::WebsiteTaken(organisation) => About::WebsiteTaken {
             organisation: hex(&organisation),
         },
+        Subject::OrganisationDeleted(organisation) => About::OrganisationDeleted {
+            organisation: hex(&organisation),
+        },
         Subject::PostOffOrganisation(both) => {
             let (post_id, organisation) = content_and_page(&both);
             About::PostOffOrganisation {
@@ -859,7 +868,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `project_removed`, `request_removed`,
 /// `picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
-/// `suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`,
+/// `suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,
 /// `post_off_organisation`, `post_off_project`, `story_off_project`,
 /// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
