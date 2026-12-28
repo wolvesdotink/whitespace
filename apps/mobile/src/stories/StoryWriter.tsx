@@ -18,8 +18,9 @@ import { languagesOf } from "../compose/voices";
 import { isolate } from "../i18n/isolate";
 import { storiesHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
+import { CameraStep } from "../photos/CameraStep";
 import type { PreparedPhoto } from "../photos/prepare";
-import { MAX_SECONDS } from "../recordings/prepare";
+import { MAX_SECONDS, type PickedRecording } from "../recordings/prepare";
 import { type AccountApi, constructText } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -197,8 +198,8 @@ export function StoryWriter({
     const [file] = (await kit?.pick(false)) ?? [];
     if (file !== undefined) await storyDraft.addPhoto(file);
   };
-  const pickVideo = async () => {
-    const file = (await videos?.pick("story")) ?? null;
+  const pickVideo = async (choose: () => Promise<PickedRecording | null>) => {
+    const file = await choose();
     if (file !== null) void storyDraft.addVideo(file);
   };
 
@@ -484,13 +485,31 @@ export function StoryWriter({
                   onPress={() => (photo === null ? void pick(pickPhoto) : storyDraft.removeMedia())}
                 />
               )}
+              {photo === null && kit?.camera !== undefined && (
+                <CameraStep
+                  camera={kit.camera}
+                  use={part === undefined ? "story" : null}
+                  disabled={sending}
+                  onPhoto={(shot) => void pick(() => storyDraft.addPhoto(shot))}
+                  buttonRef={null}
+                />
+              )}
               {photo === null && videos !== undefined && (
                 <PillButton
                   ref={addVideo}
                   testID="story-add-video"
                   label={intl.formatMessage({ id: "storyWriter.addVideo" })}
                   disabled={sending}
-                  onPress={() => void pick(pickVideo)}
+                  onPress={() => void pick(() => pickVideo(() => videos.pick("story")))}
+                />
+              )}
+              {photo === null && videos?.film !== undefined && (
+                <PillButton
+                  label={intl.formatMessage({ id: "compose.recording.film" })}
+                  disabled={sending}
+                  onPress={() =>
+                    void pick(() => pickVideo(async () => (await videos.film?.()) ?? null))
+                  }
                 />
               )}
             </View>

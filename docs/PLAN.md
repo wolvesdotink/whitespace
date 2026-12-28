@@ -553,7 +553,7 @@ A part of the platform is open to people only once its switch is on. None of the
 
 This plan describes these as if they were there. No code does them.
 
-- **In the app:** the camera, for posts and for stories; playing and posting videos and sound on phones.
+- **In the app:** a composer that opens on the camera. Today "Take a photo" opens it, so nobody is asked for the camera before they press something. Playing and posting videos and sound on phones.
 - **Keys:** the device key in the phone's own chip. It is a software key that the phone's key store seals. The email address in the login: an account has none, the device key and the recovery phrase are all.
 - **Storage nodes:** videos and sound on a node.
 - **Organisations and projects:** a new main key for an organisation that lost its own; naming other members to act for an organisation in a project; what a project's fund is for and what it was spent on.

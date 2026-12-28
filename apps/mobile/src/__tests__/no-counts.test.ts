@@ -779,6 +779,7 @@ const PLATFORM_TOTALS: readonly { file: string; name: string; reason: string }[]
 const PLAYERS = [
   "packages/ui/src/components/Player.tsx",
   "apps/mobile/src/recordings/webRecordings.ts",
+  "apps/mobile/src/photos/webCamera.ts",
 ];
 const ELEMENT_NAMES = ["play", "playsInline", "onPlay"];
 

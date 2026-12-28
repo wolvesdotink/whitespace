@@ -7,6 +7,7 @@ import type * as Core from "@whitespace/crypto";
 import type { MessageStore, SecretStore } from "@whitespace/crypto";
 import type { ImageDecoder } from "../images/read";
 import type { DeviceSeen } from "../notifications/seen";
+import type { Camera } from "../photos/camera";
 import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
 import type { PushPlatform } from "../push/push";
 import type { RecordingKit } from "../recordings/prepare";
@@ -193,6 +194,8 @@ export type SessionEnvironment =
        * and `encodePhoto` the composer offers no photos.
        */
       readonly pickPhotos?: (multiple?: boolean) => Promise<readonly PickedPhoto[]>;
+      /** The camera, for a photo beside the picked ones, where the platform gives the app one. */
+      readonly camera?: Camera | undefined;
       /**
        * Writes the copy of a picked photo that the composer publishes: a
        * new JPEG from decoded pixels (`PhotoEncoder`).

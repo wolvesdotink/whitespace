@@ -13,6 +13,7 @@ import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import {
   clearImages,
+  nativeCamera,
   nativeDecoder,
   nativePhotoEncoder,
   nativePickPhotos,
@@ -57,7 +58,8 @@ export function defaultEnvironment(): SessionEnvironment {
   const hub = readHubConfig(buildHubSettings());
   if (!hub.ok) return { kind: "unavailable", reason: "no_hub" };
   const { secrets, values, messages } = deviceStore(requireNativeModule<Vault>("WhitespaceVault"));
-  clearImages();
+  const { camera, mayHoldPhoto } = nativeCamera(values);
+  if (!mayHoldPhoto) clearImages();
   return {
     kind: "available",
     loadCore: () => import("@whitespace/crypto"),
@@ -78,6 +80,7 @@ export function defaultEnvironment(): SessionEnvironment {
     saveFile,
     decodeImage: nativeDecoder,
     pickPhotos: nativePickPhotos,
+    camera,
     encodePhoto: nativePhotoEncoder,
     push: nativePush(),
     emptyCaches,

@@ -1,6 +1,6 @@
 {
   "permission.photos": "Whitespace takes only the photos you pick, and never needs to see the others.",
-  "permission.camera": "Whitespace takes no pictures. You pick photos you already have.",
+  "permission.camera": "Whitespace opens the camera when you take a photo for a post or a story, and gets only that photo.",
   "push.heading": "Know when someone signs in",
   "push.title": "Please check your account",
   "push.body": "Open Whitespace to see what changed.",
