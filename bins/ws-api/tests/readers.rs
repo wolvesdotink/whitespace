@@ -81,10 +81,13 @@ const ONLY_WITH_A_PASS: &[(&str, &str, StatusCode)] = &[
 /// `a_collection_shows_what_its_reader_may_read`: it takes staff to make one.
 const COLLECTIONS: [&str; 2] = ["GET /posts/collections", "GET /posts/collections/{id}"];
 
-/// The unsigned operation that the test
-/// `a_photo_on_a_node_asks_each_viewer_of_its_post` reads: it needs hosted
+/// The unsigned operations that the test
+/// `a_photo_on_a_node_asks_each_viewer_of_its_post` reads: they need hosted
 /// storage and a node.
-const RELAYED: &str = "GET /media/relay/{post_or_story_id}/v1/objects/{object_id}";
+const RELAYED: [&str; 2] = [
+    "GET /media/relay/{post_or_story_id}/v1/objects/{object_id}",
+    "GET /media/previews/{post_or_story_id}/{object_id}",
+];
 
 /// Turns payments on.
 fn take_payments(setup: &mut Setup) {
@@ -332,7 +335,7 @@ async fn every_unsigned_read_of_content_asks_who_may_read_it(pool: PgPool) {
     known.extend(ONLY_WITH_A_PASS.iter().map(|read| read.0.to_owned()));
     known.extend(site.direct(1).map(|read| read.0.to_owned()));
     known.extend(site.lists().map(|read| read.0.to_owned()));
-    known.insert(RELAYED.to_owned());
+    known.extend(RELAYED.map(str::to_owned));
     known.extend(COLLECTIONS.map(str::to_owned));
     assert_eq!(unsigned, known);
 
@@ -406,7 +409,8 @@ async fn a_collection_shows_what_its_reader_may_read(pool: PgPool) {
     }
 }
 
-/// Also of one whose copy is on its way for somebody else.
+/// Also of one whose copy is on its way for somebody else, and of the hub's
+/// preview.
 #[sqlx::test(migrations = false)]
 async fn a_photo_on_a_node_asks_each_viewer_of_its_post(pool: PgPool) {
     let (mut setup, hosted, dir) = start_hosted(&pool, None).await;
@@ -417,6 +421,8 @@ async fn a_photo_on_a_node_asks_each_viewer_of_its_post(pool: PgPool) {
     let post = photo_post(&setup, &author, &photo).await;
     node.hold(&photo);
     relay::move_photos(&pool).await;
+    // The photo stands in for a preview of itself.
+    relay::give_preview(&pool, &photo, &photo).await;
     let body = json!({"readers": "signed_in"}).to_string();
     let put = setup.signed(&author, "PUT", "/identity/readers", &body);
     assert_eq!(setup.send(put).await.status, StatusCode::OK);
@@ -428,23 +434,29 @@ async fn a_photo_on_a_node_asks_each_viewer_of_its_post(pool: PgPool) {
         _storage: (hosted, dir),
     };
     let (path, pass) = (relay::path(&post, &photo), text(&pass.json()["pass"]));
+    let preview = relay::preview_path(&post, &photo);
     let (opened, ()) = tokio::join!(
         site.read(&path, Some(&pass)),
         node.during(async {
-            let refused = site.read(&path, None).await;
-            let problem = refused.assert_problem(StatusCode::UNAUTHORIZED);
-            assert_eq!(problem["code"], "sign_in_required");
+            for path in [&path, &preview] {
+                let refused = site.read(path, None).await;
+                let problem = refused.assert_problem(StatusCode::UNAUTHORIZED);
+                assert_eq!(problem["code"], "sign_in_required");
+            }
         })
     );
     assert_eq!(opened.body, photo);
+    assert_eq!(site.read(&preview, Some(&pass)).await.body, photo);
 
     let identity = ws_identity::IdentityDirectory::new();
     let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
     let closing = identity.suspend(&mut tx, &site.people[0].account, [7; 16], None);
     assert!(matches!(closing.await, Ok(true)));
     tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
-    let closed = site.read(&path, Some(&pass)).await;
-    assert_eq!(closed.status, StatusCode::NOT_FOUND, "{:?}", closed.body);
+    for path in [&path, &preview] {
+        let closed = site.read(path, Some(&pass)).await;
+        assert_eq!(closed.status, StatusCode::NOT_FOUND, "{:?}", closed.body);
+    }
     assert_eq!(node.asked(), 1);
 }
 

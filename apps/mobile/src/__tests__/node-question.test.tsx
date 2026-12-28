@@ -4,6 +4,7 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { FeedScreen } from "../feed/FeedScreen";
+import { PREVIEW_AFTER_MS } from "../state/images";
 import { imagePost, memoryApi, NODE, photo, profileOf } from "../testing/memoryApi";
 import { renderScreens, showRows } from "../testing/screens";
 import { VisitorPost } from "../visitor/VisitorPost";
@@ -112,14 +113,23 @@ it("shows a photo that came through Whitespace without a question, and says belo
   expect(memory.api.nodeStorage().read()).toEqual([]);
 });
 
-it("keeps the blur under a photo the relay did not bring, with another try and the direct way", async () => {
+it("keeps the blur under a photo the relay did not bring, then the hub's preview, with another try and the direct way", async () => {
   const failed = { kind: "failed", failure: "not_relayed" } as const;
-  const memory = memoryApi({ ...world(), relay: true, images: new Map([["c1", failed]]) });
+  const preview = { uri: "memory:small", width: 40, height: 50, bytes: 1, release: () => {} };
+  let comes: (decoded: typeof preview) => void = () => {};
+  const previews = new Map([["c1", new Promise<typeof preview>((resolve) => (comes = resolve))]]);
+  const images = new Map([["c1", failed]]);
+  const memory = memoryApi({ ...world(), relay: true, images, previews });
   await renderScreens(memory.api, { index: () => <FeedScreen api={memory.api} /> }, "/");
   await screen.findAllByText("Walker");
   await showRows("home-feed", 0, 1);
   expect(await screen.findByText(en["image.failed.notRelayed"])).toBeTruthy();
-  expect(screen.getByTestId("images-p1-0-placeholder", hidden)).toBeTruthy();
+  const behind = () => screen.getByTestId("images-p1-0-placeholder", hidden).props["source"];
+  expect(behind()).toMatchObject([{ uri: expect.stringMatching(/^data:image/) }]);
+  comes(preview);
+  const drawn = [{ uri: preview.uri }];
+  await waitFor(() => expect(behind()).toMatchObject(drawn), { timeout: 20 * PREVIEW_AFTER_MS });
+  expect(screen.getByText(en["image.failed.notRelayed"])).toBeTruthy();
   expect(screen.getByTestId("node-way")).toHaveTextContent(new RegExp(en["node.direct"]));
   memory.world.images.delete("c1");
   await press(en["common.tryAgain"]);

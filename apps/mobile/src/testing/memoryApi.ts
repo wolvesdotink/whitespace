@@ -258,6 +258,8 @@ export type World = {
    */
   /** Whether the hub has a relay. Without it `NODE` asks nobody and shows nothing. */
   relay: boolean;
+  /** The hub's previews of photos at `NODE`, by the original's id. One missing here has none. */
+  previews: Map<string, Promise<DecodedImage>>;
   images: Map<string, ImageRead | ((signal: AbortSignal) => Promise<ImageRead>)>;
   /**
    * The accounts that like each post, newest like first, by post id. The
@@ -506,6 +508,7 @@ export function memoryApi(
     deleted: world.deleted ?? new Set(),
     publishers: world.publishers ?? new Map(),
     relay: world.relay ?? false,
+    previews: world.previews ?? new Map(),
     images: world.images ?? new Map(),
     likes: world.likes ?? new Map(),
     storyLikes: world.storyLikes ?? new Map(),
@@ -1999,6 +2002,10 @@ export function memoryApi(
       if (!state.relay) return null;
       requests.push(`GET /media/relay/${image.shownBy.id}/v1/objects/${image.original}`);
       return imageOf(image, signal);
+    },
+    readPreview: async (image) => {
+      requests.push(`GET /media/previews/${image.shownBy.id}/${image.original}`);
+      return (await state.previews.get(image.original)) ?? null;
     },
     readPicture: async ({ page, id, member }) => {
       requests.push(`GET /media/${member ? "member-pictures" : "pictures"}/${page}/${id}`);

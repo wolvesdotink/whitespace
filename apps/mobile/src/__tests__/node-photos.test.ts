@@ -4,7 +4,14 @@
 
 import type { ProviderHeard } from "@whitespace/crypto";
 import type { ImageRead, PostImage } from "../images/read";
-import { type ImageState, ImageStore, NODE_PAUSE_MS, type RelayImage } from "../state/images";
+import {
+  type ImageState,
+  ImageStore,
+  NODE_PAUSE_MS,
+  PREVIEW_AFTER_MS,
+  type ReadPreview,
+  type RelayImage,
+} from "../state/images";
 import { NodeChoices, storedNodes } from "../state/nodeChoices";
 import { NODE, photo } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
@@ -21,7 +28,7 @@ afterEach(() => jest.useRealTimers());
 const settle = () => jest.advanceTimersByTimeAsync(0);
 
 /** A store that reads through its gate, and the requests that got past it, which the test answers. */
-function harness(nodes = new NodeChoices(OWN), relay?: RelayImage) {
+function harness(nodes = new NodeChoices(OWN), relay?: RelayImage, preview?: ReadPreview) {
   const sent: string[] = [];
   const answers = new Map<string, (heard: ProviderHeard) => void>();
   const failed: ImageRead = { kind: "failed", failure: "unreachable" };
@@ -36,7 +43,7 @@ function harness(nodes = new NodeChoices(OWN), relay?: RelayImage) {
       const image = { uri: original, width: 1, height: 1, bytes: 1, release: () => {} };
       return { kind: "shown", image, hintsFit: false };
     },
-    { nodes, ...(relay !== undefined && { relay }) },
+    { nodes, ...(relay !== undefined && { relay }), ...(preview !== undefined && { preview }) },
   );
   const answer = async (original: string, heard: ProviderHeard) => {
     answers.get(original)?.(heard);
@@ -215,4 +222,41 @@ it("asks as before at a hub without a relay, and asks that hub for it once", asy
   expect(relay).toHaveBeenCalledTimes(1);
   expect(store.wayOf("b".repeat(32), NODE)).toBeNull();
   expect(sent).toEqual([]);
+});
+
+it("asks the hub for the preview of a photo that a computer does not bring within a second, and drops it with the photo", async () => {
+  const asked: string[] = [];
+  const released: string[] = [];
+  const preview: ReadPreview = async ({ original }) => {
+    asked.push(original);
+    const uri = `preview:${original}`;
+    return { uri, width: 1, height: 1, bytes: 1, release: () => released.push(uri) };
+  };
+  const { store, nodes, answer } = harness(undefined, undefined, preview);
+  const [slow, quick, waits, hosted] = [
+    at("slow"),
+    at("quick"),
+    at("waits", "c".repeat(32)),
+    at("hosted", undefined, "hub"),
+  ];
+  const secret = { ...at("secret", "c".repeat(32)), shownBy: null };
+  nodes.allow(slow.account, NODE, false);
+  for (const image of [slow, quick, hosted, secret]) store.want(image);
+  const leave = store.want(waits);
+  await settle();
+  await answer("quick", "answered");
+  await jest.advanceTimersByTimeAsync(PREVIEW_AFTER_MS - 1);
+  expect(asked).toEqual([]);
+  await jest.advanceTimersByTimeAsync(1);
+  // One that waits for a yes too, and never one of the hub's storage or of a private message.
+  expect(asked).toEqual(["slow", "waits"]);
+  expect([slow, waits].map(store.previewOf)).toEqual(["preview:slow", "preview:waits"]);
+  await answer("slow", "answered");
+  expect(store.previewOf(slow)).toBeNull();
+  leave();
+  expect(released).toEqual(["preview:slow", "preview:waits"]);
+  // Back on the screen, still without a yes.
+  store.want(waits);
+  await jest.advanceTimersByTimeAsync(PREVIEW_AFTER_MS);
+  expect(store.previewOf(waits)).toBe("preview:waits");
 });

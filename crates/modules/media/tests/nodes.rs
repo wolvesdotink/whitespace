@@ -85,7 +85,7 @@ impl World {
     async fn start(pool: PgPool) -> Self {
         let node = Arc::new(FakeNode::default());
         let nodes = Nodes::with_access(hub_root().verifying_key(), node.clone());
-        let site = Site::start(pool).await.with_nodes(nodes);
+        let site = Site::start(pool).await.with_nodes(nodes.with_uploads());
         for seed in [1, 2] {
             site.creator(account(seed), seed).await;
         }
@@ -248,6 +248,28 @@ async fn an_old_code_moves_nothing_back(pool: PgPool) {
     // Nothing needs the record but the codes that could come back.
     world.check_nodes().await;
     refused(&world.connect(account(1), &codes[1]).await, "expired");
+}
+
+/// Whose node moves must not lose the photos there because the operator closed
+/// the hub meanwhile.
+#[sqlx::test(migrations = false)]
+async fn a_closed_hub_takes_a_new_address_of_a_connected_node_and_no_new_node(pool: PgPool) {
+    let mut world = World::start(pool).await;
+    let me = account(1);
+    world.connected(me, &code(1, me, URL, START)).await;
+    let closed = Nodes::with_access(hub_root().verifying_key(), world.node.clone());
+    world.site = world.site.with_nodes(closed);
+    world.asked();
+
+    let new = code(2, account(2), URL, START);
+    refused(&world.connect(account(2), &new).await, "nodes_closed");
+    assert_eq!(world.asked(), 0);
+    let moved = "https://new.example.org";
+    let node = world.connected(me, &code(1, me, moved, START + 1)).await;
+    assert_eq!(node["base_url"], moved);
+    world.disconnect().await;
+    let again = code(1, me, URL, START + 2);
+    refused(&world.connect(me, &again).await, "nodes_closed");
 }
 
 #[sqlx::test(migrations = false)]

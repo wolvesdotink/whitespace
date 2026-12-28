@@ -8,7 +8,7 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use common::devices::{Device, Setup, hex};
 use common::images::png;
-use common::relay::{Answer, PhotoNode, move_photos, path, relay_from};
+use common::relay::{Answer, PhotoNode, give_preview, move_photos, path, preview_path, relay_from};
 use common::storage::{photo_post, start_hosted};
 use common::{Reply, get};
 use serde_json::{Value, json};
@@ -166,4 +166,58 @@ async fn what_the_relay_does_not_serve_looks_like_nothing(pool: PgPool) {
     let gone = relayed(&setup, &posts[1], second).await;
     assert_eq!(gone.assert_problem(StatusCode::NOT_FOUND), nothing);
     assert_eq!(node.asked(), asked);
+}
+
+/// Also at a hub without the relay, and while nobody reaches the node. It goes
+/// when the photo goes, and for whatever has none there is one answer.
+#[sqlx::test(migrations = false)]
+async fn the_preview_of_a_photo_on_a_node_shows_as_long_as_the_photo_may(pool: PgPool) {
+    let (setup, _hosted, _dir) = start_hosted(&pool, None).await;
+    let author = setup.device().await;
+    let photos = [png(12_600, 1), png(12_500, 2)];
+    let mut posts = Vec::new();
+    for photo in &photos {
+        posts.push(photo_post(&setup, &author, photo).await);
+    }
+    // The photo of the second post stands in for the preview of the first.
+    give_preview(&pool, &photos[0], &photos[1]).await;
+    let read = async |post: usize, photo: &[u8]| {
+        let reply = setup.send(get(&preview_path(&posts[post], photo))).await;
+        assert_eq!(reply.header("cache-control"), "no-store");
+        if reply.status == StatusCode::OK {
+            assert_eq!(reply.header("content-type"), "image/webp");
+            assert_eq!(reply.body, photos[1]);
+            return true;
+        }
+        let problem = reply.assert_problem(StatusCode::NOT_FOUND);
+        assert_eq!(problem["code"], "not_found");
+        false
+    };
+    // Somebody else may keep the photo of a post at the hub on a node.
+    assert!(!read(0, &photos[0]).await);
+    move_photos(&pool).await;
+    run(&pool, "UPDATE media.nodes SET suspended = true").await;
+    run(&pool, "UPDATE media.manifest_objects SET lost_at = 1").await;
+    assert!(read(0, &photos[0]).await);
+    assert!(!read(1, &photos[0]).await);
+    assert!(!read(1, &photos[1]).await);
+    for (change, back) in [
+        (
+            "INSERT INTO media.delisted (content_id) SELECT original FROM media.previews",
+            "DELETE FROM media.delisted",
+        ),
+        (
+            "INSERT INTO media.known_images (content_id, state, list, category, exact)
+             SELECT original, 'match', 'test list', 'test', true FROM media.previews",
+            "DELETE FROM media.known_images",
+        ),
+    ] {
+        run(&pool, change).await;
+        assert!(!read(0, &photos[0]).await, "{change}");
+        run(&pool, back).await;
+    }
+    let path = format!("/posts/{}", posts[0]);
+    let deleted = setup.call(&author, "DELETE", &path).await;
+    assert!(deleted.status.is_success(), "{:?}", deleted.body);
+    assert!(!read(0, &photos[0]).await);
 }

@@ -88,6 +88,7 @@ describe("generated files", () => {
       "get /identity/sign-up",
       "get /legal/{document}/{language}",
       "get /media/pictures/{page}/{content_id}",
+      "get /media/previews/{post_or_story_id}/{object_id}",
       "get /media/relay/{post_or_story_id}/v1/objects/{object_id}",
       "get /moderation/transparency",
       "get /organisations/search",

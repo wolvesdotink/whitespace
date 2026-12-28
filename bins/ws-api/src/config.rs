@@ -19,6 +19,7 @@
 //! | `WS_API_HOSTING_PROVIDER`, `WS_API_HOSTING_ENERGY_URL` | unset | Where the platform runs, for the public cost page. See [`Config::stated`] |
 //! | `WS_API_STORED_GB_MONTH_PRICE`, `WS_API_SERVED_GB_PRICE` | unset | What storage and traffic cost, for the estimate of what an account costs. See [`Config::stated`] |
 //! | `WS_API_MEDIA_RELAY` | `off` | Whether the hub brings photos from people's own computers to viewers: `on` or `off`. See [`Config::media_relay`] |
+//! | `WS_API_STORAGE_NODES` | `off` | Whether people connect computers of their own for their photos: `on` or `off`. See [`Config::storage_nodes`] |
 //! | `WS_API_AUDIENCE` | the key id of the hub root key | If set, it must equal the key id of the hub root key, 64 lowercase hex digits |
 //! | `WS_API_ADDR` | `127.0.0.1:8080` | Socket address to listen on |
 //! | `WS_API_BODY_LIMIT_BYTES` | 2097152 (2 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
@@ -593,6 +594,11 @@ pub struct Config {
     /// computers through the hub, which then pays for that traffic. Not unless
     /// the operator says so.
     pub media_relay: bool,
+    /// `WS_API_STORAGE_NODES`: whether people connect storage nodes, and their
+    /// new photos go there. Not unless the operator says so: hub first, then
+    /// the app that shows the way (docs/deploy.md). What is at nodes already
+    /// is renewed and served either way.
+    pub storage_nodes: bool,
     /// `WS_API_ADDR`: the address to listen on. Port 0 picks a free port.
     pub addr: SocketAddr,
     /// `WS_API_BODY_LIMIT_BYTES`, `WS_API_REQUEST_TIMEOUT_SECS` and the
@@ -755,7 +761,8 @@ impl Config {
             sign_up: sign_up(vars)?,
             video_stories: video_stories(vars)?,
             stated: stated(vars)?,
-            media_relay: media_relay(vars)?,
+            media_relay: on_or_off(vars, MEDIA_RELAY)?,
+            storage_nodes: on_or_off(vars, STORAGE_NODES)?,
             root_key,
             addr: vars.parse("WS_API_ADDR", Self::DEFAULT_ADDR, |value| {
                 value
@@ -1224,9 +1231,11 @@ fn pair<T>(
 }
 
 const MEDIA_RELAY: &str = "WS_API_MEDIA_RELAY";
+const STORAGE_NODES: &str = "WS_API_STORAGE_NODES";
 
-fn media_relay(vars: &Vars<'_>) -> Result<bool, ConfigError> {
-    vars.parse(MEDIA_RELAY, false, |value| match value {
+/// The switch `var`, off unless it is set.
+fn on_or_off(vars: &Vars<'_>, var: &'static str) -> Result<bool, ConfigError> {
+    vars.parse(var, false, |value| match value {
         "on" => Ok(true),
         "off" => Ok(false),
         _ => Err("is not on or off".to_owned()),
@@ -1525,7 +1534,9 @@ mod tests {
         assert_eq!(on.video_stories, VideoStories::On);
         assert!(!config.media_relay);
         let on = parse(&[("DATABASE_URL", URL), (MEDIA_RELAY, "on")])?;
-        assert!(on.media_relay);
+        assert!(on.media_relay && !on.storage_nodes);
+        let on = parse(&[("DATABASE_URL", URL), (STORAGE_NODES, "on")])?;
+        assert!(on.storage_nodes && !on.media_relay);
         assert_eq!(config.stated, Stated::default());
         Ok(())
     }
@@ -2629,9 +2640,9 @@ mod tests {
             );
             checked += 1;
         }
-        // Every variable whose README default is a value: 22 shared and
+        // Every variable whose README default is a value: 23 shared and
         // server settings and 7 of hosted storage.
-        assert_eq!(checked, 29);
+        assert_eq!(checked, 30);
     }
 
     #[test]

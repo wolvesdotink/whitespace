@@ -61,6 +61,12 @@ function useImageState(store: ImageStore, image: PostImage): ImageState {
   return useSyncExternalStore(store.subscribe, get, get);
 }
 
+/** The hub's preview of `image`, while the image itself is not there. */
+export function usePreview(store: ImageStore, image: PostImage): string | null {
+  const get = () => store.previewOf(image);
+  return useSyncExternalStore(store.subscribe, get, get);
+}
+
 /**
  * The file of `image` to load for a frame at most `maxHeight` tall: the
  * smallest that fills it on this screen, or a larger one that is there already.
@@ -114,7 +120,8 @@ type PhotoProps = {
  * arrive and stay behind them only while they agree with the decoded size;
  * a failure drops them and says what happened, with "Try again" where
  * another try can help. For a photo on somebody's own computer that may
- * not be asked, or did not bring it now, they stay under the words.
+ * not be asked, or did not bring it now, they stay under the words, and the
+ * hub's preview takes the place of the blur once it is there.
  */
 export function PostPhoto({
   store,
@@ -131,12 +138,17 @@ export function PostPhoto({
   const own = useImageState(store, image);
   const other = useImageState(store, meanwhile);
   const state = own.kind !== "shown" && other.kind === "shown" ? other : own;
+  const preview = usePreview(store, image);
   const name = useLabel(image);
   const hints = image.hints;
   const placeholder =
     hints === null || (state.kind === "shown" && !state.hintsFit)
       ? undefined
-      : { blurhash: hints.blurhash, color: hints.dominantColour };
+      : {
+          blurhash: hints.blurhash,
+          color: hints.dominantColour,
+          ...(preview !== null && state.kind !== "shown" && { preview }),
+        };
   return (
     <Photo
       ratio={image.ratio}
@@ -161,7 +173,8 @@ export function PostPhoto({
       {...(state.kind === "failed" && {
         message: {
           text: intl.formatMessage({ id: FAILURES[state.failure] }),
-          overPlaceholder: state.failure === "away" || state.failure === "not_relayed",
+          overPlaceholder:
+            preview !== null || state.failure === "away" || state.failure === "not_relayed",
           ...(state.retry && {
             action: {
               label: intl.formatMessage({ id: "common.tryAgain" }),

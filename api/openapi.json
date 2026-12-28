@@ -10454,7 +10454,7 @@
           "media"
         ],
         "summary": "Connect a storage node.",
-        "description": "The caller sends the connect code its node printed. The hub checks, in\nthis order:\n\n1. The code: the node's signature, that it names the caller's account\n   and this hub, that it is at most an hour old, and that the hub took\n   no newer one of this node. The code the account is connected by gets\n   the first answer again, without another check, while it is that young.\n2. That no other node is connected.\n3. The address: HTTPS, a public DNS name, port 443.\n4. The limits: one connect an hour after hosted storage, one attempt at\n   a time, and 3 failed attempts a day.\n5. The node itself: that it answers as the provider that signed, takes a\n   small random object under a grant for the account, keeps it under a\n   lease and returns it. This takes at most 20 seconds.\n\nA newer code of the connected node changes its address, for every\naccount on it. Uploads still go to hosted storage: `POST /media/grants`\nnames where.",
+        "description": "The caller sends the connect code its node printed. The hub checks, in\nthis order:\n\n1. The code: the node's signature, that it names the caller's account\n   and this hub, that it is at most an hour old, and that the hub took\n   no newer one of this node. The code the account is connected by gets\n   the first answer again, without another check, while it is that young.\n2. That no other node is connected, and that the hub connects nodes, or\n   that this one is connected already.\n3. The address: HTTPS, a public DNS name, port 443.\n4. The limits: one connect an hour after hosted storage, one attempt at\n   a time, and 3 failed attempts a day.\n5. The node itself: that it answers as the provider that signed, takes a\n   small random object under a grant for the account, keeps it under a\n   lease and returns it. This takes at most 20 seconds.\n\nA newer code of the connected node changes its address, for every\naccount on it. New photos then go to the node: `POST /media/grants` names\nwhere each one goes.",
         "operationId": "post_node",
         "parameters": [
           {
@@ -10510,7 +10510,7 @@
             }
           },
           "403": {
-            "description": "`wrong_account`: the code is for another account. `wrong_audience`: it is for another hub. `wrong_signer`, `bad_signature`: the node's signature does not verify. `device_too_new`: an owner of an organisation signed in on this device less than 14 days ago.",
+            "description": "`wrong_account`: the code is for another account. `wrong_audience`: it is for another hub. `wrong_signer`, `bad_signature`: the node's signature does not verify. `device_too_new`: an owner of an organisation signed in on this device less than 14 days ago. `nodes_closed`: this hub connects no new nodes now.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11084,6 +11084,213 @@
           }
         ],
         "x-whitespace-limit-class": "picture_read"
+      }
+    },
+    "/media/previews-for-members/{post_or_story_id}/{object_id}": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Load the small preview of a photo of a post or a story in a private project.",
+        "description": "As the unsigned route, and also for what the caller reads as a member of a\nproject. An app asks here only after the unsigned route said `not_found`\nabout something in a project, since the hub learns who asks.",
+        "operationId": "get_preview_for_member",
+        "parameters": [
+          {
+            "name": "post_or_story_id",
+            "in": "path",
+            "description": "The id of the post or the story that shows the photo, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "object_id",
+            "in": "path",
+            "description": "The content id of the photo, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The preview, at most 64 KiB.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: an id does not parse, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: whatever the reason, the hub has no such preview for the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `media_relay`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hosted_storage_off`: the hub runs without hosted storage, where the previews are.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "media_relay"
+      }
+    },
+    "/media/previews/{post_or_story_id}/{object_id}": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Load the small preview of a photo on somebody's own computer.",
+        "description": "For a photo of a post or a story that everyone reads. An app shows it while\nthe computer that keeps the photo is slow or does not answer. The preview is\nthe hub's word: the author did not sign it. The hub does not ask the\ncomputer, and stores nothing about who asked: the request is not signed.",
+        "operationId": "get_preview",
+        "parameters": [
+          {
+            "name": "post_or_story_id",
+            "in": "path",
+            "description": "The id of the post or the story that shows the photo, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "object_id",
+            "in": "path",
+            "description": "The content id of the photo, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The preview, at most 64 KiB.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: an id does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: whatever the reason, the hub has no such preview for this reader: there is no such post or story, or not for everyone, or it does not show this photo, or the photo is not on somebody's own computer.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `media_relay`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hosted_storage_off`: the hub runs without hosted storage, where the previews are.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
+        "x-whitespace-limit-class": "media_relay"
       }
     },
     "/media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}": {

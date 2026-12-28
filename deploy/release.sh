@@ -17,6 +17,8 @@
 # closed parts" in docs/deploy.md.
 # EXPO_PUBLIC_SOURCE_URL, if set, is where the apps say the source is: set it
 # if you changed Whitespace.
+# EXPO_PUBLIC_OWN_COMPUTER=open shows the way to connect a computer for photos,
+# once the hub it is for runs with WS_API_STORAGE_NODES=on.
 set -euo pipefail
 hub=${1:?hub origin, such as https://hub.example.org} root=$(realpath "${2:?root.public}") out=$(realpath "${3:?output folder}")
 cd "$(dirname "$0")/.."

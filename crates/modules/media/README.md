@@ -20,6 +20,8 @@ Every answer but that with a picture of a page carries `Cache-Control: no-store`
 | `PUT /media/scans/{media_type}/{content_id}` | yes | Reports an uploaded video or file of sound to be scanned | 200, 400, 401, 404, 409, 410, 413, 422, 503 |
 | `GET /media/relay/{post_or_story_id}/v1/objects/{object_id}` | no | Brings a photo from the node that holds it, for a post or a story everyone reads (see "The relay") | 200, 400, 401, 404, 503 |
 | `GET /media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}` | yes | The same, also for a post or a story in a project the caller reads as a member | 200, 400, 401, 404, 503 |
+| `GET /media/previews/{post_or_story_id}/{object_id}` | no | The small preview of such a photo, without asking the node (see "Previews of images on nodes") | 200, 400, 401, 404, 503 |
+| `GET /media/previews-for-members/{post_or_story_id}/{object_id}` | yes | The same, also for a post or a story in a project the caller reads as a member | 200, 400, 401, 404, 503 |
 | `GET /media/scans/{media_type}/{content_id}` | yes | Reads where that scan stands | 200, 400, 401, 404, 413, 422, 503 |
 | `PUT /media/pictures/{page}` | yes | Sets the picture of a page, the JPEG file as the body | 200, 400, 401, 403, 404, 409, 410, 413, 422, 503 |
 | `DELETE /media/pictures/{page}` | yes | Removes the picture of a page | 204, 400, 401, 404, 410, 413 |
@@ -50,7 +52,7 @@ Bodies. Envelopes are base64url without padding, content ids and manifest ids 66
 - `PUT /media/backups` takes `{"index", "parts"}` and answers `{"written_at"}`. `GET /media/backups` answers `{"backups": [{"device_key_id", "written_at", "size", "recipient"}]}`, and with a device key id `{"index", "written_at", "provider_id"}`, the last for loading the parts. `PUT /media/backups/{device_key_id}` takes `{"index", "written_at"}`, the time being the one with which the hub served the index. See "Backups of messages".
 - `PUT` and `GET /media/scans/{media_type}/{content_id}` take no body and answer `{"content_id", "media_type", "state", "code"}`, see "Videos and sound".
 
-Rate limit classes of `ws-api`: `POST /media/grants` and `POST /media/attachments` are `media_grant`, limited per client and per account: the limit of 64 unexpired grants per account, each at least 900 seconds long, bounds the grants issued, and the account budget also bounds the requests the module refuses. `PUT` and `DELETE /media/manifests/{manifest_id}` the `PUT` of a scan, `POST` and `DELETE /media/nodes` and `DELETE /media/attachments/{content_id}` and `PUT /media/backups` and `PUT` and `DELETE /media/backups/{device_key_id}` are `media_manifest`, and the signed `GET` routes are `account_read`, limited per client and per account. The delist list is `key_directory`, limited per client: like the directory, it serves signed answers to anyone. The relay is `media_relay`, limited per client, and the signed route per account too. The routes of the hosted provider under `/hosted-storage` are outside the layer and keep the provider's own limits. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: `POST /media/grants` and `POST /media/attachments` are `media_grant`, limited per client and per account: the limit of 64 unexpired grants per account, each at least 900 seconds long, bounds the grants issued, and the account budget also bounds the requests the module refuses. `PUT` and `DELETE /media/manifests/{manifest_id}` the `PUT` of a scan, `POST` and `DELETE /media/nodes` and `DELETE /media/attachments/{content_id}` and `PUT /media/backups` and `PUT` and `DELETE /media/backups/{device_key_id}` are `media_manifest`, and the signed `GET` routes are `account_read`, limited per client and per account. The delist list is `key_directory`, limited per client: like the directory, it serves signed answers to anyone. The relay and the previews are `media_relay`, limited per client, and the signed route per account too. The routes of the hosted provider under `/hosted-storage` are outside the layer and keep the provider's own limits. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 ## Refusals
 
@@ -59,7 +61,7 @@ Every refusal is an RFC 9457 problem with a stable `code`. Missing-object, size-
 | Status | Codes |
 |---|---|
 | 400 | `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`, `unknown_media_type`, `manifest_id_mismatch` |
-| 403 | `wrong_signer`, `bad_signature`, `wrong_account`, `wrong_audience`, `device_too_new` for the node of an organisation and the backup of another device, and `delisted` for a grant of a content id the hub delisted, or for a manifest that names it as a video or a file of sound. `not_a_member` for an attachment of a conversation the device is not in |
+| 403 | `wrong_signer`, `bad_signature`, `wrong_account`, `wrong_audience`, `device_too_new` for the node of an organisation and the backup of another device, `nodes_closed` for a new node at a hub that connects none, and `delisted` for a grant of a content id the hub delisted, or for a manifest that names it as a video or a file of sound. `not_a_member` for an attachment of a conversation the device is not in |
 | 404 | `organisation_not_found`, `manifest_not_found`, `scan_not_found`, `attachment_not_found`, `backup_not_found`, and `not_found` for a delist list the hub does not keep or a cursor the list does not have, and for whatever the relay does not serve. `relay_off` from a hub without the relay |
 | 409 | `picture_removed`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`, `scan_pending` with `Retry-After` (5, for a node 10), `node_conflict`. `manifest_in_use` answers the deletion of a manifest that a post names which the hub published and the account has not deleted. `storage_full` answers a grant whose object would pass the account's byte limit (an object a live hold of the account already charges adds nothing), and a registration whose lease the provider refused for that limit |
 | 410 | `account_deleted`: the caller's account was deleted while the request ran. A request signed after the deletion fails earlier, at the signature check, because the account's device keys are gone |
@@ -265,7 +267,7 @@ Decisions:
 
 ## Storage nodes
 
-A person connects one storage node of their own, by [decision 0005](../../../docs/decisions/0005-connect-a-node.md). New uploads go there only once the binary calls `Nodes::with_uploads`, which it does not do yet: step 11 of the decision says what must come first.
+A person connects one storage node of their own, by [decision 0005](../../../docs/decisions/0005-connect-a-node.md). New uploads go there. Only a hub with `Nodes::with_uploads` (`WS_API_STORAGE_NODES=on` in `ws-api`) is open for this.
 
 **What the hub keeps.** `media.nodes` holds one record per provider id: its key, address, the time of the last code the hub accepted, and what the daily check found. It names no account. `media.node_accounts` holds one row per account that ever tried: its upload target (a provider id, or none for hosted storage), when it last connected, and its attempts. A record goes within ten minutes once no account uploads to the node, no live manifest names it, and 3900 seconds have passed since the time of its last code. Until then an old code is refused as `expired`, also after a disconnect.
 
@@ -282,6 +284,7 @@ A person connects one storage node of their own, by [decision 0005](../../../doc
 | `node_refused` | checking that `WS_NODE_HUB_BASE` is this hub's address and that `ws-node` runs, waiting a minute and connecting again. The command records the account before it prints the code, so the node most likely has not read the hub's keys yet and answered `wrong_signer`. After `account_not_served`, the command has to run again. The hub gives one code for both, and the app names both |
 | `node_check_failed` | running `ws-conformance` against the node |
 | `node_conflict` | disconnecting the other node first |
+| `nodes_closed` | nothing: the operator did not open the hub for nodes, or closed it |
 
 An attempt counts against the limit of 3 a day from before the hub contacts anyone. It is taken back when it succeeds and when the hub itself failed, so one that a restart or a lost connection cut off counts.
 
@@ -323,6 +326,7 @@ The grant names the node, the app uploads there, and the registration checks the
 - The grant says that the storage is the person's own (`own_node`), and `packages/crypto` turns each wait into the words for it. Rejected: the app comparing the provider with the node it read from `GET /media/nodes`, a second request whose answer can be old.
 - The work for a registration runs in a task that outlives the request, one for each account. Rejected: a table of pending registrations, since the app sends the manifest again anyway and a restart costs one more fetch.
 - A lease at a node is renewed whether or not uploads go to nodes. Rejected: one switch for both, with which turning it off would delete what is there.
+- A closed hub refuses a new node and still takes a newer code of a node that is connected. Rejected: refusing every code, with which a node whose address changes loses its photos within seven days; and taking every code, with which the app would say that new photos go to a computer that gets none.
 
 ### The relay
 
@@ -337,12 +341,14 @@ With `WS_API_MEDIA_RELAY=on` the hub brings the photos on nodes to viewers, so w
 
 ### Previews of images on nodes
 
-The hub keeps a small preview of an image that lives on a node, so that a moderator sees a reported picture while the node is silent. The scan of a registration uploads it to hosted storage, records it in `media.previews` and ends the hold of the upload, so the provider serves it to nobody. `renewed_objects` names it, so the sweep leaves its bytes.
+The hub keeps a small preview of an image that lives on a node, so that readers see it while the node is slow or silent, and a moderator a reported picture. The scan of a registration uploads it to hosted storage, records it in `media.previews` and ends the hold of the upload, so the provider serves it to nobody. `renewed_objects` names it, so the sweep leaves its bytes.
 
 It stays while the photo would stay on hosted storage: while the hub renews the lease of a manifest that names the original, while a case needs that manifest, and for a story until the stories module releases it. A deleted post or account, a delisting and an ended story end it: `renew_leases` drops the row within ten minutes, and the provider's next sweep the bytes. While hosted storage is off, both wait until it is on again. Without a manifest a preview waits six hours, as an upload does, counted again when a registration takes it, also when the account goes: nothing links it to the account.
 
 - A preview is stored for media on nodes alone, through the interface of hosted storage. Rejected: one for hosted media too, a second copy of every photo that nobody needs while the hub has the original; and the bytes in a table of the hub, a second place for people's photos with rules of its own.
-- Moderators alone read it. Rejected for now: showing it to viewers while a node is slow, which question 8 of the decision asks the owner. It would need every rule on who may read a post, the setting for signed-in readers included.
+- Whoever reads the post or the story now gets its previews. The routes ask the same question as the relay (`shown_manifest` in `src/relay.rs`), look the photo up only in the manifest of that content, and have one answer for everything else, `not_found`. They work without the relay and do not ask the node. Rejected: serving a preview by its content id as hosted storage serves a photo, with which whoever once saw it reads on after the post closed; and the preview inside every read of a post, up to 64 KiB for each photo that hardly anybody needs.
+- A preview is the hub's word, as the blur is. Rejected: a signature of the hub on it, a derivation more for a picture that the photo replaces.
+- The request is unsigned, so the hub sees an address, the post and the photo, and not who asks. That is what a photo at hosted storage tells it, and the post. In a private project the caller signs, as at the relay.
 - No account pays for it. An account id that is nobody's holds it during the upload. Rejected: the person's own, whose full storage would then stop a post to their node.
 - A delisting drops the preview and does not put its content id on the delist list. Rejected: listing it, since two dark photos can have the same preview, and the other one would then be refused.
 - The account export does not name it: it is a copy the hub made, as a derivation is.
@@ -604,13 +610,13 @@ The HTTP binding's section 13 says how the hosted provider counts stored bytes: 
 ## Not here yet
 
 - Scanning of AVIF and HEIC, which the hub refuses with `media_type_not_supported`, and moderation of what a video shows. See "Scanning".
-- Previews from the scan (posts section 10.4). `derive` encodes one and the scanner drops it. Serving it needs a derivation for images and a route, and the posts README says why posts do without it for now. For an image on a node the hub keeps it, for moderators alone.
+- Previews from the scan (posts section 10.4). `derive` encodes one and the scanner drops it. Serving it needs a derivation for images and a route, and the posts README says why posts do without it for now. For an image on a node the hub keeps it, see "Previews of images on nodes".
 - A sweep of `media.scanned_objects` and of the verdicts in `media.video_scans`. Their rows are never removed: rows of an older scanner version stay, and so do rows of objects the provider no longer holds, which outlive the objects and the accounts that uploaded them. One account can add about 3 rows a second (64 objects in each of the 30 registrations `media_manifest` allows in 10 minutes), and many accounts together as many as the slots scan, hundreds a second for small images. A row of an object that is gone tells nobody anything, since the hub answers a kept verdict only about an object the provider serves, so the cost is space. The open work is a sweep that removes the verdicts of objects the provider no longer holds, and those of older scanner versions.
 - A viewer endpoint for published manifests, and a hub-signed receipt for it. The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing (section 12 of the storage protocol); for the manifest of a post the publication record carries it.
 - Repair of lost objects by the hub. The hub has no second copy of an original, so the creator uploads a lost one again. A derived object that is lost after its derivation was attached stays lost: nothing starts the scan again for it yet.
 - Signing the derivations of a retired hub media key again. Until then its certificate must stay valid while the hub serves them (section 9.2).
 - Application-layer confidentiality for unpublished media. An observer who can read the application messages can learn content ids from grant requests and uploads and the signed manifest envelope from registration. A provider serves any available object to a requester who knows its content id. The gate controls what the hub serves. Confidentiality of unpublished media is outside this version's application-layer guarantees. Closing that needs encryption at the application layer, which is an owner decision.
-- Uploads to storage nodes in the running hub, and videos and sound on them. See "Storage nodes".
+- Videos and sound on storage nodes. See "Storage nodes".
 - A sweep of `media.provider_objects`: a row of an object that is never delisted stays after the provider dropped the object.
 - Delisting by anything but a moderator's decision: an authority's order without a case, a hash list shared with other platforms. Relisting, which version 1 of the protocol does not have.
 - Deleting a manifest that was registered for a post or a story which was never published, when the app does not delete it itself. It counts against the account and stays at its address until the account deletes it.

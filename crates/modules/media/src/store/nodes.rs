@@ -78,12 +78,15 @@ pub(crate) enum Start {
 }
 
 /// Checks a connect code for the account `acting` names and the hub whose root key id is
-/// `root`, and counts an attempt before anyone is contacted. Once it
-/// returns it holds no lock and no connection.
+/// `root`, and counts an attempt before anyone is contacted. Unless the hub is
+/// `open`, only an account that has a node gets further, with a newer code of
+/// it: at an address that no longer leads there, no lease would be renewed.
+/// Once it returns it holds no lock and no connection.
 pub(crate) async fn start_connect(
     acting: &Acting<'_>,
     directory: &dyn KeyDirectory,
     root: &KeyId,
+    open: bool,
     code: &str,
 ) -> Result<Start, Failure> {
     let account = acting.account;
@@ -94,7 +97,7 @@ pub(crate) async fn start_connect(
     // The age and the signature. Whether a newer statement was accepted
     // comes after the question whether this very one was.
     let started = match signed.verify(&key, &account, root, now, None) {
-        Ok(verified) => admit(&mut tx, account, &verified, key.as_bytes(), now).await,
+        Ok(verified) => admit(&mut tx, account, &verified, key.as_bytes(), open, now).await,
         Err(error) => Err(Failure::connect_code(error)),
     };
     // A refusal acted on the clock reading too, so it is stored.
@@ -110,6 +113,7 @@ async fn admit(
     account: AccountId,
     verified: &VerifiedConnectionStatement,
     identity_key: &[u8],
+    open: bool,
     now: UnixTime,
 ) -> Result<Start, Failure> {
     let id = &account.as_bytes()[..];
@@ -150,6 +154,12 @@ async fn admit(
     }
     if target.is_some() && !is_target {
         return Err(target_differs());
+    }
+    if target.is_none() && !open {
+        return Err(Failure::refuse(
+            Code::NodesClosed,
+            "This hub connects no new nodes now.",
+        ));
     }
     let address = check_address(base_url).map_err(|_| {
         Failure::refuse(

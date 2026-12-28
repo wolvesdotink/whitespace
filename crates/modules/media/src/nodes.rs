@@ -122,8 +122,9 @@ impl NodeAccess for Fetcher {
     }
 }
 
-/// What the module needs to connect nodes. The binary puts one into the
-/// [`AppState`]. Without it nobody can connect a node.
+/// The way to people's storage nodes. The binary puts one into the
+/// [`AppState`]. Nobody connects a node without it, nor before
+/// [`Nodes::with_uploads`].
 #[derive(Clone)]
 pub struct Nodes {
     hub_root: KeyId,
@@ -182,13 +183,17 @@ impl Nodes {
         }
     }
 
-    /// The same, with new uploads of an account that connected a node going to
-    /// that node. The binary does not turn this on yet: decision 0005 says what
-    /// must come first. What is at nodes already is renewed and served either
-    /// way.
+    /// The same, open: people connect nodes, and the new uploads of an account
+    /// that did go to its node. What is at nodes already is renewed and served
+    /// either way, and an account that has a node can give it a new address.
     pub fn with_uploads(mut self) -> Self {
         self.uploads = true;
         self
+    }
+
+    /// Whether [`Nodes::with_uploads`] opened them.
+    pub fn is_open(&self) -> bool {
+        self.uploads
     }
 
     /// The same, with registrations that wait `patience` for a node before they
@@ -279,7 +284,7 @@ fn refusal_of(failure: Failure) -> Refusal {
 
 /// The node `account` uploads to, or `None` for hosted storage.
 pub(crate) async fn target(state: &AppState, account: &AccountId) -> Result<Option<Node>, Failure> {
-    let Some(nodes) = state.extension::<Nodes>().filter(|nodes| nodes.uploads) else {
+    let Some(nodes) = state.extension::<Nodes>().filter(|nodes| nodes.is_open()) else {
         return Ok(None);
     };
     let mut conn = state.pool().acquire().await?;
@@ -528,7 +533,7 @@ pub(crate) async fn connect(
         "This hub cannot reach storage nodes now.",
     ))?;
     let directory = crate::routes::directory(state)?;
-    let start = store::start_connect(acting, directory, &nodes.hub_root, code);
+    let start = store::start_connect(acting, directory, &nodes.hub_root, nodes.is_open(), code);
     let attempt = match start.await? {
         Start::Connected(node) => return Ok(node),
         Start::Check(attempt) => attempt,

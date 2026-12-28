@@ -35,6 +35,7 @@ The script names each one that is missing and stops. The file holds `NAME=value`
 | `WS_APPLE_TEAM_ID` | iPhone | From "Membership details" |
 | `WS_APPLE_API_KEY`, `WS_APPLE_API_KEY_ID`, `WS_APPLE_API_ISSUER` | iPhone | The full path of the `.p8` file of step 3, its id, and the issuer id above the list of keys |
 | `EXPO_PUBLIC_SOURCE_URL` | both, only if you changed Whitespace | The address of your source, for the page "Free software" |
+| `EXPO_PUBLIC_OWN_COMPUTER` | both, optional | `open` shows the way to keep photos on a computer of one's own, once the hub is open for it. See "Photos on people's own computers" in [deploy.md](deploy.md) |
 
 An app belongs to the hub it was built for. `release.sh ios-unsigned` needs only the first five and no account: it proves that the archive builds. `release.sh ios` asks Apple for the certificate and the profile. Nothing is uploaded.
 
