@@ -39,21 +39,21 @@ import {
 import { KeptWords } from "./keptWords";
 import { type DraftRecording, RecordingFiles, recordingReady, takeBack } from "./recording";
 import { type Keeping, StoryArchive } from "./storyArchive";
-import { type Upload, UploadReport } from "./uploadReport";
+import { isStep, UploadReport } from "./uploadReport";
 
 /** Nothing runs. `problem` is why the last send ended without the hub's yes, until the story changes. */
 type Open = { readonly kind: "open"; readonly problem: Problem | null };
 /**
  * A request runs; nothing changes until it ends. `checking`: all is uploaded,
- * and the store asks until the hub has checked the video. `progress` is the
- * last a run of a story with media told.
+ * and the store asks until the hub has checked the video. `progress` is as
+ * the last step of a run of a story with media told it.
  */
 type Sending = {
   readonly kind: "sending";
   readonly checking: boolean;
   readonly progress: PublishProgress | null;
-  /** The upload of a video, while it lasts. */
-  readonly upload: Upload | null;
+  /** Tells of the upload of a video, while it lasts. */
+  readonly upload: UploadReport | null;
 };
 /** A run stopped and can go on unchanged, as in the composer. */
 type Waiting = Extract<Publishing, { kind: "waiting" }>;
@@ -701,18 +701,21 @@ export class StoryDraftStore {
     for (;;) {
       const draft = this.#draft;
       if (draft.kind === "text") return null;
-      const show = (progress: PublishProgress | null) =>
-        this.#set({
-          ...draft,
-          status: { kind: "sending", checking, progress, upload: report.upload },
-        });
-      show(null);
+      let step: PublishProgress | null = null;
+      const show = () => {
+        const upload = report.upload && report;
+        this.#set({ ...draft, status: { kind: "sending", checking, progress: step, upload } });
+      };
+      show();
       const abort = new AbortController();
       this.#abort = abort;
       const ended = await this.#run(draft, language, abort.signal, (progress) => {
         if (abort.signal.aborted) return;
         if (report.told(progress)) streak = 0;
-        show(progress);
+        if (isStep(step, progress)) {
+          step = progress;
+          show();
+        }
       });
       // An answer that was read as the person stopped starts no other run.
       const stopped = abort.signal.aborted && ended.kind === "retry";
@@ -725,7 +728,7 @@ export class StoryDraftStore {
           this.#set({ ...afterRun(draft, answer.resumable, true), status: OPEN });
           return null;
         case "submitted":
-          this.#set({ ...draft, status: OPEN, resumable: null, submitted: true });
+          this.#set({ ...draft, status: OPEN, resumable: answer.resumable, submitted: true });
           return "off";
         case "published": {
           const keeping = await this.#keep(answer.storyId, draft, language);

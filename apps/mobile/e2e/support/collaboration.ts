@@ -111,3 +111,43 @@ export async function agreedTerms(
   }
   return (await answered(person.client.get(terms, { path }))).project ?? null;
 }
+
+/**
+ * Two people signed terms with `parts`, which `person` delivers to `owner`.
+ * The hub needs `collaborations`. Answers the request.
+ */
+export async function agreedParts(
+  stack: Stack,
+  { owner, person }: { readonly owner: Page; readonly person: Page },
+  title: string,
+  parts: readonly { readonly kind: "post" | "story"; readonly shows: string }[],
+): Promise<string> {
+  const crypto = await loadCrypto();
+  const owns = await ownAuthor(owner, crypto, stack);
+  const delivers = await ownAuthor(person, crypto, stack);
+  const body = { requests_from: "everyone" } as const;
+  await answered(owns.client.put("/collaborations/requests-from", { body }));
+  const { id: request } = await answered(
+    delivers.client.post("/collaborations/requests", {
+      body: {
+        account: owns.session.accountText,
+        title,
+        brief: "What we agreed on.",
+        creation_key: randomBytes(16).toString("hex"),
+      },
+    }),
+  );
+  await answered(
+    owns.client.post("/collaborations/requests/{id}/accept", { path: { id: request } }),
+  );
+  const part = { by: "first", last_day: Math.floor(systemClock() / 86_400) + 14 } as const;
+  await agreedTerms(
+    { organisation: null, request, owner: owns, person: delivers },
+    {
+      ...{ owner: "first", answer_days: 3, change_rounds: 1, public_days: 30 },
+      ...{ shares_figures: false, title, agreed: "", note: "" },
+      parts: parts.map((one) => ({ ...part, ...one })),
+    },
+  );
+  return request;
+}

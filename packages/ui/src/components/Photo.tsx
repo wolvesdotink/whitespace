@@ -76,11 +76,12 @@ export type PhotoProps = {
     readonly onPressIn?: () => void;
     readonly ref?: Ref<ComponentRef<typeof Pressable>>;
     /**
-     * Drawn in the middle of the photo. The press then repeats a button that
+     * Drawn in the middle of the photo, or `null` where it would lie under
+     * something else. The press then repeats a button that
      * stands beside the photo, so it is for the finger and the mouse only:
      * screen readers and the Tab key pass over it.
      */
-    readonly icon?: IconName;
+    readonly icon?: IconName | null;
   };
   /** The frame, for a caller that gives focus back to the photo. */
   frameRef?: RefObject<ComponentRef<typeof View> | null>;
@@ -249,7 +250,7 @@ export function Photo({
             { borderRadius: theme.radius.card, alignItems: "center", justifyContent: "center" },
           ]}
         >
-          {press.icon !== undefined && (
+          {press.icon != null && (
             <View
               style={{
                 padding: theme.space.lg,

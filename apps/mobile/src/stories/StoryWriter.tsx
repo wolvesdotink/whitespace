@@ -14,7 +14,7 @@ import { ComputerNotice } from "../compose/ComputerNotice";
 import { LanguageChoice } from "../compose/LanguageChoice";
 import { RecordingDraft } from "../compose/RecordingDraft";
 import { altRoomOf, deviceLanguages, roomOf, wordsRoomOf } from "../compose/rules";
-import { UploadBar } from "../compose/UploadBar";
+import { UploadLine } from "../compose/UploadBar";
 import { VoiceChoice } from "../compose/VoiceChoice";
 import { languagesOf, type Speaker } from "../compose/voices";
 import { isolate } from "../i18n/isolate";
@@ -322,7 +322,7 @@ export function StoryWriter({
           {upload !== null && (
             // Not live, as in the composer.
             <View testID="story-progress" style={{ gap: theme.space.sm }}>
-              <UploadBar upload={upload} />
+              <UploadLine report={upload} />
               <Text tone="muted">{intl.formatMessage({ id: "compose.progress.recording" })}</Text>
             </View>
           )}

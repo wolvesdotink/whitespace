@@ -477,13 +477,13 @@ const MAX_SKEW = 300;
  * What a retry of one story with media needs. The app's story composer owns it:
  * it holds the latest one in memory and passes it back with the same files
  * and options, one call at a time. While `story` is null, a draft the
- * person changed starts without one, or, with the same files, with its
- * `uploads` and `provider` alone. Once `story` is set, the next call
+ * person changed starts without one, or with its `uploads` and `provider`
+ * alone, which count for the files that stay. Once `story` is set, the next call
  * sends that story as it was signed, whatever the options say by then, and
  * a call without this value can publish a second story.
  */
 export interface MediaStoryResumable {
-  /** Of each original, hex, joined. A value of other files is ignored. */
+  /** Of each original, hex, joined. Of a value of other files only the uploads of those that stay count. */
   readonly contentId: string;
   /** The device key that signs or the organisation it is by, hex. A value of another one is ignored. */
   readonly signer: string;
@@ -524,8 +524,16 @@ export type MediaStoryResult =
       readonly storyId: string;
       readonly publication: Uint8Array;
     }
-  /** The hub keeps the story as a draft of its part, for the other side to answer. */
-  | { readonly kind: "submitted"; readonly storyId: string }
+  /**
+   * The hub keeps the story as a draft of its part, for the other side to
+   * answer. The next draft can start with `resumable`: the provider holds the
+   * files for as long as the hub keeps this one.
+   */
+  | {
+      readonly kind: "submitted";
+      readonly storyId: string;
+      readonly resumable: MediaStoryResumable;
+    }
   /** Not published by this call, see `Halt`. Pass `resumable` to the next call. */
   | (Halt<MediaStoryRefusalCode> & { readonly resumable: MediaStoryResumable });
 
@@ -647,7 +655,7 @@ async function runMedia(
   const { originals, picture } = media;
   const contentId = originals.map((original) => original.contentId).join("");
   const signer = organisation ?? toHex(options.session.deviceKeyId);
-  const earlier = options.resumable;
+  const earlier = options.resumable?.signer === signer ? options.resumable : undefined;
   const uploads = Object.freeze(
     Object.fromEntries(
       originals.map((one): [string, UploadState] => [
@@ -656,10 +664,18 @@ async function runMedia(
       ]),
     ),
   );
+  const stay = Object.keys(uploads).flatMap((id) => {
+    const upload = earlier?.uploads[id];
+    return upload === undefined ? [] : [[id, upload] as const];
+  });
   let state: MediaStoryResumable =
-    earlier?.contentId === contentId && earlier.signer === signer
+    earlier?.contentId === contentId
       ? earlier
-      : { contentId, signer, uploads, provider: null, manifest: null, story: null };
+      : {
+          ...{ contentId, signer, manifest: null, story: null },
+          uploads: Object.freeze({ ...uploads, ...Object.fromEntries(stay) }),
+          provider: earlier?.provider ?? null,
+        };
   const set = (next: Partial<MediaStoryResumable>) => {
     state = Object.freeze({ ...state, ...next });
   };
@@ -825,7 +841,7 @@ async function runMedia(
     if (answer.ok) {
       const storyId = story.signed.storyIdText;
       return answer.publication === null
-        ? { kind: "submitted", storyId }
+        ? { kind: "submitted", storyId, resumable: { ...state, manifest: null, story: null } }
         : { kind: "published", storyId, publication: fromBase64(answer.publication) };
     }
     const result = failed(answer.error);

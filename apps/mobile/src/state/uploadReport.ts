@@ -13,11 +13,17 @@ export type Upload = {
   readonly again: boolean;
 };
 
+/** Whether `now` tells a screen more than that bytes arrived, of which `UploadReport` tells. */
+export function isStep(before: PublishProgress | null, now: PublishProgress): boolean {
+  return before?.stage !== now.stage || before.held !== now.held;
+}
+
 /**
- * Says four things by itself: that the upload began, that half of it is
- * there, that the connection went and that the upload goes on. A sentence at
- * each part would talk over the person up to 256 times; the bar can be read
- * at any time.
+ * How far the upload is, for the one line that shows it: a part can arrive
+ * many times a second, and the screen around the line stays as it is. It also
+ * says four things by itself: that the upload began, that half of it is there, that the
+ * connection went and that the upload goes on. A sentence at each part would
+ * talk over the person up to 256 times; the bar can be read at any time.
  */
 export class UploadReport {
   readonly #say: (message: MessageId) => void;
@@ -28,6 +34,7 @@ export class UploadReport {
   #isUploading = false;
   #saidHalf = false;
   #paused = false;
+  readonly #listeners = new Set<() => void>();
 
   constructor(say: (message: MessageId) => void, isRecording: boolean) {
     this.#say = say;
@@ -39,8 +46,21 @@ export class UploadReport {
     return this.#isRecording && this.#isUploading ? this.#upload : null;
   }
 
+  getSnapshot = (): Upload | null => this.upload;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
   /** Takes what a run tells. Answers whether more bytes arrived than before. */
   told(progress: PublishProgress): boolean {
+    const arrived = this.#take(progress);
+    for (const listener of this.#listeners) listener();
+    return arrived;
+  }
+
+  #take(progress: PublishProgress): boolean {
     this.#isUploading = progress.stage === "uploading";
     if (!this.#isUploading) return false;
     const { heldBytes: arrived } = progress;
