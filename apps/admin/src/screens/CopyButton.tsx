@@ -24,11 +24,14 @@ export function CopyButton({
     announce(message);
     setSaid(message);
   };
-  const copy = () => {
-    navigator.clipboard.writeText(text).then(
-      () => say(copied),
-      () => say(failed),
-    );
+  const copy = async () => {
+    try {
+      // A page without a safe connection has no clipboard, and then this throws.
+      await navigator.clipboard.writeText(text);
+      say(copied);
+    } catch {
+      say(failed);
+    }
   };
   return (
     <View style={{ alignItems: "flex-start" }}>
