@@ -383,7 +383,7 @@ async fn lift(site: &Site, post: ContentId, case: [u8; 16]) {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     PostsRecords::default()
-        .lift(&mut tx, &post, case)
+        .lift(&mut tx, &post, case, None)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     tx.commit().await.unwrap_or_else(|err| panic!("{err}"));

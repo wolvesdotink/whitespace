@@ -547,6 +547,7 @@ impl ws_core::PublishedPosts for TestPosts {
         _tx: &'a mut sqlx::Transaction<'static, sqlx::Postgres>,
         _post_id: &'a ContentId,
         _case_id: [u8; 16],
+        _next: Option<[u8; 16]>,
     ) -> LookupFuture<'a, ()> {
         Box::pin(async {
             Err(ws_core::LookupError::Internal(

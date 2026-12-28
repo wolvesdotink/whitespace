@@ -2562,22 +2562,24 @@ pub(crate) async fn withhold(
 /// caller's transaction, and records the case, so that [`withhold`] for it
 /// changes nothing from then on. A post its author deleted while it was
 /// withheld is deleted now, with [`PostDeleted`]; any other is served
-/// again. Takes the post id lock, as [`withhold`]. A post this case does
-/// not withhold, deleted or gone with its account, stays as it is, so a
+/// again. With `next`, a case that withholds it too, it is neither. Takes
+/// the post id lock, as [`withhold`]. A post this case does not withhold, deleted or gone with its account, stays as it is, so a
 /// second call changes nothing.
 pub(crate) async fn lift(
     tx: &mut Transaction<'_, Postgres>,
     post_id: &ContentId,
     case_id: [u8; 16],
+    next: Option<[u8; 16]>,
 ) -> Result<(), Failure> {
     lock_post(tx, post_id).await?;
     let id = &post_id.to_bytes()[..];
     let lifted: Option<(Vec<u8>, bool)> = sqlx::query_as(
-        "SELECT account, withheld_by IS NOT DISTINCT FROM $2 AND delete_on_lift
+        "SELECT account, withheld_by IS NOT DISTINCT FROM $2 AND delete_on_lift AND NOT $3
          FROM posts.posts WHERE post_id = $1 AND NOT deleted",
     )
     .bind(id)
     .bind(&case_id[..])
+    .bind(next.is_some())
     .fetch_optional(&mut **tx)
     .await?;
     if lifted.is_some() {
@@ -2591,10 +2593,11 @@ pub(crate) async fn lift(
         Some((account, true)) => delete_row(tx, post_id, &text::account_from_db(&account)?).await,
         Some((account, false)) => {
             sqlx::query(
-                "UPDATE posts.posts SET withheld_by = NULL WHERE post_id = $1 AND withheld_by = $2",
+                "UPDATE posts.posts SET withheld_by = $3 WHERE post_id = $1 AND withheld_by = $2",
             )
             .bind(id)
             .bind(&case_id[..])
+            .bind(next.as_ref().map(|next| &next[..]))
             .execute(&mut **tx)
             .await?;
             let manifest = post_manifest(tx, post_id).await?;

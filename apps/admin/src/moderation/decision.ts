@@ -779,6 +779,7 @@ export function sentOf(error: ApiError, body?: Pick<NewDecision, "outcome">): Se
     if (problem.is("case_closed")) return { kind: "first" };
     if (problem.is("case_changed"))
       return { kind: "refused", refusal: "decide.known_meanwhile", certain: true };
+    if (problem.is("busy")) return { kind: "refused", refusal: "decide.busy", certain: true };
     if (problem.is("cannot_publish"))
       return { kind: "refused", refusal: "decide.cannot_publish", certain: true };
     // The hub gives a decision that stands back before it looks for the

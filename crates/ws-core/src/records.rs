@@ -1099,7 +1099,9 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
     /// [`withhold`](Self::withhold) for the same case changes nothing. If
     /// the caller does not commit, nothing changes. A post this case does
     /// not withhold, also one the account deletion removed, stays as it
-    /// is, so a second call changes nothing.
+    /// is, so a second call changes nothing. `next` is another case that
+    /// withholds the post too, if one does: the post is that one's from then
+    /// on and neither served nor deleted.
     ///
     /// Locks the post id exclusively, as [`withhold`](Self::withhold), and
     /// runs at the same place in the caller's lock order. It takes the
@@ -1110,6 +1112,7 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         tx: &'a mut Transaction<'static, Postgres>,
         post_id: &'a ContentId,
         case_id: [u8; 16],
+        next: Option<[u8; 16]>,
     ) -> LookupFuture<'a, ()>;
 
     /// Takes `topic` off `post_id` for a moderation decision, on the caller's
@@ -1765,12 +1768,13 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
     /// the story is served again until it ends, and one that ended or was
     /// deleted meanwhile is not. Publishes
     /// [`ManifestReleased`](crate::ManifestReleased). A second call changes
-    /// nothing.
+    /// nothing. `next` as for [`PublishedPosts::lift`].
     fn lift<'a>(
         &'a self,
         tx: &'a mut Transaction<'static, Postgres>,
         story_id: &'a ContentId,
         case_id: [u8; 16],
+        next: Option<[u8; 16]>,
     ) -> LookupFuture<'a, ()>;
 
     /// As [`PublishedPosts::mark_as_ad`], for a story. One that ended gets no

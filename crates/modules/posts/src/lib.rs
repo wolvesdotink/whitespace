@@ -787,9 +787,10 @@ impl PublishedPosts for PostsRecords {
         tx: &'a mut Transaction<'static, Postgres>,
         post_id: &'a ContentId,
         case_id: [u8; 16],
+        next: Option<[u8; 16]>,
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move {
-            store::lift(tx, post_id, case_id)
+            store::lift(tx, post_id, case_id, next)
                 .await
                 .map_err(lookup_error)
         })
