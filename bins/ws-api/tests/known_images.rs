@@ -593,6 +593,104 @@ async fn a_removal_that_ends_leaves_a_deleted_post_to_who_decides_about_its_pict
     assert!(!served(&site, &path).await);
 }
 
+async fn take_back(site: &Site, case: &str) -> Value {
+    let path = format!("/moderation/cases/{case}/take-back");
+    let body = json!({"reasons": "The picture shows a doll."});
+    site.staff("POST", &path, Some(body)).await
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_removal_that_staff_take_back_shows_nothing_that_waits_for_a_known_picture(pool: PgPool) {
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    let photo = png(SQUARE, 1);
+    let post = photo_post(&site.setup, &site.owner, &photo).await;
+    let (case, waits) = removed_then_known(&site, json!({ "post_id": post }), &photo).await;
+    take_back(&site, &case).await;
+    assert!(!served(&site, &format!("/posts/{post}")).await);
+    site.decide(&waits, about(&photo, no_action())).await;
+    assert!(served(&site, &format!("/posts/{post}")).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_removal_of_a_known_picture_that_staff_take_back_leaves_the_post_to_an_earlier_one(
+    pool: PgPool,
+) {
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    let photo = png(SQUARE, 1);
+    let post = photo_post(&site.setup, &site.owner, &photo).await;
+    let (_, second) = removed_then_known(&site, json!({ "post_id": post }), &photo).await;
+    site.decide(&second, about(&photo, illegal(true))).await;
+    take_back(&site, &second).await;
+    assert!(!served(&site, &format!("/posts/{post}")).await);
+    // Its author reads why it is off, so it waits for nobody.
+    assert_eq!(waiting(&site).await, Vec::<String>::new());
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_removal_taken_back_before_its_author_may_read_it_is_told_later_with_its_end(
+    pool: PgPool,
+) {
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    let photo = png(SQUARE, 1);
+    know(&pool, &photo).await;
+    let post = photo_post(&site.setup, &site.owner, &photo).await;
+    let case = text(&queue(&site).await[0]["case_id"]);
+    site.decide(&case, about(&photo, illegal(true))).await;
+    let decided = take_back(&site, &case).await;
+    assert!(served(&site, &format!("/posts/{post}")).await);
+    assert!(!site.keeps(&case).await);
+    assert!(waiting(&site).await.is_empty());
+    assert_eq!(statements(&site).await, Some(0));
+    assert_eq!(notified(&site).await, Vec::<String>::new());
+    let at = decided["decided_at"].as_u64().unwrap_or_default();
+    let day = ws_core::format_day(ws_core::day_of(UnixTime::from_secs(at)));
+    let counted = async || {
+        let path = format!("/moderation/transparency/{}", &day[..4]);
+        site.staff("GET", &path, None).await["exact"]["taken_back"]["total"].clone()
+    };
+    assert_eq!(counted().await, 0);
+
+    let path = format!("/moderation/cases/{case}/notice");
+    site.staff("POST", &path, None).await;
+    assert_eq!(notified(&site).await, ["decision_taken_back"]);
+    let list = site.own(&site.owner, "/moderation/statements").await;
+    let told = &list["statements"][0]["taken_back"];
+    assert_eq!(told["reasons"], "The picture shows a doll.", "{list}");
+    assert_eq!(counted().await, 1);
+    assert!(served(&site, &format!("/posts/{post}")).await);
+}
+
+/// The hub writes the end of the decision when the author complains.
+#[sqlx::test(migrations = false)]
+async fn a_complaint_that_comes_while_staff_take_the_decision_back_is_refused(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let post = publish(&site.setup, &site.owner, "My brother.").await;
+    let content = json!({"kind": "post", "post_id": post, "author": account_id(&site.owner)});
+    let case = site.case_of(json!({ "post_id": post }), content).await;
+    site.decide(&case, removed()).await;
+    let complaint = json!({"case_id": case, "explanation": "It is about my brother."});
+    let complain = site.send(&site.owner, "POST", "/moderation/complaints", &complaint);
+    let pool = site.setup.state.pool();
+    let (_, late) =
+        common::while_under_way(pool, "staff.log", take_back(&site, &case), complain).await;
+    late.assert_problem(StatusCode::CONFLICT);
+    assert_eq!(late.json()["code"], "decision_taken_back");
+}
+
+/// The order looks at the story while it is withheld, and at its case after.
+#[sqlx::test(migrations = false)]
+async fn an_order_that_comes_while_staff_take_the_removal_back_gets_a_case(pool: PgPool) {
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    let story = id(&photo_story(&site, &png(PORTRAIT, 1)).await);
+    let content = json!({"kind": "story", "story_id": story, "author": account_id(&site.owner)});
+    let case = site.case_of(json!({ "story_id": story }), content).await;
+    site.decide(&case, removed()).await;
+    let order = site.enter("A 1", json!({ "story_id": story }));
+    let (_, order) =
+        common::while_under_way(&pool, "staff.log", take_back(&site, &case), order).await;
+    assert_eq!(order["content"][0]["effect"], "undecided", "{order}");
+}
+
 /// The moderator had one known picture before them, and a list knows another.
 #[sqlx::test(migrations = false)]
 async fn a_match_that_joins_a_case_stops_a_decision_that_does_not_name_it(pool: PgPool) {

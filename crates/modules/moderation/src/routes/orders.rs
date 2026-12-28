@@ -303,7 +303,7 @@ pub(super) const TEXT: &str = "This is 1 to 2000 characters of plain text.";
 /// of that removal, and an order against terrorist content starts the keeping
 /// there. An order removes nothing by itself: a moderator decides each case. The
 /// same order again gets the first, and a case for each piece that had none or
-/// whose removal a complaint reversed, if it is public now. A piece whose case
+/// whose removal holds no longer, if it is public now. A piece whose case
 /// was decided otherwise keeps it: a new order opens another. With
 /// `silent_until` nobody but staff reads until then that the hub removed the
 /// content: to its author and to everybody it is not found, and a report of it is

@@ -672,10 +672,11 @@ export type AreaView = components["schemas"]["AreaView"];
 export const areaName = ({ name }: AreaView, locale: string) =>
   locale === "de" ? name.de : name.en;
 
-/** Whether the case's decision no longer holds: a complaint reversed it, or the order it rested on ended. */
+/** Whether the case's decision no longer holds: a complaint reversed it, staff took it back, or the order it rested on ended. */
 export function reversedOf(view: CaseView): boolean {
   return (
     view.decision?.fell_at != null ||
+    view.decision?.taken_back != null ||
     view.complaints.some((complaint) => complaint.decision?.outcome === "reversed")
   );
 }
@@ -689,7 +690,7 @@ export function reversedOf(view: CaseView): boolean {
  * about, or that a complaint reversed it; for a removal, that it withholds the content, or that a
  * complaint reversed it; for both, that it orders the media delisted,
  * which a reversal leaves; in place of a complaint, that the order ended on
- * which it rested; or, for a removal of content already gone
+ * which it rested, and that staff took it back; or, for a removal of content already gone
  * (`withheld` false), that it withheld and delisted nothing, whatever it
  * chose. Then that it is terrorist content. Last, until when it suspended the author, or that it closed their
  * account and why, and that a reversal or a moderator ended that.
@@ -702,6 +703,7 @@ export function decisionNotes(
   locale: string,
 ): readonly (readonly [AdminMessageId, Record<string, string | number>])[] {
   const outcome = outcomeOf(decision);
+  const by = decision.taken_back == null ? "complaint" : "staff";
   const notes: [AdminMessageId, Record<string, string | number>][] = [];
   if (decision.matched != null)
     notes.push([decision.matched ? "case.matched" : "case.not_matched", {}]);
@@ -719,21 +721,21 @@ export function decisionNotes(
   }
   if (outcome === "topic_removed") {
     const id = reversed ? "case.topic_reversed" : "case.topic_removed";
-    return [[id, { topic: decision.topic ?? "" }]];
+    return [[id, { topic: decision.topic ?? "", by }]];
   }
   if (outcome === "area_removed") {
     const area = decision.area == null ? "" : areaName(decision.area, locale);
-    return [[reversed ? "case.area_reversed" : "case.area_removed", { area }]];
+    return [[reversed ? "case.area_reversed" : "case.area_removed", { area, by }]];
   }
   if (outcome === "marked_as_ad") {
-    return [[reversed ? "case.mark_reversed" : "case.marked_as_ad", { kind }]];
+    return [[reversed ? "case.mark_reversed" : "case.marked_as_ad", { kind, by }]];
   }
   if (outcome !== "removed" && outcome !== "warned") return [];
   const basis = decision.account_closed ?? null;
   const of = removedKind(kind, decision.fields);
   if (outcome === "warned") {
     const warned = numbersOf(decision.messages ?? []);
-    notes.push(reversed ? ["case.reversed", { kind }] : ["case.warned", warned]);
+    notes.push(reversed ? ["case.reversed", { kind, by }] : ["case.warned", warned]);
   } else if (!decision.withheld) {
     notes.push(["case.not_withheld", { kind: of, delist: decision.delist_media ? "yes" : "no" }]);
     if (decision.fell_at != null) notes.push(["case.fell", {}]);
@@ -742,7 +744,7 @@ export function decisionNotes(
   } else {
     const closed = basis === null ? "no" : "yes";
     const hidden = fieldValues(t, decision.withheld_fields ?? []);
-    notes.push([reversed ? "case.reversed" : "case.withheld", { kind: of, ...hidden, closed }]);
+    notes.push([reversed ? "case.reversed" : "case.withheld", { kind: of, ...hidden, closed, by }]);
   }
   if (decision.delist_media && (decision.withheld || outcome === "warned"))
     notes.push(["case.delist_media", { kind }]);

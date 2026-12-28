@@ -268,6 +268,7 @@ describe("complaining", () => {
     [422, "invalid_complaint", "/explanation", { kind: "complaint_text" }],
     [422, "invalid_complaint", undefined, { kind: "refused" }],
     [404, "decision_not_found", undefined, { kind: "decision_gone" }],
+    [409, "decision_taken_back", undefined, { kind: "decision_gone" }],
     [410, "account_deleted", undefined, { kind: "account_deleted" }],
     [401, "wrong_signer", undefined, { kind: "device_not_accepted" }],
     [429, "rate_limited", undefined, { kind: "rate_limited" }],

@@ -148,7 +148,7 @@ Then the invitations the account received go, and `invited_by` becomes null on t
 
 ## Closed accounts
 
-An owner whose account a moderator closed stays the owner, and can act for the project again once a complaint reverses that. Until then the admins go on: they change the name and the description, invite, set roles and remove members. What a reversal could not undo waits: handing over, publishing and archiving. An announcement goes on, and nobody else calls it off. In a project with no admin the contributors read on and may leave. A member whose account is closed may leave too, since their name shows in a public project again once a complaint opens the account. If the closed account is deleted, the project passes on as above.
+An owner whose account a moderator closed stays the owner, and can act for the project again once that is reversed. Until then the admins go on: they change the name and the description, invite, set roles and remove members. What a reversal could not undo waits: handing over, publishing and archiving. An announcement goes on, and nobody else calls it off. In a project with no admin the contributors read on and may leave. A member whose account is closed may leave too, since their name shows in a public project again once the account is open. If the closed account is deleted, the project passes on as above.
 
 ## Export
 

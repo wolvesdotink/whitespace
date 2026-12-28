@@ -11,16 +11,16 @@ use tracing::warn;
 use ws_core::{
     AccountDeleted, AccountExport, AccountInvited, AccountKeysChanged, AccountStanding,
     AccountSuspended, AppState, BlockCheck, CollaborationChange, CollaborationChanged,
-    CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, DataGiven, Delivery,
-    DeviceRevoked, Event, ExportError, ExportFuture, ExportSink, Followed, FormerOwnerLogin,
-    HandlerError, KeyShared, MarkedAsAd, MessagesWarned, MonthlyChange, MonthlySupportChanged,
-    OrganisationDeleted, OrganisationKeyChanged, OrganisationRemoved, OrganisationRoleChanged,
-    PageKind, PartLive, PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved,
-    PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectChange, ProjectChanged,
-    ProjectNamed, ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved, RemovalFell,
-    ReportDecided, RequestRemoved, ShareOffered, StoryEnded, StoryMentionChanged, StoryRemoved,
-    Subscription, SupportReceived, SupportWentBack, SuspensionEnded, TakenOffPage, WebsiteTaken,
-    WebsiteUnproven, parse_hex,
+    CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, DataGiven,
+    DecisionTakenBack, Delivery, DeviceRevoked, Event, ExportError, ExportFuture, ExportSink,
+    Followed, FormerOwnerLogin, HandlerError, KeyShared, MarkedAsAd, MessagesWarned, MonthlyChange,
+    MonthlySupportChanged, OrganisationDeleted, OrganisationKeyChanged, OrganisationRemoved,
+    OrganisationRoleChanged, PageKind, PartLive, PayoutFailed, PictureRemoved, PostAreaRemoved,
+    PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectChange,
+    ProjectChanged, ProjectNamed, ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved,
+    RemovalFell, ReportDecided, RequestRemoved, ShareOffered, StoryEnded, StoryMentionChanged,
+    StoryRemoved, Subscription, SupportReceived, SupportWentBack, SuspensionEnded, TakenOffPage,
+    WebsiteTaken, WebsiteUnproven, parse_hex,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -394,6 +394,13 @@ impl Notice for RemovalFell {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let account = self.accounts().into_iter().next()?;
         Some((account, Subject::RemovalFell(self.case()?)))
+    }
+}
+
+impl Notice for DecisionTakenBack {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let account = self.accounts().into_iter().next()?;
+        Some((account, Subject::DecisionTakenBack(self.case()?)))
     }
 }
 

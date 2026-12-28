@@ -832,8 +832,8 @@ pub enum ManifestUse {
     /// Moderators alone: its author deleted the content, and a case needs it.
     /// Nothing serves the content again.
     Kept,
-    /// Moderators alone, and everybody again if a complaint reverses the
-    /// removal that withholds the content.
+    /// Moderators alone, and everybody again once the removal that
+    /// withholds the content holds no longer.
     Withheld,
     /// Whoever may see the content.
     Served,
@@ -2140,11 +2140,11 @@ pub trait ContentCases: Any + Send + Sync + 'static {
         Box::pin(async { Ok(false) })
     }
 
-    /// Whether no person can bring back the post or story `content` any more, which a
-    /// moderator removed: its author contested the removal, and it was upheld. An
-    /// author contests a removal once and at any time, so none is final before
-    /// that. The answer becomes `false` again only if the removal rested on an
-    /// order of an authority that ends. Locks nothing.
+    /// Whether the removal of the post or story `content` by a moderator is final:
+    /// its author contested it, and it was upheld. An author contests a removal
+    /// once and at any time, so none is final before that. The answer becomes
+    /// `false` again only if the removal rested on an order of an authority that
+    /// ends, or if an owner of the hub takes the decision back. Locks nothing.
     fn removed_for_good<'a>(
         &'a self,
         _conn: &'a mut PgConnection,

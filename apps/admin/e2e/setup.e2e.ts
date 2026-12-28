@@ -29,7 +29,8 @@ import { heading, link, signInAnother, signInMember } from "./support";
 
 const intl = createIntl({ locale: "en", timeZone: "UTC", messages: en });
 /** An English message about content of `kind`, as the case screen says it. */
-const of = (kind: Kind, id: keyof typeof en) => intl.formatMessage({ id }, { kind });
+const of = (kind: Kind, id: keyof typeof en) =>
+  intl.formatMessage({ id }, { kind, by: "complaint" });
 
 declare global {
   interface Window {
@@ -2328,6 +2329,26 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   expect(suspensions).toMatchObject([{ actor: moderator, resource: second.caseId }]);
   const closings = log.data.entries.filter(({ action }) => action === "account_close_grave");
   expect(closings).toMatchObject([{ actor: moderator, resource: third.caseId }]);
+
+  // Nobody complained, so who decided it takes it back, and the account is open again.
+  await page.getByRole("button", { name: en["take_back.title"] }).click();
+  await checkStep(page, "take back form", shoot);
+  const takeBack = page.getByRole("button", { name: en["take_back.submit"] });
+  await takeBack.click();
+  await expect(page.getByText(en["complaint.error.reasons"])).toBeVisible();
+  await page.getByRole("textbox", { name: en["take_back.reasons"] }).fill("It was a mistake.");
+  await takeBack.click();
+  await expect(page.getByText(en["take_back.question_once"], { exact: false })).toContainText(
+    of("post", "complaint.question_reversed_closing"),
+  );
+  await checkStep(page, "take back question", shoot);
+  await page.getByRole("button", { name: en["take_back.confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["take_back.done"]);
+  await expect(page.getByText("It was a mistake.")).toBeVisible();
+  await expect(
+    page.getByText(intl.formatMessage({ id: "case.post_state" }, { state: "published" })),
+  ).toBeVisible();
+  await checkStep(page, "decision taken back", shoot);
 });
 
 test("a moderator removes an organisation's page, which says something else by then, and gives it back on its owner's complaint", async ({

@@ -636,8 +636,8 @@ export type Problem =
   | { readonly kind: "complaint_text" }
   /**
    * The hub takes no complaint from this account about the decision the
-   * complaint named (404 `decision_not_found`): it is gone for this
-   * account, or never was its to contest.
+   * complaint named (404 `decision_not_found`, or 409 `decision_taken_back`):
+   * it is gone for this account, never was its to contest, or staff took it back.
    */
   | { readonly kind: "decision_gone" }
   /**
@@ -871,6 +871,8 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
         if (error.status === 422 && code === "invalid_complaint" && data.pointer === "/explanation")
           return { kind: "complaint_text" };
         if (error.status === 404 && code === "decision_not_found") return { kind: "decision_gone" };
+        if (error.status === 409 && code === "decision_taken_back")
+          return { kind: "decision_gone" };
       }
       if (context === "report" && error.status === 403 && code === "reports_set_aside") {
         return { kind: "reports_set_aside" };

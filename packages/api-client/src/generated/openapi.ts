@@ -2886,8 +2886,8 @@ export interface paths {
          *     `topic_removed` takes the `topic` off a post, by a rule of the guidelines, and
          *     leaves the post: it answers `withheld` false, warns nobody and does nothing
          *     to the account. The author cannot give the post this topic again until a
-         *     complaint reverses the decision, which gives it back unless the post has
-         *     another by then.
+         *     complaint reverses the decision or staff take it back, which gives it back
+         *     unless the post has another by then.
          *
          *     `area_removed` does the same with the place that a post is about, its `area`.
          *
@@ -2906,11 +2906,11 @@ export interface paths {
          *     earlier removals warned them, until then: the hub refuses what would publish, follow or
          *     upload, while the account reads, exports, contests and deletes as before.
          *     What the author published stays. The suspension ends by itself, or at once
-         *     when their complaint reverses the decision. A removal with `close_account`
+         *     when their complaint reverses the decision or staff take it back. A removal with `close_account`
          *     closes the author's account instead: nobody is shown its profile, posts,
          *     comments and stories, and the account only signs in, reads and contests its
          *     decisions, exports its data and is deleted, until a complaint reverses the
-         *     decision, which shows everything again. Each decision writes an entry
+         *     decision or staff take it back, which shows everything again. Each decision writes an entry
          *     `case_decide` to the staff log, one that delists the media of content it
          *     withheld also `media_delist`, one that suspends `account_suspend`, one that closes an account
          *     `account_close` or, as grave, `account_close_grave`, and one
@@ -3219,6 +3219,33 @@ export interface paths {
          *     The same moderator sending the same reasons again gets the same answer.
          */
         post: operations["end_suspension"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/cases/{case_id}/take-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take a decision back without a complaint. Requires `moderate`.
+         * @description Its author gets back what the decision took, as after a complaint that was
+         *     right, with a notification, and reads the reasons in the statement; of a
+         *     decision that they may not read yet, both later. Delisted media stays
+         *     delisted. The member who decided can take it back while the author did not
+         *     complain, and an owner every decision; one about terrorist content or a known
+         *     picture only an owner, and also one that a complaint left standing. Writes
+         *     `decision_take_back` to the staff log. The same member sending the same
+         *     reasons again gets the same answer.
+         */
+        post: operations["take_back"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3554,7 +3581,7 @@ export interface paths {
          *     of that removal, and an order against terrorist content starts the keeping
          *     there. An order removes nothing by itself: a moderator decides each case. The
          *     same order again gets the first, and a case for each piece that had none or
-         *     whose removal a complaint reversed, if it is public now. A piece whose case
+         *     whose removal holds no longer, if it is public now. A piece whose case
          *     was decided otherwise keeps it: a new order opens another. With
          *     `silent_until` nobody but staff reads until then that the hub removed the
          *     content: to its author and to everybody it is not found, and a report of it is
@@ -3811,7 +3838,7 @@ export interface paths {
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `project_removed`, `request_removed`,
          *     `picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
-         *     `suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,
+         *     `suspension_ended`, `removal_fell`, `decision_taken_back`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,
          *     `post_off_organisation`, `post_off_project`, `story_off_project`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
@@ -7299,6 +7326,11 @@ export interface components {
             /** @enum {string} */
             kind: "removal_fell";
         } | {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
+            kind: "decision_taken_back";
+        } | {
             /** @enum {string} */
             kind: "data_given";
             /** @description The order id, 32 lowercase hex digits. */
@@ -9961,7 +9993,7 @@ export interface components {
              * Format: int64
              * @description Since when the decision no longer holds because no order of an authority
              *     does that it rested on, in seconds since the Unix epoch. Absent for
-             *     every other decision, also for one that a complaint reversed.
+             *     every other decision, also for one that a complaint reversed or staff took back.
              */
             fell_at?: number | null;
             /**
@@ -10004,10 +10036,16 @@ export interface components {
              * Format: int64
              * @description Until when the decision suspends the content's author, in seconds
              *     since the Unix epoch. Absent for a decision that suspends nobody.
-             *     Once a complaint reversed the decision, the suspension is over.
+             *     Once the decision no longer holds, the suspension is over.
              */
             suspended_until?: number | null;
             suspension_end?: components["schemas"]["SuspensionEnd"] | null;
+            taken_back?: components["schemas"]["TakenBack"] | null;
+            /**
+             * @description The staff id of who took it back, 32 lowercase hex digits. Absent when
+             *     nobody did.
+             */
+            taken_back_by?: string | null;
             /** @description Whether the moderator removed it as terrorist content. */
             terrorist: boolean;
             /** @description For `topic_removed`, the topic. Absent for every other decision. */
@@ -11712,7 +11750,7 @@ export interface components {
              * @description For `removed` with the ground `illegal` only: it is terrorist content (article 2(7) of
              *     Regulation (EU) 2021/784). The hub then keeps what it removes for 184
              *     days, for nobody but an authority or a court, also when the author
-             *     deletes it or their account, until a complaint reverses the decision.
+             *     deletes it or their account, until the decision holds no longer.
              *     Absent means false.
              */
             terrorist?: boolean;
@@ -12131,6 +12169,14 @@ export interface components {
         /** @description The end of a suspension that still runs, before its time. */
         NewSuspensionEnd: {
             /** @description Why, for the person who was suspended, by the rules of `explanation`. */
+            reasons: string;
+        };
+        /** @description The end of a decision that staff take back without a complaint. */
+        NewTakeBack: {
+            /**
+             * @description Why, for the person whom the decision restricted, by the rules of
+             *     `explanation`.
+             */
             reasons: string;
         };
         /**
@@ -12914,9 +12960,8 @@ export interface components {
             replaced_by?: components["schemas"]["ReplacingRemoval"] | null;
             /**
              * Format: int64
-             * @description When a moderator reversed the decision on a complaint, in seconds
-             *     since the Unix epoch, or null while it stands. It never says who
-             *     complained.
+             * @description Since when the decision no longer holds, in seconds since the Unix
+             *     epoch, or null while it stands. It never says why, nor who complained.
              */
             reversed_at?: number | null;
             unfounded?: components["schemas"]["Unfounded"] | null;
@@ -14365,8 +14410,8 @@ export interface components {
             outcome: components["schemas"]["Outcome"];
             /**
              * Format: int64
-             * @description When a moderator reversed the removal on the author's complaint, in
-             *     seconds since the Unix epoch, or null while it stands.
+             * @description Since when the removal no longer holds, in seconds since the Unix
+             *     epoch, or null while it stands.
              */
             reversed_at?: number | null;
         };
@@ -14880,7 +14925,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "legal_notice_remove" | "picture_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "books_read" | "objection_read" | "objection_decide" | "order_enter" | "order_answer" | "order_silence" | "order_end" | "crime_report" | "information_enter" | "information_answer" | "information_silence" | "information_tell" | "transparency_publish" | "match_tell" | "match_view" | "collection_open" | "collection_edit" | "collection_order" | "collection_close" | "collection_add" | "collection_take";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "decision_take_back" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "legal_notice_remove" | "picture_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "books_read" | "objection_read" | "objection_decide" | "order_enter" | "order_answer" | "order_silence" | "order_end" | "crime_report" | "information_enter" | "information_answer" | "information_silence" | "information_tell" | "transparency_publish" | "match_tell" | "match_view" | "collection_open" | "collection_edit" | "collection_order" | "collection_close" | "collection_add" | "collection_take";
         /**
          * @description What started a case.
          * @enum {string}
@@ -14941,7 +14986,7 @@ export interface components {
              *     of child abuse, or longer if an authority
              *     or a court asks for that, in seconds since the Unix epoch. Never says
              *     whether one asked for longer. Absent after that time and when it keeps
-             *     none, also once a complaint reversed the decision.
+             *     none, also once the decision holds no longer.
              */
             kept_until?: number | null;
             /**
@@ -14989,8 +15034,9 @@ export interface components {
              * Format: int64
              * @description Since when the decision no longer holds, in seconds since the Unix
              *     epoch, or null while it stands: a moderator reversed it on a complaint,
-             *     or no order of an authority holds any more that it rested on. A reversed
-             *     removal no longer withholds the content; media it delisted stays delisted.
+             *     staff took it back, or no order of an authority holds any more that it
+             *     rested on. A reversed removal no longer withholds the content; media it
+             *     delisted stays delisted.
              */
             reversed_at?: number | null;
             review?: components["schemas"]["StatementReview"] | null;
@@ -15004,10 +15050,11 @@ export interface components {
              * Format: int64
              * @description Until when the decision suspends the content's author, in seconds
              *     since the Unix epoch. Absent for a decision that suspends nobody.
-             *     Once a complaint reversed the decision, the suspension is over.
+             *     Once the decision no longer holds, the suspension is over.
              */
             suspended_until?: number | null;
             suspension_end?: components["schemas"]["SuspensionEnd"] | null;
+            taken_back?: components["schemas"]["TakenBack"] | null;
             /**
              * @description Whether the content was removed as terrorist content, a kind of illegal
              *     content. Absent when it was not.
@@ -15585,6 +15632,16 @@ export interface components {
             /** @description The moderator's reasons. */
             reasons: string;
         };
+        /** @description How a member of staff took a decision back. */
+        TakenBack: {
+            /** @description Their reasons. */
+            reasons: string;
+            /**
+             * Format: int64
+             * @description When, in seconds since the Unix epoch.
+             */
+            taken_back_at: number;
+        };
         /** @description How often something happened in a year, in all and by kind. */
         Tally: {
             /**
@@ -15718,6 +15775,11 @@ export interface components {
              *     other numbers count from 1 January.
              */
             reviewer_counted_from: string;
+            /**
+             * @description The decisions that staff took back without a complaint. It has no kinds. The
+             *     total is null too in a year published before the hub counted them.
+             */
+            taken_back?: components["schemas"]["Tally"];
         };
         /**
          * @description The numbers of a year as everybody reads them, without a total from 1 to 4
@@ -24497,6 +24559,84 @@ export interface operations {
             };
         };
     };
+    take_back: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTakeBack"];
+            };
+        };
+        responses: {
+            /** @description The caller took it back before with these reasons: the case's decision, unchanged. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["DecisionView"];
+                };
+            };
+            /** @description The decision holds no longer: the case's decision. */
+            201: {
+                content: {
+                    "application/json": components["schemas"]["DecisionView"];
+                };
+            };
+            /** @description `malformed`: the case id does not parse, or the body is not JSON of this shape. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. `owner_only`: only an owner can take this decision back. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no decided case has this id. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `nothing_to_take_back`: the decision restricts nothing or no longer holds. `complaint_open`: the author complained, and nobody decided that yet. `order_holds`: an order of an authority names the content and holds. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_decision` at `/reasons`: the reasons are empty, too long or hold control characters. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `busy`: another case of the post or the story opened or ended meanwhile; ask again after `Retry-After`. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_complaints: {
         parameters: {
             query?: {
@@ -24583,6 +24723,12 @@ export interface operations {
             };
             /** @description `decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else. `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key. */
             404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision_taken_back`: staff took the author's decision back, so nothing is left to contest. */
+            409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

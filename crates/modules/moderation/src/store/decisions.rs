@@ -20,6 +20,7 @@ use super::notice::{Removal, publish_removal, silence};
 use super::orders::unanswered;
 use super::preserved::preserve;
 use super::suspension::ended;
+use super::taken_back::taken_back;
 use super::unfounded::{Marks, lift_of_removed, mark, marks_of};
 use super::{
     Content, Named, PageOf, PageSources, Written, author, begin, case_content, id16, messages,
@@ -28,7 +29,7 @@ use super::{
 use crate::error::{Code, Failure};
 use crate::{
     CaseState, Category, Closing, Ground, NOTICE_WAITS_SECS, NotFollowed, Outcome, Reach,
-    StartedBy, SuspensionEnd, UnfoundedMeasure, hex,
+    StartedBy, SuspensionEnd, TakenBack, UnfoundedMeasure, hex,
 };
 
 /// What a removal does to the account of the content's author.
@@ -306,9 +307,26 @@ pub(crate) struct Decided {
     pub(crate) silent: bool,
     /// Since when it no longer holds because no order does that it rested on.
     pub(crate) fell_at: Option<i64>,
+    /// When and why staff took it back, and who, if somebody did.
+    pub(crate) taken_back: Option<(TakenBack, StaffId)>,
 }
 
 impl Decided {
+    /// Whether it restricts its author in anything, so that they read a
+    /// statement of it.
+    pub(super) fn restricts(&self) -> bool {
+        let ruling = &self.decision.ruling;
+        let removes = match ruling {
+            Ruling::NoAction(_) | Ruling::AppealUpheld | Ruling::AppealRejected => return false,
+            Ruling::TopicRemoved(..)
+            | Ruling::AreaRemoved(..)
+            | Ruling::MarkedAsAd
+            | Ruling::Warned(..) => true,
+            Ruling::Removed(..) => ruling.terrorist() || !self.decision.fields.is_empty(),
+        };
+        removes || self.withheld.any || ruling.sanction_columns() != (None, None)
+    }
+
     /// Whether it delisted media: of content it withheld, or photos of the
     /// messages it warned for.
     pub(crate) fn delisted(&self) -> bool {
@@ -342,7 +360,8 @@ pub(super) async fn decision_of(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
                 staff, decided_at, delist_media, withheld, suspended_until, closed, fields,
                 withheld_fields, counted_removals, suspension_ended_at, suspension_end_reasons,
-                suspension_end_staff, terrorist, not_followed, matched, topic, area, messages, fell_at, ",
+                suspension_end_staff, terrorist, not_followed, matched, topic, area, messages, fell_at,
+                taken_back_at, take_back_reasons, take_back_staff, ",
         untold_columns!(),
         " FROM moderation.decisions d WHERE case_id = $1",
     ))
@@ -463,6 +482,7 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
         untold_until: row.try_get("untold_until")?,
         silent: row.try_get("silent_now")?,
         fell_at: row.try_get("fell_at")?,
+        taken_back: taken_back(row)?,
     })
 }
 
@@ -1129,6 +1149,7 @@ pub(crate) async fn decide(
         untold_until,
         silent,
         fell_at: None,
+        taken_back: None,
     }))
 }
 

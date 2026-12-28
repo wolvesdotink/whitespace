@@ -152,7 +152,7 @@ fn counted(removals: &[Removal]) -> Vec<(Ground, i64)> {
 /// What counts in the case `case_id`. A warning for messages counts as a
 /// removal does. A removal that withheld nothing is no
 /// warning, since its author may never have read of it, and neither is one that
-/// they may not read yet ([`super::tell`]) or that a complaint reversed. One
+/// they may not read yet ([`super::tell`]) or that holds no longer. One
 /// they could not read at first counts from when they could. A suspension that a moderator ended
 /// counts no more, and its removal does. A removal counts for as long as it can
 /// be contested, [`COMPLAINT_SECS`].

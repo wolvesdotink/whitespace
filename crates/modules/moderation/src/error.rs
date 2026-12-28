@@ -50,6 +50,11 @@ pub(crate) enum Code {
     KnownImage,
     ConversationNotFound,
     MessagesNotFound,
+    NothingToTakeBack,
+    ComplaintOpen,
+    OrderHolds,
+    OwnerOnly,
+    DecisionTakenBack,
 }
 
 impl Code {
@@ -96,6 +101,11 @@ impl Code {
             Self::KnownImage => "known_image",
             Self::ConversationNotFound => "conversation_not_found",
             Self::MessagesNotFound => "messages_not_found",
+            Self::NothingToTakeBack => "nothing_to_take_back",
+            Self::ComplaintOpen => "complaint_open",
+            Self::OrderHolds => "order_holds",
+            Self::OwnerOnly => "owner_only",
+            Self::DecisionTakenBack => "decision_taken_back",
         }
     }
 
@@ -105,7 +115,8 @@ impl Code {
     /// what does not exist 404, a case or a complaint decided before and a
     /// decision the records do not allow 409, as is a known picture that the
     /// caller did not say it expects, a deleted account 410,
-    /// and a report of an account whose reports are set aside 403.
+    /// and a report of an account whose reports are set aside and what only an
+    /// owner may do 403.
     pub(crate) const fn status(self) -> StatusCode {
         match self {
             Self::Malformed | Self::InvalidCursor => StatusCode::BAD_REQUEST,
@@ -144,9 +155,13 @@ impl Code {
             | Self::NobodyToTell
             | Self::CaseChanged
             | Self::KnownImage
+            | Self::NothingToTakeBack
+            | Self::ComplaintOpen
+            | Self::OrderHolds
+            | Self::DecisionTakenBack
             | Self::YearNotOver => StatusCode::CONFLICT,
             Self::AccountDeleted => StatusCode::GONE,
-            Self::ReportsSetAside => StatusCode::FORBIDDEN,
+            Self::ReportsSetAside | Self::OwnerOnly => StatusCode::FORBIDDEN,
         }
     }
 }

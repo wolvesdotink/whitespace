@@ -224,6 +224,25 @@ export function complaintQuestionOf(
   return parts.join(" ");
 }
 
+/** What the end of a decision against the author gives back, whether a complaint is right or staff end it by themselves. */
+export function reversedWords(
+  t: Format,
+  reversal: Reversal,
+  kind: Kind,
+  by: "staff" | "complaint",
+): string {
+  switch (reversal) {
+    case "give_topic":
+      return t("complaint.question_topic");
+    case "give_area":
+      return t("complaint.question_area");
+    case "take_mark":
+      return t("complaint.question_mark", { kind });
+    default:
+      return t("complaint.question_reversed", { kind, by });
+  }
+}
+
 function happens(
   t: Format,
   body: NewComplaintDecision,
@@ -239,13 +258,10 @@ function happens(
   if (body.outcome === "unfounded_lifted") return t("complaint.question_unfounded_lifted");
   switch (reversal) {
     case "lift":
-      return t("complaint.question_reversed", { kind });
     case "give_topic":
-      return t("complaint.question_topic");
     case "give_area":
-      return t("complaint.question_area");
     case "take_mark":
-      return t("complaint.question_mark", { kind });
+      return reversedWords(t, reversal, kind, "complaint");
     case "remove":
       return t("complaint.question_removal", {
         kind: removedKind(kind, body.removal?.fields),
