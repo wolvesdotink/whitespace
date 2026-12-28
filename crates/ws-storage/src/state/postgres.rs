@@ -3647,7 +3647,7 @@ impl PgStateStore {
         let epoch = match claim_owner(&mut conn, provider, backend, mode).await {
             Ok(epoch) => epoch,
             Err(err) => {
-                let _ = conn.close().await;
+                give_back_claim(conn).await;
                 return Err(err);
             }
         };
@@ -3872,6 +3872,14 @@ async fn watch_claim(
         }
     }
     state.mark_lost();
+    give_back_claim(conn).await;
+}
+
+/// Gives the claim lock back and closes `conn`, which holds it. A closed
+/// connection alone keeps the lock until Postgres notices, and a claim made
+/// before that fails with [`StorageError::StateClaimed`]. A transaction that an
+/// error left open on `conn` is rolled back first.
+async fn give_back_claim(mut conn: PgConnection) {
     let _ = sqlx::query("SELECT pg_advisory_unlock($1, 0)")
         .bind(CLAIM_LOCK_SPACE)
         .execute(&mut conn)
