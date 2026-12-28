@@ -28,7 +28,6 @@ use ws_core::{
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure, unpublished};
-use crate::verification::lock_for_owner;
 use crate::voice::begin_as_owner;
 
 /// An account that owns this many organisations creates no other. An
@@ -431,9 +430,9 @@ pub(crate) async fn get(
 /// The name, the description and, unless they stay as they are, the links.
 pub(crate) type Words<'a> = (&'a str, &'a str, Option<&'a [String]>);
 
-/// Sets the words of the page to `new`, unless others than `replaced` stand. A
-/// verified organisation stays
-/// verified, and a page that a moderator removed stays removed.
+/// An admin or owner sets the words of the page to `new`, unless others than
+/// `replaced` stand. A verified organisation stays verified, and a page that a
+/// moderator removed stays removed.
 pub(crate) async fn set_words(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -443,7 +442,15 @@ pub(crate) async fn set_words(
     replaced: Words<'_>,
 ) -> Result<Organisation, Failure> {
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
-    lock_for_owner(&mut tx, org, caller).await?;
+    let (_, role) = lock_for_member(&mut tx, org, caller)
+        .await?
+        .ok_or_else(not_a_member)?;
+    if role < ROLE_ADMIN {
+        return Err(Failure::refuse(
+            Code::Forbidden,
+            "Only an admin or an owner may change the name, the description and the links.",
+        ));
+    }
     let old = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
     // The new words may stand already, after an answer that was lost.
     let stands = |(name, description, links): Words<'_>| {

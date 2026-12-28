@@ -2268,7 +2268,7 @@
   "organisations.role.owner": "Owner",
   "organisations.roleMeans.member": "A member sees the organisation and those of its other members who do not hide it.",
   "organisations.roleMeans.editor": "In this version, an editor can do the same as a member.",
-  "organisations.roleMeans.admin": "An admin can invite people, change roles and remove members, but not owners.",
+  "organisations.roleMeans.admin": "An admin can change the page's picture, name, description and links. They can also invite people, change roles and remove members, but not owners.",
   "organisations.roleMeans.owner": "An owner can do everything, also change and remove other owners.",
   "organisations.invitations": "Open invitations",
   "organisations.noInvitations": "No invitation is open.",

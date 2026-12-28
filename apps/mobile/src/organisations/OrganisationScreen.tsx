@@ -66,7 +66,7 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
       }
       pictured={managesPage}
       editable={(page) =>
-        page.role !== "owner"
+        !managesPage(page)
           ? null
           : isPublic(page)
             ? "organisation.wordsShow"
