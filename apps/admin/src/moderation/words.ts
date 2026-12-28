@@ -142,6 +142,15 @@ export function caseRow(intl: IntlShape, summary: CaseSummary): string {
   return parts.join(" ");
 }
 
+/**
+ * The `state` the hub names of a post or a story, or `held` for one that a
+ * match with a list of known pictures withholds before anybody decided.
+ */
+export function heldOr<S extends string | null>(view: CaseView, state: S): S | "held" {
+  const matched = view.decision == null && (view.known_images?.length ?? 0) > 0;
+  return matched && state === "withheld" ? "held" : state;
+}
+
 /** How long is left until `deadline`, or how long it has passed, in whole minutes at `now`, all in Unix seconds. */
 export function timeLeft(intl: IntlShape, deadline: number, now: number): string {
   const passed = now >= deadline;

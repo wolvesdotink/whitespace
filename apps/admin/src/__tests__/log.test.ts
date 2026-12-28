@@ -69,11 +69,11 @@ test.each([
   ["costs_enter", A, `Member ${A} entered cost entries into the ledger.`],
   ["account_export", A, `Member ${A} exported account ${R} on the server.`],
   ["account_delete", A, `Member ${A} deleted account ${R} on the server.`],
-  ["kept_export", A, `Member ${A} opened on the server what case ${R} keeps of terrorist content.`],
+  ["kept_export", A, `Member ${A} opened on the server the copy that case ${R} keeps.`],
   [
     "kept_extend",
     A,
-    `Member ${A} set a later end on the server for what case ${R} keeps of terrorist content.`,
+    `Member ${A} set a later end on the server for the copy that case ${R} keeps.`,
   ],
   ["order_enter", A, `Member ${A} entered order ${R} of an authority.`],
   [

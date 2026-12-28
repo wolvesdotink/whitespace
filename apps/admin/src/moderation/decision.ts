@@ -674,23 +674,23 @@ export function questionOf(
         ? t("decide.question_guideline", { kind: of, rule })
         : t(delist === "yes" ? "decide.question_delist" : "decide.question_illegal", {
             kind: of,
+            media: body.delist_media === undefined ? "no" : "yes",
           });
+  const matched = body.matched ? "yes" : "no";
   const basis = body.close_account ?? null;
   const closes = basis === null ? "no" : "yes";
   const parts =
     body.fields === undefined || of === "picture"
       ? ""
       : ` ${t("decide.question_fields", { ...fieldValues(t, body.fields), closes })}`;
-  const closing = basis === null ? "" : ` ${t("decide.question_close", { kind, basis })}`;
+  const closing = basis === null ? "" : ` ${t("decide.question_close", { kind, basis, matched })}`;
   const suspension =
     body.suspend_until == null
       ? ""
       : ` ${t("decide.question_suspend", { kind, days: Number(days), until: body.suspend_until * 1000 })}`;
   const kept = body.terrorist === true ? ` ${t("decide.question_terrorist")}` : "";
   const known =
-    body.known_images === undefined
-      ? ""
-      : ` ${t("decide.question_matched", { matched: body.matched ? "yes" : "no" })}`;
+    body.known_images === undefined ? "" : ` ${t("decide.question_matched", { matched })}`;
   const why =
     body.not_followed == null
       ? ""

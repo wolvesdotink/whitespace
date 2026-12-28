@@ -38,6 +38,8 @@ export type PostImage = {
    * verify a provider entry.
    */
   readonly addresses: ProviderAddresses;
+  /** Whether a decision took it off the platform for good. Nothing is fetched then. */
+  readonly removed?: boolean;
   /** Smaller JPEGs of it that the hub made and signed, kept where the original is. */
   readonly versions?: readonly ImageVersion[];
   /** For a smaller version: the image it stands for, which is read if the version cannot be had. */
@@ -66,6 +68,8 @@ export type ImageFailure =
   | "not_relayed"
   /** The hub's relay has no such file for this reader: it was deleted or taken down, or the computer lost it. */
   | "missing"
+  /** A decision took it off the platform for good. */
+  | "removed"
   /** The hub's relay gives it only to people who are signed in. */
   | "signed_in_only"
   /** Every provider that answered sent other bytes than the creator signed. */
@@ -138,6 +142,7 @@ async function readFile(
   image: PostImage,
   signal: AbortSignal,
 ): Promise<ImageRead> {
+  if (image.removed) return failed("removed");
   const { mediaType } = image;
   if (mediaType === null || !deps.types.includes(mediaType)) return failed("format");
   if (deps.decode === undefined) return failed("platform");

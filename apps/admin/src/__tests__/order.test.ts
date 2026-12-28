@@ -6,6 +6,7 @@ import {
   letterSentOf,
   linesOf,
   namedBy,
+  pathOf,
   sentOf,
   silenceOf,
   silenceOpen,
@@ -25,6 +26,8 @@ test.each([
   [`${app}/u/@Moss.Eater`, { handle: "moss.eater" }],
   [`${app}/organisation-page/${page}`, { organisation_id: page }],
   [`${app}/project/${page}`, { project_id: page }],
+  [`${app}/project-page/${page}`, { project_id: page }],
+  [`${app}/report/project/${page}`, { project_id: page }],
   [`${app}/report/story/${post}`, { story_id: post }],
   [`${app}/report/profile/${page}`, { account: page }],
   [`${app}/report/organisation/${page}`, { organisation_id: page }],
@@ -38,6 +41,19 @@ test.each([
   [post, null],
 ])("the address %s names what an order can name, or nothing", (address, expected) => {
   expect(namedBy(address)).toEqual(expected);
+});
+
+test.each([
+  [{ kind: "post", post_id: post }, { post_id: post }],
+  [
+    { kind: "comment", post_id: post, comment_id: comment },
+    { post_id: post, comment_id: comment },
+  ],
+  [{ kind: "story", story_id: post }, { story_id: post }],
+  [{ kind: "organisation", organisation_id: page }, { organisation_id: page }],
+  [{ kind: "project", project_id: page }, { project_id: page }],
+] as const)("the link a case gives for %j names the same content", (content, named) => {
+  expect(namedBy(`${app}${pathOf(content)}`)).toEqual(named);
 });
 
 test("a time is read on this device's clock, and one that does not exist is not", () => {

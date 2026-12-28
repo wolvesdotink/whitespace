@@ -344,6 +344,18 @@ describe("the sentences of a statement", () => {
       [],
     ],
     [
+      "a removal that an authority ordered as terrorist content, of which a copy stays",
+      { orders: [ORDERED], kept_until: DECIDED },
+      ["statements.kept"],
+      ["statements.keptMatch"],
+    ],
+    [
+      "a known picture of which a copy stays",
+      { started_by: "scan", kept_until: DECIDED },
+      ["statements.startedByScan", "statements.keptMatch"],
+      ["statements.kept"],
+    ],
+    [
       "terrorist content that had ended before the decision",
       { content: STORY_REF, terrorist: true, withheld_nothing: true, media_delisted: false },
       ["statements.removedGone", "statements.terrorist", "statements.storyNotShown"],

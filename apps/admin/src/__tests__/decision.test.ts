@@ -612,6 +612,11 @@ test.each<[string, NewDecision, string, Kind?]>([
     "story",
   ],
   [
+    "the removal against the law of a post without media",
+    { ...illegal, explanation: why },
+    "Decide: remove the post as against the law.",
+  ],
+  [
     "no action that calls reports unfounded",
     {
       outcome: "no_action",
@@ -1327,6 +1332,9 @@ test("every decision on a known picture names it, and a right match closes the a
   };
   expect(right).toEqual({ ok: true, body });
   expect(said(body)).toContain("You say that the match with the list is right.");
+  // They read nothing of it for up to 28 days, so the question does not say that they can.
+  expect(said(body)).not.toContain("They can still sign in");
+  expect(said({ ...body, matched: false })).toContain("They can still sign in");
   const gone = bodyOf({ ...removed, ...matchedDraft(true, null) }, content, NOW);
   expect(gone.ok && gone.body.close_account).toBeUndefined();
 
