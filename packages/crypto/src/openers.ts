@@ -121,14 +121,14 @@ export interface OwnOpeners {
 
 /**
  * Reads the openers of the account, verified with the root key that this
- * device pinned. `newest` is the newest `list` that the app knows of: an older
- * one, or none, is an answer that does not hold.
+ * device pinned. The store keeps the newest list that the device has seen: an
+ * older one, or none, is an answer that does not hold.
  */
 export async function readOpeners(
   crypto: WhitespaceCrypto,
-  options: CreateAccountOptions & { readonly newest?: string | null },
+  options: CreateAccountOptions,
 ): Promise<({ readonly ok: true } & OwnOpeners) | NotSignedIn | NotRead | NotVerified> {
-  return signedIn(crypto, options, (own) => listOpeners(crypto, options, own, options.newest));
+  return signedIn(crypto, options, (own) => listOpeners(crypto, options, own));
 }
 
 /** `readOpeners`, for the device of `own`. */
@@ -136,20 +136,59 @@ export async function listOpeners(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
   own: Own,
-  newest: string | null = null,
 ): Promise<({ readonly ok: true } & OwnOpeners) | NotRead | NotVerified> {
-  const answer = await signing(options, own.session).get("/identity/openers");
-  if (!answer.ok) return notRead(answer.error);
-  const { openers: list = null, notes } = answer.data;
-  if (list === null && newest !== null) return notVerified("broken_chain");
-  const verified = verifiedOpeners(crypto, options, own, list, newest);
-  if ("ok" in verified) return verified;
-  const opened = new Set(
-    notes.filter((note) => note.first_opened_on !== null).map((note) => note.opener),
-  );
-  const openers = verified.openers.map((one) => ({ ...one, opened: opened.has(toHex(one.id)) }));
+  for (;;) {
+    const newest = await options.store.get("openers");
+    const answer = await signing(options, own.session).get("/identity/openers");
+    if (!answer.ok) return notRead(answer.error);
+    const { openers: list = null, notes } = answer.data;
+    const verified = await keepNewest(crypto, options, own, list, newest);
+    // Another tab saw a list meanwhile, which this answer may be older than.
+    if (verified === null) continue;
+    if ("ok" in verified) return verified;
+    const opened = new Set(
+      notes.filter((note) => note.first_opened_on !== null).map((note) => note.opener),
+    );
+    const openers = verified.openers.map((one) => ({ ...one, opened: opened.has(toHex(one.id)) }));
+    verified.dispose();
+    return { ok: true, openers, list, holdsRootKey: own.info.rootKey === "held" };
+  }
+}
+
+/**
+ * Verifies `list` against `newest`, which the store held, and stores it in
+ * its place: the account id, then the envelope. `null` if the store holds
+ * another one by now.
+ */
+async function keepNewest(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  own: Own,
+  list: string | null,
+  newest: Uint8Array | null,
+): Promise<OpenerList | NotVerified | null> {
+  const { account } = own.session;
+  const seen =
+    newest !== null && sameBytes(newest.subarray(0, account.length), account)
+      ? newest.slice(account.length)
+      : null;
+  // A root key change brings a list too, so an account that had one has one.
+  if (list === null && seen !== null) return notVerified("broken_chain");
+  const verified = verifiedOpeners(crypto, options, own, list, seen);
+  if (list === null || "ok" in verified) return verified;
+  const envelope = fromBase64(list);
+  if (seen !== null && sameBytes(seen, envelope)) return verified;
+  const next = new Uint8Array(account.length + envelope.length);
+  next.set(account);
+  next.set(envelope, account.length);
+  try {
+    if (await options.store.replace("openers", newest, next)) return verified;
+  } catch (error: unknown) {
+    verified.dispose();
+    throw error;
+  }
   verified.dispose();
-  return { ok: true, openers, list, holdsRootKey: own.info.rootKey === "held" };
+  return null;
 }
 
 /** A signed list with a new opener in it, as the hub takes it. It holds no secret. */
@@ -240,16 +279,27 @@ export async function signPasskey(
   }
 }
 
-/** Sends a list that `signPasskey` signed. The hub takes the one it has as often as it comes. */
+/**
+ * Sends a list that `signPasskey` signed. The hub takes the one it has as often
+ * as it comes, and from then on this device takes no older one from it.
+ */
 export async function sendOpeners(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions & { readonly list: NewOpeners },
 ): Promise<{ readonly ok: true } | NotSignedIn | NotRead> {
-  return signedIn(crypto, options, async ({ session }) => {
+  return signedIn(crypto, options, async (own) => {
     const { openers, shares } = options.list;
     const body = { openers, shares: [...shares] };
-    const sent = await signing(options, session).put("/identity/openers", { body });
-    return sent.ok ? { ok: true } : notRead(sent.error);
+    const sent = await signing(options, own.session).put("/identity/openers", { body });
+    if (!sent.ok) return notRead(sent.error);
+    let kept: OpenerList | NotVerified | null = null;
+    while (kept === null) {
+      const newest = await options.store.get("openers");
+      kept = await keepNewest(crypto, options, own, openers, newest);
+    }
+    // If it is not verified, another tab has seen a newer one.
+    if (!("ok" in kept)) kept.dispose();
+    return { ok: true };
   });
 }
 
@@ -317,11 +367,10 @@ export async function provePasskey(
       const opened = await openOwn(crypto, options, own);
       if ("step" in opened) return opened;
       opened.rootKey.dispose();
-      const hub = signing(options, own.session);
-      const listed = await hub.get("/identity/openers");
-      if (!listed.ok) return notRead(listed.error);
-      if (listed.data.openers !== opened.listed) return notVerified("broken_chain");
-      const noted = await noteOpened(hub, opened.opener);
+      const read = await listOpeners(crypto, options, own);
+      if (!read.ok) return read;
+      if (read.list !== opened.listed) return notVerified("broken_chain");
+      const noted = await noteOpened(signing(options, own.session), opened.opener);
       if (!noted.ok) return notRead(noted.error);
 
       const record = await forgetRootKey(crypto, options.store, own.info);
@@ -374,17 +423,13 @@ export function verifiedOpeners(
   options: CreateAccountOptions,
   { session, rootPublic }: Own,
   list: string | null,
-  newest: string | null = null,
+  newest: Uint8Array | null = null,
 ): OpenerList | NotVerified {
   if (list === null) return crypto.noOpeners(session.account, options.hubRootKey);
   const viewer = crypto.createViewerState(options.hubRootKey, options.clock);
   try {
     viewer.pinOwnRootKey(session.account, rootPublic);
-    return viewer.verifyOpeners(
-      session.account,
-      fromBase64(list),
-      newest === null ? null : fromBase64(newest),
-    );
+    return viewer.verifyOpeners(session.account, fromBase64(list), newest);
   } catch (error: unknown) {
     return failed(error);
   } finally {

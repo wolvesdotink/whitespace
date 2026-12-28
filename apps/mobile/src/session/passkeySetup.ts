@@ -177,10 +177,10 @@ export class PasskeySetup {
       : this.#at(step, problemOfCheck(result));
   }
 
-  /** Reads the hub's list, which is never an older one than this page saw since it was loaded. */
+  /** Reads the hub's list, which is never an older one than this browser has seen. */
   async #readList() {
     const { core, crypto, settings } = this.#parts;
-    const read = await core.readOpeners(crypto, { ...settings, newest: this.#before });
+    const read = await core.readOpeners(crypto, settings);
     if (read.ok) {
       this.#openers = read.openers;
       this.#before = read.list;

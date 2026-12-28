@@ -6,6 +6,7 @@ import { ApiProblem, type FetchFunction } from "@whitespace/api-client";
 import {
   blockDevice,
   createAccount,
+  deleteViewerState,
   finalizeAccount,
   loadCrypto,
   loadRootKey,
@@ -95,6 +96,8 @@ async function used(passkeys: MemoryPasskeys): Promise<OpenedPasskey> {
 
 const holdsRootKey = async (store: SecretStore) =>
   (await readAccountRecord(store))?.rootKey === "held";
+
+const done = { ok: true };
 
 const lost = () => Promise.reject(new TypeError("cut"));
 
@@ -437,10 +440,39 @@ test("a passkey made again takes the place of the one that does not open", async
   // A hub that goes back to an older list, or to none, is wrong.
   for (const openers of [read.list, null]) {
     const older: FetchFunction = async () => Response.json({ openers, notes: [] });
-    const options = { ...settings(store, older), newest: now.list };
-    expect(await readOpeners(crypto, options)).toEqual({
+    expect(await readOpeners(crypto, settings(store, older))).toEqual({
       ...{ ok: false, step: "unverified", code: "broken_chain" },
     });
   }
-  expect(await readOpeners(crypto, { ...settings(store), newest: now.list })).toEqual(now);
+  expect(await readOpeners(crypto, settings(store))).toEqual(now);
+});
+
+test("an answer that another tab overtook is asked for again, and not taken for a lie", async () => {
+  const made = await withPasskey();
+  const { store } = made;
+  const list = await signed(made);
+  await deleteViewerState(store);
+  let asked = 0;
+  const slow: FetchFunction = async (url, init) => {
+    const answer = await fetch(url, init);
+    asked += 1;
+    if (asked === 1) expect(await sendOpeners(crypto, { ...settings(store), list })).toEqual(done);
+    return answer;
+  };
+  const read = await readOpeners(crypto, settings(store, slow));
+  expect(read.ok && read.list === list.openers).toBe(true);
+  expect(asked).toBe(2);
+});
+
+test("a device that forgot the account takes the list as it is, also of another account", async () => {
+  const one = await withPasskey();
+  const other = await withPasskey();
+  const seen = await one.store.get("openers");
+  if (seen === null) throw new Error("no list was kept");
+  await other.store.set("openers", seen);
+  expect(await readOpeners(crypto, settings(other.store))).toMatchObject({
+    list: other.list.openers,
+  });
+  await deleteViewerState(one.store);
+  expect(await one.store.get("openers")).toBeNull();
 });
