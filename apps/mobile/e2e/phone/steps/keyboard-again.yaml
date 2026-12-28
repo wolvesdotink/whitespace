@@ -1,0 +1,6 @@
+# The page takes a new size of the text once the keyboard moves it.
+appId: ink.wolves.whitespace
+---
+- tapOn:
+    id: compose-text
+- hideKeyboard

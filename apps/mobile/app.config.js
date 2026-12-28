@@ -60,6 +60,23 @@ const withoutCameraToo = (config) =>
   });
 
 /**
+ * Changes of the system during which Android leaves the app's screen as it is.
+ * For any change that the manifest does not name, it makes the screen anew,
+ * which then starts at the first page and has lost what somebody typed. Bold
+ * text (`fontWeightAdjustment`) is left to it, as React Native draws that only
+ * on a new screen.
+ */
+const STAYS_OPEN = ["fontScale", "density"];
+
+const screenStaysOpen = (config) =>
+  withAndroidManifest(config, (mod) => {
+    const activity = AndroidConfig.Manifest.getMainActivityOrThrow(mod.modResults);
+    const named = activity.$["android:configChanges"]?.split("|") ?? [];
+    activity.$["android:configChanges"] = [...new Set([...named, ...STAYS_OPEN])].join("|");
+    return mod;
+  });
+
+/**
  * Android's player reads a video from the app's own server on 127.0.0.1
  * (packages/crypto/README.md), and the flows on an emulator (e2e/phone) reach
  * their hub there. Both speak plain HTTP. Every other address stays closed to
@@ -134,6 +151,7 @@ module.exports = ({ config }) => {
         },
       ],
       withoutCameraToo,
+      screenStaysOpen,
       plainOnThisPhone,
     ],
     locales: { en: locale("en"), de: locale("de") },

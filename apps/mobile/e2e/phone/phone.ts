@@ -25,7 +25,7 @@ async function adb(...args: string[]): Promise<string> {
 
 /** A view as `maestro hierarchy` prints it. */
 interface View {
-  readonly attributes?: { readonly text?: string };
+  readonly attributes?: { readonly text?: string; readonly bounds?: string };
   readonly children?: readonly View[];
 }
 
@@ -84,13 +84,27 @@ export class Phone {
     return [...all.matchAll(/^\s+(\S+): granted=true, flags=/gm)].map(([, name = ""]) => name);
   }
 
-  /** The texts on the screen that are one word in small letters, in order. */
-  async words(): Promise<string[]> {
+  /** What the screen shows, from the top. */
+  private async screen(): Promise<View[]> {
     const { stdout } = await run("maestro", ["hierarchy"], { maxBuffer: 64 << 20 });
     await this.info.attach("the screen", { body: stdout, contentType: "text/plain" });
     const screen: View = JSON.parse(stdout.slice(stdout.indexOf("{")));
-    const texts = [...views(screen)].map((view) => view.attributes?.text ?? "");
+    return [...views(screen)];
+  }
+
+  /** The texts on the screen that are one word in small letters, in order. */
+  async words(): Promise<string[]> {
+    const texts = (await this.screen()).map((view) => view.attributes?.text ?? "");
     return texts.filter((shown) => /^[a-z]+$/.test(shown));
+  }
+
+  /** How high `shown` stands on the screen, in pixels. */
+  async heightOf(shown: string): Promise<number> {
+    const view = (await this.screen()).find(({ attributes }) => attributes?.text === shown);
+    const [, top, bottom] =
+      /^\[\d+,(\d+)\]\[\d+,(\d+)\]$/.exec(view?.attributes?.bounds ?? "") ?? [];
+    if (top === undefined || bottom === undefined) throw new Error(`"${shown}" is not there.`);
+    return Number(bottom) - Number(top);
   }
 
   /** What the keyboard was told of the field in use, in the values of Android's `EditorInfo`. */
@@ -118,6 +132,16 @@ export class Phone {
   /** The number of the app's process, which another run of the app does not share. */
   async process(): Promise<string> {
     return (await adb("shell", "pidof", APP)).trim();
+  }
+
+  /** Android ends the app behind others, as it does to free memory. */
+  async endedBehindOthers(): Promise<void> {
+    await adb("shell", "input", "keyevent", "KEYCODE_HOME");
+    // It ends no app that is still on its way to the back.
+    await expect(async () => {
+      await adb("shell", "am", "kill", APP);
+      expect(await adb("shell", "ps", "-A", "-o", "NAME")).not.toMatch(`${APP}\n`);
+    }).toPass({ timeout: 20_000 });
   }
 
   /** Puts what helps to understand a failure into the report. */

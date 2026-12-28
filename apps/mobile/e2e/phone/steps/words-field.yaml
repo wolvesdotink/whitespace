@@ -1,0 +1,4 @@
+appId: ink.wolves.whitespace
+---
+- tapOn:
+    id: phrase

@@ -1,0 +1,8 @@
+# Without a tap before it: the person is still where they wrote.
+appId: ink.wolves.whitespace
+---
+- extendedWaitUntil:
+    visible:
+      id: compose-text
+      text: ${WORDS}
+    timeout: 10000

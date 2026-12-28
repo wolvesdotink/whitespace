@@ -19,16 +19,15 @@ test("the 24 words sign in on a phone that knows nothing", async ({ phone }) => 
   await phone.run("wrong-words", { WRONG: text("signIn.error.wrong_count") });
   expect.soft(await phone.keyboard(), "after an error").toMatchObject(SECRET);
 
+  await phone.textSize(1.3);
+  await phone.run("words-field");
+  expect.soft(await phone.keyboard(), "with larger text").toMatchObject(SECRET);
+
   await phone.run("leave-words-field");
   await phone.run("open-words-field");
   const second = await phone.keyboard();
   expect.soft(second, "the field shown again").toMatchObject(SECRET);
   expect(second.field, "a new field").not.toBe(first.field);
-
-  // Android makes the app's screen anew, which then starts at the welcome.
-  await phone.textSize(1.3);
-  await phone.run("open-words-field");
-  expect.soft(await phone.keyboard(), "with larger text").toMatchObject(SECRET);
 
   await phone.run("sign-in", { WORDS: words });
   await phone.run("own-profile", { HANDLE: handle });

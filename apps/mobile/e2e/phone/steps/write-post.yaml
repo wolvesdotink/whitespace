@@ -1,0 +1,8 @@
+appId: ink.wolves.whitespace
+---
+- tapOn:
+    id: tab-create
+- tapOn:
+    id: compose-text
+- inputText: ${WORDS}
+- hideKeyboard
