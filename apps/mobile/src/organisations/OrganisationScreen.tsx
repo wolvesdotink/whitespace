@@ -119,7 +119,9 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
           ? [
               {
                 label: "organisation.delete",
-                question: "organisation.deleteConfirm",
+                question: VOICES_OFFERED
+                  ? "organisation.deleteVoiceConfirm"
+                  : "organisation.deleteConfirm",
                 typeName: true,
                 act: () => end(() => api.organisations.delete(id), "organisation.deleted"),
               } as const,
