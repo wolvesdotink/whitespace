@@ -110,6 +110,82 @@
         ]
       }
     },
+    "/ops/servers/{id}/load": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "operationId": "load",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The provider's id of the server, as the list gives it.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The load of the server in its last 24 full hours, as the provider answered at most 60 seconds ago. Changes nothing and writes no staff log entry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerLoad"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `operate_infrastructure`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`server_not_found`: the list shows no server with this id, or the provider has none.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider gave no list or no load, with the codes of `GET /ops/servers` but `servers_changed` for the load. `Retry-After` says when the service asks the provider again, or when the provider's budget is full again if later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
+    },
     "/ops/servers/{id}/reboot": {
       "post": {
         "tags": [
@@ -358,6 +434,45 @@
           "error",
           "unrecognised"
         ]
+      },
+      "MeasuredLoad": {
+        "type": "object",
+        "description": "What the provider measured in the hours it has numbers of.",
+        "required": [
+          "hours",
+          "average_cores",
+          "busiest_cores",
+          "busiest_from",
+          "sent_bytes"
+        ],
+        "properties": {
+          "average_cores": {
+            "type": "number",
+            "format": "double",
+            "description": "The cores that were busy, on average: 0.5 is half of one core."
+          },
+          "busiest_cores": {
+            "type": "number",
+            "format": "double",
+            "description": "The cores that were busy in the busiest hour, on average."
+          },
+          "busiest_from": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the busiest hour starts, in seconds since the Unix epoch."
+          },
+          "hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many of the 24 hours have numbers, 1 to 24. The other members\nare about these alone.",
+            "minimum": 0
+          },
+          "sent_bytes": {
+            "type": "number",
+            "format": "double",
+            "description": "The bytes sent over the public interface."
+          }
+        }
       },
       "OpsProgram": {
         "type": "object",
@@ -751,6 +866,31 @@
               "$ref": "#/components/schemas/OpsServer"
             },
             "description": "The servers, by rising id."
+          }
+        }
+      },
+      "ServerLoad": {
+        "type": "object",
+        "description": "The answer of `GET /ops/servers/{id}/load`.",
+        "required": [
+          "until"
+        ],
+        "properties": {
+          "measured": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MeasuredLoad",
+                "description": "What the provider measured, or null if it has no numbers of any of\nthe hours. That is no load of zero: the server can be new or off."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "until": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the 24 hours end: the last full hour, in seconds since the Unix\nepoch."
           }
         }
       },

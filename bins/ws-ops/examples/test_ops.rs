@@ -11,7 +11,9 @@
 //! of servers with the same list of two servers, one with the labels
 //! `infra/` sets and one without, every read of volumes with one volume
 //! attached to server 4711, the declared one of the stand-in, protected,
-//! with the labels `infra/` gives it, every reboot with an accepted action of the first server that
+//! with the labels `infra/` gives it, every read of the load of server 4711
+//! with a day in which one hour was busier than the others, and of any other
+//! server with no number, every reboot with an accepted action of the first server that
 //! is `running`, and every read of an action with that action ended in
 //! `success`: it ends by the time anyone reads it, so a test needs no clock.
 //! Actions are on, so that the test can reboot. No token reaches it but a made-up one, and nothing is sent to the
@@ -32,6 +34,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::json;
 use sqlx::PgPool;
+use time::format_description::well_known::Rfc3339;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use ws_core::Program;
@@ -89,6 +92,33 @@ fn volumes_page() -> String {
     )
 }
 
+/// The provider's answer to the read of a load that `head` asks for: of
+/// server 4711 a sample each hour of the day it names, a tenth of a core busy
+/// and 1.5 cores in the third hour, and of any other server none.
+fn metrics(head: &str) -> Result<String, Error> {
+    let start = head
+        .split_once("start=")
+        .and_then(|(_, rest)| rest.split_once('&'))
+        .map_or("", |(start, _)| start);
+    let start = time::OffsetDateTime::parse(start, &Rfc3339)?.unix_timestamp();
+    let hours = if head.starts_with("GET /v1/servers/4711/") {
+        0..24
+    } else {
+        0..0
+    };
+    let samples = |value: fn(i64) -> &'static str| {
+        let of = |hour| json!([start + hour * 3600, value(hour)]);
+        json!({"values": hours.clone().map(of).collect::<Vec<_>>()})
+    };
+    Ok(respond(
+        "200 OK",
+        &json!({"metrics": {"start": "", "end": "", "step": 3600, "time_series": {
+            "cpu": samples(|hour| if hour == 2 { "150" } else { "10" }),
+            "network.0.bandwidth.out": samples(|_| "50000"),
+        }}}),
+    ))
+}
+
 /// The provider's answer to a reboot of the declared server, with `status`
 /// and `finished`.
 fn reboot_action(status: &str, finished: Option<&str>) -> serde_json::Value {
@@ -126,7 +156,13 @@ async fn provider() -> Result<String, Error> {
             while !head.ends_with(b"\r\n\r\n") && socket.read(&mut byte).await.unwrap_or(0) == 1 {
                 head.extend_from_slice(&byte);
             }
-            let answer = if head.starts_with(b"POST ") {
+            let text = String::from_utf8_lossy(&head);
+            let load = text
+                .contains("/metrics?")
+                .then(|| metrics(&text).unwrap_or_default());
+            let answer = if let Some(load) = &load {
+                load
+            } else if head.starts_with(b"POST ") {
                 &accepted
             } else if head.starts_with(b"GET /v1/actions/") {
                 &ended

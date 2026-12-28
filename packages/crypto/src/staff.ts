@@ -1025,6 +1025,21 @@ export class StaffOpsClient {
   }
 
   /**
+   * `GET /ops/servers/{id}/load`: how many cores of the server `id` were
+   * busy and how much it sent in its last 24 full hours. The service keeps
+   * each server's last read for 60 seconds.
+   */
+  load(
+    id: number,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<Operation<"/ops/servers/{id}/load", "get", opsPaths>>> {
+    return this.#client.get("/ops/servers/{id}/load", {
+      path: { id: String(id) },
+      ...withSignal(signal),
+    });
+  }
+
+  /**
    * `POST /ops/servers/{id}/reboot`: asks the provider to reboot the server
    * `id` of the list gracefully. Within five minutes of an accepted reboot
    * the service answers every request for that server with the same action.

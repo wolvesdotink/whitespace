@@ -557,7 +557,7 @@ This plan describes these as if they were there. No code does them.
 - **Keys:** the device key in the phone's own chip. It is a software key that the phone's key store seals. The email address in the login: an account has none, the device key and the recovery phrase are all.
 - **Organisations and projects:** after an organisation got a new main key in the place of one it lost, the question to its followers, and to members who cannot post for it.
 - **Money:** invoices with VAT, the check of VAT IDs, and the report to the tax office.
-- **Servers:** in the admin app their load, restarting a service, changing a pool, snapshots, the second operator and the plan of a change; the pipeline that applies one. No server has been rented.
+- **Servers:** in the admin app restarting a service, changing a pool, snapshots, the second operator and the plan of a change; the pipeline that applies one. No server has been rented.
 - **Tests:** flows on an emulator and a simulator, and a walk through the app on real phones, with their own recordings.
 
 ## Decided

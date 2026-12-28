@@ -135,7 +135,7 @@ No GET answer of the two API documents has a field for a password or for a token
 
 The transcoder has no database and is left out. Different versions there make a video wait at worst (`docs/deploy.md`).
 
-**Load** comes from the provider: `GET /servers/{id}/metrics` has processor, disk operations and the traffic of the public interface, for the last 30 days [R]. For each server the page says how many of its cores were busy, on average and in the busiest hour of the last day, and how much it sent. `ws-ops` keeps each answer for a minute. With seven servers that is at most 420 requests an hour more, and 1500 of the allowed 3600 in all.
+**Load** comes from the provider: `GET /servers/{id}/metrics` has processor, disk operations and the traffic of the public interface, for the last 30 days [R]. For each server the page says how many of its cores were busy, on average and in the busiest hour of the last day, and how much it sent. `ws-ops` keeps each answer for a minute. With the 12 servers that `infra/` allows at most, that is 720 requests an hour more, and 960 of the allowed 3600 in all while the service only shows. The last day is the last 24 full hours.
 
 **What the provider cannot say:** how full the memory and the disks are [R]. `check.sh` reports a disk above 80 percent. Nothing reports the memory. A hub that takes more than 60 percent of it is ended and started again, and `watch.sh` reports a service that keeps restarting [code].
 
@@ -199,10 +199,10 @@ Each is one change with its tests. The sizes are estimates.
 | 4 | **Done:** `ws-ops` in `keys.sh`, `setup.sh`, the Caddyfile, `watch.sh`, `check.sh`, the guide | 3 | `deploy/prove/run.sh`: a signed request gets past the staff check and ends at a provider that is away; `ws_ops` cannot read an account | 450 |
 | 5 | **Done:** the version in the programs, the table, `GET /ops/programs` | Nothing | Postgres; two programs with different versions | 400 |
 | 6 | **Done:** the versions in the admin app | 5 | Component tests, the browser suite | 250 |
-| 7 | The metrics in `ws-hetzner`, which reads them as bytes from a stranger, and `GET /ops/servers/{id}/load` | Nothing | A double on 127.0.0.1 | 450 |
-| 8 | The load in the admin app | 7 | Component tests, the browser suite | 250 |
+| 7 | **Done:** the metrics in `ws-hetzner`, which reads them as bytes from a stranger, and `GET /ops/servers/{id}/load` | Nothing | A double on 127.0.0.1 | 450 |
+| 8 | **Done:** the load in the admin app | 7 | Component tests, the browser suite | 250 |
 
-Together about 2300 lines. **Before the hub opens: 1 and 2.** Then 3 to 6. Steps 7 and 8 come last, after the first server has shown what real answers look like.
+Together about 2300 lines. **Before the hub opens: 1 and 2.** Then 3 to 6. Steps 7 and 8 are built before the first server, from the provider's reference alone. What no real answer has confirmed stands in section 9.
 
 Only if question 1 is answered with no: a server for `ws-ops` in `infra/` (200 lines), the second operator in the service (450) and in the admin app (350).
 
@@ -210,7 +210,8 @@ Only if question 1 is answered with no: a server for `ws-ops` in `infra/` (200 l
 
 - Whether a reading token gets every GET we use, and 403 for the reboot of server 0.
 - Whether a graceful reboot works at all with our Ubuntu, and how long it takes. The provider only sends a signal that the system has to act on [R].
-- What the metrics look like for a new server, one that is off, and at the start of an hour.
+- What the metrics look like for a new server, one that is off, and at the start of an hour. A gap and `NaN` end in a sentence today; if an off server gets zeros, they show as numbers, beside a sentence that the server is off.
+- Whether 100 percent of processor is one core, as the reference says, and whether the traffic counts the private network. Compare the page with `top` and the console once a server is busy.
 - Whether `tofu plan` runs with a reading token. Then a weekly look for changes nobody made needs no other one.
 - How long the change to a larger server takes.
 - Whether the role "Restricted" can open the rescue system.

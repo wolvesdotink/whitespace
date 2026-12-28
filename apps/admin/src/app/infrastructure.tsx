@@ -1,7 +1,8 @@
 // The Infrastructure section: the project's servers as the operations
 // service answers `GET /ops/servers`, the project's volumes as it answers
 // `GET /ops/volumes`, the hub's programs and their versions as it answers
-// `GET /ops/programs`, a reboot of a declared server through
+// `GET /ops/programs`, the load of each server as it answers
+// `GET /ops/servers/{id}/load`, a reboot of a declared server through
 // `POST /ops/servers/{id}/reboot`, and how it ended through
 // `GET /ops/servers/{id}/reboot/{action_id}`, if the service says that it
 // acts on servers. The lists are read apart:
@@ -19,6 +20,7 @@ import { useIntl } from "react-intl";
 import { type Pressable, View } from "react-native";
 import { useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
+import { loadSaid, NO_LOADS, readLoads } from "../infra/load";
 import {
   type OpsProgram,
   programLines,
@@ -56,7 +58,7 @@ type Read<T> =
 
 const LOADING = { kind: "loading" } as const;
 
-function refusedRead(error: ApiError): Read<never> {
+function refusedRead(error: ApiError): Extract<Read<never>, { kind: "refused" }> {
   return { kind: "refused", refusal: infraRefusalOf(error), retryAt: retryAt(error) };
 }
 
@@ -95,6 +97,7 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
   const [servers, setServers] = useState<Read<OpsServer>>(LOADING);
   const [volumes, setVolumes] = useState<Read<OpsVolume>>(LOADING);
   const [programs, setPrograms] = useState<Read<OpsProgram & { readonly id: string }>>(LOADING);
+  const [loads, setLoads] = useState(NO_LOADS);
   const [actions, setActions] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const reading = useRef(false);
@@ -112,13 +115,20 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
     setServers(LOADING);
     setVolumes(LOADING);
     setPrograms(LOADING);
+    setLoads(NO_LOADS);
+    const serversRead = ops.servers(signal).then((answer) => {
+      if (answer.ok && !signal.aborted) setActions(answer.data.actions);
+      return show<OpsServer>(
+        answer.ok ? { kind: "ready", items: answer.data.servers } : refusedRead(answer.error),
+        setServers,
+      );
+    });
     void Promise.all([
-      ops.servers(signal).then((answer) => {
-        if (answer.ok && !signal.aborted) setActions(answer.data.actions);
-        return show(
-          answer.ok ? { kind: "ready", items: answer.data.servers } : refusedRead(answer.error),
-          setServers,
-        );
+      serversRead,
+      serversRead.then(async (read) => {
+        if (read.kind !== "ready") return read;
+        const ended = await readLoads(ops, read.items, signal, setLoads);
+        return ended === null ? { kind: "ready" as const } : refusedRead(ended);
       }),
       ops
         .volumes(signal)
@@ -167,13 +177,20 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
         <PillButton label={t("infra.read")} onPress={again} />
       </View>
       {servers.kind === "ready" && !actions && <Text>{t("infra.reboot.actions_off")}</Text>}
+      <Text>{t("infra.load.about")}</Text>
+      {loads.ended !== null && (
+        <>
+          <Text>{t("infra.load.refused")}</Text>
+          <RefusalBlock refusal={infraRefusalOf(loads.ended)} at={retryAt(loads.ended)} />
+        </>
+      )}
       <List
         read={servers}
         empty="infra.empty"
         name="server"
         level={2}
         status={(server) => statusWord(server.status)}
-        lines={(server) => serverLines(intl, server)}
+        lines={(server) => [...serverLines(intl, server), ...loadSaid(intl, server, loads)]}
         end={(server) =>
           !actions ? null : rebootable(server) ? (
             <Reboot ops={ops} server={server} held={held.current} />

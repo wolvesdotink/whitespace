@@ -2,7 +2,8 @@
 //! provider's project, which the hub never holds, and answers operators.
 //!
 //! [`app`] builds the router: `GET /ops/servers`, `GET /ops/volumes`,
-//! `GET /ops/programs`, `POST /ops/servers/{id}/reboot` and
+//! `GET /ops/programs`, `GET /ops/servers/{id}/load`,
+//! `POST /ops/servers/{id}/reboot` and
 //! `GET /ops/servers/{id}/reboot/{action_id}`, each for a staff request whose signer
 //! holds `operate_infrastructure`. [`state`] puts the staff module's
 //! verifier and staff log into the state, so the service checks each request
@@ -45,6 +46,7 @@ pub mod config;
 
 mod limit;
 mod lists;
+mod load;
 mod problems;
 mod programs;
 mod reboots;
@@ -78,6 +80,8 @@ use crate::lists::{KeptServers, ListReader};
 pub use crate::lists::{
     OpsServer, OpsVolume, OpsVolumeStatus, ServerList, ServerStatus, VolumeList,
 };
+use crate::load::LoadReader;
+pub use crate::load::{MeasuredLoad, ServerLoad};
 pub use crate::problems::{ActionCode, Code, ReadCode};
 pub use crate::programs::{OpsProgram, ProgramList};
 pub use crate::reboots::{ActionStatus, RebootAccepted, RebootRead};
@@ -155,6 +159,7 @@ fn documented() -> OpenApiRouter<AppState> {
         .routes(routes!(lists::servers))
         .routes(routes!(lists::volumes))
         .routes(routes!(programs::programs))
+        .routes(routes!(load::load))
         .routes(routes!(reboots::reboot))
         .routes(routes!(reboots::reboot_read))
 }
@@ -172,7 +177,7 @@ pub fn openapi_json() -> Result<String, serde_json::Error> {
 }
 
 /// The state: `pool`, the staff module's verifier for `audience`, the
-/// hub's, its staff log, the readers of servers and volumes, the rebooter
+/// hub's, its staff log, the readers of servers, volumes and loads, the rebooter
 /// and the reader of reboots, through `hetzner`, whether `actions` lets
 /// the rebooter be asked, and this service as a program that starts now.
 pub fn state(pool: PgPool, audience: Audience, hetzner: Hetzner, actions: Actions) -> AppState {
@@ -182,6 +187,7 @@ pub fn state(pool: PgPool, audience: Audience, hetzner: Hetzner, actions: Action
         .with_staff_log(ws_staff::Log)
         .with_extension(ListReader::<KeptServers>::new(&hetzner))
         .with_extension(ListReader::<VolumeList>::new(&hetzner))
+        .with_extension(LoadReader::new(&hetzner))
         .with_extension(Rebooter::new(&hetzner))
         .with_extension(RebootReader::new(&hetzner))
         .with_extension(actions)

@@ -199,7 +199,7 @@ A lost server is set up anew: it holds nothing. Without it, videos play as befor
 
 ### The servers in the admin app
 
-`ws-ops` lists the project's servers and volumes for owners and operators, and changes none ([decision 0013](decisions/0013-operating-from-the-admin-app.md)). Add it once the first owner is enrolled:
+`ws-ops` lists the project's servers with their load and its volumes for owners and operators, and changes none ([decision 0013](decisions/0013-operating-from-the-admin-app.md)). Add it once the first owner is enrolled:
 
 1. In the console, make an API token with **"Read"**. Write it into `~/whitespace-keys/secrets/hetzner.token` on the offline machine. `setup.sh` stops if the provider lets this token write.
 2. Give `ops.example.org` the same DNS records as the hub, and write `OPS_HOST=ops.example.org` into the site file.
