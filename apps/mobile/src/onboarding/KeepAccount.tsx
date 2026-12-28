@@ -135,7 +135,10 @@ function KeepPasskey({
     return press && found.value.step === "save" ? setup.press("save") : found.value;
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: the first read, once.
-  useEffect(() => void go(() => read(pressed)), []);
+  useEffect(() => {
+    void go(() => read(pressed));
+    return () => setup.leave();
+  }, []);
 
   const later = askLater && at?.step !== "check" ? ask : onLater;
   const leave = useSystemBack(() => {

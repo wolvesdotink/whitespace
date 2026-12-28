@@ -77,12 +77,12 @@ async function opened(controller: SessionController) {
 /** As a browser's lock that nobody waits for. */
 function oneTabOf(): OneTab {
   let isHeld = false;
-  return async (run) => {
+  return async () => {
     if (isHeld) return null;
     isHeld = true;
-    return run().finally(() => {
+    return () => {
       isHeld = false;
-    });
+    };
   };
 }
 
@@ -129,7 +129,10 @@ async function press(
   step: "save" | "use" | "send" | "check",
 ) {
   const next = await setup.press(step);
-  if (next.step === "saved" || next.step === "kept") controller.passkeyDone(next.step);
+  if (next.step === "saved" || next.step === "kept") {
+    controller.passkeyDone(next.step);
+    setup.leave();
+  }
   return next;
 }
 
@@ -223,6 +226,7 @@ it("makes the passkey again after a start that found none at the hub, over the o
   const one = await named();
   one.place.hub.queue("PUT /identity/openers", problem(503, "unavailable"));
   await press(one.controller, one.setup, "save");
+  one.setup.leave();
   const next = await start(one.place);
   const { setup, at } = await opened(next);
   expect(at?.step).toBe("save");
@@ -274,12 +278,12 @@ describe("a passkey that does not open the account", () => {
     });
     expect(place.hub.count("PUT /identity/openers")).toBe(1);
     // Nor does it offer one while another tab is at the first.
-    await place.oneTab(async () =>
-      expect(await press(controller, setup, "check")).toEqual({
-        ...fresh("check"),
-        problem: { kind: "passkey", why: "other_tab" },
-      }),
-    );
+    setup.leave();
+    await place.oneTab();
+    expect(await press(controller, setup, "check")).toEqual({
+      ...fresh("check"),
+      problem: { kind: "passkey", why: "other_tab" },
+    });
   });
 
   it("keeps the root key too when what the hub answers does not hold", async () => {
@@ -359,69 +363,84 @@ describe("a check that fails for a moment, right after the hub took the passkey"
 });
 
 describe("two tabs that both offer a passkey", () => {
-  /** Both pages show that the account has none. */
+  const away = { kind: "passkey", why: "other_tab" };
+
+  /** The page of the first is open, and the second one is at the same step. */
   async function twoTabs() {
     const one = await named();
-    const controller = await start(one.place);
-    return { ...one, other: { controller, ...(await opened(controller)) } };
+    const other = await start(one.place);
+    const second = other.passkeySetup();
+    if (second === null) throw new Error("no passkeys here");
+    return { ...one, other, second };
   }
 
-  it("make one: the second finds the first one's at the hub, although its page showed none", async () => {
-    const { place, controller, setup, other } = await twoTabs();
-    expect(other.at?.step).toBe("save");
-    await press(controller, setup, "save");
-    expect(await press(other.controller, other.setup, "save")).toEqual(fresh("check"));
+  it("are at it one after the other: the second finds the passkey that the first one made", async () => {
+    const { place, controller, setup, other, second } = await twoTabs();
+    expect(await second.read()).toEqual({ ok: false, problem: away });
+    expect(await press(other, second, "save")).toEqual({ ...fresh("save"), problem: away });
+    expect((await press(controller, setup, "save")).step).toBe("saved");
+    expect((await opened(other)).at).toEqual(fresh("check"));
     expect(place.passkeys.create).toHaveBeenCalledTimes(1);
-    // The first one's check then finds its passkey where it was.
-    expect((await press(controller, setup, "check")).step).toBe("kept");
   });
 
-  it("make none during a press of the other, which may be about to forget the root key", async () => {
-    const { place, controller, setup, other } = await twoTabs();
+  it("wait for a press that still runs on a page that closed, which may forget the root key", async () => {
+    const { place, controller, setup, other, second } = await twoTabs();
     place.passkeys.secretAtCreation = false;
     let during: unknown;
     const { open } = place.passkeys;
     place.sheets[1]?.mockImplementationOnce(async (ids) => {
-      during = await press(other.controller, other.setup, "save");
+      setup.leave();
+      during = await second.read();
       return open.call(place.passkeys, ids);
     });
     expect((await press(controller, setup, "save")).step).toBe("kept");
-    expect(during).toEqual({
-      ...fresh("save"),
-      problem: { kind: "passkey", why: "other_tab" },
-    });
+    expect(during).toEqual({ ok: false, problem: away });
     // With the root key gone from this browser, there is nothing left to set up.
-    expect(await other.setup.read()).toEqual({ ok: true, value: fresh("kept") });
-    expect((await press(other.controller, other.setup, "save")).step).toBe("kept");
-    expect(place.passkeys.create).toHaveBeenCalledTimes(1);
-    expect(signedIn(other.controller).phraseDue).toBe(false);
-  });
-
-  it("make none over a passkey for which the other just forgot the root key", async () => {
-    const { place, controller, setup } = await twoTabs();
-    await press(controller, setup, "save");
-    const other = await start(place);
-    const second = (await opened(other)).setup;
-    place.proof = { ok: false, step: "closed" };
-    expect(await press(other, second, "check")).toMatchObject({ another: true });
-    place.proof = null;
-    expect((await press(controller, setup, "check")).step).toBe("kept");
     expect((await press(other, second, "save")).step).toBe("kept");
     expect(place.passkeys.create).toHaveBeenCalledTimes(1);
+    expect(signedIn(other).phraseDue).toBe(false);
   });
 
   it("end at the passkey that is left when the second made one over the first before the hub had either", async () => {
-    const { place, controller, setup, other } = await twoTabs();
+    const { place, controller, setup, other, second } = await twoTabs();
     place.passkeys.secretAtCreation = false;
     place.sheets[1]?.mockResolvedValueOnce({ ok: false, reason: "dismissed" });
     expect((await press(controller, setup, "save")).step).toBe("use");
+    setup.leave();
+    expect((await opened(other)).at).toEqual(fresh("save"));
     place.proof = { ok: false, step: "closed" };
-    expect((await press(other.controller, other.setup, "save")).step).toBe("check");
+    expect((await press(other, second, "save")).step).toBe("check");
+    second.leave();
+    expect((await opened(controller)).at).toEqual(fresh("use"));
     expect(await press(controller, setup, "use")).toEqual(fresh("check"));
     expect((await opened(controller)).at).toEqual(fresh("check"));
     place.proof = null;
     expect((await press(controller, setup, "check")).step).toBe("kept");
   });
+
+  it("make none over the passkey of the other in a setup that went on from an earlier step", async () => {
+    const { place, controller, setup, other, second } = await twoTabs();
+    place.passkeys.secretAtCreation = false;
+    place.sheets[1]?.mockResolvedValueOnce({ ok: false, reason: "dismissed" });
+    expect((await press(controller, setup, "save")).step).toBe("use");
+    setup.leave();
+    await opened(other);
+    expect((await press(other, second, "save")).step).toBe("kept");
+    expect((await opened(controller)).at).toEqual(fresh("use"));
+    expect((await press(controller, setup, "save")).step).toBe("kept");
+    expect(place.passkeys.create).toHaveBeenCalledTimes(2);
+  });
+});
+
+it("opens the sheet before it asks the hub anything, also after a sheet that did not open", async () => {
+  const one = await named();
+  const { passkeys, hub } = one.place;
+  passkeys.refuses = "dismissed";
+  const before = jest.mocked(hub.fetch).mock.calls.length;
+  await press(one.controller, one.setup, "save");
+  await press(one.controller, one.setup, "save");
+  expect(passkeys.create).toHaveBeenCalledTimes(2);
+  expect(hub.fetch).toHaveBeenCalledTimes(before);
 });
 
 it("makes another in place of a passkey that is gone before the hub heard of it", async () => {
@@ -490,6 +509,7 @@ it("wipes the secret also when the device fails under it", async () => {
   const one = await named();
   const secrets: Uint8Array[] = [];
   one.place.passkeys.secretAtCreation = false;
+  one.setup.leave();
   const controller = await start(one.place, {
     sendOpeners: () => Promise.reject(new Error("the store is gone")),
     signPasskey: (loaded, options) => {

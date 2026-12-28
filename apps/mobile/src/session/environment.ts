@@ -106,10 +106,14 @@ function pagePasskeys(): { passkeys?: Passkeys; oneTab?: OneTab } {
 }
 
 /** The browser gives the lock back when a tab closes or crashes. */
-const oneTab: OneTab = (run) =>
-  navigator.locks.request("whitespace.passkey", { ifAvailable: true }, async (lock) =>
-    lock === null ? null : run(),
-  );
+const oneTab: OneTab = () =>
+  new Promise((resolve, reject) => {
+    navigator.locks
+      .request("whitespace.passkey", { ifAvailable: true }, (lock) =>
+        lock === null ? resolve(null) : new Promise<void>((free) => resolve(free)),
+      )
+      .catch(reject);
+  });
 
 /** A `BroadcastChannel` between the tabs of this origin, where the browser has one. */
 export function broadcastChannel(): (SessionChannel & { close(): void }) | undefined {

@@ -5,8 +5,10 @@
 //
 // A password manager keeps one passkey for each account, and a new one takes
 // the place of the old. So the root key leaves this device only in a press
-// that used the passkey itself, and no tab makes one during another tab's
-// press or without looking at the hub's list first.
+// that used the passkey itself, and one tab at a time is at the passkey, for as
+// long as its page is open. This browser alone holds the root key, so nobody
+// else changes the list that the page read when it opened. A press then opens
+// the sheet at once: Safari refuses one that comes after an answer of the hub.
 
 import type { ApiError } from "@whitespace/api-client";
 import type { NewOpeners, OpenerInfo, WhitespaceCrypto } from "@whitespace/crypto";
@@ -68,13 +70,58 @@ export class PasskeySetup {
   #signed: { readonly list: NewOpeners; readonly openers: readonly OpenerInfo[] } | null = null;
   /** The hub took a list of this run. An answer that does not fit it is wrong, and not the passkey. */
   #stored = false;
+  /** Lets the other tabs in again, while this one keeps them away. */
+  #unlock: (() => void) | null = null;
+  #asked: ReturnType<OneTab> | null = null;
+  /** The list was read or stored since the other tabs are kept away. */
+  #isRead = false;
+  #isOpen = false;
+  #running = 0;
 
   constructor(parts: SetupParts) {
     this.#parts = parts;
   }
 
-  /** Reads where the person stands, or `null` while the account has no handle to name a passkey by. */
+  /**
+   * Reads where the person stands as the page opens, or `null` while the
+   * account has no handle to name a passkey by. Until `leave`, no other tab can.
+   */
   async read(): Promise<Outcome<SetupState | null>> {
+    const read = await this.#alone(() => this.#read());
+    return read ?? { ok: false, problem: { kind: "passkey", why: "other_tab" } };
+  }
+
+  /** The page closed. What runs still ends before another tab can begin. */
+  leave(): void {
+    this.#isOpen = false;
+    this.#free();
+  }
+
+  async #alone<T>(run: () => Promise<T>): Promise<T | null> {
+    this.#isOpen = true;
+    this.#running += 1;
+    try {
+      if (this.#unlock === null) {
+        this.#asked ??= this.#parts.oneTab();
+        this.#unlock = await this.#asked.finally(() => {
+          this.#asked = null;
+        });
+      }
+      return this.#unlock === null ? null : await run();
+    } finally {
+      this.#running -= 1;
+      this.#free();
+    }
+  }
+
+  #free(): void {
+    if (this.#isOpen || this.#running > 0) return;
+    this.#unlock?.();
+    this.#unlock = null;
+    this.#isRead = false;
+  }
+
+  async #read(): Promise<Outcome<SetupState | null>> {
     if (this.#signed !== null) return done("send");
     if (this.#made !== null) return done("use");
     const [handle, read] = await Promise.all([this.#parts.handle(), this.#readList()]);
@@ -86,9 +133,9 @@ export class PasskeySetup {
     return done(this.#openers.length === 0 ? "save" : "check");
   }
 
-  /** Does what `step` says. The system's sheet opens as soon as it can. */
+  /** Does what `step` says. After `read` the system's sheet opens before anything is asked of the hub. */
   async press(step: "save" | "use" | "send" | "check"): Promise<SetupState> {
-    const next = await this.#parts.oneTab(() => this.#press(step));
+    const next = await this.#alone(() => this.#press(step));
     return next ?? this.#at(step, { kind: "passkey", why: "other_tab" });
   }
 
@@ -126,13 +173,19 @@ export class PasskeySetup {
     if (read.ok) {
       this.#openers = read.openers;
       this.#before = read.list;
+      this.#isRead = true;
       this.#tell();
     }
     return read;
   }
 
-  /** Where the person stands if the hub's list is not the one that the page went by, otherwise `null`. */
+  /**
+   * Where the person stands if the hub's list is not the one that this setup
+   * goes by, otherwise `null`. Another tab can have changed it before this one
+   * kept the others away.
+   */
   async #moved(step: SetupStep): Promise<SetupState | null> {
+    if (this.#isRead) return null;
     const before = this.#before;
     const read = await this.#readList();
     if (!read.ok) return this.#failed(step, read);
@@ -213,6 +266,7 @@ export class PasskeySetup {
     this.#openers = openers;
     this.#before = list.openers;
     this.#stored = true;
+    this.#isRead = true;
     this.#dead.clear();
     this.#parts.onListed(true);
     return used === null ? this.#at("saved") : this.#prove(used);
@@ -221,7 +275,7 @@ export class PasskeySetup {
   /** The hub took another list in the meantime, so this one never counts. */
   async #again(): Promise<SetupState> {
     this.#signed = null;
-    const read = await this.read();
+    const read = await this.#read();
     if (!read.ok) return this.#at("save", read.problem);
     return read.value ?? this.#at("save");
   }

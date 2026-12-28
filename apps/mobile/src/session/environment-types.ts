@@ -127,8 +127,11 @@ export interface SessionChannel {
   listen(onChange: (ended?: Ended) => void): () => void;
 }
 
-/** Runs `run` while no other tab runs one, or resolves `null` at once if another does. */
-export type OneTab = <T>(run: () => Promise<T>) => Promise<T | null>;
+/**
+ * Keeps the other tabs away from the passkey until the function it gives is
+ * called, or resolves `null` at once if one of them is at it.
+ */
+export type OneTab = () => Promise<(() => void) | null>;
 
 export type SessionEnvironment =
   | { readonly kind: "unavailable"; readonly reason: Unavailable }
