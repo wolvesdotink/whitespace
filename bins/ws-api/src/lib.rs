@@ -99,9 +99,11 @@
 //! The background task runs every ten minutes in both configurations: it
 //! renews the media module's leases when hosted storage is on, and it
 //! periodically removes grants that have expired by the hub clock plus the
-//! allowed skew, including while hosted storage is disabled.
+//! allowed skew, including while hosted storage is disabled. Two more tasks
+//! look every two seconds for what the reversal of a removal gives back, and
+//! renew those leases alone.
 //!
-//! A third task closes the cost months: once a minute, the first time at
+//! Another task closes the cost months: once a minute, the first time at
 //! once, it asks the costs module to store the number of accounts for the
 //! month that ended, and how many had a storage node, which it does once per month (see
 //! [`ws_costs::close_month`]). So while the hub runs, a month's number of
@@ -1185,6 +1187,8 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     // expired grants.
     let renewal = tokio::spawn(renew_leases(state.clone()));
     let node_renewal = tokio::spawn(renew_node_leases(state.clone()));
+    let reversals = tokio::spawn(renew_reversed(state.clone()));
+    let node_reversals = tokio::spawn(renew_reversed_at_nodes(state.clone()));
     let checks = tokio::spawn(check_nodes(state.clone()));
     let questions = tokio::spawn(ask_about_waiting_pictures(state.clone()));
     let looks = tokio::spawn(look_at_websites(state.clone()));
@@ -1217,6 +1221,8 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     }
     renewal.abort();
     node_renewal.abort();
+    reversals.abort();
+    node_reversals.abort();
     checks.abort();
     questions.abort();
     looks.abort();
@@ -1300,6 +1306,30 @@ async fn renew_node_leases(state: AppState) {
         if let Err(error) = ws_media::renew_node_leases(&state).await {
             warn!(%error, "renewing the leases at storage nodes failed");
         }
+    }
+}
+
+/// Renews the leases at the hosted provider that a reversal gives back, every
+/// [`ws_media::REVERSAL_POLL_SECS`]. Runs until aborted, which cuts a renewal
+/// off as in [`renew_leases`].
+async fn renew_reversed(state: AppState) {
+    loop {
+        match ws_media::renew_reversed(&state).await {
+            Ok(report) if report == ws_media::RenewReport::default() => {}
+            Ok(report) => info!(?report, "media leases renewed after a reversal"),
+            Err(error) => warn!(%error, "renewing media leases after a reversal failed"),
+        }
+        tokio::time::sleep(Duration::from_secs(ws_media::REVERSAL_POLL_SECS)).await;
+    }
+}
+
+/// The same as [`renew_reversed`] for the leases at storage nodes.
+async fn renew_reversed_at_nodes(state: AppState) {
+    loop {
+        if let Err(error) = ws_media::renew_reversed_at_nodes(&state).await {
+            warn!(%error, "renewing the leases at storage nodes after a reversal failed");
+        }
+        tokio::time::sleep(Duration::from_secs(ws_media::REVERSAL_POLL_SECS)).await;
     }
 }
 

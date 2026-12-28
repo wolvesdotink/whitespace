@@ -562,23 +562,23 @@ pub(crate) async fn take_due(
         .collect()
 }
 
-/// The nodes that hold objects of a lease to renew now, those that passed
-/// their last check first, then by when the first lease was due. A suspended
-/// one is left out until a check passes.
+/// The nodes that hold objects of a lease that is due as `due` says, those
+/// that passed their last check first, then by when the first lease was due. A
+/// suspended one is left out until a check passes.
 pub(crate) async fn due_leases(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
+    due: Due<'_>,
 ) -> Result<Vec<(ProviderId, String)>, Failure> {
-    let mut conn = pool.acquire().await?;
-    let now = directory.peek_hub_clock(&mut conn).await?;
+    let until = due.until(pool, directory).await?;
     let rows: Vec<(Vec<u8>, String)> = sqlx::query_as(
         "SELECT n.provider_id, n.base_url
          FROM media.leases l JOIN media.nodes n ON n.provider_id = l.provider_id
          WHERE l.renew AND l.next_attempt_at <= $1 AND NOT n.suspended
          GROUP BY n.provider_id ORDER BY n.failures, min(l.next_attempt_at)",
     )
-    .bind(db_time(now)?)
-    .fetch_all(&mut *conn)
+    .bind(until)
+    .fetch_all(pool)
     .await?;
     rows.into_iter()
         .map(|(provider, base_url)| Ok((text::provider_from_db(&provider)?, base_url)))

@@ -62,6 +62,7 @@ fn spawn_renew(site: &Site, env: Env) -> JoinHandle<store::RenewReport> {
             directory,
             hosted,
             None,
+            store::Due::ByClock,
             store::RENEW_BATCH,
             &env,
         )

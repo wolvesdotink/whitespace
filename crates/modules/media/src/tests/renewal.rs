@@ -11,7 +11,7 @@ use ws_protocol::ContentId;
 use super::common::*;
 use crate::env::Env;
 use crate::hosted::HostedMedia;
-use crate::store::{self, RENEW_MARGIN_SECS, RENEW_RETRY_MIN_SECS, RenewReport};
+use crate::store::{self, Due, RENEW_MARGIN_SECS, RENEW_RETRY_MIN_SECS, RenewReport};
 
 async fn pass(site: &Site, batch: i64) -> RenewReport {
     let hosted = site
@@ -22,9 +22,17 @@ async fn pass(site: &Site, batch: i64) -> RenewReport {
         .state
         .key_directory()
         .unwrap_or_else(|| panic!("no key directory"));
-    store::renew_due(&site.pool, directory, hosted, None, batch, &Env::default())
-        .await
-        .unwrap_or_else(|err| panic!("{err:?}"))
+    store::renew_due(
+        &site.pool,
+        directory,
+        hosted,
+        None,
+        Due::ByClock,
+        batch,
+        &Env::default(),
+    )
+    .await
+    .unwrap_or_else(|err| panic!("{err:?}"))
 }
 
 /// Registers a manifest of one new object at the hub clock `at`.
