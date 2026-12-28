@@ -156,7 +156,7 @@ Identity section 20.6 and directory section 8.7 hold the formats and the rules. 
 
 **A suspended owner replaces nothing**, as a suspended person changes nothing for an organisation. If they are the only owner, a stolen root key stays with the thief until the suspension ends, and for good if a moderator closed their account.
 
-**No help from staff.** An owner who lost the root key and cannot prove the website can close the organisation, and no more. The app is to say so where they start (step 19d), and what then becomes of the posts and the money.
+**No help from staff.** An owner who lost the root key and cannot prove the website can close the organisation, and no more. The app says so where they start, and what then becomes of the posts and the money.
 
 **No change, but another root key.** If the hub shows a follower another root key without a change that leads to it, the app refuses and says so, as for a person today, and never asks.
 
@@ -449,7 +449,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 19a | `root-change-core`: type code 24, the chain with it, the vectors. Then `root-change-client`: the client core and its bindings. **Built**: identity section 20.6, directory section 8.7 | 18 | 700 |
 | 19b | `root-change-hub`: the route for both, the website with the new code, the notification, races, the places kept free for replacements and the limit on voice keys. **Built**: "Another root key" in the README of the organisations module. The apps follow in 19c to 19e | 17, 19a | 450 |
 | 19c | `root-change-keys`: owners' and members' devices, and the root keys that the app keeps. **Built**: `OrganisationKeys` in `packages/crypto/README.md`. The stored viewer state keeps its name, because no replacement gets into it | 19a | 450 |
-| 19d | `root-change-app`: the owner's screens, and the way to the posts a thief may have written | 19b, 19c | 450 |
+| 19d | `root-change-app`: the owner's screens, the question to everybody who can post for the organisation, and the way to the posts a thief may have written. **Built**: the page "The main key" (`/organisation-key/<id>`) in the README of the app | 19b, 19c | 450 |
 | 19e | `root-change-readers`: the question, and the line on the public page | 19b, 19c | 450 |
 | 20 | An organisation's export. **Built** | 18 | 400 |
 

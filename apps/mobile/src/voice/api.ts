@@ -8,7 +8,7 @@ import type {
   OrganisationKeys,
   ViewerInUse,
 } from "@whitespace/crypto";
-import type { OrganisationsApi } from "../organisations/api";
+import type { OrganisationsApi, Role } from "../organisations/api";
 import type { Outcome } from "../session/controller";
 import { problemOf, problemOfThrown } from "../session/problems";
 
@@ -17,6 +17,24 @@ export type Voice = HeldKeys & {
   /** Whether an owner set it up. */
   readonly exists: boolean;
 };
+
+/**
+ * Whether the hub and the members' devices take it from this device that it
+ * shuts others out: from an owner's, and not by an old main key while the
+ * person did not answer about the new one, or said no to it.
+ */
+export const canShutOut = (role: Role, { held, asked }: Pick<Voice, "held" | "asked">) =>
+  role === "owner" && held.includes("root") && asked === null;
+
+/** One change of an organisation's main key, which the protocol calls its root key. */
+export interface MainKeyChange {
+  /** When the hub recorded it, in seconds since the Unix epoch. */
+  readonly at: number;
+  /** The owner in whose request it came, or `null` once their account is gone. */
+  readonly by: string | null;
+  /** Whether the website vouched for the new one, and not the old one. */
+  readonly replacement: boolean;
+}
 
 /**
  * Who may post as an organisation: this device, and for an owner or admin
@@ -40,9 +58,10 @@ export interface VoiceApi {
   keepFollow(organisation: string): Promise<void>;
   /**
    * Asks the directory which root key counts now, of those among
-   * `organisations` whose root key the device keeps.
+   * `organisations` whose root key the device keeps. After a look that failed
+   * the device does not know whether one was replaced.
    */
-  lookAgain(organisations: Iterable<string>): Promise<void>;
+  lookAgain(organisations: Iterable<string>): Promise<Outcome<void>>;
   /** Erases what the device keeps of `organisation`, once the person left it or ended the follow. */
   forget(organisation: string, why: KeepsFor): Promise<void>;
   /** The same for one organisation, and what the device can do then. */
@@ -68,6 +87,28 @@ export interface VoiceApi {
   readDueSince(organisation: string): Promise<Outcome<number | null>>;
   /** For an owner whose device holds `root`. Repeating it is safe. */
   replace(organisation: string): Promise<Outcome<"done" | "other_owner">>;
+  /** For an owner: the code of the next main key, which this device makes at the first call and keeps. */
+  readNextCode(organisation: string): Promise<Outcome<string>>;
+  /**
+   * For an owner: puts the key with that `code` in the place of the main key.
+   * `planned` needs the old one on this device, `lost` the code on the website.
+   * Repeating it is safe, also after it went through. `asked` says that the
+   * person has to answer about a replacement first.
+   */
+  changeMainKey(
+    organisation: string,
+    how: "planned" | "lost",
+    code: string,
+  ): Promise<Outcome<"done" | "other_owner" | "asked">>;
+  /** For an owner or admin: who changed the main key and when, the newest first. */
+  readMainKeyChanges(organisation: string): Promise<Outcome<readonly MainKeyChange[]>>;
+  /**
+   * The person compared `code` with the website, so this device goes by that
+   * main key from now on. `false` says that the hub names another one by now.
+   */
+  agree(organisation: string, code: string): Promise<Outcome<boolean>>;
+  /** The website shows another code, so this device stays with the old main key. */
+  decline(organisation: string): Promise<Outcome<void>>;
   /** Lets `devices` in, or with `root` lets them shut others out. */
   share(organisation: string, kind: KeyKind, devices: readonly KeyDevice[]): Promise<Outcome<null>>;
 }
@@ -173,12 +214,11 @@ export function voiceApi(
     keepFollow: async (organisation) => {
       await keep([organisation], "follow");
     },
-    lookAgain: async (organisations) => {
-      await run(async (keys) => {
+    lookAgain: (organisations) =>
+      run(async (keys) => {
         const known = await keys.rootKeys();
         for (const id of organisations) if (known.has(id)) await keys.refresh(id, pins);
-      });
-    },
+      }),
     forget: async (organisation, why) => {
       kept.delete(`${why} ${organisation}`);
       if (why === "follow") waiting.delete(organisation);
@@ -188,6 +228,21 @@ export function voiceApi(
     setUp: (organisation) => run((keys) => keys.setUp(organisation)),
     readDueSince: (organisation) => run((keys) => keys.dueSince(organisation)),
     replace: (organisation) => run((keys) => keys.replace(organisation)),
+    readNextCode: (organisation) => run((keys) => keys.nextCode(organisation)),
+    changeMainKey: (organisation, how, code) =>
+      run((keys) => keys.changeRootKey(organisation, how, code, pins)),
+    readMainKeyChanges: async (organisation) => {
+      const answer = await hub.get("/identity/root-key-changes", { query: { organisation } });
+      if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "organisation") };
+      const value = answer.data.changes.map(({ recorded_at, changed_by, replacement }) => ({
+        at: recorded_at,
+        by: changed_by ?? null,
+        replacement,
+      }));
+      return { ok: true, value };
+    },
+    agree: (organisation, code) => run((keys) => keys.agree(organisation, code, pins)),
+    decline: (organisation) => run((keys) => keys.decline(organisation)),
     readMembers: (organisation) => run((keys) => keys.members(organisation)),
     confirm: (organisation, account, code, kind) =>
       run((keys) => keys.confirm(organisation, account, code, kind)),

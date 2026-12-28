@@ -9,32 +9,37 @@ import { DEVICES_PATH } from "../devices/devices";
 import { isolate } from "../i18n/isolate";
 import { ChangeNotice, useChange } from "../members/useChange";
 import { useLinkTo } from "../navigation/useLinkTo";
+import type { Organisation } from "../organisations/api";
 import { organisationHref } from "../organisations/routes";
 import { nameOf } from "../people/PeopleList";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome } from "../session/controller";
 import { type Byline, bylinesOf } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
-import type { Voice } from "./api";
+import { canShutOut, type Voice } from "./api";
 import { Renew } from "./Renew";
 
 type Shown = {
-  readonly name: string;
+  readonly page: Pick<Organisation, "name" | "role">;
   readonly voice: Voice;
   readonly members: readonly KeyMember[];
   readonly bylines: ReadonlyMap<string, Byline>;
 };
 
 async function readShown(api: AccountApi, id: string): Promise<Outcome<Shown>> {
-  const [page, voice] = await Promise.all([api.organisations.read(id), api.voice.read(id)]);
+  const [page, looked] = await Promise.all([api.organisations.read(id), api.voice.lookAgain([id])]);
   if (!page.ok) return page;
+  if (!looked.ok) return looked;
+  const voice = await api.voice.read(id);
   if (!voice.ok) return voice;
   const members = await api.voice.readMembers(id);
   if (!members.ok) return members;
   const accounts = members.value.map(({ account }) => account);
   const bylines = await bylinesOf(api, accounts);
-  const { name } = page.value;
-  return { ok: true, value: { name, voice: voice.value, members: members.value, bylines } };
+  return {
+    ok: true,
+    value: { page: page.value, voice: voice.value, members: members.value, bylines },
+  };
 }
 
 /**
@@ -63,8 +68,8 @@ export function VoiceDevicesScreen({ api, id }: { api: AccountApi; id: string })
       };
       return <ProblemNotice problem={shown.problem} action={{ label, onPress: again }} />;
     }
-    const { voice, members, bylines } = shown.value;
-    const from = isolate(shown.value.name);
+    const { page, voice, members, bylines } = shown.value;
+    const from = isolate(page.name);
     const say = (message: MessageId) => intl.formatMessage({ id: message }, { from });
     const devices = members
       .flatMap((member) => member.devices)
@@ -104,7 +109,7 @@ export function VoiceDevicesScreen({ api, id }: { api: AccountApi; id: string })
             from={from}
             since={null}
             begun={voice.replacing}
-            can={voice.held.includes("root")}
+            can={canShutOut(page.role, voice)}
             always
             change={change}
             onDone={read}

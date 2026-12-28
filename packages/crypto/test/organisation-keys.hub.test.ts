@@ -13,6 +13,7 @@ import {
   publishPost,
   type SecretStore,
   systemClock,
+  type ViewerInUse,
   type WhitespaceCrypto,
 } from "../src/index.ts";
 import { type Account, clientOf, withSecondDevice } from "./accounts.ts";
@@ -124,6 +125,14 @@ async function trust(
     expect(await keys.share(org, kind, listed?.devices ?? [])).toBe("shared");
   }
 }
+
+/** Gives `org` the next root key that the device has for it. */
+const change = async (
+  keys: OrganisationKeys,
+  org: string,
+  how: "planned" | "lost",
+  viewer?: ViewerInUse,
+) => keys.changeRootKey(org, how, await keys.nextCode(org), viewer);
 
 /** The code of the root key that counts for this device, or `null` if it keeps none. */
 async function codeOf(keys: OrganisationKeys, org: string) {
@@ -490,7 +499,7 @@ test("the devices of owners, members and followers follow a planned change of th
   expect(next).not.toBe(first);
   // It is the same after a new start of the app.
   expect(await owner.keys().nextCode(org)).toBe(next);
-  expect(await keys.changeRootKey(org, "planned")).toBe("done");
+  expect(await change(keys, org, "planned")).toBe("done");
   expect(await codeOf(keys, org)).toBe(next);
   expect(await keys.receive(org)).toMatchObject({ held: ["voice", "root"], changing: false });
   expect((await keys.voice(org))?.session.accountText).toBe(org);
@@ -498,10 +507,10 @@ test("the devices of owners, members and followers follow a planned change of th
   // The other owner had the old root key, with which nobody signs any more.
   expect(await other.keys().receive(org)).toMatchObject({ held: ["voice"], damaged: [] });
   expect(await codeOf(other.keys(), org)).toBe(next);
-  expect(await other.keys().changeRootKey(org, "planned")).toBe("other_owner");
+  expect(await change(other.keys(), org, "planned")).toBe("other_owner");
   await trust(org, owner, other);
   expect((await other.keys().receive(org)).held).toEqual(["voice", "root"]);
-  expect(await other.keys().changeRootKey(org, "planned")).toBe("done");
+  expect(await change(other.keys(), org, "planned")).toBe("done");
 
   // Both changes at once, and nobody is asked.
   await reader.keys().refresh(org);
@@ -527,20 +536,20 @@ test("an owner takes the root key back from a thief, and everybody else is asked
   await trust(org, owner, other);
   for (const { keys } of [thief, other]) await keys().receive(org);
   await reader.keys().keep([org], "follow");
-  expect(await thief.keys().changeRootKey(org, "planned")).toBe("done");
+  expect(await change(thief.keys(), org, "planned")).toBe("done");
   await reader.keys().refresh(org);
   await other.keys().receive(org);
   const stolen = await codeOf(thief.keys(), org);
   expect(await codeOf(reader.keys(), org)).toBe(stolen);
 
   const code = await owner.keys().nextCode(org);
-  expect(await owner.keys().changeRootKey(org, "planned")).toBe("other_owner");
+  expect(await change(owner.keys(), org, "planned")).toBe("other_owner");
   // The hub takes the change, and the answer is lost.
   const lost = once("/root-key-changes", async (send) => {
     expect((await send()).status).toBe(201);
     throw new TypeError("lost");
   });
-  const breaks = owner.keys(lost).changeRootKey(org, "lost");
+  const breaks = change(owner.keys(lost), org, "lost");
   await expect(breaks).rejects.toMatchObject({ kind: "network" });
   expect(await owner.keys().read(org)).toMatchObject({ changing: true, asked: null });
   // The next start finds that it is through.
@@ -548,6 +557,10 @@ test("an owner takes the root key back from a thief, and everybody else is asked
   const posts = reading(org, (await owner.keys().rootKeys()).get(org) ?? new Uint8Array());
   expect(await owner.keys().receive(org, posts.inUse)).toMatchObject(taken);
   expect(posts.code()).toBe(code);
+  expect(await codeOf(owner.keys(), org)).toBe(code);
+  // Whoever asks for it again after that gets no second change.
+  expect(await owner.keys().changeRootKey(org, "lost", code)).toBe("done");
+  expect(await owner.keys().read(org)).toMatchObject(taken);
   expect(await codeOf(owner.keys(), org)).toBe(code);
 
   // Until the person compared the code, the root key before counts.
@@ -571,9 +584,7 @@ test("an owner takes the root key back from a thief, and everybody else is asked
   await trust(org, owner, other);
   const asked = { code, declined: false };
   expect(await other.keys().receive(org)).toMatchObject({ asked, damaged: [] });
-  await expect(other.keys().changeRootKey(org, "planned")).rejects.toMatchObject({
-    code: "root_key_replaced",
-  });
+  expect(await change(other.keys(), org, "planned")).toBe("asked");
   expect(await other.keys().agree(org, code)).toBe(true);
   expect((await other.keys().read(org)).held).toEqual(["voice"]);
   expect((await other.keys().receive(org)).held).toEqual(["voice", "root"]);
@@ -596,12 +607,10 @@ test("an owner who said no to a replacement makes another one, which followers a
   const earlier = await (await fetch(hub.url + path)).text();
   const first = (await owner.keys().rootKeys()).get(org) ?? new Uint8Array();
   // From a device that never asked for a share.
-  expect(await thief.keys().changeRootKey(org, "lost")).toBe("done");
+  expect(await change(thief.keys(), org, "lost")).toBe("done");
   const stolen = (await thief.keys().rootKeys()).get(org) ?? new Uint8Array();
   const code = await owner.keys().nextCode(org);
-  await expect(owner.keys().changeRootKey(org, "lost")).rejects.toMatchObject({
-    code: "root_key_replaced",
-  });
+  expect(await change(owner.keys(), org, "lost")).toBe("asked");
   await owner.keys().decline(org);
   // The new key takes the place of the one that the directory shows, whichever it is.
   const sent: Buffer[] = [];
@@ -613,12 +622,12 @@ test("an owner who said no to a replacement makes another one, which followers a
     sent.push(Buffer.from((await request.json()).change, "base64url"));
     throw new TypeError("offline");
   };
-  await expect(owner.keys(before).changeRootKey(org, "lost")).rejects.toMatchObject({
+  await expect(change(owner.keys(before), org, "lost")).rejects.toMatchObject({
     kind: "network",
   });
   expect([first, stolen].map((key) => sent[0]?.includes(Buffer.from(key)))).toEqual([true, false]);
   const posts = reading(org, first);
-  expect(await owner.keys().changeRootKey(org, "lost", posts.inUse)).toBe("done");
+  expect(await change(owner.keys(), org, "lost", posts.inUse)).toBe("done");
   expect(posts.code()).toBe(code);
   expect(await owner.keys().receive(org)).toMatchObject({ held: ["voice", "root"], asked: null });
   await reader.keys().refresh(org);
@@ -630,7 +639,7 @@ test("whoever comes after a change of the root key gets the voice key that went 
   const org = await organisation(owner, late, "editor");
   await nameWebsite(org, owner);
   await owner.keys().setUp(org);
-  expect(await owner.keys().changeRootKey(org, "planned")).toBe("done");
+  expect(await change(owner.keys(), org, "planned")).toBe("done");
   await trust(org, owner, late, ["voice"]);
   expect(await late.keys().receive(org)).toMatchObject({ held: ["voice"], damaged: [] });
 }, 60_000);
@@ -651,7 +660,7 @@ test("a set-up that broke off ends once another owner's root key was replaced", 
   const offline = once("/identity/accounts", () => Promise.reject(new TypeError("offline")));
   await expect(second.keys(offline).setUp(org)).rejects.toMatchObject({ kind: "network" });
   await first.keys().setUp(org);
-  expect(await first.keys().changeRootKey(org, "lost")).toBe("done");
+  expect(await change(first.keys(), org, "lost")).toBe("done");
   expect(await second.keys().setUp(org)).toBe("other_owner");
   expect(await second.keys().read(org)).toMatchObject({ held: [], unfinished: false });
 }, 60_000);
@@ -664,15 +673,16 @@ test("an owner makes another root key once the one made here was replaced", asyn
   const past = await owner.keys().nextCode(org);
   // The hub has the change, and the device does not hear that it is through.
   const cut = once("/identity/receiving-key", () => Promise.reject(new TypeError("cut")));
-  await expect(owner.keys(cut).changeRootKey(org, "planned")).rejects.toMatchObject({
+  await expect(change(owner.keys(cut), org, "planned")).rejects.toMatchObject({
     kind: "network",
   });
-  expect(await other.keys().changeRootKey(org, "lost")).toBe("done");
+  expect(await change(other.keys(), org, "lost")).toBe("done");
   await owner.keys().refresh(org);
   expect(await owner.keys().read(org)).toMatchObject({ changing: false });
   await owner.keys().decline(org);
+  expect(await owner.keys().changeRootKey(org, "lost", past)).toBe("other_owner");
   expect(await owner.keys().nextCode(org)).not.toBe(past);
-  expect(await owner.keys().changeRootKey(org, "lost")).toBe("done");
+  expect(await change(owner.keys(), org, "lost")).toBe("done");
 }, 60_000);
 
 test("a damaged entry is lost, and one that the store cannot read stays", async () => {

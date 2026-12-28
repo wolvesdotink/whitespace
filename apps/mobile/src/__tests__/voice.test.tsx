@@ -14,6 +14,7 @@ import OrganisationDecisionsRoute from "../app/organisation-decisions/[organisat
 import OrganisationExportRoute from "../app/organisation-export/[organisation]";
 import OrganisationFootprintRoute from "../app/organisation-footprint/[organisation]";
 import OrganisationInboxRoute from "../app/organisation-inbox/[organisation]";
+import OrganisationKeyRoute from "../app/organisation-key/[organisation]";
 import OrganisationPostsRoute from "../app/organisation-posts/[organisation]";
 import OrganisationProjectsRoute from "../app/organisation-projects/[organisation]";
 import { AccountNotices } from "../devices/AccountNotices";
@@ -84,6 +85,8 @@ const holding = (held: readonly KeyKind[], more: Partial<Voice> = {}): Voice => 
 interface Opened {
   readonly Screen?: ComponentType<{ api: AccountApi; id: string }>;
   readonly dueSince?: number | null;
+  /** Whether the hub answers which main key counts. */
+  readonly answers?: boolean;
   readonly notifications?: Notification[];
   /** What waits for a person's check. */
   readonly held?: readonly HeldEntry[];
@@ -97,7 +100,13 @@ async function open(
   voice: Voice,
   members: readonly KeyMember[] | Promise<readonly KeyMember[]> = [],
   share: VoiceApi["share"] = async () => ({ ok: true, value: null }),
-  { Screen = OrganisationScreen, dueSince = null, notifications = [], held = [] }: Opened = {},
+  {
+    Screen = OrganisationScreen,
+    dueSince = null,
+    notifications = [],
+    held = [],
+    answers = true,
+  }: Opened = {},
 ) {
   const memory = memoryApi({
     notifications,
@@ -121,12 +130,23 @@ async function open(
     ]),
   });
   if (held.length > 0) memory.queue("readHeld", { ok: true, value: held });
-  const world = { voice, members, dueSince };
+  const world = { voice, members, dueSince, answers };
+  // As the device, which asks nothing before it looked which main key counts.
+  let looked = false;
   const calls = {
     ...memory.api.voice,
-    read: async () => ({ ok: true, value: world.voice }) as const,
+    lookAgain: async (ids: Iterable<string>) => {
+      if (!world.answers) return LOST;
+      looked ||= [...ids].includes(ID);
+      return { ok: true, value: undefined } as const;
+    },
+    read: async () => {
+      const asked = looked ? world.voice.asked : null;
+      return { ok: true, value: { ...world.voice, asked } } as const;
+    },
     readMembers: async () => ({ ok: true, value: await world.members }) as const,
     readDueSince: async () => ({ ok: true, value: world.dueSince }) as const,
+    readMainKeyChanges: async () => ({ ok: true, value: [] }) as const,
     setUp: jest.fn<ReturnType<VoiceApi["setUp"]>, [string]>(),
     replace: jest.fn<ReturnType<VoiceApi["replace"]>, [string]>(),
     confirm: jest.fn<ReturnType<VoiceApi["confirm"]>, Parameters<VoiceApi["confirm"]>>(
@@ -144,6 +164,7 @@ async function open(
     "organisation-export/[organisation]": OrganisationExportRoute,
     "organisation-footprint/[organisation]": OrganisationFootprintRoute,
     "organisation-inbox/[organisation]": OrganisationInboxRoute,
+    "organisation-key/[organisation]": OrganisationKeyRoute,
     "organisation-posts/[organisation]": OrganisationPostsRoute,
     "organisation-projects/[organisation]": OrganisationProjectsRoute,
   });
@@ -423,6 +444,38 @@ it("tells an owner whose device cannot renew it who can", async () => {
   expect(screen.queryByRole("button", { name: en["voice.renew"] })).toBeNull();
 });
 
+it("asks about a replaced main key beside what the device can do, and shuts nobody out by the old one", async () => {
+  const asked = { code: CODE, declined: false, replacedAt: DUE };
+  await open("owner", { ...DECIDES, asked }, [], undefined, { dueSince: DUE });
+  expect(within(await screen.findByTestId("main-key-question")).getByText(CODE)).toBeOnTheScreen();
+  expect(screen.getByText(words("voice.can"))).toBeOnTheScreen();
+  expect(screen.getByText(words("voice.renewElsewhere"))).toBeOnTheScreen();
+  expect(screen.queryByText(words("voice.stillAlone"))).toBeNull();
+});
+
+it("says on the page of an organisation that it could not look which main key counts", async () => {
+  const asked = { code: CODE, declined: false, replacedAt: DUE };
+  const voice = holding(VOICE, { asked });
+  const { world } = await open("editor", voice, [], undefined, { answers: false });
+  const part = within(await screen.findByTestId("voice"));
+  expect(await part.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+  expect(screen.queryByText(words("voice.can"))).toBeNull();
+  world.answers = true;
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByTestId("main-key-question")).toBeOnTheScreen();
+});
+
+it.each([
+  ["admin", null],
+  ["owner", { code: CODE, declined: true, replacedAt: DUE }],
+] as const)("offers an %s no renewal that the hub refuses", async (role, asked) => {
+  const Screen = VoiceDevicesScreen;
+  const members = [mira({ account: OWN, devices: [device(OWN, "f", ["voice", "root"])] })];
+  await open(role, { ...DECIDES, asked }, members, undefined, { Screen });
+  expect(await screen.findByText(words("voice.renewElsewhere"))).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["voice.renew"] })).toBeNull();
+});
+
 it("lists the devices that can post, with their days, and says what to do about a strange one", async () => {
   const members = [
     mira({ owner: true, devices: [device(MIRA, "d", ["voice", "root"]), device(MIRA, "e", [])] }),
@@ -430,7 +483,7 @@ it("lists the devices that can post, with their days, and says what to do about 
   ];
   const waiting = deferred<readonly KeyMember[]>();
   const Screen = VoiceDevicesScreen;
-  await open("owner", DECIDES, waiting.promise, undefined, { Screen });
+  const { calls } = await open("owner", DECIDES, waiting.promise, undefined, { Screen });
   expect(screen.getByText(en["voiceDevices.loading"])).toBeOnTheScreen();
   await act(async () => waiting.resolve(members));
   const [theirs, own, ...more] = await screen.findAllByTestId("voice-device");
@@ -439,12 +492,16 @@ it("lists the devices that can post, with their days, and says what to do about 
   expect(own).toHaveTextContent(/A device of yours.*Signed in on January 15, 2027/);
   const stranger = within(screen.getByTestId("voice-stranger"));
   expect(stranger.getByRole("link", { name: en["devices.title"] })).toBeOnTheScreen();
-  expect(stranger.getByRole("button", { name: en["voice.renew"] })).toBeOnTheScreen();
+  calls.replace.mockResolvedValueOnce({ ok: true, value: "done" });
+  await press(en["voice.renew"]);
+  await answer(en["voice.renew"]);
+  expect(await stranger.findByText(en["voice.renewed"])).toBeOnTheScreen();
 });
 
 it.each([
   ["admin", "block.listLink", "block.voiceEmpty"],
   ["editor", "voicePosts.title", "voicePosts.none"],
+  ["admin", "mainKey.title", "mainKey.onlyOwners"],
   ["admin", "projects.voice.title", "projects.voice.empty"],
   ["admin", "footprint.voice.title", "footprint.voice.intro"],
   ["admin", "exportData.voice.title", null],
@@ -466,6 +523,7 @@ it("offers an editor no way to what takes managing the organisation", async () =
   await screen.findByText(en["voice.can"].replace("{name}", NORTH));
   for (const name of [
     "block.listLink",
+    "mainKey.title",
     "projects.voice.title",
     "footprint.voice.title",
     "computer.voice.title",

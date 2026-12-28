@@ -51,6 +51,7 @@ import OrganisationDevicesScreen from "../app/organisation-devices/[organisation
 import OrganisationExportScreen from "../app/organisation-export/[organisation]";
 import OrganisationFootprintScreen from "../app/organisation-footprint/[organisation]";
 import OrganisationInboxScreen from "../app/organisation-inbox/[organisation]";
+import OrganisationKeyScreen from "../app/organisation-key/[organisation]";
 import OrganisationPageScreen from "../app/organisation-page/[organisation]";
 import OrganisationPostsScreen from "../app/organisation-posts/[organisation]";
 import OrganisationProjectsScreen from "../app/organisation-projects/[organisation]";
@@ -144,6 +145,7 @@ export const ROUTES = {
   "organisation-decisions/[organisation]": OrganisationDecisionsScreen,
   "organisation-reports/[organisation]": OrganisationReportsScreen,
   "organisation-devices/[organisation]": OrganisationDevicesScreen,
+  "organisation-key/[organisation]": OrganisationKeyScreen,
   "organisation-computer/[organisation]": OrganisationComputerScreen,
   "organisation-export/[organisation]": OrganisationExportScreen,
   "organisation-footprint/[organisation]": OrganisationFootprintScreen,
