@@ -178,6 +178,21 @@ test("a passkey made at the sign-up opens the account at the next start, and in 
   await expect(page.getByText(text("passkey.error.dismissed"))).toBeVisible();
   await check("no passkey yet");
   const { devtools } = await authenticator(page);
+  // Another tab is at the passkey, so this one makes none beside it.
+  await page.evaluate(
+    () =>
+      new Promise<void>((held) => {
+        void navigator.locks.request("whitespace.passkey", () => {
+          held();
+          return new Promise<void>((free) => {
+            window.addEventListener("free", () => free(), { once: true });
+          });
+        });
+      }),
+  );
+  await page.getByRole("button", { name: text("passkey.save.press") }).click();
+  await expect(page.getByText(text("passkey.error.other_tab"))).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("free")));
   await page.getByRole("button", { name: text("passkey.save.press") }).click();
   await expectTabs(page);
 

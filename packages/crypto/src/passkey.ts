@@ -63,7 +63,10 @@ export type OpenedPasskey = {
 
 export interface Passkeys {
   create(passkey: NewPasskey): Promise<CreatedPasskey | PasskeyFailure>;
-  /** Lets the person pick one of `ids`, or without them any passkey of the host. */
+  /**
+   * Lets the person pick one of `ids`, or without them any passkey of the
+   * host. An empty list names none, so nothing opens and no sheet shows.
+   */
   open(ids?: readonly Uint8Array[]): Promise<OpenedPasskey | PasskeyFailure>;
 }
 
@@ -162,8 +165,10 @@ function passkeysOf(
       if ("reason" in made) return made;
       return { ok: true, id: made.id, secret: made.secret && markNew(made.secret) };
     },
-    async open(ids = []) {
-      const used = await open(ids);
+    async open(ids) {
+      // A browser takes an empty list for any passkey.
+      if (ids?.length === 0) return { ok: false, reason: "dismissed" };
+      const used = await open(ids ?? []);
       if ("reason" in used) return used;
       const { id, account, secret } = used;
       return secret === null

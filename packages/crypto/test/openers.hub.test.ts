@@ -284,6 +284,16 @@ test("a passkey made again takes the place of the one that does not open", async
   const error = !refused.ok && refused.step === "read" ? refused.error : null;
   expect(error instanceof ApiProblem && error.is("broken_chain")).toBe(true);
   const now = await readOpeners(crypto, settings(store));
-  expect(now.ok && now.openers).toHaveLength(1);
+  if (!now.ok) throw new Error(now.step);
+  expect(now.openers).toHaveLength(1);
   expect(now).not.toEqual(read);
+  // A hub that goes back to an older list, or to none, is wrong.
+  for (const openers of [read.list, null]) {
+    const older: FetchFunction = async () => Response.json({ openers, notes: [] });
+    const options = { ...settings(store, older), newest: now.list };
+    expect(await readOpeners(crypto, options)).toEqual({
+      ...{ ok: false, step: "unverified", code: "broken_chain" },
+    });
+  }
+  expect(await readOpeners(crypto, { ...settings(store), newest: now.list })).toEqual(now);
 });

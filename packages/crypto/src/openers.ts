@@ -80,11 +80,10 @@ export async function signInWithPasskey(
   crypto: WhitespaceCrypto,
   options: PasskeyOptions,
 ): Promise<PasskeySignInResult> {
-  const opener = openerOf(crypto, options.passkey.secret);
   try {
     checkHubKey(crypto, options.hubRootKey);
     await checkSlotFree(options.store);
-    const opened = await open(crypto, options, opener);
+    const opened = await open(crypto, options);
     if ("ok" in opened) return opened;
     const { account, rootKey } = opened;
     const held = await claim(crypto, options, rootKey, "phrase_only", account).finally(() =>
@@ -92,10 +91,10 @@ export async function signInWithPasskey(
     );
     const result = await enrol(options, held, true);
     // It is for the list of passkeys alone, so a lost note ends no sign-in.
-    if (result.ok) await noteOpened(result.client, opener);
+    if (result.ok) await noteOpened(result.client, opened.opener);
     return result;
   } finally {
-    opener.dispose();
+    options.passkey.secret.fill(0);
   }
 }
 
@@ -112,16 +111,22 @@ export interface OwnOpeners {
   readonly list: string | null;
 }
 
-/** Reads the openers of the account, verified with the root key that this device holds. */
+/**
+ * Reads the openers of the account, verified with the root key that this
+ * device holds. `newest` is the newest `list` that the app knows of: an older
+ * one, or none, is an answer that does not hold.
+ */
 export async function readOpeners(
   crypto: WhitespaceCrypto,
-  options: CreateAccountOptions,
+  options: CreateAccountOptions & { readonly newest?: string | null },
 ): Promise<({ readonly ok: true } & OwnOpeners) | NotSignedIn | NoRootKey | NotRead | NotVerified> {
   return holding(crypto, options, async (own, rootKey) => {
     const answer = await signing(options, own.session).get("/identity/openers");
     if (!answer.ok) return notRead(answer.error);
     const { openers: list = null, notes } = answer.data;
-    const verified = verify(crypto, options, own, rootKey, list);
+    const { newest = null } = options;
+    if (list === null && newest !== null) return notVerified("broken_chain");
+    const verified = verify(crypto, options, own, rootKey, list, newest);
     if ("ok" in verified) return verified;
     const opened = new Set(
       notes.filter((note) => note.first_opened_on !== null).map((note) => note.opener),
@@ -135,7 +140,7 @@ export async function readOpeners(
 /** A signed list with a new opener in it, as the hub takes it. It holds no secret. */
 export interface NewOpeners {
   readonly openers: string;
-  readonly shares: string[];
+  readonly shares: readonly string[];
 }
 
 export interface PasskeyToAdd extends CreateAccountOptions {
@@ -168,7 +173,15 @@ export async function signPasskey(
   crypto: WhitespaceCrypto,
   options: PasskeyToAdd,
 ): Promise<
-  { readonly ok: true; readonly list: NewOpeners } | NotSignedIn | NoRootKey | NotVerified
+  | {
+      readonly ok: true;
+      readonly list: NewOpeners;
+      /** Who opens the account once the hub has the list. */
+      readonly openers: readonly OpenerInfo[];
+    }
+  | NotSignedIn
+  | NoRootKey
+  | NotVerified
 > {
   const opener = openerOf(crypto, options.passkey.secret);
   try {
@@ -197,7 +210,11 @@ export async function signPasskey(
           openers: toBase64Url(envelope),
           shares: shares.map(({ share }) => toBase64Url(share)),
         };
-        return { ok: true, list };
+        const after = verify(crypto, options, own, rootKey, list.openers);
+        if ("ok" in after) return after;
+        const { openers } = after;
+        after.dispose();
+        return { ok: true, list, openers };
       } finally {
         add.dispose();
         before.dispose();
@@ -246,11 +263,10 @@ export async function provePasskey(
   crypto: WhitespaceCrypto,
   options: PasskeyOptions,
 ): Promise<ProofResult> {
-  const opener = openerOf(crypto, options.passkey.secret);
   try {
     return await holding(crypto, options, async (own, rootKey) => {
       const { account } = own.session;
-      const opened = await open(crypto, options, opener);
+      const opened = await open(crypto, options);
       if ("ok" in opened) {
         if (opened.step !== "no_account" && opened.step !== "closed") return opened;
         const named = options.passkey.account ?? account;
@@ -265,7 +281,7 @@ export async function provePasskey(
       const listed = await hub.get("/identity/openers");
       if (!listed.ok) return notRead(listed.error);
       if (listed.data.openers !== opened.listed) return notVerified("broken_chain");
-      const noted = await noteOpened(hub, opener);
+      const noted = await noteOpened(hub, opened.opener);
       if (!noted.ok) return notRead(noted.error);
 
       const record = await forgetRootKey(crypto, options.store, own.info);
@@ -273,7 +289,7 @@ export async function provePasskey(
       return { ok: true, record };
     });
   } finally {
-    opener.dispose();
+    options.passkey.secret.fill(0);
   }
 }
 
@@ -292,8 +308,8 @@ function openerOf(crypto: WhitespaceCrypto, secret: Uint8Array): Opener {
   }
 }
 
-const noteOpened = (hub: ReturnType<typeof signing>, opener: Opener) =>
-  hub.put("/identity/openers/opened", { body: { opener: toHex(opener.id) } });
+const noteOpened = (hub: ReturnType<typeof signing>, opener: string) =>
+  hub.put("/identity/openers/opened", { body: { opener } });
 
 /** Runs `run` with the keys of the signed-in device while it holds the root key. */
 function holding<T>(
@@ -319,12 +335,17 @@ function verify(
   { session }: Own,
   rootKey: RootKey,
   list: string | null,
+  newest: string | null = null,
 ): OpenerList | NotVerified {
   if (list === null) return crypto.noOpeners(session.account, options.hubRootKey);
   const viewer = crypto.createViewerState(options.hubRootKey, options.clock);
   try {
     viewer.pinOwnRootKey(session.account, rootKey.verifyingKey);
-    return viewer.verifyOpeners(session.account, fromBase64(list), null);
+    return viewer.verifyOpeners(
+      session.account,
+      fromBase64(list),
+      newest === null ? null : fromBase64(newest),
+    );
   } catch (error: unknown) {
     return failed(error);
   } finally {
@@ -332,12 +353,27 @@ function verify(
   }
 }
 
-/** What the hub has for `opener`, opened and checked, and its list as the hub sent it. */
+/** What a passkey opened, the hub's list as it came, and the id of the opener in hex. */
+type Opened = OpenedAccount & { readonly listed: string; readonly opener: string };
+
+/** What the hub has for the passkey, opened and checked. Its secret and its key are gone after that. */
 async function open(
   crypto: WhitespaceCrypto,
   options: PasskeyOptions,
+): Promise<Opened | NotOpened> {
+  const opener = openerOf(crypto, options.passkey.secret);
+  try {
+    return await openWith(crypto, options, opener);
+  } finally {
+    opener.dispose();
+  }
+}
+
+async function openWith(
+  crypto: WhitespaceCrypto,
+  options: PasskeyOptions,
   opener: Opener,
-): Promise<(OpenedAccount & { readonly listed: string }) | NotOpened> {
+): Promise<Opened | NotOpened> {
   const hub = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
   // A browser can keep an answer from before a new root key for 12 hours.
   const cache = "reload";
@@ -370,7 +406,7 @@ async function open(
       ...decoded(served.data),
     });
     opened.openers.dispose();
-    return { ...opened, listed: found.data.openers };
+    return { ...opened, listed: found.data.openers, opener: toHex(opener.id) };
   } catch (error: unknown) {
     return failed(error);
   } finally {

@@ -42,6 +42,8 @@ test("a phone's passkey gives the same secret as in a browser: it is asked for t
     secret: null,
   });
   expect(await phone.open([id])).toEqual({ ok: true, id, account, secret });
+  // No passkey among none. Without this rule a browser would offer any of the host.
+  expect(await phone.open([])).toEqual({ ok: false, reason: "dismissed" });
   const input = new TextEncoder().encode("whitespace/identity/v1/opener");
   expect(asked).toEqual([input, input]);
 });

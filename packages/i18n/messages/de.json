@@ -177,6 +177,7 @@
   "passkey.error.not_opening": "Dieser Passkey öffnet dein Konto nicht. Leg einen anderen an.",
   "passkey.error.not_fitting": "Was der Server geschickt hat, passt nicht zu deinem Konto. Dieses Gerät behält den Schlüssel zu deinem Konto. Versuche es später noch einmal.",
   "passkey.error.other_account": "Dieser Passkey gehört zu einem anderen Konto. Nimm den dieses Kontos.",
+  "passkey.error.other_tab": "In einem anderen Tab ist gerade der Passkey dieses Kontos dran. Mach es dort fertig und versuche es dann noch einmal.",
   "profileForm.handle": "Handle",
   "profileForm.handleHint": "3 bis 30 Zeichen: a bis z, Ziffern, _ und Punkte.",
   "profileForm.handleHintUntil": "Du kannst deinen Handle am {date, date, long} wieder ändern.",

@@ -64,6 +64,7 @@ it.each([
     indexedDB: new IDBFactory(),
     PublicKeyCredential: knows ? class {} : undefined,
   });
+  Object.assign(navigator, { locks: {} });
   mockSettings = { url: "/", rootKey: hubRootKey };
   const environment = defaultEnvironment();
   expect(environment.kind === "available" && environment.passkeys !== undefined).toBe(offered);

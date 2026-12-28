@@ -47,9 +47,9 @@ export function memoryPasskeys(): MemoryPasskeys {
       const secret = this.hasPrf && this.secretAtCreation ? markNew(made.secret.slice()) : null;
       return { ok: true, id: made.id.slice(), secret };
     },
-    async open(ids = []) {
+    async open(ids) {
       if (this.refuses !== null) return { ok: false, reason: this.refuses };
-      const found = (ids.length === 0 ? kept : among(ids)).at(-1);
+      const found = (ids === undefined ? kept : among(ids)).at(-1);
       if (found === undefined) return { ok: false, reason: "dismissed" };
       if (!this.hasPrf) return { ok: false, reason: "no_secret" };
       const { id, account, secret } = found;

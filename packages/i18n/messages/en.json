@@ -177,6 +177,7 @@
   "passkey.error.not_opening": "This passkey does not open your account. Create another one.",
   "passkey.error.not_fitting": "What the server sent does not fit your account. This device keeps the key to your account. Try again later.",
   "passkey.error.other_account": "This passkey belongs to another account. Use the one of this account.",
+  "passkey.error.other_tab": "Another tab is already at the passkey of this account. Finish there, then try again.",
   "profileForm.handle": "Handle",
   "profileForm.handleHint": "3 to 30 characters: a to z, digits, _ and full stops.",
   "profileForm.handleHintUntil": "You can change your handle again on {date, date, long}.",

@@ -2110,6 +2110,7 @@ export class SessionController {
         crypto,
         settings: this.#options(env),
         passkeys: env.passkeys,
+        oneTab: env.oneTab ?? ((run) => run()),
         account: env.core.fromHex(state.account),
         handle: async () => {
           const read = await api.readProfile();

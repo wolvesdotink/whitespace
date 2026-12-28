@@ -425,6 +425,7 @@ export type SignInFault = "no_account" | "other_root_key" | "unverified" | "dele
  *   names them.
  * - `not_opening`, `not_fitting`, `other_account`: on a device that holds the
  *   account, where the same means something else.
+ * - `other_tab`: another tab of this browser is at the passkey right now.
  */
 export type PasskeyFault =
   | PasskeyFailure["reason"]
@@ -433,7 +434,8 @@ export type PasskeyFault =
   | "unverified"
   | "not_opening"
   | "not_fitting"
-  | "other_account";
+  | "other_account"
+  | "other_tab";
 
 export type Problem =
   /** No answer: offline, a dropped connection or a timeout. */

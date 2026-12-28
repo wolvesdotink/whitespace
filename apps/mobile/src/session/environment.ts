@@ -17,7 +17,7 @@ import { removeCopies, webRecordings } from "../recordings/webRecordings";
 import { storedNodes } from "../state/nodeChoices";
 import { storedOpened } from "../stories/opened";
 import { buildHubSettings, buildWebUrl, readHubConfig } from "./config";
-import type { SessionChannel, SessionEnvironment } from "./environment-types";
+import type { OneTab, SessionChannel, SessionEnvironment } from "./environment-types";
 import { IndexedDbMessageStore } from "./indexedDbMessages";
 import { IndexedDbSecretStore } from "./indexedDbStore";
 import { isReason, localStorageProgress, memoryProgress } from "./progress";
@@ -90,13 +90,26 @@ export async function askToPersist(
   }
 }
 
-/** None where the browser would refuse each one: without WebAuthn, or on another host than theirs. */
-function pagePasskeys(): { passkeys?: Passkeys } {
+/**
+ * None where the browser would refuse each one: without WebAuthn, or on another
+ * host than theirs. A browser with WebAuthn and without locks is older than
+ * the secret of a passkey.
+ */
+function pagePasskeys(): { passkeys?: Passkeys; oneTab?: OneTab } {
   if (typeof PublicKeyCredential === "undefined" || typeof location === "undefined") return {};
+  if (!("locks" in navigator)) return {};
   const host = passkeyHost(buildWebUrl());
   const here = location.hostname;
-  return here === host || here.endsWith(`.${host}`) ? { passkeys: browserPasskeys(host) } : {};
+  return here === host || here.endsWith(`.${host}`)
+    ? { passkeys: browserPasskeys(host), oneTab }
+    : {};
 }
+
+/** The browser gives the lock back when a tab closes or crashes. */
+const oneTab: OneTab = (run) =>
+  navigator.locks.request("whitespace.passkey", { ifAvailable: true }, async (lock) =>
+    lock === null ? null : run(),
+  );
 
 /** A `BroadcastChannel` between the tabs of this origin, where the browser has one. */
 export function broadcastChannel(): (SessionChannel & { close(): void }) | undefined {

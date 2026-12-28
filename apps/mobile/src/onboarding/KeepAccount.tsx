@@ -21,10 +21,6 @@ const TEXTS = {
   check: { title: "passkey.check.title", body: "passkey.check.body", press: "passkey.use.press" },
 } as const satisfies Record<Step, Record<"title" | "body" | "press", MessageId>>;
 
-/** Whether another passkey can help after `problem` with the one that the hub knows. */
-const helpsAnother = (problem: Problem | null) =>
-  problem?.kind === "passkey" && problem.why !== "not_fitting" && problem.why !== "already_there";
-
 type KeepAccountProps = {
   actions: SessionController;
   storageKept: boolean | null;
@@ -71,7 +67,7 @@ function KeepPasskey({
 }: KeepAccountProps & { setup: PasskeySetup; onWords: () => void }) {
   const intl = useIntl();
   const say = (id: MessageId) => intl.formatMessage({ id });
-  const [at, setAt] = useState<{ step: Step; problem: Problem | null } | null>(null);
+  const [at, setAt] = useState<(SetupState & { step: Step }) | null>(null);
   const [unread, setUnread] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(true);
   const running = useRef(false);
@@ -85,11 +81,11 @@ function KeepPasskey({
     try {
       const next = await run();
       if (next === null) return;
-      const { step, problem } = next;
+      const { step } = next;
       if (step === "saved" || step === "kept") {
         actions.passkeyDone(step);
         onDone?.();
-      } else setAt({ step, problem });
+      } else setAt({ ...next, step });
     } catch {
       const problem = { kind: "unexpected" } as const;
       if (at === null) setUnread(problem);
@@ -144,7 +140,7 @@ function KeepPasskey({
               disabled={busy}
             />
             <PillButton label={say("passkey.words")} onPress={onWords} disabled={busy} />
-            {at?.step === "check" && helpsAnother(at.problem) && (
+            {at?.another && (
               <PillButton
                 label={say("passkey.another")}
                 onPress={() => void go(() => setup.press("save"))}

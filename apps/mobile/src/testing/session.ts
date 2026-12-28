@@ -66,6 +66,7 @@ export type EnvironmentExtras = Partial<
     | "pickPhotos"
     | "encodePhoto"
     | "passkeys"
+    | "oneTab"
   >
 >;
 

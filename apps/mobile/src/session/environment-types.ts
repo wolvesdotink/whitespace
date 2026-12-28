@@ -127,6 +127,9 @@ export interface SessionChannel {
   listen(onChange: (ended?: Ended) => void): () => void;
 }
 
+/** Runs `run` while no other tab runs one, or resolves `null` at once if another does. */
+export type OneTab = <T>(run: () => Promise<T>) => Promise<T | null>;
+
 export type SessionEnvironment =
   | { readonly kind: "unavailable"; readonly reason: Unavailable }
   | {
@@ -164,6 +167,8 @@ export type SessionEnvironment =
       readonly hub: HubConfig;
       /** The passkeys of this device or browser. Without them the app offers the recovery phrase alone. */
       readonly passkeys?: Passkeys;
+      /** Keeps the tabs of a browser apart. Left out where the app runs once, as on a phone. */
+      readonly oneTab?: OneTab;
       /** The transport for every hub request, with a timeout. */
       readonly fetch: FetchFunction;
       /**
