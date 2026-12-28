@@ -7,6 +7,7 @@ mod common;
 #[path = "../../../ws-core/tests/support/site.rs"]
 mod site;
 
+mod books;
 mod goals;
 mod ledger;
 mod monthly;

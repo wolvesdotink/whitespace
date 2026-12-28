@@ -53,6 +53,7 @@ const SENTENCES: Record<StaffAction, AdminMessageId> = {
   transfers_suspend: "log.action.transfers_suspend",
   transfers_resume: "log.action.transfers_resume",
   payment_close: "log.action.payment_close",
+  books_read: "log.action.books_read",
   objection_read: "log.action.objection_read",
   objection_decide: "log.action.objection_decide",
   order_enter: "log.action.order_enter",

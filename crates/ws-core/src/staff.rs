@@ -299,6 +299,9 @@ pub enum StaffAction {
     TransfersResume,
     /// They noted that what the hub told staff of a payment is dealt with.
     PaymentClose,
+    /// A member who enters costs read the accounts of a month, which can show
+    /// what one recipient got.
+    BooksRead,
     /// They read an objection to a part of a collaboration, with the terms, the
     /// drafts and what both sides say.
     ObjectionRead,
@@ -371,6 +374,7 @@ impl StaffAction {
         StaffAction::TransfersSuspend,
         StaffAction::TransfersResume,
         StaffAction::PaymentClose,
+        StaffAction::BooksRead,
         StaffAction::ObjectionRead,
         StaffAction::ObjectionDecide,
         StaffAction::OrderEnter,
@@ -425,6 +429,7 @@ impl StaffAction {
             StaffAction::TransfersSuspend => "transfers_suspend",
             StaffAction::TransfersResume => "transfers_resume",
             StaffAction::PaymentClose => "payment_close",
+            StaffAction::BooksRead => "books_read",
             StaffAction::ObjectionRead => "objection_read",
             StaffAction::ObjectionDecide => "objection_decide",
             StaffAction::OrderEnter => "order_enter",
@@ -468,6 +473,9 @@ pub enum StaffResource {
     /// A year, its four decimal digits two to a byte: 2026 is `20 26`, so the
     /// hex the log answers reads as the year.
     Year([u8; 2]),
+    /// A month, the four digits of its year and the two of its own two to a
+    /// byte: January 2026 is `20 26 01`.
+    Month([u8; 3]),
     /// A collection of posts, by its 16-byte id.
     Collection([u8; 16]),
     /// A post in a collection, see [`collection_post`](Self::collection_post).
@@ -491,7 +499,7 @@ impl StaffResource {
 
     /// The id's bytes: 16 for a staff id, a case id, an order id, an account id,
     /// a payment id, a collection id or an objection id, 49 for a post in a collection, 32 for a
-    /// key id, 8 for a server, 2 for a year, 1 (a zero byte) for the ledger.
+    /// key id, 8 for a server, 2 for a year, 3 for a month, 1 (a zero byte) for the ledger.
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             StaffResource::Staff(staff) => staff.as_bytes(),
@@ -505,6 +513,7 @@ impl StaffResource {
             StaffResource::Server(server) => server,
             StaffResource::Ledger => &[0],
             StaffResource::Year(digits) => digits,
+            StaffResource::Month(digits) => digits,
             StaffResource::Account(account) => account.as_bytes(),
         }
     }
@@ -556,6 +565,7 @@ impl StaffAction {
             | StaffAction::TransfersSuspend
             | StaffAction::TransfersResume
             | StaffAction::PaymentClose
+            | StaffAction::BooksRead
             | StaffAction::ObjectionRead
             | StaffAction::ObjectionDecide => Permission::EnterCosts,
             StaffAction::CollectionOpen

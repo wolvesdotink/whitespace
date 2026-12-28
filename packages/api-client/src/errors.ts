@@ -968,6 +968,7 @@ export const paymentProblemCodes = [
   "part_not_found",
   "part_paid",
   "parts_limit_reached",
+  "month_not_over",
 ] as const;
 
 /** A `code` of the payments module, for every route under `/payments` but the webhook. */

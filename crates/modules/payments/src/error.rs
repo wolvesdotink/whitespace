@@ -39,6 +39,7 @@ pub(crate) enum Code {
     PartNotFound,
     PartPaid,
     PartsLimitReached,
+    MonthNotOver,
 }
 
 impl From<crate::Error> for Failure {
@@ -105,6 +106,7 @@ impl RefusalCode for Code {
             Self::PartNotFound => "part_not_found",
             Self::PartPaid => "part_paid",
             Self::PartsLimitReached => "parts_limit_reached",
+            Self::MonthNotOver => "month_not_over",
         }
     }
 
@@ -136,6 +138,7 @@ impl RefusalCode for Code {
             | Self::GoalWordsRemoved
             | Self::PartPaid
             | Self::PartsLimitReached
+            | Self::MonthNotOver
             | Self::SupportClosed => StatusCode::CONFLICT,
             Self::PaymentsOff | Self::ProviderUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         }

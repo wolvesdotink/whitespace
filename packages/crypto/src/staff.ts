@@ -774,6 +774,14 @@ export class StaffClient {
     });
   }
 
+  /**
+   * `GET /payments/books/{month}`: the accounts of `month`, `YYYY-MM`, and its
+   * commission by country. Each read writes `books_read` to the staff log.
+   */
+  monthBooks(month: string, signal?: AbortSignal): Answer<"get", "/payments/books/{month}"> {
+    return this.#client.get("/payments/books/{month}", { path: { month }, ...withSignal(signal) });
+  }
+
   /** `GET /collaborations/objections`: the objections that wait for staff. Requires `enter_costs`, as the next two. */
   objections(signal?: AbortSignal): Answer<"get", "/collaborations/objections"> {
     return this.#client.get("/collaborations/objections", withSignal(signal));

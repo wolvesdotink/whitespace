@@ -57,7 +57,11 @@ async function open(...rows: Partial<MonthlySupport>[]) {
 
 const over = { next_charge_at: null, ended_at: NOON + 9 * DAY } as const;
 it.each<[Partial<MonthlySupport>, string[], RegExp]>([
-  [{}, ["on February 14, 2027.", "keeps €0.86. That is its commission of 8.25%"], /stopped|ended/],
+  [
+    {},
+    ["on February 14, 2027.", "keeps €0.86. That is its commission of 8.25%, any VAT included."],
+    /stopped|ended/,
+  ],
   [{ goal: "ended" }, [en["money.monthly.goalEnded"]], /stopped/],
   [
     { next_charge_at: null },

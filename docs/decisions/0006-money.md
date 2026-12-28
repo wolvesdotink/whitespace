@@ -281,7 +281,7 @@ The costs module sets the rate once a quarter (docs/PLAN.md, "Commission at cost
 - The commission is taken from the gross amount, and the provider's fee passes through at cost.
 - The first quarters sit at the ceiling, with the gap shown as founder funding.
 
-**VAT on the commission** is a question for the tax adviser. The hub stores each recipient's country, and the provider has whether they are a business and their VAT ID (section 10), so that either answer can be built.
+**VAT on the commission** is a question for the tax adviser. [0014](0014-vat-on-the-commission.md) has a design for each answer. The hub stores each recipient's country, and the provider has whether they are a business and their VAT ID (section 10), so that either answer can be built.
 
 ## 7. Onboarding to receive
 
@@ -344,7 +344,7 @@ Whether erasure and the retention duty can both be met is a question for the law
 |---|---|---|
 | Country | The person names it once, and it opens the account at the provider | Checks it |
 | Private person or business | Only whether the recipient is an organisation | Has it, `business_type` of the account |
-| VAT ID | Nothing | Has it if the recipient gave one. Not verified: whether its interface shows the number or only that there is one |
+| VAT ID | Nothing | Has it if the recipient gave one, and shows us only that there is one ([0014](0014-vat-on-the-commission.md), section 1) |
 | Name, address, date of birth, tax number, bank account | Nothing | Has them |
 | Each charge, fee, commission, refund and dispute | The ledger | On the platform's account, so not in the recipient's papers |
 | Each transfer and reversal | The ledger | On the recipient's account too |
