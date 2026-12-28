@@ -44,7 +44,7 @@ impl Table {
         let mut tx = self.site.pool.begin().await.unwrap();
         let draft = ContentId::from_text(draft).unwrap();
         let (state, at) = (self.state(), UnixTime::from_secs(START));
-        let live = DraftRecords.draft_goes_live(&state, &mut tx, &draft, None, at);
+        let live = DraftRecords.draft_goes_live(&state, &mut tx, &draft, None, at, false);
         assert_eq!(live.await.unwrap(), GoesLive::Live { paid_by: None });
         tx.commit().await.unwrap();
     }
@@ -168,7 +168,7 @@ async fn a_publication_and_a_new_draft_at_once_take_turns(pool: PgPool) {
             if stored {
                 let at = UnixTime::from_secs(START);
                 let state = table.state();
-                let live = DraftRecords.draft_goes_live(&state, &mut tx, &id, None, at);
+                let live = DraftRecords.draft_goes_live(&state, &mut tx, &id, None, at, false);
                 assert_eq!(live.await.unwrap(), GoesLive::Live { paid_by: None });
                 tx.commit().await.unwrap();
             } else {

@@ -492,6 +492,7 @@ it("offers no approval of what it cannot show, and no more rounds than agreed", 
     }),
   );
   expect(await screen.findByText(en["collaborations.draft.notWhole"])).toBeOnTheScreen();
+  expect(screen.getByText(en["collaborations.draft.notShown"])).toBeOnTheScreen();
   expect(screen.getByText(en["collaborations.error.noRounds"])).toBeOnTheScreen();
   for (const name of ["approve", "askChanges"] as const)
     expect(screen.queryByRole("button", { name: en[`collaborations.draft.${name}`] })).toBeNull();

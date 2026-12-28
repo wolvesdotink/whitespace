@@ -1,6 +1,7 @@
-// The one owner of the list while the Payments section is open, and of the
-// payment left last, so the list can put focus back on its row.
+// The one owner of the two lists while the Payments section is open, and of the
+// payment or objection left last, so a list can put focus back on its row.
 
+import type { ApiFailure, components } from "@whitespace/api-client";
 import type { StaffClient } from "@whitespace/crypto";
 import {
   createContext,
@@ -19,19 +20,23 @@ import { type Row, rowsOf } from "./words";
 /** The most rows the hub answers. */
 const MOST = 100;
 
-export type Cases =
+interface Rows<R> {
+  readonly rows: readonly R[];
+  /** Whether the hub can have more than it answered. */
+  readonly full: boolean;
+}
+
+export type List<R> =
   | { readonly kind: "loading" }
   | { readonly kind: "refused"; readonly refusal: Refusal }
-  | {
-      readonly kind: "ready";
-      readonly rows: readonly Row[];
-      /** Whether the hub can have more than it answered. */
-      readonly full: boolean;
-    };
+  | ({ readonly kind: "ready" } & Rows<R>);
+
+type ObjectionRow = components["schemas"]["CollaborationObjectionSummary"];
 
 interface CasesContext {
-  readonly cases: Cases;
-  /** Reads the list again, which shows as it was until the answer. `true` once it is new. */
+  readonly cases: List<Row>;
+  readonly objections: List<ObjectionRow>;
+  /** Reads both lists again, which show as they were until the answers. `true` once both are new. */
   reload(): Promise<boolean>;
   readonly left: RefObject<string | null>;
 }
@@ -44,32 +49,60 @@ export function useCases(): CasesContext {
   return cases;
 }
 
-export function CasesProvider({ client, children }: { client: StaffClient; children: ReactNode }) {
+/** What `read` answers, read once and again with each call of the function beside it. */
+function useList<R>(
+  read: () => Promise<{ readonly ok: true; readonly data: Rows<R> } | ApiFailure>,
+) {
   const { readMe } = useDevice();
-  const [cases, setCases] = useState<Cases>({ kind: "loading" });
-  const left = useRef<string | null>(null);
+  const [list, setList] = useState<List<R>>({ kind: "loading" });
   // Counts the reads: the answer of an overtaken one is dropped.
   const reads = useRef(0);
   const reload = useCallback(async () => {
     reads.current += 1;
-    const read = reads.current;
-    const answer = await client.paymentCases();
-    if (read !== reads.current) return false;
+    const own = reads.current;
+    const answer = await read();
+    if (own !== reads.current) return false;
     if (answer.ok) {
-      const { cases: found } = answer.data;
-      setCases({ kind: "ready", rows: rowsOf(found), full: found.length >= MOST });
+      setList({ kind: "ready", ...answer.data });
     } else {
       const refusal = refusalOf(answer.error);
-      setCases({ kind: "refused", refusal });
+      setList({ kind: "refused", refusal });
       if (readsMeAgain(refusal)) void readMe();
     }
     return answer.ok;
-  }, [client, readMe]);
+  }, [read, readMe]);
   useEffect(() => {
     void reload();
     return () => {
       reads.current += 1;
     };
   }, [reload]);
-  return <Context.Provider value={{ cases, reload, left }}>{children}</Context.Provider>;
+  return [list, reload] as const;
+}
+
+export function CasesProvider({ client, children }: { client: StaffClient; children: ReactNode }) {
+  const left = useRef<string | null>(null);
+  const [cases, readCases] = useList(
+    useCallback(async () => {
+      const answer = await client.paymentCases();
+      if (!answer.ok) return answer;
+      const { cases: found } = answer.data;
+      return { ok: true, data: { rows: rowsOf(found), full: found.length >= MOST } };
+    }, [client]),
+  );
+  const [objections, readObjections] = useList(
+    useCallback(async () => {
+      const answer = await client.objections();
+      if (!answer.ok) return answer;
+      const { objections: rows } = answer.data;
+      return { ok: true, data: { rows, full: rows.length >= MOST } };
+    }, [client]),
+  );
+  const reload = useCallback(async () => {
+    const read = await Promise.all([readCases(), readObjections()]);
+    return read.every(Boolean);
+  }, [readCases, readObjections]);
+  return (
+    <Context.Provider value={{ cases, objections, reload, left }}>{children}</Context.Provider>
+  );
 }

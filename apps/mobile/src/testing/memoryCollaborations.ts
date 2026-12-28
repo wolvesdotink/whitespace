@@ -277,6 +277,34 @@ function memorySide(
           if (part !== undefined) part.money = "returned";
         },
       ),
+    objectToPart: (request, key, text) =>
+      write(
+        "objectToPart",
+        `POST /collaborations/requests/${request}/objections ${key} ${text}`,
+        () => {
+          const part = parts.get(request)?.parts.find((one) => one.key === key);
+          if (part === undefined) return;
+          const objected_at = 1_800_000_000;
+          const [answer_by, decide_by] = [objected_at + 7 * 86_400, objected_at + 14 * 86_400];
+          part.money = "objected";
+          part.object_until = null;
+          part.objection = { text, objected_at, answer_by, decide_by };
+          const [draft] = part.drafts;
+          if (draft !== undefined && draft.live_at == null)
+            stand(draft.id, { answer: "objected", answered_at: objected_at });
+        },
+      ),
+    answerObjection: (request, key, text) =>
+      write(
+        "answerObjection",
+        `POST /collaborations/requests/${request}/objections/answer ${key} ${text}`,
+        () => {
+          const objection = parts.get(request)?.parts.find((one) => one.key === key)?.objection;
+          if (objection == null) return;
+          objection.statement = text;
+          objection.stated_at = 1_800_000_000;
+        },
+      ),
     readDraft: async ({ request, draft, author }) => {
       hub.requests.push(`GET /collaborations/requests/${request}/drafts/${draft} by ${author}`);
       const read = drafts.get(draft);

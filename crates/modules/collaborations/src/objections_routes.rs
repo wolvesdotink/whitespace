@@ -23,7 +23,9 @@ use ws_protocol::terms::PartKind;
 use crate::drafts_routes::{CollaborationDraft, CollaborationParts, draft_view, read};
 use crate::error::{Code, Failure};
 use crate::objections::{self, Case, Decision, Objection};
+use crate::partnership_routes::CollaborationMonthPost;
 use crate::routes::ORGANISATION;
+use crate::submitted::Submitted;
 use crate::terms_routes::{
     CollaborationSide, CollaborationVersion, malformed, request_id, version_view,
 };
@@ -68,7 +70,8 @@ pub(crate) fn without_body() -> OpenApiRouter<AppState> {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CollaborationObjectionInput {
     /// The key of the part, 64 lowercase hex digits, as
-    /// `GET /collaborations/requests/{id}/parts` has it.
+    /// `GET /collaborations/requests/{id}/parts` has it, or the `id` of a month in
+    /// `GET /collaborations/requests/{id}/partnership`.
     pub part: String,
     /// What the side says, 1 to 2000 grapheme clusters. It cannot be changed.
     pub text: String,
@@ -158,6 +161,22 @@ pub struct CollaborationObjectionDraft {
     pub post: Option<String>,
     /// The story envelope, in base64url without padding, while the hub keeps it.
     pub story: Option<String>,
+    /// What the envelope says, and what it says about its photos, videos and
+    /// recordings. Null without one. The hub vouches for it: the answer lacks what
+    /// a viewer needs to verify a draft.
+    pub words: Option<String>,
+}
+
+/// The month of a partnership that an objection is about.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CollaborationObjectionMonth {
+    /// When it began, in seconds since the Unix epoch.
+    pub begins_at: i64,
+    /// When it ended.
+    pub ends_at: Option<i64>,
+    /// What counts for it, the newest first. The terms say what it owes. The hub
+    /// keeps no copy of a story after its day.
+    pub posts: Vec<CollaborationMonthPost>,
 }
 
 /// Everything that staff read to decide about an objection.
@@ -178,6 +197,12 @@ pub struct CollaborationObjectionCase {
     pub terms: Option<CollaborationVersion>,
     /// Which of their parts it is, from 0. Null if it stands in none.
     pub index: Option<usize>,
+    /// The last day of the part, in days since the Unix epoch, if the bank of
+    /// whoever paid moved it, also once it is over. Null if the day in the terms
+    /// counts.
+    pub last_day: Option<u32>,
+    /// The month of the partnership that it is. Null for a part.
+    pub month: Option<CollaborationObjectionMonth>,
     /// The drafts of the part, the newest first.
     pub drafts: Vec<CollaborationObjectionDraft>,
     /// What both sides say.
@@ -215,7 +240,7 @@ pub(crate) fn objection_view(
     }
 }
 
-fn case_view(case: Case) -> CollaborationObjectionCase {
+fn case_view(case: Case) -> Result<CollaborationObjectionCase, Failure> {
     let named = |side: Option<AccountId>| side.map(|account| hex(account.as_bytes()));
     let [first, second] = case.sides.map(named);
     let drafts = case.drafts.into_iter().map(|(draft, content)| {
@@ -223,13 +248,14 @@ fn case_view(case: Case) -> CollaborationObjectionCase {
             let content = content.as_ref().filter(|content| content.kind() == kind);
             content.map(|content| URL_SAFE_NO_PAD.encode(content.as_bytes()))
         };
-        CollaborationObjectionDraft {
+        Ok::<_, Failure>(CollaborationObjectionDraft {
             draft: draft_view(draft),
             post: envelope(PartKind::Post),
             story: envelope(PartKind::Story),
-        }
+            words: content.as_ref().map(Submitted::words).transpose()?,
+        })
     });
-    CollaborationObjectionCase {
+    Ok(CollaborationObjectionCase {
         request: hex(&case.objection.request),
         part: hex(&case.objection.part),
         first,
@@ -237,10 +263,18 @@ fn case_view(case: Case) -> CollaborationObjectionCase {
         payer: case.objection.by.into(),
         terms: case.terms.map(version_view),
         index: case.index,
-        drafts: drafts.collect(),
+        last_day: case.last_day,
+        month: case
+            .month
+            .map(|(month, posts)| CollaborationObjectionMonth {
+                begins_at: month.begins_at,
+                ends_at: month.ends_at,
+                posts: posts.iter().map(CollaborationMonthPost::from).collect(),
+            }),
+        drafts: drafts.collect::<Result<_, _>>()?,
         objection: objection_view(case.objection, case.decide_by),
         can_decide: case.is_ready,
-    }
+    })
 }
 
 /// A text of a side or of staff.
@@ -266,8 +300,9 @@ fn input(signed: &SignedRequest) -> Result<([u8; 32], String), Failure> {
 /// Object to a part.
 ///
 /// The side that paid for it does it within seven days after the part went live,
-/// or to a draft that waits for it once it can ask for no more changes. The money
-/// waits until staff decide. An objection cannot be taken back. A repeat with the
+/// or to a draft that waits for it once it can ask for no more changes. For a month
+/// of a partnership the seven days begin when it is over. The money waits until
+/// staff decide. An objection cannot be taken back. A repeat with the
 /// same text changes nothing.
 #[utoipa::path(
     post,
@@ -398,7 +433,7 @@ async fn read_collaboration_objection(
 ) -> Result<Json<CollaborationObjectionCase>, Failure> {
     let id = objection_id(path)?;
     let case = objections::read(&state, staff.caller(), &id).await?;
-    Ok(Json(case_view(case)))
+    Ok(Json(case_view(case)?))
 }
 
 /// Decide about an objection. Requires `enter_costs`.

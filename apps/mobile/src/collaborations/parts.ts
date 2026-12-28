@@ -1,6 +1,6 @@
 import type { CollaborationTerms, TermsPart, VerifiedFigures } from "@whitespace/crypto";
 import type { AccountApi, Outcome } from "../session/controller";
-import type { PartDraft, PartMoney } from "./api";
+import type { PartDraft, PartMoney, PartObjection } from "./api";
 import { readShown, type Shown } from "./TermsScreen";
 import { samePart } from "./TermsText";
 import { today } from "./termsDraft";
@@ -8,6 +8,8 @@ import { today } from "./termsDraft";
 /** A part of the terms that hold, with how far it is. */
 export type PartShown = {
   readonly part: TermsPart;
+  /** The last day that counts, in days since 1970: the bank of whoever paid can move the one in the terms. */
+  readonly lastDay: number;
   /** Who pays for the parts with a price. */
   readonly payment: CollaborationTerms["payment"];
   /** Its place in the terms that hold, from 0. */
@@ -20,6 +22,11 @@ export type PartShown = {
   readonly rounds: number;
   /** Where its money is, or `null` without a price. */
   readonly money: PartMoney | null;
+  /** What the hub calls it, or `null` without a price. */
+  readonly key: string | null;
+  /** Until when the side that reads can object to it once it is live, in seconds, otherwise `null`. */
+  readonly objectUntil: number | null;
+  readonly objection: PartObjection | null;
   /** Its drafts, the newest first. */
   readonly drafts: readonly PartDraft[];
   /** The numbers that the hub signed for the newest, `null` without a record. */
@@ -59,19 +66,30 @@ export async function readParts(
     if ((stand.value.holds ?? null) !== holds) continue;
     const { verifyFigures } = api.collaborations;
     const parts = (terms?.parts ?? []).map((part, at): PartShown => {
-      const { drafts = [], money = null } = stand.value.parts[at] ?? {};
+      const {
+        drafts = [],
+        money = null,
+        key = null,
+        object_until: objectUntil = null,
+        objection = null,
+        last_day: moved = null,
+      } = stand.value.parts[at] ?? {};
       const author = terms?.accounts[part.by] ?? "";
       const [newest] = drafts;
       const record = newest?.figures_record ?? null;
       const asked = drafts.filter(({ answer }) => answer === "changes").length;
       return {
         part,
+        lastDay: moved ?? part.lastDay,
         payment: terms?.payment ?? null,
         at,
         isOwn: part.by === side,
         author,
         rounds: Math.max(0, (terms?.changeRounds ?? 0) - asked),
         money,
+        key,
+        objectUntil,
+        objection,
         drafts,
         figures:
           newest === undefined || record === null
@@ -94,7 +112,7 @@ export async function readParts(
 }
 
 /** Whether the last day of the part is over, so that nobody submits another draft. */
-export const isLate = ({ part }: PartShown) => part.lastDay < today();
+export const isLate = ({ lastDay }: PartShown) => lastDay < today();
 
 /** For how many days after its approval a draft keeps its part open. The hub has it as `DAYS_TO_PUBLISH`. */
 const DAYS_TO_PUBLISH = 3;
@@ -106,6 +124,26 @@ export function isHeldByDraft({ drafts: [newest] }: PartShown): boolean {
   const until = (newest.answered_at ?? 0) + DAYS_TO_PUBLISH * 86_400;
   return newest.answer !== "changes" && until * 1000 > Date.now();
 }
+
+/**
+ * Whether the side that reads paid for the part and can object to it: to one
+ * that is live, for as long as the hub says, or to a draft that waits, once it
+ * can ask for no more changes.
+ */
+export function mayObject({ isOwn, money, objectUntil, rounds, drafts }: PartShown): boolean {
+  if (objectUntil !== null) return objectUntil * 1000 > Date.now();
+  const [newest] = drafts;
+  const isWaiting = newest !== undefined && newest.answer == null && newest.live_at == null;
+  return !isOwn && (money === "paid" || money === "disputed") && rounds === 0 && isWaiting;
+}
+
+/** Whether the side that reads delivers the part and can still answer the objection to it. */
+export const mayAnswer = ({ isOwn, money, objection }: PartShown): boolean =>
+  isOwn &&
+  money === "objected" &&
+  objection !== null &&
+  objection.stated_at == null &&
+  objection.answer_by * 1000 > Date.now();
 
 /** Whether its author can publish `draft`: the other side approved it, and it is not public. */
 export const isApproved = ({ answer, live_at }: PartDraft): boolean =>

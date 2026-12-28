@@ -774,6 +774,39 @@ export class StaffClient {
     });
   }
 
+  /** `GET /collaborations/objections`: the objections that wait for staff. Requires `enter_costs`, as the next two. */
+  objections(signal?: AbortSignal): Answer<"get", "/collaborations/objections"> {
+    return this.#client.get("/collaborations/objections", withSignal(signal));
+  }
+
+  /**
+   * `GET /collaborations/objections/{id}`: an objection with what both sides
+   * agreed, showed and said. Each read writes `objection_read` to the staff log.
+   */
+  objection(id: string, signal?: AbortSignal): Answer<"get", "/collaborations/objections/{id}"> {
+    return this.#client.get("/collaborations/objections/{id}", {
+      path: { id },
+      ...withSignal(signal),
+    });
+  }
+
+  /**
+   * `POST /collaborations/objections/{id}/decision`: sends the money of the part
+   * out or back, for good. The same member sending the same decision again
+   * changes nothing.
+   */
+  decideObjection(
+    id: string,
+    decision: components["schemas"]["CollaborationDecisionInput"],
+    signal?: AbortSignal,
+  ): Answer<"post", "/collaborations/objections/{id}/decision"> {
+    return this.#client.post("/collaborations/objections/{id}/decision", {
+      path: { id },
+      body: decision,
+      ...withSignal(signal),
+    });
+  }
+
   /**
    * `GET /costs/entries`: a page of the ledger's entries of `month`,
    * `YYYY-MM`, after the page whose `next_after` is `after`, if given.

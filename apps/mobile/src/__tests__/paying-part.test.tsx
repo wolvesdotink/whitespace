@@ -1,12 +1,15 @@
 // The money of a part with a price: who can pay for it and when, what they
-// read before, and what each side reads when it is paid or came back.
+// read before, and what each side reads when it is paid or came back. And an
+// objection to it, from the text of the one side to the decision of staff.
 
 import { createApiClient } from "@whitespace/api-client";
 import type { CollaborationTerms, TermsRead } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
+import { Stack } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { AppState, Linking } from "react-native";
 import FromProviderRoute from "../app/from-provider/support";
+import ObjectionRoute from "../app/request-objection/[request]";
 import type { DraftRead, PartMoney, PartsStand } from "../collaborations/api";
 import { DraftScreen } from "../collaborations/DraftScreen";
 import { PartDraftScreen } from "../collaborations/PartDraftScreen";
@@ -27,6 +30,7 @@ const en = MESSAGES.en;
 const MIRA = "b".repeat(32);
 const NORTH = "c".repeat(32);
 const REQUEST = "1".repeat(32);
+const KEY = "5".repeat(64);
 const NOTICE = { entity: "Mira North", address: "1 Quay Street", contact: "+49 421 555" };
 const PAGE = "https://provider.example/pay/1";
 const PAY = "Pay €1,234.50";
@@ -70,6 +74,8 @@ function hub(
     removed = false,
     isGone = false,
     alike = 1,
+    rounds = 2,
+    stage = {},
   }: {
     /** The role of the reader in the organisation that pays, or `null` for who delivers. */
     role?: Role | null;
@@ -80,12 +86,16 @@ function hub(
     isGone?: boolean;
     /** How many such parts the terms have. */
     alike?: number;
+    /** How many rounds of changes the terms have. */
+    rounds?: number;
+    /** What else the hub says of the part. */
+    stage?: Partial<PartsStand["parts"][number]>;
   } = {},
 ) {
   const second = role === null ? OWN : MIRA;
   const termsOf = (number: number, price: number): CollaborationTerms => ({
     ...{ termsIdText: "", requestText: REQUEST, number, title: "Night Shift", agreed: "" },
-    ...{ owner: "first", answerDays: 3, changeRounds: 2, publicDays: 30, sharesFigures: true },
+    ...{ owner: "first", answerDays: 3, changeRounds: rounds, publicDays: 30, sharesFigures: true },
     accounts: { first: NORTH, second },
     parts: Array.from({ length: alike }, () => {
       return { kind: "post", by: "second", lastDay: LAST_DAY, shows: "The loft.", price };
@@ -107,7 +117,7 @@ function hub(
     organisations: { first: true, second: false },
   });
   const stand = (holds: number, money: PartMoney): PartsStand => {
-    const parts = Array.from({ length: alike }, () => ({ drafts, money }));
+    const parts = Array.from({ length: alike }, () => ({ drafts, money, key: KEY, ...stage }));
     return { paid_work_open: isOpen, holds, parts };
   };
   const terms = new Map([[REQUEST, read(3, 123_450)]]);
@@ -340,6 +350,9 @@ it.each<[PartMoney, string]>([
   ["not_paid", en["collaborations.error.partNotPaid"]],
   ["disputed", en["collaborations.error.partDisputed"]],
   ["returned", en["collaborations.error.partOver"]],
+  ["objected", en["collaborations.error.partObjected"]],
+  // Also after an objection to a draft, which then never goes live.
+  ["released", en["collaborations.error.partDone"]],
 ])("opens no form for the draft of a part that is %s", async (money, words) => {
   const { api } = hub(money, { role: null });
   await renderScreens(api, {
@@ -408,7 +421,12 @@ it.each<[string, Parameters<typeof hub>[1], number, boolean]>([
   ["later than that", { drafts: [approvedAt(1)] }, -4, true],
   ["after changes were asked for", { drafts: [changes] }, -1, true],
   ["once the request was removed", { removed: true }, -1, true],
-  ["once it is live", { drafts: [{ ...approvedAt(0), live_at: at(0) }] }, -5, false],
+  [
+    "once it is live",
+    { drafts: [{ ...approvedAt(0), live_at: at(0) }], stage: { object_until: at(7) } },
+    -5,
+    false,
+  ],
   ["for who delivers", { role: null }, -1, false],
 ])("offers the money back only where the part cannot come: %s", async (_, of, days, isOffered) => {
   daysBefore(days);
@@ -425,12 +443,30 @@ it("offers no draft of a paid part whose last day is over", async () => {
   expect(screen.queryByRole("link", { name: en["collaborations.parts.write"] })).toBeNull();
 });
 
+it("goes by the last day that the bank of the payer moved", async () => {
+  daysBefore(-1);
+  const stage = { last_day: LAST_DAY + 2 };
+  await open(hub("paid", { stage }));
+  expect(await says()).not.toHaveTextContent(/its last day is over/);
+  expect(screen.queryByRole("button", { name: TAKE })).toBeNull();
+  await screen.unmount();
+  await open(hub("paid", { role: null, stage }));
+  expect(
+    await screen.findByRole("link", { name: en["collaborations.parts.write"] }),
+  ).toBeOnTheScreen();
+});
+
 it.each<[Role | null, RegExp, RegExp]>([
   ["admin", /until January 20, 2027.*it goes to .*Mira/, /done, and its money goes to .*Mira/],
-  [null, /until January 20, 2027.*it goes to your side/, /done, and its money goes to your side/],
-])("says where the money of a live part goes, and when: %s", async (role, waits, gone) => {
+  [
+    null,
+    /7 days after everybody can read this part.*it goes to your side/,
+    /done, and its money goes to your side/,
+  ],
+])("says where the money of a live part goes: %s", async (role, waits, gone) => {
   const drafts = [{ ...approvedAt(-4), live_at: at(-3) }];
-  await open(hub("paid", { role, drafts }));
+  const stage = role === null ? {} : { object_until: at(4) };
+  await open(hub("paid", { role, drafts, stage }));
   expect(await says()).toHaveTextContent(waits);
   await screen.unmount();
   // The hub forgets the draft later. The part is done all the same.
@@ -450,6 +486,200 @@ it("says that the money can be the reason why an approved draft is not published
   const question = within(await screen.findByTestId("confirm"));
   await fireEvent.press(question.getByRole("button", { name: en["collaborations.draft.publish"] }));
   expect(await screen.findByText(en["collaborations.error.partMoneyAway"])).toBeOnTheScreen();
+});
+
+const live = { ...approvedAt(-4), live_at: at(-3) };
+/** An objection from two days before the last day of the part. */
+const objection = {
+  ...{ text: "The label is missing.", objected_at: at(-2) },
+  ...{ answer_by: at(5), decide_by: at(60) },
+};
+const answered = { ...objection, statement: "It stands above the text.", stated_at: at(-1) };
+const objects = () => screen.findByTestId("part-objection");
+
+/** Opens the parts, with the form that a side writes in one step further. */
+const openBoth = ({ api, organisation }: ReturnType<typeof hub>, url?: string) => {
+  mockSignedIn.mockReturnValue(api);
+  const screens = {
+    // As in the app, a screen stays below the one it leads to.
+    _layout: () => <Stack />,
+    index: () => <PartsScreen {...{ api, organisation }} request={REQUEST} />,
+    "request-objection/[request]": ObjectionRoute,
+    "request-draft/[request]": () => (
+      <DraftScreen {...{ api, organisation }} request={REQUEST} draft="draft-1" />
+    ),
+  };
+  return renderScreens(api, screens, url);
+};
+const follow = async (name: string) => fireEvent.press(await screen.findByRole("link", { name }));
+
+it("lets an admin of the payer object once, after a question, to a live part that is gone", async () => {
+  daysBefore(2);
+  const drafts = [{ ...live, gone_at: at(-2) }];
+  const memory = hub("paid", { role: "admin", drafts, stage: { object_until: at(4) } });
+  await openBoth(memory);
+  expect(await screen.findByTestId("part-state")).toHaveTextContent(
+    /not been public since January 14, 2027/,
+  );
+  expect(await objects()).toHaveTextContent(/you can object until January 20, 2027/);
+  await follow(en["collaborations.objection.object"]);
+  await fireEvent.changeText(await screen.findByTestId("objection-text"), "The label is missing. ");
+  await press(en["collaborations.objection.send"]);
+  const question = screen.getByTestId("confirm-question");
+  for (const words of [
+    /only text .*cannot change it, add to it or take it back\. .*Mira.* reads it/,
+    /Mira.* can then answer once, within 7 days/,
+    /no decision 83 days after the payment, it goes back to .*Studio North/,
+    /still go to court/,
+  ])
+    expect(question).toHaveTextContent(words);
+  expect(question).not.toHaveTextContent(/draft/);
+  const sent = `POST /collaborations/requests/${REQUEST}/objections ${KEY} The label is missing. for ${NORTH}`;
+  expect(memory.requests).not.toContain(sent);
+  await press(en["collaborations.objection.send"]);
+  await waitFor(() => expect(screen.queryByTestId("objection-text")).toBeNull());
+  expect(await objects()).toHaveTextContent(
+    /You objected.*The label is missing\..*Mira.* can answer/,
+  );
+  expect(memory.requests).toContain(sent);
+  expect(screen.queryByRole("link", { name: en["collaborations.objection.object"] })).toBeNull();
+});
+
+it("does not take a live part for a draft once the hub hides its drafts", async () => {
+  daysBefore(2);
+  const memory = hub("paid", { removed: true, stage: { object_until: at(4) } });
+  await openBoth(memory, `/request-objection/${REQUEST}?part=${KEY}`);
+  await fireEvent.changeText(await screen.findByTestId("objection-text"), "The label is missing.");
+  await press(en["collaborations.objection.send"]);
+  expect(screen.getByTestId("confirm-question")).not.toHaveTextContent(/draft/);
+});
+
+it("lets the payer object to a draft once it can ask for no more changes, and shows it on the draft", async () => {
+  const memory = hub("paid", { drafts: [waiting], rounds: 0 });
+  await openBoth(memory, "/request-draft/1");
+  await follow(en["collaborations.objection.object"]);
+  await fireEvent.changeText(await screen.findByTestId("objection-text"), "Another harbour.");
+  await press(en["collaborations.objection.send"]);
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(
+    /Nobody can publish the draft any more, even if the money goes to .*Mira/,
+  );
+  await press(en["collaborations.objection.send"]);
+  expect(await screen.findByText(/You objected to the draft on/)).toBeOnTheScreen();
+  expect(screen).toHavePathname("/request-draft/1");
+  expect(screen.queryByRole("button", { name: en["collaborations.draft.approve"] })).toBeNull();
+});
+
+it("lets who delivers read the objection and answer it once", async () => {
+  daysBefore(1);
+  const memory = hub("objected", { role: null, drafts: [live], stage: { objection } });
+  await openBoth(memory);
+  expect(await objects()).toHaveTextContent(
+    /Studio North.* objected.*The label is missing\..*You can answer until January 21, 2027.*no decision by March 17, 2027/,
+  );
+  await follow(en["collaborations.objection.answer"]);
+  expect(await screen.findByText("The label is missing.")).toBeOnTheScreen();
+  await fireEvent.changeText(screen.getByTestId("objection-text"), "It stands above the text.");
+  await press(en["collaborations.objection.sendAnswer"]);
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(
+    /to your side or back to .*Studio North.*no decision by March 17, 2027/,
+  );
+  await press(en["collaborations.objection.sendAnswer"]);
+  await waitFor(() => expect(screen.queryByTestId("objection-text")).toBeNull());
+  expect(await objects()).toHaveTextContent(/You answered.*It stands above the text\./);
+  expect(memory.requests).toContain(
+    `POST /collaborations/requests/${REQUEST}/objections/answer ${KEY} It stands above the text.`,
+  );
+  expect(screen.queryByRole("link", { name: en["collaborations.objection.answer"] })).toBeNull();
+});
+
+it("keeps what a side wrote when the answer is lost, also while it goes on writing", async () => {
+  daysBefore(2);
+  const memory = hub("paid", { drafts: [live], stage: { object_until: at(4) } });
+  memory.queue("objectToPart", refused({ kind: "unreachable" }));
+  await openBoth(memory);
+  await follow(en["collaborations.objection.object"]);
+  await fireEvent.changeText(await screen.findByTestId("objection-text"), "The label is missing.");
+  await press(en["collaborations.objection.send"]);
+  // Without a line, the page cannot read the part again either.
+  memory.queue("readParts", refused({ kind: "unreachable" }));
+  await press(en["collaborations.objection.send"]);
+  await screen.findByTestId("change-failed");
+  expect(screen.getByTestId("objection-text")).toHaveDisplayValue("The label is missing.");
+  // The next letter clears the failure. The page still has no fresh answer.
+  await fireEvent.changeText(screen.getByTestId("objection-text"), "The label is missing!");
+  expect(screen.queryByTestId("change-failed")).toBeNull();
+  expect(screen.getByTestId("objection-text")).toHaveDisplayValue("The label is missing!");
+  await press(en["collaborations.objection.send"]);
+  await press(en["collaborations.objection.send"]);
+  await waitFor(() => expect(screen.queryByTestId("objection-text")).toBeNull());
+  expect(memory.requests.filter((request) => request.includes("/objections "))).toHaveLength(2);
+});
+
+const decision = { reason: "The label is there.", decided_at: at(1) };
+it.each<[string, Parameters<typeof hub>, RegExp]>([
+  [
+    "the money went out",
+    [
+      "released",
+      { stage: { objection: { ...answered, decision: { ...decision, outcome: "released" } } } },
+    ],
+    /that the money goes to .*Mira.*The label is there\./,
+  ],
+  [
+    "it went back",
+    [
+      "returned",
+      {
+        role: null,
+        stage: { objection: { ...answered, decision: { ...decision, outcome: "returned" } } },
+      },
+    ],
+    /that the money goes back to .*Studio North.*The label is there\./,
+  ],
+  [
+    "nobody decided",
+    ["returned", { stage: { objection: { ...answered, decide_by: null } } }],
+    /went back to .*Studio North.* without a decision/,
+  ],
+  [
+    "no answer came",
+    ["objected", { stage: { objection: { ...objection, answer_by: at(-1) } } }],
+    /Mira.* did not answer by/,
+  ],
+  [
+    "the text is hidden",
+    ["objected", { role: null, stage: { objection: { ...answered, text: null } } }],
+    /Studio North.* objected to this part on January 14, 2027:What .*Studio North.* wrote about this part is not shown/,
+  ],
+])("says what became of an objection: %s", async (_, of, words) => {
+  daysBefore(0);
+  await openBoth(hub(...of));
+  expect(await objects()).toHaveTextContent(words);
+  expect(await objects()).toHaveTextContent(/still go to court/);
+  expect(screen.queryByRole("link", { name: /object/i })).toBeNull();
+});
+
+it.each<[string, Parameters<typeof hub>[0], Parameters<typeof hub>[1], string | null]>([
+  [
+    "seven days after the publication",
+    "released",
+    { drafts: [live] },
+    en["collaborations.objection.over"],
+  ],
+  ["while the hub withholds the part", "paid", { drafts: [live] }, null],
+  ["while changes can be asked for", "paid", { drafts: [waiting] }, null],
+  ["before there is a draft", "paid", { rounds: 0 }, null],
+  ["for who delivers", "paid", { role: null, drafts: [waiting], rounds: 0 }, null],
+])("offers no objection %s", async (_, money, of, words) => {
+  const memory = hub(money, of);
+  await openBoth(memory);
+  await says();
+  expect(screen.queryByTestId("part-objection")?.props["children"] ?? null).toEqual(words);
+  await screen.unmount();
+  await openBoth(memory, `/request-objection/${REQUEST}?part=${KEY}`);
+  const refusal = of?.role === null ? "objectionGone" : "cannotObject";
+  expect(await screen.findByText(en[`collaborations.error.${refusal}`])).toBeOnTheScreen();
+  expect(screen.queryByTestId("objection-text")).toBeNull();
 });
 
 it("comes back from the provider to the part, and after a support to the payment", async () => {

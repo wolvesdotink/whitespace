@@ -5,12 +5,12 @@ use std::collections::HashMap;
 
 use sqlx::PgConnection;
 use ws_core::{
-    AgreedParts, AppState, BasisPoints, KeyDirectory, LookupFuture, PaidPart, PaidWorkOpen,
-    PartMoney, PartName, PartStage, PartToPay, PartsMoney, ProjectFounding, ProjectsOpen,
-    SignedRequest, begin_write,
+    AgreedParts, AppState, BasisPoints, KeyDirectory, LookupFuture, OBJECT_FOR, PaidPart,
+    PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay, PartsMoney, ProjectFounding,
+    ProjectsOpen, SignedRequest, begin_write,
 };
 use ws_crypto::ContentHash;
-use ws_protocol::terms::{Side, Terms};
+use ws_protocol::terms::{Part, Side, Terms};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use crate::drafts::{DAY, PartKey, keys, part_of};
@@ -99,21 +99,75 @@ pub(crate) async fn paid(
     Ok(paid.into_iter().map(|part| (part.key, part)).collect())
 }
 
-/// Moves the money of the part `key` with the part that goes live, if `terms`
-/// say that it has a price, and takes the project public, as both sides signed: now,
-/// or on the day that its members were told.
+/// The last day of `part` as it counts at `now`, in days since the Unix epoch.
+/// It waits while the money waits and the bank of whoever paid asks for it: it
+/// moves by each day that begins meanwhile.
+pub(crate) fn last_day(part: &Part, paid: Option<&PaidPart>, now: UnixTime) -> u64 {
+    let waits = paid.filter(|paid| paid.stage == PartStage::Waits);
+    let since = waits.and_then(|paid| paid.asks_since);
+    let asks = since.map_or(0, |since| {
+        (now.as_secs() / DAY).saturating_sub(since.unsigned_abs() / DAY)
+    });
+    let asked = paid.map_or(0, |paid| paid.asked_days);
+    u64::from(part.last_day)
+        .saturating_add(asked.into())
+        .saturating_add(asks)
+}
+
+/// The last day of `part` at `now` if the bank of whoever paid moved it.
+pub(crate) fn moved_day(part: &Part, paid: Option<&PaidPart>, now: UnixTime) -> Option<u32> {
+    let day = u32::try_from(last_day(part, paid, now)).ok()?;
+    (day != part.last_day).then_some(day)
+}
+
+/// When each part of `request` went live, by its [`of_money`](PartKey::of_money).
+pub(crate) async fn live_parts(
+    conn: &mut PgConnection,
+    request: &[u8; 16],
+) -> Result<HashMap<[u8; 32], i64>, Failure> {
+    let live: Vec<([u8; 32], i16, i64)> = sqlx::query_as(
+        "SELECT part, nth, live_at FROM collaborations.drafts
+         WHERE request = $1 AND live_at IS NOT NULL",
+    )
+    .bind(&request[..])
+    .fetch_all(conn)
+    .await?;
+    let live = live.into_iter();
+    Ok(live
+        .map(|(words, nth, at)| (PartKey { words, nth }.of_money(), at))
+        .collect())
+}
+
+/// Until when the side that paid can object to `paid`, which went live at `live`,
+/// if it did. The money of a part that the hub withholds since then waits, and its
+/// days begin only once everybody can read it. The side that paid must not read
+/// that, so they count from the publication too.
+pub(crate) fn object_until(paid: &PaidPart, live: Option<i64>) -> Option<i64> {
+    match paid.stage {
+        PartStage::Waits => live.map(|at| at.saturating_add(OBJECT_FOR)),
+        PartStage::Live => paid.until,
+        PartStage::Objected | PartStage::Done | PartStage::Back => None,
+    }
+}
+
+/// Moves the money of the paid part `key` with the part that goes live, and takes
+/// the project public, as both sides signed: now, or on the day that its members
+/// were told. The money of one `is_withheld` waits until everybody can read it.
 /// Answers `false` if the money is not there, and then nothing changed.
 pub(crate) async fn go_live(
     state: &AppState,
     conn: &mut PgConnection,
     request: &[u8; 16],
-    (terms, key): (&Terms, PartKey),
+    key: PartKey,
+    is_withheld: bool,
 ) -> Result<bool, Failure> {
-    if part_of(terms, &key).is_none_or(|part| part.price.is_none()) {
-        return Ok(true);
-    }
     let (money, key) = (money(state)?, key.of_money());
-    if !money.move_to(conn, request, &key, PartStage::Live).await? {
+    let to = if is_withheld {
+        PartStage::Waits
+    } else {
+        PartStage::Live
+    };
+    if !money.move_to(conn, request, &key, to).await? {
         return Ok(false);
     }
     let project: Option<[u8; 16]> =
@@ -218,21 +272,25 @@ pub(crate) async fn take_back(
         "The terms that hold have no such part for the caller to pay.",
     ))?;
     let stages = stages(state, &mut tx, request, &terms).await?;
-    let stage = stages.get(&key.of_money()).map(|part| part.stage);
-    if let Some(PartStage::Live | PartStage::Done) = stage {
-        return Err(Failure::refuse(Code::PartLive, "This part is live."));
-    }
-    if stage == Some(PartStage::Objected) {
-        return Err(objected());
-    }
+    let money = stages.get(&key.of_money());
     let directory = state
         .key_directory()
         .ok_or(Failure::Internal("the app has no key directory"))?;
     let now = directory.peek_hub_clock(&mut tx).await?;
     let newest = newest_drafts(&mut tx, request, now).await?;
+    let (live, holds) = newest.get(&key).copied().unwrap_or_default();
+    match money.map(|part| part.stage) {
+        Some(PartStage::Objected) => return Err(objected()),
+        // The money of one that the hub withholds waits, and only its author reads that.
+        Some(PartStage::Waits) if !live => {}
+        Some(PartStage::Waits | PartStage::Live | PartStage::Done) => {
+            return Err(Failure::refuse(Code::PartLive, "This part is live."));
+        }
+        Some(PartStage::Back) | None => {}
+    }
     // After a removal nobody answers or publishes a draft.
-    let holds = newest.get(&key).is_some_and(|(_, holds)| *holds) && !removed;
-    if holds || u64::from(paid.last_day) >= now.as_secs() / DAY {
+    let holds = holds && !removed;
+    if holds || last_day(paid, money, now) >= now.as_secs() / DAY {
         return Err(Failure::refuse(
             Code::PartOpen,
             "The part can still come: its last day is not over, or a draft waits or was approved in the last days.",

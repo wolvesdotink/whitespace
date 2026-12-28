@@ -14,6 +14,7 @@ use ws_protocol::{AccountId, ContentId, UnixTime};
 use crate::answers::Answer;
 use crate::drafts::{DAY, PartKey, keys, part_of, read_id, stamp};
 use crate::error::Failure;
+use crate::objections::WAITS_FOR;
 use crate::prices;
 use crate::store::{Others, id, published};
 use crate::submitted::Submitted;
@@ -121,12 +122,14 @@ pub(crate) async fn lock_story(
 /// story ends, but not whom it mentions: the mentioned person can take their name
 /// out of the story, and only there. The post or the story keeps who paid, since
 /// this record goes before it.
+/// The hub looks after a part with a price, see [`watch`](crate::shown::watch).
 pub(crate) async fn go_live(
     state: &AppState,
     conn: &mut PgConnection,
     draft: &ContentId,
     story: Option<&ContentId>,
     at: UnixTime,
+    is_withheld: bool,
 ) -> Result<GoesLive, Failure> {
     let draft = draft.to_bytes();
     let (request, words, nth): ([u8; 16], [u8; 32], i16) = sqlx::query_as(
@@ -139,7 +142,8 @@ pub(crate) async fn go_live(
     let (_, terms) = held(conn, &request)
         .await?
         .ok_or(Failure::Internal("a part goes live without terms"))?;
-    if !prices::go_live(state, conn, &request, (&terms, key)).await? {
+    let is_paid = part_of(&terms, &key).is_some_and(|part| part.price.is_some());
+    if is_paid && !prices::go_live(state, conn, &request, key, is_withheld).await? {
         return Ok(GoesLive::NotPaid);
     }
     // The numbers of a story are final at its end, and gone afterwards.
@@ -151,7 +155,7 @@ pub(crate) async fn go_live(
         "UPDATE collaborations.drafts SET live_at = $2, figures_due = $4, story_id = $5,
              envelope = CASE WHEN kind = $3 THEN envelope END,
              manifest_id = CASE WHEN kind = $3 THEN manifest_id END,
-             mention = NULL
+             mention = NULL, is_watched = $6, gone_at = CASE WHEN $7 THEN $2 END
          WHERE content_id = $1",
     )
     .bind(&draft[..])
@@ -159,10 +163,11 @@ pub(crate) async fn go_live(
     .bind(i16::from(PartKind::Story.code()))
     .bind(stamp(at.saturating_add(figures_after))?)
     .bind(story.map(|story| story.to_bytes().to_vec()))
+    .bind(is_paid)
+    .bind(is_paid && is_withheld)
     .execute(conn)
     .await?;
-    let has_price = part_of(&terms, &key).is_some_and(|part| part.price.is_some());
-    let payment = terms.fields().payment.filter(|_| has_price);
+    let payment = terms.fields().payment.filter(|_| is_paid);
     let paid_by = payment.map(|payment| terms.account(payment.payer));
     Ok(GoesLive::Live { paid_by })
 }
@@ -239,12 +244,9 @@ pub(crate) async fn has_open_part(
     let mut parts = keys(&terms).into_iter().zip(&terms.fields().parts);
     Ok(parts.any(|(key, part)| {
         let (live, holds) = newest.get(&key).copied().unwrap_or_default();
-        let has_ended = || {
-            let paid = stages.get(&key.of_money());
-            paid.is_some_and(|paid| paid.stage != PartStage::Waits)
-        };
-        let is_over = live || part.price.is_some() && has_ended();
-        !is_over && (holds || u64::from(part.last_day) >= today)
+        let paid = stages.get(&key.of_money()).filter(|_| part.price.is_some());
+        let is_over = live || paid.is_some_and(|paid| paid.stage != PartStage::Waits);
+        !is_over && (holds || prices::last_day(part, paid, now) >= today)
     }))
 }
 
@@ -252,7 +254,8 @@ pub(crate) async fn has_open_part(
 type Forgotten = ([u8; 16], [u8; 16], i16, Option<Vec<u8>>);
 
 /// Forgets the content of old drafts that did not go live and of stories that
-/// ran long ago, and releases their manifests.
+/// ran long ago, and releases their manifests. One to which the side that paid
+/// objected stays while staff can decide.
 pub(crate) async fn forget_old_drafts(state: &AppState) -> Result<(), Failure> {
     let directory = state
         .key_directory()
@@ -261,6 +264,7 @@ pub(crate) async fn forget_old_drafts(state: &AppState) -> Result<(), Failure> {
         let mut tx = begin_write(state.pool()).await?;
         let now = directory.peek_hub_clock(&mut tx).await?.as_secs();
         let ran = UnixTime::from_secs(now.saturating_sub(KEEP_STORIES * DAY));
+        let since = UnixTime::from_secs(now.saturating_sub(WAITS_FOR));
         let today = now / DAY;
         let before = i64::try_from(today.saturating_sub(FORGET_AFTER)).unwrap_or(i64::MAX);
         let forgotten: Vec<Forgotten> = sqlx::query_as(
@@ -268,6 +272,10 @@ pub(crate) async fn forget_old_drafts(state: &AppState) -> Result<(), Failure> {
              FROM (SELECT content_id, manifest_id FROM collaborations.drafts
                    WHERE envelope IS NOT NULL
                      AND CASE WHEN live_at IS NULL THEN last_day < $1 ELSE live_at <= $3 END
+                     AND (answer IS DISTINCT FROM $4 OR NOT EXISTS (
+                         SELECT FROM collaborations.objections o
+                         WHERE o.request = drafts.request AND decided_at IS NULL
+                           AND objected_at > $5))
                    ORDER BY content_id LIMIT $2 FOR UPDATE SKIP LOCKED) old,
                   collaborations.requests r
              WHERE d.content_id = old.content_id AND r.id = d.request
@@ -276,6 +284,8 @@ pub(crate) async fn forget_old_drafts(state: &AppState) -> Result<(), Failure> {
         .bind(before)
         .bind(BATCH)
         .bind(stamp(ran)?)
+        .bind(Answer::Objected as i16)
+        .bind(stamp(since)?)
         .fetch_all(&mut *tx)
         .await?;
         if forgotten.is_empty() {

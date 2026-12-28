@@ -58,6 +58,14 @@ export function draftHref(request: string, draft: string, organisation: string |
   };
 }
 
+/** The form in which a side objects to the part that the hub calls `part`, or answers that. */
+export function objectionHref(request: string, part: string, organisation: string | null): Href {
+  return {
+    pathname: "/request-objection/[request]",
+    params: { request, part, ...(organisation !== null && { organisation }) },
+  };
+}
+
 /** The form that reports what the other side wrote in one request to the account, or to `organisation`. */
 export function reportRequestHref(request: string, organisation: string | null = null): Href {
   return {

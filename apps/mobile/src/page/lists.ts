@@ -82,16 +82,20 @@ function failed(problem: Problem, intl: IntlShape, onPress: () => void, disabled
   };
 }
 
-/** A post as a timeline entry, with its date in the person's language. */
+/**
+ * A post as a timeline entry, with its date in the person's language. `missing` stands for a
+ * part that the app does not show.
+ */
 export function postItem(
   post: Post,
   intl: IntlShape,
   extra: Pick<Extract<TimelineItem, { kind: "text" }>, "byline" | "menu"> = {},
+  missing = intl.formatMessage({ id: "timeline.unsupported" }),
 ): TimelineItem {
   switch (post.kind) {
     case "text": {
       const date = intl.formatDate(new Date(post.publishedAt * 1000), { dateStyle: "medium" });
-      const blocks = blocksOf(post.parts, intl);
+      const blocks = blocksOf(post.parts, missing);
       const advertising = advertisingOf(post, intl);
       const header = {
         date,
@@ -120,7 +124,7 @@ export function postItem(
 }
 
 /** The parts of a post in order, with images that follow each other as one run. */
-function blocksOf(parts: readonly PostPart[], intl: IntlShape): TimelineBlock[] {
+function blocksOf(parts: readonly PostPart[], missing: string): TimelineBlock[] {
   const blocks: TimelineBlock[] = [];
   for (const part of parts) {
     if (part.kind === "text") {
@@ -128,10 +132,7 @@ function blocksOf(parts: readonly PostPart[], intl: IntlShape): TimelineBlock[] 
       continue;
     }
     if (part.kind === "unsupported") {
-      blocks.push({
-        kind: "unsupported",
-        text: intl.formatMessage({ id: "timeline.unsupported" }),
-      });
+      blocks.push({ kind: "unsupported", text: missing });
       continue;
     }
     if (part.kind === "recording") {

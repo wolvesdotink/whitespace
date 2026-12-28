@@ -1,11 +1,10 @@
 import { Panel, PillButton, Text } from "@whitespace/ui";
-import { useFocusEffect } from "expo-router";
-import { type ReactNode, useCallback, useRef } from "react";
+import { type ReactNode, useCallback } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { useRead } from "../money/useRead";
+import { useRead, useReadOnReturn } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { BylineView } from "../page/Timeline";
 import { personByline } from "../people/PeopleList";
@@ -16,8 +15,9 @@ import { ActsFor } from "./ActsFor";
 import type { PartDraft } from "./api";
 import { FiguresOfPart } from "./FiguresOfPart";
 import { MoneyOfPart } from "./MoneyOfPart";
+import { ObjectionOfPart } from "./ObjectionOfPart";
 import { isApproved, isLate, type PartShown, readParts } from "./parts";
-import { draftHref, newDraftHref, requestsPath } from "./routes";
+import { draftHref, newDraftHref, objectionHref, requestsPath } from "./routes";
 import { type Shown, whoOf } from "./TermsScreen";
 import { PartWords, type Who } from "./TermsText";
 
@@ -46,13 +46,7 @@ export function PartsScreen({
     useCallback(() => readParts(api, request, organisation), [api, request, organisation]),
   );
   // Whoever comes back from the form reads what became of the part.
-  const opened = useRef(false);
-  useFocusEffect(
-    useCallback(() => {
-      if (opened.current) void again();
-      opened.current = true;
-    }, [again]),
-  );
+  useReadOnReturn(again);
   const read = answer?.ok ? answer.value : null;
   return (
     <ActionScreen testID="parts" back={leave}>
@@ -117,6 +111,15 @@ export function PartsScreen({
                     isBack={part.at === paidFor}
                   />
                 )}
+                objection={(other) => (
+                  <ObjectionOfPart
+                    shown={part}
+                    own={read.shown.own}
+                    other={other}
+                    number={read.parts.length > 1 ? part.at + 1 : null}
+                    write={linkTo(objectionHref(request, part.key ?? "", organisation))}
+                  />
+                )}
               />
             );
           })}
@@ -139,6 +142,7 @@ function Part({
   write,
   figures,
   money,
+  objection,
 }: {
   shown: PartShown;
   /** Its number, `null` for the only one. */
@@ -154,14 +158,17 @@ function Part({
   figures: (other: string) => ReactNode;
   /** What the page says of its price to whoever reads beside the other side of that name. */
   money: (other: string) => ReactNode;
+  /** What the page says of an objection to it to whoever reads beside the other side of that name. */
+  objection: (other: string) => ReactNode;
 }) {
   const intl = useIntl();
   const { part, payment, isOwn, money: stage, drafts } = shown;
   const name = who(part.by === "first" ? "second" : "first") ?? who(part.by) ?? "";
   const [draft] = drafts;
   // Before the payment nobody begins, nobody goes on while the payer's bank asks
-  // for the money, and once it went back the part is over.
-  const isStopped = stage === "not_paid" || stage === "disputed" || stage === "returned";
+  // for the money or staff decide about it, and once it went back the part is over.
+  const isStopped =
+    stage === "not_paid" || stage === "disputed" || stage === "objected" || stage === "returned";
   // Its money left, or no draft can come in time any more.
   const isDone = stage === "released" || (stage === "paid" && isLate(shown));
   const mayWrite =
@@ -179,6 +186,7 @@ function Part({
       )}
       <PartWords {...{ part, payment, who }} />
       {money(name)}
+      {objection(name)}
       {draft === undefined ? (
         !isHidden &&
         !isStopped &&
@@ -222,7 +230,7 @@ function Part({
 
 /** What became of a draft: whose answer it waits for, or what the answer was. */
 export function DraftState({
-  draft: { answer, answer_by, answered_at, note, live_at },
+  draft: { answer, answer_by, answered_at, note, live_at, gone_at },
   isOwn,
   who,
 }: {
@@ -238,8 +246,22 @@ export function DraftState({
   const isOver = answer_by * 1000 <= Date.now();
   if (live_at != null)
     return (
+      <View testID="part-state">
+        <Text>
+          {intl.formatMessage({ id: "collaborations.parts.live" }, { date: dateOf(live_at) })}
+        </Text>
+        {gone_at != null && (
+          <Text>
+            {intl.formatMessage({ id: "collaborations.parts.gone" }, { date: dateOf(gone_at) })}
+          </Text>
+        )}
+      </View>
+    );
+  const said = { by, who, date: dateOf(answered_at ?? answer_by) };
+  if (answer === "objected")
+    return (
       <Text testID="part-state">
-        {intl.formatMessage({ id: "collaborations.parts.live" }, { date: dateOf(live_at) })}
+        {intl.formatMessage({ id: "collaborations.parts.objected" }, said)}
       </Text>
     );
   if (answer == null)
@@ -251,7 +273,6 @@ export function DraftState({
         )}
       </Text>
     );
-  const said = { by, who, date: dateOf(answered_at ?? answer_by) };
   return (
     <View testID="part-state">
       <Text>

@@ -370,7 +370,12 @@ async fn decide(
     // a refusal commits.
     let live = match drafts.zip(draft) {
         Some((drafts, draft)) => {
-            let live = drafts.draft_goes_live(state, conn, draft, Some(&story_id), now);
+            let matched = match &manifest_id {
+                Some(id) => hub.manifests.matched_images(conn, id).await?,
+                None => Vec::new(),
+            };
+            let (story, is_withheld) = (Some(&story_id), !matched.is_empty());
+            let live = drafts.draft_goes_live(state, conn, draft, story, now, is_withheld);
             live.await?
         }
         None => GoesLive::Live { paid_by: None },

@@ -430,6 +430,13 @@ pub enum About {
         /// The request's id, 32 lowercase hex digits.
         request: String,
     },
+    /// A part that the caller paid for is not public any more. While its seven days
+    /// run the caller can object. One notification for the request. When it went
+    /// stands in `GET /collaborations/requests/{id}/parts`.
+    PartGone {
+        /// The request's id, 32 lowercase hex digits.
+        request: String,
+    },
     /// An organisation added the caller to the message thread of a request, and
     /// the caller hides being its member. So they belong to the thread only once
     /// they say so at
@@ -671,6 +678,9 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::PartnershipEnded(request) => About::PartnershipEnded {
             request: hex(&request),
         },
+        Subject::PartGone(request) => About::PartGone {
+            request: hex(&request),
+        },
         Subject::ThreadOffered(request) => About::ThreadOffered {
             request: hex(&request),
             organisation: (known.offered.iter())
@@ -737,10 +747,11 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `collaboration_requested`, `collaboration_accepted`, `terms_written`,
 /// `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
 /// `draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,
-/// `objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`, `support_received`, `support_given_back`,
+/// `objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,
+/// `part_gone`, `support_received`, `support_given_back`,
 /// `support_taken_back`, `monthly_charge_failed`, `monthly_ended`,
 /// `monthly_terms_changed` and `monthly_commission_changed`.
-/// Those from `comment_not_published` to `partnership_ended` are left out while the
+/// Those from `comment_not_published` to `part_gone` are left out while the
 /// comments, the mention, the follow, the invitation, the ownership, the announcement, the
 /// role or the request do not stand, a mention, a follow, an invitation and a request that
 /// waits for an answer also while a block stands between the caller and the

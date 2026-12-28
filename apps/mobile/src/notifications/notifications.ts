@@ -298,6 +298,7 @@ const COLLABORATION_KINDS: ReadonlyArray<[string, KindWords]> = [
     "partnership_ended",
     ofParts("notifications.partnershipEnded", "notifications.voice.partnershipEnded"),
   ],
+  ["part_gone", ofParts("notifications.partGone", "notifications.voice.partGone")],
   ...(MESSAGES_OFFERED ? [OFFERED_THREAD] : []),
 ];
 

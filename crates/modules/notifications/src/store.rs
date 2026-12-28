@@ -75,6 +75,7 @@ const PART_PAID: &str = "part_paid";
 const PART_RETURNED: &str = "part_returned";
 const PART_OBJECTED: &str = "part_objected";
 const OBJECTION_DECIDED: &str = "objection_decided";
+const PART_GONE: &str = "part_gone";
 
 /// The kinds of a partnership. One request makes one of each.
 const MONTH_OVER: &str = "month_over";
@@ -93,7 +94,7 @@ const COLLECTED: &str = "post_collected";
 
 /// The kinds under the bound for decisions that a list leaves out once what
 /// they say has ended.
-const ENDING: [&str; 20] = [
+const ENDING: [&str; 21] = [
     ANNOUNCED,
     PART_EXPECTED,
     KEY_SHARED,
@@ -111,6 +112,7 @@ const ENDING: [&str; 20] = [
     MONTH_OVER,
     MONTH_NOT_CHARGED,
     PARTNERSHIP_ENDED,
+    PART_GONE,
     PAYOUT_FAILED,
     LOGIN_OPEN,
     COLLECTED,
@@ -256,6 +258,9 @@ pub(crate) enum Subject {
     MonthNotCharged([u8; 16]),
     /// No month follows in the partnership of the request with this id.
     PartnershipEnded([u8; 16]),
+    /// A part that the account paid for, of the request with this id, is not
+    /// public any more.
+    PartGone([u8; 16]),
     /// An organisation added the account, who hides being its member, to the
     /// message thread of the request with this id.
     ThreadOffered([u8; 16]),
@@ -323,6 +328,7 @@ impl Subject {
             Self::MonthOver(_) => MONTH_OVER,
             Self::MonthNotCharged(_) => MONTH_NOT_CHARGED,
             Self::PartnershipEnded(_) => PARTNERSHIP_ENDED,
+            Self::PartGone(_) => PART_GONE,
             Self::ThreadOffered(_) => "thread_offered",
             Self::WebsiteUnproven(_) => "website_unproven",
             Self::VerificationEnded(_) => "verification_ended",
@@ -380,6 +386,7 @@ impl Subject {
             | Self::MonthOver(id)
             | Self::MonthNotCharged(id)
             | Self::PartnershipEnded(id)
+            | Self::PartGone(id)
             | Self::ThreadOffered(id)
             | Self::WebsiteUnproven(id)
             | Self::VerificationEnded(id) => id,
@@ -449,6 +456,7 @@ impl Subject {
             MONTH_OVER => Self::MonthOver,
             MONTH_NOT_CHARGED => Self::MonthNotCharged,
             PARTNERSHIP_ENDED => Self::PartnershipEnded,
+            PART_GONE => Self::PartGone,
             "thread_offered" => Self::ThreadOffered,
             "website_unproven" => Self::WebsiteUnproven,
             "verification_ended" => Self::VerificationEnded,
@@ -580,6 +588,7 @@ async fn add_on(
                           'part_paid', 'part_returned', 'part_objected',
                           'objection_decided',
                           'month_over', 'month_not_charged', 'partnership_ended',
+                          'part_gone',
                           'website_unproven', 'verification_ended')
              AND n.made_at < $5",
     )

@@ -27,6 +27,8 @@ export type TermsInput = components["schemas"]["CollaborationTermsInput"];
 export type PartsStand = components["schemas"]["CollaborationParts"];
 /** Where the money of a part with a price is. `returned`: it went back, or is about to, and the part is over. */
 export type PartMoney = components["schemas"]["CollaborationMoney"];
+/** What the side that paid for a part has against it, what the other side says, and what staff decided. */
+export type PartObjection = components["schemas"]["CollaborationObjection"];
 /** One draft of a part, without its content. */
 export type PartDraft = components["schemas"]["CollaborationDraft"];
 /** Which draft to read, and the side that delivers it. All three in hex. */
@@ -106,6 +108,13 @@ export interface CollaborationsApi {
    * is safe.
    */
   takeBackMoney(request: string, version: number, part: number): Promise<Outcome<null>>;
+  /**
+   * Objects to the part that the hub calls `part`, for which the own side paid.
+   * Nothing takes it back. The same words twice are safe.
+   */
+  objectToPart(request: string, part: string, text: string): Promise<Outcome<null>>;
+  /** Answers the objection of the other side, once. The same words twice are safe. */
+  answerObjection(request: string, part: string, text: string): Promise<Outcome<null>>;
   /** What one draft shows, checked on this device. A draft that is live has no content here. */
   readDraft(draft: DraftToRead): Promise<Outcome<DraftRead>>;
   /** Approves exactly this draft of the other side. Doing it twice is safe. */
@@ -295,6 +304,18 @@ function sideApi(hub: ApiClient, held: Held, organisation: string | null): Colla
       const body = { number, part };
       const path = "/collaborations/requests/{id}/parts/return";
       return done(await hub.post(path, { path: { id }, query, body }));
+    },
+    objectToPart: async (id, part, text) => {
+      const [path, body] = [{ id }, { part, text }];
+      return done(
+        await hub.post("/collaborations/requests/{id}/objections", { path, query, body }),
+      );
+    },
+    answerObjection: async (id, part, text) => {
+      const [path, body] = [{ id }, { part, text }];
+      return done(
+        await hub.post("/collaborations/requests/{id}/objections/answer", { path, query, body }),
+      );
     },
     readDraft: (draft) => held.readDraft(draft, organisation),
     approveDraft: async (id, draft) => {

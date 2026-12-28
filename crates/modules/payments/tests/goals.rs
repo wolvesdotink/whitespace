@@ -103,7 +103,7 @@ impl Hub {
         let set_up = sqlx::query(set_up).bind(&BEN.as_bytes()[..]);
         let set_up = set_up.bind(connected.as_str()).execute(&site.pool);
         set_up.await.unwrap();
-        let now = site.count("SELECT extract(epoch FROM now())::bigint");
+        let now = site.count("SELECT floor(extract(epoch FROM now()))::bigint");
         let now = now.await;
         provider.set_time(now);
         provider.move_balance(BalanceTransactionKind::TopUp, 1_000_000, Currency::Eur);

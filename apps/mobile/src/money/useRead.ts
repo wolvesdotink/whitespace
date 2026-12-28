@@ -1,3 +1,4 @@
+import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import type { Outcome } from "../session/controller";
@@ -29,4 +30,15 @@ export function useRead<T>(read: () => Promise<Outcome<T>>, front = true) {
     };
   }, [again, front]);
   return [answer, again] as const;
+}
+
+/** Reads `again` each time the person comes back to the screen from another one, such as a form. */
+export function useReadOnReturn(again: () => Promise<unknown>) {
+  const opened = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (opened.current) void again();
+      opened.current = true;
+    }, [again]),
+  );
 }
