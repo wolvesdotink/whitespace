@@ -39,6 +39,8 @@ export interface OwnComment {
 export interface PublishedComment {
   readonly comment: VerifiedComment;
   readonly publishedAt: number;
+  /** Also the hub's word: only the members of the project it was sent in read it. */
+  readonly membersOnly?: true;
 }
 
 /** A page of comments: those that passed, in the hub's order, and those that failed. */
@@ -436,7 +438,11 @@ export async function verifyComments(options: {
       requestedPost,
     });
     if (comment.commentIdText !== entry.comment_id) throw new Error("another comment id");
-    return Object.freeze({ comment, publishedAt: entry.published_at });
+    return Object.freeze({
+      comment,
+      publishedAt: entry.published_at,
+      ...(entry.members_only === true && { membersOnly: true }),
+    });
   };
   const { comments, failedIds } = await checkWithPins(
     options.client,

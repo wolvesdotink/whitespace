@@ -27,6 +27,9 @@ pub(crate) struct Shown {
     pub(crate) received_at: UnixTime,
     pub(crate) published_at: UnixTime,
     pub(crate) position: u64,
+    /// It was sent while the post stood in a private project, whose members
+    /// alone read it.
+    pub(crate) members_only: bool,
 }
 
 /// One page of the published comments of a post.
@@ -215,7 +218,7 @@ pub(crate) async fn mine(
 macro_rules! shown_columns {
     () => {
         "comment_id, account, envelope, record, signer_key_id, media_key_id,
-         received_at, published_at, position"
+         received_at, published_at, position, project IS NOT NULL"
     };
 }
 
@@ -253,11 +256,22 @@ type ShownRow = (
     i64,
     i64,
     i64,
+    bool,
 );
 
 fn shown(row: ShownRow) -> Result<Shown, Failure> {
-    let (comment_id, account, envelope, record, signer, media, received_at, published_at, position) =
-        row;
+    let (
+        comment_id,
+        account,
+        envelope,
+        record,
+        signer,
+        media,
+        received_at,
+        published_at,
+        position,
+        members_only,
+    ) = row;
     Ok(Shown {
         comment_id: text::id_from_db(&comment_id)?,
         account: text::account_from_db(&account)?,
@@ -268,6 +282,7 @@ fn shown(row: ShownRow) -> Result<Shown, Failure> {
         received_at: UnixTime::from_secs(text::u64_from_db(received_at)?),
         published_at: UnixTime::from_secs(text::u64_from_db(published_at)?),
         position: text::u64_from_db(position)?,
+        members_only,
     })
 }
 

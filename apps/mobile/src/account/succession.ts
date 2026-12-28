@@ -1,26 +1,13 @@
 import type { MessageId } from "@whitespace/i18n";
 import { isolate } from "../i18n/isolate";
-import type { AccountApi, Outcome } from "../session/controller";
-import type { Page } from "../state/pagedList";
+import type { AccountApi } from "../session/controller";
+import { readAll } from "../state/pagedList";
 import type { Line } from "../statements/sentences";
 
 const ORGANISATIONS_RULE: Line = { id: "deleteAccount.organisationsRule" };
 const PROJECTS_RULE: Line = { id: "deleteAccount.projectsRule" };
 /** What holds for everybody, said until the names are read. */
 export const SUCCESSION_RULES: readonly Line[] = [ORGANISATIONS_RULE, PROJECTS_RULE];
-
-/** Every page of `list`, or null when one of them cannot be read. */
-async function readAll<T>(list: (cursor: string | null) => Promise<Outcome<Page<T>>>) {
-  const all: T[] = [];
-  let cursor: string | null = null;
-  do {
-    const page: Outcome<Page<T>> = await list(cursor);
-    if (!page.ok) return null;
-    all.push(...page.value.items);
-    cursor = page.value.nextCursor;
-  } while (cursor !== null);
-  return all;
-}
 
 const naming = (id: MessageId, all: readonly { readonly name: string }[]): readonly Line[] => {
   const names = all.map(({ name }) => isolate(name)).join(", ");

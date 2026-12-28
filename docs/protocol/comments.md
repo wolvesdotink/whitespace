@@ -247,7 +247,8 @@ For each comment, the hub keeps outside the writer's signature:
 - for a comment sent back or held, the reason, a code from a closed set;
 - for a published, hidden or withheld comment, the publication time and its position among the comments of its post;
 - for a comment that replaced one sent back, the id of the one it replaced;
-- whether the post's author pinned it.
+- whether the post's author pinned it;
+- the private project the post stood in when the writer sent it, if it did. Then only the members of that project read the comment, also once the project is public.
 
 None of these are signed, and a viewer MUST NOT read them as part of what the writer signed. The publication time and the order are the hub's word, like the order of feeds (posts section 12.3).
 

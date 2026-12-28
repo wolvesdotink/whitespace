@@ -1373,6 +1373,7 @@
   "comments.notFound": "Whitespace hat keinen solchen Kommentar unter diesem Beitrag gefunden. Vielleicht wurde er gelöscht oder entfernt.",
   "comments.hiddenPostGone": "Diesen Beitrag gibt es auf Whitespace nicht mehr, oder du verwaltest seine Kommentare nicht.",
   "comments.membersOnly": "Diesen Beitrag und seine Kommentare sehen nur die Mitglieder des Projekts.",
+  "comments.forMembers": "Diesen Kommentar sehen nur die Mitglieder des Projekts. Er wurde geschrieben, als das Projekt noch privat war.",
   "comments.closed": "Wer den Beitrag geschrieben hat, hat Kommentare dazu abgestellt.",
   "comments.closedWaiting": "Dein Kommentar wartet, bis Kommentare wieder zugelassen werden.",
   "comments.unsent": "Dein Kommentar wurde nicht gesendet.",

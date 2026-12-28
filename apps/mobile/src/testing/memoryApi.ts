@@ -1463,15 +1463,16 @@ export function memoryApi(
       }
       return { ok: true, value: null };
     },
-    readComments: async (postId, cursor, signal) => {
+    readComments: async (postId, cursor, signal, asMember = false) => {
       if (!isPostId(postId)) return { ok: true, value: null };
-      requests.push(`GET /comments/by-post/${postId}`);
+      requests.push(`GET /comments/by-post/${postId}${asMember ? "/in-project" : ""}`);
       commentSignals.push(signal);
       const answer = queued<CommentsPage | null>("readComments");
       if (answer !== undefined) return answer;
       if (authorOfPost(postId) === undefined) return { ok: true, value: null };
       const shown = (state.comments.get(postId) ?? []).filter(
-        (comment) => !state.hiddenComments.has(comment.id),
+        ({ id, membersOnly = false }) =>
+          !state.hiddenComments.has(id) && (asMember || !membersOnly),
       );
       const { items, nextCursor } = page(shown, cursor);
       const commentsFrom = state.commentsFrom.get(postId);
