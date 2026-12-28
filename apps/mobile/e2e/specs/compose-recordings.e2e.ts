@@ -142,7 +142,8 @@ test("an upload whose line broke goes on from there, and one that the person tak
   const bar = page.getByRole("progressbar", { name: text("compose.upload.bar") });
 
   const breakOff = async () => {
-    await pick(page, "with_udta.mp4");
+    // A file of its own: of one that the storage has already, no bytes wait there.
+    await pick(page, "rotated.mp4");
     await words(page).fill("A test pattern moves.");
     await rights(page).click();
     await line("line-cut");

@@ -431,6 +431,19 @@ it("asks an owner to renew the right to post, and goes on where that broke off",
   expect(screen.queryByRole("button", { name: en["voice.renew"] })).toBeNull();
 });
 
+it("has an owner whose device has the main key and cannot post renew the right to post", async () => {
+  const { world, calls } = await open("owner", holding(["root"]));
+  expect(await screen.findByText(words("voice.renewsItself"))).toBeOnTheScreen();
+  calls.replace.mockImplementationOnce(async () => {
+    world.voice = DECIDES;
+    return { ok: true, value: "done" };
+  });
+  await press(en["voice.renew"]);
+  await answer(en["voice.renew"]);
+  expect(await screen.findByText(words("voice.can"))).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["voice.renew"] })).toBeNull();
+});
+
 it("says that another owner renewed the right to post first", async () => {
   const { world, calls } = await open("owner", DECIDES, [], undefined, { dueSince: DUE });
   calls.replace.mockImplementationOnce(async () => {
@@ -527,10 +540,11 @@ it("takes the page off the public once the owner read what stops, and has it bac
   const page = { legalNotice, website: "https://north.example", verifiedAt: 1 };
   const { memory } = await open("owner", holding(VOICE), [], undefined, { page });
   await press(en["organisation.takeOff"]);
-  const stops = ["Confirm", "Voice", "Support"] as const;
-  expect(screen.getByTestId("confirm-question")).toHaveTextContent(
-    stops.map((what) => words(`organisation.takeOff${what}`)).join("\n\n"),
-  );
+  const said = (...parts: readonly ("Confirm" | "Ends" | "Website" | "Voice" | "Support")[]) =>
+    parts.map((what) => words(`organisation.takeOff${what}`)).join("\n\n");
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(said("Confirm", "Ends"));
+  await answer(en["common.moreAbout"]);
+  expect(screen.getByText(said("Website", "Voice", "Support"))).toBeOnTheScreen();
   expect(memory.count("DELETE /organisations")).toBe(0);
   await answer(en["organisation.takeOff"]);
   expect(await screen.findByText(en["organisation.missingCheck"])).toBeOnTheScreen();

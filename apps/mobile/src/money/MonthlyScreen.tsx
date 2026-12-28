@@ -3,6 +3,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { type FocusTarget, focus } from "../components/focus";
+import { Opener } from "../components/Opener";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { formatRate } from "../costs/format";
 import { isolate } from "../i18n/isolate";
@@ -201,17 +202,6 @@ function NewTerms({ children, readAgreed }: { children: ReactNode; readAgreed: R
       <Opener label={intl.formatMessage({ id: "money.monthly.readAgreed" })}>
         <AgreedText read={readAgreed} />
       </Opener>
-    </>
-  );
-}
-
-/** A button that shows and hides `children` in place, which read what they need once they show. */
-function Opener({ label, children }: { label: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <PillButton label={label} expanded={open} onPress={() => setOpen(!open)} />
-      {open && children}
     </>
   );
 }
