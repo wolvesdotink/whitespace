@@ -260,6 +260,16 @@ describe("a comment that waits for review", () => {
     expect(card()).toBeNull();
   });
 
+  it("says no more that it stands further down once the list ends without it", async () => {
+    const memory = await reviewed("published");
+    await pass(3);
+    expect(card()).toBeOnTheScreen();
+    memory.world.comments.get(P)?.pop();
+    await press(en["comments.loadMore"]);
+    expect(await screen.findByText("No profile here.")).toBeOnTheScreen();
+    expect(card()).toBeNull();
+  });
+
   it("leaves the place above the list once the person read that it is published", async () => {
     await reviewed("published");
     await pass(3);

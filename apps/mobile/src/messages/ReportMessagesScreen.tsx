@@ -10,6 +10,7 @@ import { StateNotice, useStateOf } from "../people/FollowControl";
 import { nameOf } from "../people/PeopleList";
 import { useLeave } from "../people/useLeave";
 import { ReportScreen } from "../report/ReportScreen";
+import { keptReport } from "../report/report";
 import type { AccountApi, PublicProfile } from "../session/controller";
 import { problemOfThrown } from "../session/problems";
 import { storesFor } from "../state/accountStores";
@@ -94,6 +95,7 @@ export function ReportMessagesScreen({
   return (
     <ReportScreen
       subject={{ kind: "messages", account, conversation }}
+      kept={keptReport(api, `messages:${asked}`)}
       lostWords="report.messagesLost"
       onLeave={leave}
       api={{

@@ -4093,20 +4093,12 @@ export class SessionController {
             : { ok: false, problem: problemOf(error, "signed") };
         }
         if (answer.data.state !== "published") return { ok: true, value: null };
-        // The answer comes without key standings. The browser's cache can
-        // hold older ones than the device that signed.
-        const keys = await hub.get("/directory/accounts/{account}/key-standings", {
-          path: { account },
-          cache: "reload",
-          signal,
-        });
-        if (!keys.ok) return { ok: false, problem: problemOf(keys.error) };
         if (!live() || this.#othersPins !== viewer) return unexpected;
         try {
           const { comments } = env.core.verifyOwnComments({
             viewer,
             account,
-            directory: { hub_key_certificates: [], key_standings: keys.data.answers },
+            directory: answer.data.directory ?? { hub_key_certificates: [], key_standings: [] },
             // Only the comment asked for stands for it.
             entries: [{ ...answer.data, comment_id: commentId }],
           });

@@ -38,7 +38,11 @@ export type PageIds = Readonly<Record<PageKind, string | null>>;
 
 export const NO_WORDS: Words = { text: "", paidPartnership: false, photos: 0, sent: null };
 
-/** By `post`, `story`, or `comment:` and the id of the post it is for. */
+/**
+ * By `post`, `story`, `comment:` and the id of the post it is for, or
+ * `complaint:` and the id of the case about the person's own content. What
+ * they write about somebody else, in a report, is never here.
+ */
 export type Kept = Readonly<Record<string, Words>>;
 
 /** What the last run of the app did not finish. */
@@ -131,6 +135,14 @@ export class KeptWords {
 
   read(name: string): Words {
     return this.#all[name] ?? NO_WORDS;
+  }
+
+  /** The words kept under `name` as text alone. */
+  text(name: string) {
+    return {
+      read: () => this.read(name).text,
+      write: (text: string) => this.keep(name, { ...NO_WORDS, text }),
+    };
   }
 
   /**

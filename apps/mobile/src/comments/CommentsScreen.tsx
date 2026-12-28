@@ -107,6 +107,10 @@ export function commentList(
     if (!answer.ok) return answer;
     if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
     const { comments, pinned, failed, nextCursor, commentsFrom = "everyone" } = answer.value;
+    // The hub ends a page early where it may show none of a thousand comments.
+    if (comments.length === 0 && !pinned && !failed && nextCursor !== null) {
+      return readRows(nextCursor);
+    }
     // The list keeps the first row of an id, so the pinned comment does not
     // stand at its place as well.
     const rows = [...(pinned === undefined ? [] : [pinned]), ...comments].map(
@@ -590,6 +594,8 @@ export function CommentsScreen({
             )}
             {settled && !gone && !closed && above !== null && <CommentWriter mode={mode} />}
             {!gone &&
+              // On a list read to its end one that is not there is gone again.
+              !(snapshot.first.kind === "ready" && snapshot.more.kind === "end") &&
               own.published
                 .filter(({ id }) => !snapshot.items.some((entry) => entry.id === id))
                 .map(({ id, text }) => (

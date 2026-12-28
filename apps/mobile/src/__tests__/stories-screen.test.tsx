@@ -582,17 +582,34 @@ it("takes the reader's name out of a story after the question, keeps it when tha
   expect(memory.world.stories.get(B)).toMatchObject([{ mentioned: null }]);
 });
 
-it("begins a report of a story that mentions the reader with words about it", async () => {
+it("begins a report of a story that mentions the reader with words about it, and has what they wrote when they come back, until it is sent", async () => {
   const memory = memoryApi(world([{ ...FIRST, mentioned: OWN }]));
   mockApi = memory.api;
   await renderStories(memory, B, { "report/story/[story]": ReportStoryRoute });
-  await fireEvent.press(
-    await screen.findByRole("button", { name: `Report the story by ${inSentence("Aurelia")}` }),
-  );
-  await fireEvent.press(screen.getByRole("button", { name: en["report.open"] }));
-  expect(await screen.findByLabelText(en["report.explanation"])).toHaveDisplayValue(
-    `${en["report.mentionBegins"]} `,
-  );
+  const open = async () => {
+    await fireEvent.press(
+      await screen.findByRole("button", { name: `Report the story by ${inSentence("Aurelia")}` }),
+    );
+    await fireEvent.press(screen.getByRole("button", { name: en["report.open"] }));
+    return screen.findByLabelText(en["report.explanation"]);
+  };
+  const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
+  const begun = `${en["report.mentionBegins"]} `;
+  const field = await open();
+  expect(field).toHaveDisplayValue(begun);
+  await fireEvent.changeText(field, `${begun}I never met them.`);
+  await press(en["report.category.child_sexual_abuse"]);
+  await press(en["report.ground.illegal"]);
+  await fireEvent.press(screen.getByTestId("report-good-faith"));
+  await press(en["common.cancel"]);
+  expect(await open()).toHaveDisplayValue(`${begun}I never met them.`);
+  // They say again that it is true.
+  expect(screen.getByRole("button", { name: en["report.send"] })).toBeDisabled();
+  await fireEvent.press(screen.getByTestId("report-good-faith"));
+  await press(en["report.send"]);
+  await screen.findByTestId("report-result");
+  await press(en["common.back"]);
+  expect(await open()).toHaveDisplayValue(begun);
 });
 
 it.each(["closed", "covered"])(

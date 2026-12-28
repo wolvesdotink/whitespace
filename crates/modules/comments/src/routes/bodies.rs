@@ -108,6 +108,10 @@ pub struct OwnComment {
     /// the comment is published (after `appeal_upheld`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appeal: Option<Appeal>,
+    /// The directory answers for its signing key (section 9.1 of
+    /// docs/protocol/comments.md), in the answer for one comment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<CommentDirectory>,
 }
 
 /// Where a comment's appeal stands.
@@ -243,6 +247,7 @@ pub(super) fn own_view(own: &Own) -> Result<OwnComment, Failure> {
             Some(_) => None,
             None => None,
         },
+        directory: None,
     })
 }
 
