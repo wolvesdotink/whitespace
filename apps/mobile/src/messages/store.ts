@@ -2,8 +2,9 @@
 // that show them. `Messages` of the client core owns what they hold; this
 // loads it with the first page, asks the hub for new messages while a page is
 // open, and joins the direct chats with one person to one page. A group has a
-// page of its own.
+// page of its own, together with those that it took the place of.
 
+import { ApiProblem } from "@whitespace/api-client";
 import type {
   Conversation,
   Group,
@@ -11,6 +12,7 @@ import type {
   GroupResult,
   MessageLine,
   PhotoHalt,
+  Question,
 } from "@whitespace/crypto";
 import { graphemes } from "@whitespace/ui";
 import type { PostImage } from "../images/read";
@@ -54,6 +56,16 @@ export type Chat = {
   readonly unread: boolean;
   /** Whether it takes a message. */
   readonly live: boolean;
+  /** Whether it waits for the person to say if they go on in it. */
+  readonly asks?: true;
+};
+
+/** What the person has to read of a conversation before they say whether they go on in it. */
+export type Asking = Question & {
+  /** Whom it leaves out. */
+  readonly without: string | null;
+  /** Who changes the group, or `null` for nobody. Only if that is new. */
+  readonly founder?: string | null;
 };
 
 /** Why a group was not started or changed, and whom that concerns as far as it is known. */
@@ -62,6 +74,9 @@ export type GroupFailure = {
   readonly failed: Problem | GroupRefusal | "name" | "waiting";
   readonly accounts: readonly string[];
 };
+
+/** What to ask before a leave, see `ConversationStore.leaving`. */
+export type Leaving = { readonly others: number; readonly alone: boolean };
 
 export type OverState = Exclude<Conversation["state"], "new" | "open">;
 
@@ -73,7 +88,17 @@ type Place = { readonly conversation: string; readonly number: number };
 /** A line, or where a conversation ended, after its last line. */
 export type ThreadLine = { readonly key: string } & (
   | (MessageLine & Place & { readonly picture?: Picture })
-  | { readonly kind: "over"; readonly state: OverState }
+  | { readonly kind: "over"; readonly state: Exclude<OverState, "asking"> }
+  /**
+   * A new conversation took the place of the one before, `without` an account
+   * of it or nobody: on this device, or `restored` as another one went on.
+   */
+  | { readonly kind: "goesOn"; readonly without: string | null; readonly restored: boolean }
+  /**
+   * After the last line of a direct chat that works here, and in whose place
+   * another device began a new one: that device reads nothing here any more.
+   */
+  | { readonly kind: "moved" }
 );
 
 /** The photo of a line. */
@@ -102,8 +127,10 @@ export type Thread = {
   readonly lines: readonly ThreadLine[];
   /** Whether there are older lines. */
   readonly earlier: boolean;
-  /** The conversation that takes a message, or `null` without one. */
+  /** The conversation that takes a message, or `null` without one and while one asks. */
   readonly open: string | null;
+  /** The one that waits for the person to say if they go on in it, or `null`. */
+  readonly asking: string | null;
 };
 
 /** The most of a text that shows (messaging protocol, sections 9.2 and 13.2). */
@@ -129,12 +156,17 @@ export function shownText(text: string): string {
 
 export const isLive = ({ state }: Conversation) => state === "new" || state === "open";
 
+/** Whether a new conversation can take the place of one: this device cannot go on there. */
+export const isLost = ({ state }: Conversation) =>
+  state === "behind" || state === "stuck" || state === "restored";
+
+/** Whether it takes a message. The hub can still refuse one that takes the place of another. */
+const isWritable = ({ state, replaces }: Conversation) =>
+  state === "open" || (state === "new" && replaces === undefined);
+
 /** Why a conversation is over, or `null` while it goes on. */
 export const overOf = ({ state }: Conversation): OverState | null =>
   state === "new" || state === "open" ? null : state;
-
-/** On which page a conversation stands: the account of the other person, or the id of a group. */
-const placeOf = (one: Conversation) => one.with ?? one.id;
 
 /** The photo of a line for the store of images. Its message says nothing of its shape. */
 function pictureOf(
@@ -162,14 +194,19 @@ function pictureOf(
 /**
  * The people and the groups the account has messages with, the newest message
  * first. A group without a message comes before them while it takes one:
- * somebody else may have just brought the account in.
+ * somebody else may have just brought the account in. `placeOf` says on which
+ * page a conversation stands.
  */
-export function chatsOf(conversations: readonly Conversation[]): Chat[] {
+export function chatsOf(
+  conversations: readonly Conversation[],
+  placeOf: (one: Conversation) => string = (one) => one.with ?? one.id,
+): Chat[] {
   const chats = new Map<string, Chat>();
   for (const one of conversations) {
     const { group, at, unread } = one;
+    const asks = one.state === "asking";
     const nothing = group === null ? at === null : one.lines === 0 && !isLive(one);
-    if (nothing) continue;
+    if (nothing && !asks) continue;
     const place = placeOf(one);
     const known = chats.get(place);
     chats.set(place, {
@@ -178,9 +215,10 @@ export function chatsOf(conversations: readonly Conversation[]): Chat[] {
       at: known?.at == null ? at : Math.max(at ?? 0, known.at),
       unread: unread || known?.unread === true,
       live: isLive(one) || known?.live === true,
+      ...((asks || known?.asks) && { asks: true }),
     });
   }
-  const last = ({ at, live }: Chat) => at ?? (live ? Number.MAX_SAFE_INTEGER : 0);
+  const last = ({ at, live, asks }: Chat) => at ?? (live || asks ? Number.MAX_SAFE_INTEGER : 0);
   return [...chats.values()].sort((a, b) => last(b) - last(a));
 }
 
@@ -190,10 +228,13 @@ export function accountsIn(line: ThreadLine): readonly string[] {
     case "message":
     case "hidden":
       return [line.account];
+    case "goesOn":
+      return line.without === null ? [] : [line.without];
     case "devices":
       return [...line.added, ...line.removed].map(({ account }) => account);
     case "name":
     case "over":
+    case "moved":
       return [];
   }
 }
@@ -267,24 +308,52 @@ export class ConversationStore {
     return () => this.#listeners.delete(listener);
   };
 
+  /** The conversation that took the place of `id` for this device, if any. */
+  #next(id: string): Conversation | undefined {
+    return this.#snapshot.conversations.findLast(
+      (one) => one.replaces?.id === id && this.#messages?.before(one.id).includes(id),
+    );
+  }
+
+  /** The group in which `id` goes on for this device, or `id` itself. A page shows both as one. */
+  goesOnIn(id: string): string {
+    const next = this.#next(id);
+    return next === undefined ? id : this.goesOnIn(next.id);
+  }
+
+  /** On which page a conversation stands: the account of the other person, or the id of a group. */
+  readonly placeOf = (one: Conversation): string => one.with ?? this.goesOnIn(one.id);
+
+  /**
+   * Under which name something for `place` is kept, so that it stays when a
+   * group goes on in a new one. Of two that took the place of one group, only
+   * the one whose page shows it has what was written there.
+   */
+  #keptFor(place: string): string {
+    const known = this.#snapshot.conversations.some((one) => one.id === place);
+    const [oldest] = (known && this.#messages?.before(place)) || [];
+    return oldest !== undefined && this.goesOnIn(oldest) === place ? oldest : place;
+  }
+
   /** What a person began to write to an account or about a story, which outlives the page. */
   draftOf(name: string): string {
-    return this.#drafts.get(name) ?? "";
+    return this.#drafts.get(this.#keptFor(name)) ?? "";
   }
 
   /** Keeps `text` as what the person began to write. A field that shows it follows. */
   write(name: string, text: string): void {
-    if (text === "") this.#drafts.delete(name);
-    else this.#drafts.set(name, text);
+    if (text === "") this.#drafts.delete(this.#keptFor(name));
+    else this.#drafts.set(this.#keptFor(name), text);
     this.#heard();
   }
 
   photoOf(place: string): ChosenPhoto | null {
-    return this.#photos.get(place) ?? null;
+    return this.#photos.get(this.#keptFor(place)) ?? null;
   }
 
-  /** Makes the copy of `file` that goes with the next message to `place`. */
-  async choosePhoto(place: string, { name, blob }: PickedPhoto): Promise<void> {
+  /** Makes the copy of a file that goes with the next message on `page`. */
+  async choosePhoto(page: string, { name, blob }: PickedPhoto): Promise<void> {
+    const place = this.#keptFor(page);
     this.dropPhoto(place);
     const making: ChosenPhoto = { kind: "making" };
     this.#choose(place, making);
@@ -300,7 +369,8 @@ export class ConversationStore {
     }
   }
 
-  dropPhoto(place: string): void {
+  dropPhoto(page: string): void {
+    const place = this.#keptFor(page);
     const chosen = this.#photos.get(place);
     if (chosen?.kind === "ready") chosen.photo.release();
     this.#choose(place, null);
@@ -399,17 +469,23 @@ export class ConversationStore {
    */
   async read(place: string, most: number): Promise<Thread> {
     const messages = this.#ready();
-    const all = messages.conversations.filter((one) => placeOf(one) === place);
+    const all = messages.conversations.filter((one) => this.placeOf(one) === place);
     const lines: { readonly at: number; readonly line: ThreadLine }[] = [];
-    let open: string | null = null;
-    for (const { id, lines: last, state, group } of all) {
+    // The newest that takes a message, and the newest that asks.
+    const open = all.findLast((one) => isWritable(one) && !messages.moved(one.id))?.id ?? null;
+    const asking = all.findLast((one) => one.state === "asking")?.id ?? null;
+    const before = (one: Conversation) => messages.before(one.id);
+    /** When each ends. One that took the place of another begins no earlier than that. */
+    const ends = new Map<string, number>();
+    for (const one of [...all].sort((a, b) => before(a).length - before(b).length)) {
+      const { id, lines: last, group } = one;
       const from = Math.max(last - most + 1, 1);
       const read = await messages.lines(id, from, last);
       const photos = read.some((line) => line.kind === "message" && line.photo !== undefined);
       const loads = photos && (await this.#wroteIn(messages, id, last));
       // The hub's times and those of this device differ, and the order of a
       // conversation stands. So a line counts as no older than the one before it.
-      let at = 0;
+      let at = ends.get(before(one).at(-1) ?? "") ?? 0;
       for (const [n, line] of read.entries()) {
         at = Math.max(at, line.at);
         const place = { conversation: id, number: from + n };
@@ -420,9 +496,22 @@ export class ConversationStore {
             : line;
         lines.push({ at, line: { ...shown, ...place, key } });
       }
-      if (state === "new" || state === "open") open = id;
-      else if (last > 0 || group !== null)
-        lines.push({ at, line: { key: `${id}-over`, kind: "over", state } });
+      ends.set(id, at);
+      const over = overOf(one);
+      const next = this.#next(id);
+      // Only who wrote there has something that perhaps did not arrive.
+      if (messages.moved(id) && over === null && (await this.#wroteIn(messages, id, last))) {
+        lines.push({ at, line: { key: `${id}-moved`, kind: "moved" } });
+      }
+      if (over === null || over === "asking") continue;
+      // Nobody wrote there, and nothing stands before it.
+      if (last === 0 && group === null && before(one).length === 0) continue;
+      const without = next?.replaces?.without ?? null;
+      const end =
+        next === undefined
+          ? ({ kind: "over", state: over } as const)
+          : ({ kind: "goesOn", without, restored: next.restoredAsNext === true } as const);
+      lines.push({ at, line: { key: `${id}-over`, ...end } });
     }
     lines.sort((a, b) => a.at - b.at);
     const shown = lines.slice(-most).map(({ line }) => line);
@@ -431,7 +520,8 @@ export class ConversationStore {
     return {
       lines: shown,
       earlier: lines.length > most || all.some((one) => one.lines > most),
-      open,
+      open: asking === null ? open : null,
+      asking,
     };
   }
 
@@ -459,7 +549,7 @@ export class ConversationStore {
   async seen(place: string): Promise<void> {
     const { conversations } = this.#snapshot;
     for (const one of conversations) {
-      if (placeOf(one) === place && one.unread) await this.#ready().seen(one.id, one.lines);
+      if (this.placeOf(one) === place && one.unread) await this.#ready().seen(one.id, one.lines);
     }
     this.#tell(this.#snapshot.problem);
   }
@@ -470,15 +560,35 @@ export class ConversationStore {
     return typeof started === "string" ? null : started.failed;
   }
 
-  /** The id of the conversation. */
+  /** The id of the conversation. One that asks comes first, and takes no message before the answer. */
   async #start(account: string): Promise<string | { failed: Problem | "not_reachable" }> {
     try {
-      const started = await this.#ready().start(account);
+      const messages = this.#ready();
+      const all = messages.conversations.filter(
+        (one) => one.with === account && !messages.moved(one.id),
+      );
+      const asks = all.findLast((one) => one.state === "asking");
+      if (asks !== undefined) return asks.id;
+      const lost = all.some(isLive) ? undefined : all.findLast(isLost);
+      const again = lost === undefined ? null : await messages.replace(lost.id);
+      // Nothing takes the place of a conversation that one of the two ended, or that the hub deleted.
+      const why = again === null || again.ok ? null : again.error;
+      const gone = why instanceof ApiProblem && why.is("not_a_member");
+      const ended = why === "account_left" || gone;
+      const started = again === null || ended ? await messages.start(account) : again;
       this.#tell(this.#snapshot.problem);
       this.#quick = QUICK_LOOKS;
-      if (started.ok) return started.id;
+      if (started.ok) {
+        // It takes no message yet, unlike a first conversation.
+        const waits = "waiting" in started && started.waiting;
+        return waits ? { failed: { kind: "unreachable" } } : started.id;
+      }
       const { error } = started;
-      return { failed: error === "not_reachable" ? error : problemOf(error, "signed") };
+      if (error === "not_reachable") return { failed: error };
+      if (error === "already_replaced") return { failed: { kind: "goes_on" } };
+      return {
+        failed: typeof error === "string" ? { kind: "unexpected" } : problemOf(error, "signed"),
+      };
     } catch (error: unknown) {
       return { failed: problemOfThrown(error) };
     }
@@ -491,11 +601,18 @@ export class ConversationStore {
     return this.#messages?.members(id) ?? [];
   }
 
-  /** Whom the page of a group names: who is in it, and in `lines` also who left. */
+  /** Who belonged to the group before and is not in this one yet. */
+  missing(id: string): readonly string[] {
+    const known = this.#snapshot.conversations.some((conversation) => conversation.id === id);
+    return known ? (this.#messages?.missing(id) ?? []) : [];
+  }
+
+  /** Whom the page of a group names: who is in it or missing, and in `lines` also who left. */
   namedIn(id: string, lines: readonly ThreadLine[]): readonly string[] {
     const one = this.#snapshot.conversations.find((conversation) => conversation.id === id);
     const founder = one?.group?.founder ?? [];
-    return [this.#api.account, founder, this.members(id), lines.flatMap(accountsIn)].flat();
+    const there = [...this.members(id), ...this.missing(id)];
+    return [this.#api.account, founder, there, lines.flatMap(accountsIn)].flat();
   }
 
   /**
@@ -511,6 +628,11 @@ export class ConversationStore {
       if (started.ok) this.#asked.set(started.id, accounts);
       return started;
     });
+  }
+
+  /** Starts a group in the place of one in which this device cannot go on, and gives its id. */
+  replace(id: string) {
+    return this.#group((messages) => messages.replace(id));
   }
 
   /** Opens the messages about an accepted request to work together, and starts their group if there is none. */
@@ -536,10 +658,53 @@ export class ConversationStore {
     });
   }
 
-  /** Leaves a group for good. */
-  leave(id: string) {
+  /** What to say of a conversation that waits for the person's answer, or `null` for any other. */
+  question(id: string): Asking | null {
+    const { conversations } = this.#snapshot;
+    const one = conversations.find((conversation) => conversation.id === id);
+    const question = one === undefined ? null : (this.#messages?.question(id) ?? null);
+    if (one === undefined || question === null) return null;
+    const old = conversations.find((conversation) => conversation.id === one.replaces?.id);
+    const { group } = one;
+    // Nobody changes who is in the messages about a request.
+    const isNew = group?.thread === undefined && group?.founder !== old?.group?.founder;
+    return {
+      ...question,
+      without: one.replaces?.without ?? null,
+      ...(group !== null && (isNew || group.founder === null) && { founder: group.founder }),
+    };
+  }
+
+  /** The person goes on in a conversation that waited for that. */
+  goOn(id: string) {
     return this.#group(async (messages) => {
-      await messages.end(id);
+      await messages.goOn(id);
+      return { ok: true, id, waiting: false };
+    });
+  }
+
+  /**
+   * What the question before a leave of `id` says: how many `others` belong
+   * together with it and are not over, each counted with what shows as one with
+   * it, and whether `id` can be left `alone`. One with older ones on its page
+   * cannot (messaging protocol, section 8.10).
+   */
+  leaving(id: string): Leaving {
+    const shown = this.goesOnIn(id);
+    const others = new Set<string>();
+    for (const each of this.#messages?.together(id) ?? []) {
+      const newest = this.goesOnIn(each);
+      const one = this.#snapshot.conversations.find((conversation) => conversation.id === newest);
+      if (one === undefined || newest === shown) continue;
+      if (isLive(one) || isLost(one) || one.state === "asking") others.add(newest);
+    }
+    return { others: others.size, alone: this.#messages?.before(id).length === 0 };
+  }
+
+  /** Leaves a group for good, with every other one that belongs together with it, or this one `only`. */
+  leave(id: string, only = false) {
+    return this.#group(async (messages) => {
+      await messages.end(id, only ? "group" : "whole");
       return { ok: true, id, waiting: false };
     });
   }
@@ -574,14 +739,14 @@ export class ConversationStore {
 
   /** The same with the photo chosen for `place`, which `caption` describes. */
   async sendPhoto(id: string, place: string, caption: string): Promise<Problem | "over" | null> {
-    const chosen = this.#photos.get(place);
+    const chosen = this.photoOf(place);
     if (chosen?.kind !== "ready") return { kind: "unexpected" };
     const { blob, mediaType } = chosen.photo;
     const line = await this.#write(async (messages) => {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       return messages.sendPhoto(id, { bytes, mediaType }, caption);
     });
-    if (typeof line === "number" && this.#photos.get(place) === chosen) this.dropPhoto(place);
+    if (typeof line === "number" && this.photoOf(place) === chosen) this.dropPhoto(place);
     return this.#sent(line);
   }
 
@@ -600,6 +765,10 @@ export class ConversationStore {
   async answer(account: string, story: string, text: string): Promise<StoryAnswer> {
     const id = await this.#start(account);
     if (typeof id !== "string") return id;
+    const { conversations } = this.#ready();
+    if (conversations.some((one) => one.id === id && one.state === "asking")) {
+      return { failed: { kind: "asks" } };
+    }
     const number = await this.#write((messages) => messages.send(id, text, { story }));
     if (typeof number !== "number") {
       return { failed: number === "over" ? { kind: "unexpected" } : number };
@@ -661,7 +830,12 @@ export class ConversationStore {
     const others = (one: Conversation) =>
       one.group === null
         ? [one.with]
-        : [...this.members(one.id), ...(one.group.founder === null ? [] : [one.group.founder])];
+        : [
+            ...this.members(one.id),
+            ...this.missing(one.id),
+            ...[one.replaces?.without, this.question(one.id)?.by].flatMap((who) => who ?? []),
+            ...(one.group.founder === null ? [] : [one.group.founder]),
+          ];
     const accounts = [...pages, ...conversations.flatMap(others), ...this.#mentioned];
     const known = (account: string) => (people.get(account)?.kind ?? "unknown") !== "unknown";
     if (accounts.every(known)) return;

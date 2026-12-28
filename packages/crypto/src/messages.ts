@@ -34,7 +34,7 @@ import {
   type PhotoResult,
   uploadSealed,
 } from "./messagePhotos.ts";
-import { mergeLines, type SavedChat } from "./messageRestore.ts";
+import { isInChain, mergeLines, type SavedChat } from "./messageRestore.ts";
 import { HEAD, MESSAGE, type MessageStore, sameHead } from "./messageStore.ts";
 
 type Schemas = components["schemas"];
@@ -129,6 +129,9 @@ type MessageOf = Extract<MessageLine, { kind: "message" }>;
  * - `restored`: its lines come from a backup, and this device is not in it.
  *   Nothing can be sent and nothing comes until a device that is in it, of any
  *   account, adds this one. Then it is `open`.
+ * - `asking`: another device started it in the place of a conversation, and
+ *   this one does not follow by itself. Lines arrive, nothing can be sent, and
+ *   it brings nobody in until the person answered, see `Messages.question`.
  */
 export type ConversationState =
   | "new"
@@ -139,7 +142,8 @@ export type ConversationState =
   | "behind"
   | "ended"
   | "stuck"
-  | "restored";
+  | "restored"
+  | "asking";
 
 /** What a group has that a direct chat has not. `Messages.members` says who is in it. */
 export interface Group {
@@ -181,6 +185,29 @@ interface Common {
   readonly at: number | null;
   /** Whether another account wrote since `seen`. */
   readonly unread: boolean;
+  /**
+   * The conversation that it takes the place of (protocol section 8.10), which
+   * this device need not know, and the account that whoever started it left out
+   * because of a broken commit, or `null` for nobody. `Messages.before` says
+   * whether the app shows both as one.
+   */
+  readonly replaces?: Replaces;
+  /**
+   * Another device of the account went on in it, as the backup says that this
+   * one came from.
+   */
+  readonly restoredAsNext?: true;
+  /**
+   * When the hub said that others go on without this account in the place of
+   * this group. It names neither who started that nor where. Others can still
+   * read here.
+   */
+  readonly leftOut?: number;
+}
+
+export interface Replaces {
+  readonly id: string;
+  readonly without: string | null;
 }
 
 /** A conversation as the row `index` holds it. */
@@ -191,11 +218,20 @@ type Entry = Conversation & {
   readonly nameDue?: boolean;
   /** The account whose `hidden` line is the last one. */
   readonly hidden?: string;
-  /** Whether this account leaves because it met one that it blocks. It keeps nothing of the group. */
+  /**
+   * Whether this account leaves because it met one that it blocks, or had left
+   * the conversation that this one replaces. It keeps nothing of the group.
+   */
   readonly met?: boolean;
   readonly tried?: Tried;
   /** The other accounts in a group, as the backup that it came from says. */
   readonly others?: readonly string[];
+  /** Whether this device goes on in it in the place of the one that it `replaces`. */
+  readonly goesOn?: boolean;
+  /** Who belongs to the one that it `replaces` and was not in this one at first. */
+  readonly absent?: readonly string[];
+  /** Whether this account, which left, stays in the other groups of the conversation. */
+  readonly only?: boolean;
 };
 
 /**
@@ -216,6 +252,18 @@ interface Packages {
   readonly tried: Tried;
 }
 
+/** What the person has to know of a conversation that is `asking` (protocol section 8.10). */
+export interface Question {
+  /** The account whose device added this one, by its signature. */
+  readonly by: string | null;
+  /** Whether the old conversation still works on this device. */
+  readonly works: boolean;
+  /** Who belongs to the old one and is not here, beside the one that it leaves out. */
+  readonly missing: readonly string[];
+  /** Who is here and does not belong to the old one by what this device knows. */
+  readonly unknown: readonly string[];
+}
+
 interface Index {
   /** Each keeps its place, which names its lines. */
   readonly conversations: readonly Entry[];
@@ -230,6 +278,11 @@ interface Index {
    * into, and from when on it asks the hub (again) to be added.
    */
   readonly lost?: Readonly<Record<string, number>>;
+  /**
+   * The groups that are over here and go on in another one, as long as the hub
+   * has not heard of it from this device.
+   */
+  readonly passed?: readonly string[];
 }
 
 /** What to write beside the changes of the messenger. */
@@ -298,6 +351,8 @@ export type StartResult =
  *   is back with another.
  * - `thread_exists`: a thread has its group, and a device in it has to bring
  *   this one in. `thread_closed`: nobody writes in it at the moment.
+ * - `already_replaced`: another device took the place of the conversation with
+ *   the same people first, and its welcome comes.
  * - `over`: the conversation is over.
  * - `busy`: other changes kept coming first.
  */
@@ -309,6 +364,7 @@ export type GroupRefusal =
   | "no_device"
   | "thread_exists"
   | "thread_closed"
+  | "already_replaced"
   | "over"
   | "busy";
 
@@ -341,8 +397,12 @@ const KEY_BYTES = 32;
 /** A conversation before its first line. */
 const EMPTY = { lines: 0, at: null, unread: false, waiting: [] } as const;
 const LIVE: readonly ConversationState[] = ["new", "open"];
+/** Those that this device is in. */
+const INSIDE: readonly ConversationState[] = ["open", "asking"];
+/** Those in which this device cannot go on, but others perhaps can. */
+const LOST: readonly ConversationState[] = ["behind", "stuck", "restored"];
 /** Those into which this device wants to come back once it cannot go on. */
-const RETURNS: readonly ConversationState[] = [...LIVE, "behind", "stuck", "restored"];
+const RETURNS: readonly ConversationState[] = [...LIVE, "asking", ...LOST];
 /**
  * In how many groups one call asks to be added again. The hub counts it with
  * the reads of the queue, 240 a minute, and a person can be in many groups.
@@ -357,6 +417,7 @@ const REFUSALS = [
   "too_many_added",
   "thread_exists",
   "thread_closed",
+  "already_replaced",
 ] as const;
 
 /** Ends a call that starts or changes a group. */
@@ -371,12 +432,109 @@ class Refusal extends Error {
   }
 }
 
-/** As many of `got` as one commit adds. Whose package is left out is asked for again next time. */
-function forOneCommit({ got, tried }: Packages): Packages {
-  const left = got.slice(MOST_ADDED).map(({ account }) => account);
+/** Those of `got` that `takes` wants. Whose package is left out is asked for again next time. */
+function only({ got, tried }: Packages, takes: (one: Package, place: number) => boolean): Packages {
+  const left = got.filter((one, place) => !takes(one, place)).map(({ account }) => account);
   if (left.length === 0) return { got, tried };
   const asked = Object.entries(tried).filter(([account]) => !left.includes(account));
-  return { got: got.slice(0, MOST_ADDED), tried: Object.fromEntries(asked) };
+  return { got: got.filter(takes), tried: Object.fromEntries(asked) };
+}
+
+/** As many packages as one commit adds. */
+const forOneCommit = (all: Packages) => only(all, (_, place) => place < MOST_ADDED);
+
+/**
+ * Whether lines can be written in a conversation. A replacement takes none
+ * before the hub took it: it can refuse it for another one.
+ */
+const isWritable = ({ state, replaces }: Entry) =>
+  state === "open" || (state === "new" && replaces === undefined);
+
+/**
+ * Whether another device began a new conversation in the place of the direct
+ * chat, whatever became of that. In a group the others still read in the old one.
+ */
+const isMoved = (all: readonly Entry[], { id, group }: Entry) =>
+  group === null &&
+  all.some(({ replaces, state }) => replaces?.id === id && state !== "new" && state !== "refused");
+
+/**
+ * @internal What `Messages.before` says of `id` among `all`. No group can name
+ * one that began after it, but an index that a stolen device wrote can say so:
+ * those that lead back to themselves go on in nothing.
+ */
+export function chainBefore(
+  all: readonly Pick<Entry, "id" | "state" | "goesOn" | "replaces">[],
+  id: string,
+): readonly string[] {
+  const step = (from: string) => {
+    const one = all.find((c) => c.id === from);
+    if (one?.goesOn !== true || one.state === "refused") return undefined;
+    const old = all.find((c) => c.id === one.replaces?.id);
+    return old === undefined || LIVE.includes(old.state) ? undefined : old.id;
+  };
+  const chain = [id];
+  let old = step(id);
+  while (old !== undefined && !chain.includes(old)) {
+    chain.push(old);
+    old = step(old);
+  }
+  const end = old === undefined ? chain.length : chain.indexOf(old) + 1;
+  return chain.slice(1, end).reverse();
+}
+
+/** Whether this device shows `id` as one with a later one among `all`, also if it only knows that from a backup. */
+const isPassed = (all: readonly Entry[], id: string) =>
+  all.some(
+    ({ goesOn, replaces, state }) =>
+      goesOn && replaces?.id === id && ["open", "restored", "ended"].includes(state),
+  );
+
+/**
+ * @internal The conversation in whose place `id` came, as a backup may say it,
+ * or `undefined`. A device that restores it closes the old one for good. So it
+ * is only named while this account can go on in `id` or in a later one.
+ */
+export function savedBefore(all: Parameters<typeof chainBefore>[0], id: string) {
+  const goesOn = all.some(
+    (c) =>
+      (c.state === "open" || LOST.includes(c.state)) &&
+      (c.id === id || chainBefore(all, c.id).includes(id)),
+  );
+  return goesOn ? chainBefore(all, id).at(-1) : undefined;
+}
+
+/**
+ * @internal The conversation `chat` of a backup, which is not among `all`. The
+ * account goes on in it in the place of the one that it names. Where that one
+ * works on this device or is `gone`, the person is asked once a member adds the
+ * device. Where this account left it, the device leaves this one too.
+ */
+export function fromBackup(chat: SavedChat, all: readonly Entry[]): Entry {
+  const { id, group, replaces } = chat;
+  const common = { ...EMPTY, id, state: "restored" } as const;
+  const one: Entry =
+    group === null
+      ? { ...common, with: chat.with ?? "", group }
+      : {
+          ...common,
+          with: null,
+          group: {
+            founder: group.founder ?? null,
+            name: group.name,
+            thread: group.thread,
+            full: false,
+          },
+          others: group.others,
+        };
+  if (replaces === undefined) return one;
+  if ([replaces, ...chainBefore([...all, one], replaces)].includes(id)) return one;
+  // Its welcome says whom it left out.
+  const next = { ...one, replaces: { id: replaces, without: null } };
+  const old = all.find((c) => c.id === replaces);
+  const isOver = old === undefined || [...LOST, "ended"].includes(old.state);
+  // Who was missing at first is out of date.
+  return isOver ? { ...next, goesOn: true, absent: [], restoredAsNext: true } : next;
 }
 
 /** What a message answers as the client core takes it: a story has no account. */
@@ -427,7 +585,7 @@ export class Messages {
   #waits = new Map<string, Map<string, number>>();
   #compareAt = 0;
   /** For each conversation what the hub said last when it refused its request. */
-  readonly #refusals = new Map<string, ApiProblem | GroupRefusal>();
+  readonly #refusals = new Map<string, Refusal>();
   /** What the hub first refused in this call that did not stop it. */
   #failed: ApiProblem | null = null;
 
@@ -492,14 +650,110 @@ export class Messages {
   members(id: string): readonly string[] {
     const { state, others = [] } = this.#find(id).entry;
     if (state === "restored") return others;
-    return LIVE.includes(state) ? call(() => this.#messenger.accounts(id)) : [];
+    return state === "new" || INSIDE.includes(state) ? this.#there(id) : [];
   }
 
-  /** Starts a direct chat with `account` (hex), or gives the newest that is not over. */
+  /** The other accounts with a device in a conversation, without those that are still to come. */
+  #there(id: string): string[] {
+    const lost = call(() => this.#messenger.missing(id));
+    return call(() => this.#messenger.accounts(id)).filter((one) => !lost.includes(one));
+  }
+
+  /**
+   * Who belonged to the conversation that `id` replaces and is not in this one
+   * yet. A member's device brings them in once the hub gives a key package of
+   * theirs. Whoever left the old one and is not known here to have done so
+   * stays among them. None for a thread in which this device goes on: the hub
+   * lists its people.
+   */
+  missing(id: string): readonly string[] {
+    const { absent = [], group, replaces, state } = this.#find(id).entry;
+    if (group?.thread !== undefined && state !== "asking") return [];
+    const there = this.members(id);
+    return absent.filter((one) => one !== replaces?.without && !there.includes(one));
+  }
+
+  /**
+   * The conversations that go on in `id` and are over here, the oldest first.
+   * The app shows their lines in front of those of `id`, as one conversation,
+   * and does not list them. An answer in `id` can name a message of theirs.
+   * None goes on in one that the hub refused.
+   */
+  before(id: string): readonly string[] {
+    return chainBefore(this.#index.conversations, this.#find(id).entry.id);
+  }
+
+  /**
+   * Whether another device began a new conversation in the place of the direct
+   * chat `id`. It takes no message any more, also if it still works here and
+   * the new one is over: that device reads nothing there.
+   */
+  moved(id: string): boolean {
+    return isMoved(this.#index.conversations, this.#find(id).entry);
+  }
+
+  /**
+   * `id` with every conversation that belongs together with it: what it takes
+   * the place of, and all that took the place of one of these. To `end` the
+   * `whole` of one leaves all of them.
+   */
+  together(id: string): readonly string[] {
+    const all = new Set([id]);
+    // One further along the chain with each turn.
+    for (let size = 0; size !== all.size; ) {
+      size = all.size;
+      for (const { id: one, replaces } of this.#index.conversations) {
+        if (replaces !== undefined && (all.has(one) || all.has(replaces.id))) {
+          all.add(one).add(replaces.id);
+        }
+      }
+    }
+    return [...all];
+  }
+
+  /**
+   * What the app has to say of a conversation that is `asking`, and `null` for
+   * any other. Its `group` names the founder, and its `replaces` whom it leaves
+   * out. The app does not say as a fact that this account broke the old one:
+   * only a device that refused its commit knows. The person answers with `goOn`,
+   * or with `end`, where the app asks how far that goes. Nothing presses.
+   */
+  question(id: string): Question | null {
+    const { state, replaces } = this.#find(id).entry;
+    const old = this.#index.conversations.find((c) => c.id === replaces?.id);
+    if (state !== "asking" || old === undefined) return null;
+    const known = this.#others(old.id);
+    return {
+      by: call(() => this.#messenger.addedBy(id)) ?? null,
+      works: LIVE.includes(old.state),
+      missing: this.missing(id),
+      unknown: this.members(id).filter((one) => !known.includes(one)),
+    };
+  }
+
+  /**
+   * The person goes on in a conversation that is `asking`. If the old one still
+   * works here, both go on, and `end` can leave one of them alone.
+   */
+  goOn(id: string): Promise<void> {
+    return this.#alone(async () => {
+      await this.#refresh();
+      await this.#update(id, (entry) =>
+        entry.state === "asking" ? { index: this.#goOn(this.#index, entry) } : {},
+      );
+      this.#due.add(id);
+    });
+  }
+
+  /**
+   * Starts a direct chat with `account` (hex), or gives the newest that is not
+   * over, also one that is `asking`. One that is `moved` counts as over.
+   */
   async start(account: string): Promise<StartResult> {
     const started = await this.#answer(async () => {
       const all = this.#index.conversations;
-      const open = all.filter((c) => c.with === account && LIVE.includes(c.state)).at(-1);
+      const goesOn = (c: Entry) => [...LIVE, "asking"].includes(c.state) && !isMoved(all, c);
+      const open = all.findLast((c) => c.with === account && goesOn(c));
       return this.#started(open?.id ?? (await this.#create([account], null)));
     });
     if (started.ok) return started;
@@ -521,12 +775,72 @@ export class Messages {
       if (others.length < 2) throw new CryptoError("invalid_input");
       if (name !== null) call(() => this.#messenger.checkName(name));
       const group = { founder: this.#own, name, full: false };
-      const id = await this.#create(others, group);
-      // It is written down now, whatever else the hub does not answer.
-      await this.#started(id).catch((error: unknown) => {
-        if (!(error instanceof Halt)) throw error;
-      });
-      return { ok: true, id, waiting: this.#find(id).entry.state === "new" };
+      return this.#sent(await this.#create(others, group));
+    });
+  }
+
+  /**
+   * Starts a conversation that takes the place of `id`, which is over on this
+   * device, with everybody who belongs to it (protocol section 8.10). Only a
+   * person starts one: other devices can perhaps still go on in the old one and
+   * add this one again. It leaves out the account whose commit this device
+   * refused, if that is known and `id` is neither a direct chat nor a thread.
+   * Whom nobody reaches yet comes later, see `missing`.
+   *
+   * Gives the id of the one to go on in. That is `id` if a member added this
+   * device again meanwhile, and one of another device if its welcome is there,
+   * which can be `asking`. One that did not reach the hub is `new` and goes
+   * with the next `sync`. It takes no messages before the hub took it, and has
+   * no lines if the hub refuses it.
+   */
+  replace(id: string): Promise<GroupResult> {
+    return this.#answer(async () => {
+      // A welcome can wait in the queue.
+      await this.#deliver();
+      const { entry } = this.#find(id);
+      const next = this.#index.conversations.find(
+        ({ replaces, state }) => replaces?.id === id && (state === "new" || INSIDE.includes(state)),
+      );
+      if (next !== undefined) return this.#sent(next.id);
+      if (entry.state === "open") return { ok: true, id, waiting: false };
+      if (!LOST.includes(entry.state)) throw new Refusal("over");
+      const { with: other, group: before } = entry;
+      const isThread = before?.thread !== undefined;
+      // The messenger does not know one that comes from a backup.
+      const names = before !== null && !isThread && entry.state !== "restored";
+      const without = names ? (call(() => this.#messenger.blamed(id)) ?? null) : null;
+      const group = before && {
+        ...before,
+        founder: before.founder === without ? null : before.founder,
+        full: false,
+      };
+      this.#messenger.forget(false);
+      const all = isThread
+        ? await this.#belong(entry)
+        : other === null
+          ? this.#others(id)
+          : [other];
+      let people = all.filter((one) => one !== without);
+      const listed = await this.#listed([...people, this.#own]);
+      const packages = forOneCommit(await this.#packages(listed, {}));
+      const has = (one: string) => packages.got.some(({ account }) => account === one);
+      if (!people.some(has)) throw new Refusal("not_reachable", people);
+      for (;;) {
+        const used = [this.#own, ...people];
+        const got = only(packages, ({ account }) => used.includes(account));
+        const made = await this.#create(people, group, got, { id, without });
+        this.#due.add(made);
+        try {
+          return await this.#sent(made);
+        } catch (error) {
+          // Somebody left or was taken out while this device was away. The hub
+          // names all of them, so the next try goes without them.
+          const away = error instanceof Refusal ? error.accounts : [];
+          const stay = people.filter((one) => !away.includes(one));
+          if (stay.length === people.length || !stay.some(has)) throw error;
+          people = stay;
+        }
+      }
     });
   }
 
@@ -542,9 +856,11 @@ export class Messages {
       // The welcome can wait in the queue.
       await this.#deliver();
       const { conversations } = this.#index;
-      const there = conversations.find(
-        ({ group, state }) => group?.thread === request && LIVE.includes(state),
-      );
+      // The newest is the one that the others go on in.
+      const groups = conversations.filter(({ group }) => group?.thread === request);
+      const there =
+        groups.filter(({ state }) => LIVE.includes(state)).at(-1) ??
+        groups.find(({ state }) => state === "asking");
       if (there !== undefined) {
         this.#due.add(there.id);
         return this.#started(there.id);
@@ -580,8 +896,9 @@ export class Messages {
       id,
       () => missing().length === 0,
       async () => {
-        // The hub hands out few packages of a device, so another round takes the same.
-        got ??= (await this.#reachable(accounts)).got;
+        // The hub hands out few packages of a device: another round takes the same, and
+        // none is asked for who came in with the look before.
+        got ??= (await this.#reachable(missing())).got;
         const packages = got.filter(({ account }) => missing().includes(account));
         return this.#operate((messenger, now) =>
           messenger.invite(
@@ -599,7 +916,8 @@ export class Messages {
   expel(id: string, account: string): Promise<GroupResult> {
     return this.#regroup(
       id,
-      () => !this.members(id).includes(account),
+      // Also one that would come in later.
+      () => !this.#others(id).includes(account),
       () => this.#operate((messenger, now) => messenger.expel(id, account, now)),
     );
   }
@@ -616,7 +934,7 @@ export class Messages {
       let takes = false;
       await this.#update(id, (entry) => {
         const { group } = entry;
-        takes = group?.founder === this.#own && LIVE.includes(entry.state);
+        takes = group?.founder === this.#own && isWritable(entry);
         if (!takes || group === null || group.name === name) return {};
         const line = { kind: "name", at: this.#clock(), name } as const;
         return this.#append({ ...entry, group: { ...group, name }, nameDue: true }, line);
@@ -680,7 +998,8 @@ export class Messages {
     const line = { kind, id: message, account, at, ...said, state: "waiting" } as const;
     let number: number | null = null;
     await this.#update(id, (entry) => {
-      number = LIVE.includes(entry.state) ? entry.lines + 1 : null;
+      const takes = isWritable(entry) && !isMoved(this.#index.conversations, entry);
+      number = takes ? entry.lines + 1 : null;
       if (number === null) return {};
       const rows = this.#append({ ...entry, waiting: [...entry.waiting, number] }, line);
       if (said.photo === undefined || sealed === undefined) return rows;
@@ -839,15 +1158,39 @@ export class Messages {
     });
   }
 
-  /** Ends an open conversation for both accounts. The next `sync` tells the hub. */
-  end(id: string): Promise<void> {
+  /**
+   * Leaves an open conversation, or one that is `asking`, with every device of
+   * the account. The next `sync` tells the hub. A direct chat ends for both.
+   *
+   * It leaves the `whole` conversation: also the one that it replaces and any
+   * that replaces it, so nobody brings the account back. With `group` it leaves
+   * this group alone, for a person who only declines a replacement, or keeps the
+   * other one of two that both go on (protocol section 8.10). One that the app
+   * shows together with those `before` it is always left as a whole.
+   */
+  end(id: string, scope: "whole" | "group" = "whole"): Promise<void> {
     return this.#alone(async () => {
       await this.#refresh();
-      if (this.#find(id).entry.state !== "open") return;
-      const left = () => ({ index: this.#with({ ...this.#find(id).entry, state: "left" }) });
+      if (!INSIDE.includes(this.#find(id).entry.state)) return;
+      const only = scope === "group" && this.before(id).length === 0;
+      const left = () => ({ index: this.#left(id, only) });
       const done = await this.#operate((messenger, now) => messenger.leave(id, now), left);
-      if (done === null) await this.#move(id, "left");
+      if (done === null) await this.#store(left);
+      // The messenger does not know yet that the account leaves the others too.
+      for (const c of this.#index.conversations) if (c.state === "left") this.#due.add(c.id);
     });
+  }
+
+  /** The index once this account left the group `id`, and unless `only` that one, all of its conversation. */
+  #left(id: string, only: boolean): Index {
+    const all = new Set(only ? [id] : this.together(id));
+    const conversations = this.#index.conversations.map((c): Entry => {
+      if (!all.has(c.id)) return c;
+      if (INSIDE.includes(c.state)) return { ...c, state: "left", only };
+      return LOST.includes(c.state) ? { ...c, state: "ended" } : c;
+    });
+    const waits = Object.entries(this.#index.lost ?? {}).filter(([one]) => !all.has(one));
+    return { ...this.#index, conversations, lost: Object.fromEntries(waits) };
   }
 
   /**
@@ -862,13 +1205,14 @@ export class Messages {
     }).catch(errorOf);
   }
 
-  /** The conversations with a message. */
+  /** The conversations with a message, and those that are shown as one with another. */
   #backedUp(): BackupChat[] {
-    return this.#index.conversations.flatMap(({ state, waiting, lines, ...entry }) => {
-      if (entry.at === null) return [];
+    const all = this.#index.conversations;
+    const chats = all.map(({ state, waiting, lines, ...entry }) => {
       const upto = LIVE.includes(state) ? Math.min(lines, ...waiting.map((n) => n - 1)) : lines;
-      return [{ ...entry, upto }];
+      return { ...entry, upto, replaces: savedBefore(all, entry.id) };
     });
+    return chats.filter((chat) => chat.at !== null || isInChain(chats, chat));
   }
 
   /** The other accounts in a group, also in one that is over, as far as this device still knows them. */
@@ -882,7 +1226,7 @@ export class Messages {
 
   /** Puts the lines of backups among those that the conversation has, in one write. */
   async #merge(chat: SavedChat, saved: readonly MessageLine[][]): Promise<void> {
-    const { id, group } = chat;
+    const { id } = chat;
     for (;;) {
       await this.#load();
       const { conversations } = this.#index;
@@ -893,27 +1237,24 @@ export class Messages {
         Array.from({ length: count }, (_, i) => this.#lineName(place, i + 1));
       const own = await this.#read(names(there?.lines ?? 0));
       const lines = mergeLines([own, ...saved]);
-      if (lines.length === own.length) return;
-      const common = { ...EMPTY, id, state: "restored" } as const;
-      const fresh: Entry =
-        group === null
-          ? { ...common, with: chat.with ?? "", group }
-          : {
-              ...common,
-              with: null,
-              group: { founder: null, name: group.name, full: false },
-              others: group.others,
-            };
+      if (there !== undefined && lines.length === own.length) return;
       // Another line can be the last one now.
-      const { hidden: _, ...before } = there ?? fresh;
+      const { hidden: _, ...before } = there ?? fromBackup(chat, conversations);
       const at = lines.filter(({ kind }) => kind === "message").at(-1)?.at ?? null;
       const waiting = before.waiting.flatMap((number) => {
         const line = own[number - 1];
         return line === undefined ? [] : [lines.indexOf(line) + 1];
       });
       const index = this.#with({ ...before, lines: lines.length, waiting, at });
+      // The person went on elsewhere, so the old one is over also if a member adds this device there.
+      const all = index.conversations;
+      const over = (c: Entry) => LOST.includes(c.state) && isPassed(all, c.id);
       const rows = {
-        index: { ...index, numbering: (index.numbering ?? 0) + 1 },
+        index: {
+          ...index,
+          conversations: all.map((c): Entry => (over(c) ? { ...c, state: "ended" } : c)),
+          numbering: (index.numbering ?? 0) + 1,
+        },
         lines: names(lines.length).flatMap((name, i) => {
           const line = lines[i];
           return line === undefined ? [] : [[name, line] as const];
@@ -938,35 +1279,53 @@ export class Messages {
     });
   }
 
-  /** Makes a conversation with `accounts`, and gives its id. The hub does not know it yet. */
+  /**
+   * Makes a conversation with `accounts`, and gives its id. The hub does not
+   * know it yet. Only one that `replaces` another can lack packages of some.
+   */
   async #create(
     accounts: readonly string[],
     group: Group | null,
     packages?: Packages,
+    replaces?: Replaces,
   ): Promise<string> {
     if (packages === undefined) this.#messenger.forget(false);
     const { got, tried } = packages ?? (await this.#reachable([...accounts, this.#own]));
     const [account = ""] = accounts;
     const made = await this.#operate<string>(
       (messenger, now) => {
-        const data = got.map((one) => one.data);
-        return messenger.create([...accounts], group !== null, data, now);
+        const [all, isGroup, data] = [[...accounts], group !== null, got.map((one) => one.data)];
+        return replaces === undefined
+          ? messenger.create(all, isGroup, data, now)
+          : messenger.replace(replaces.id, replaces.without, all, isGroup, data, now);
       },
       (id) => {
         const who = group === null ? { with: account, group } : { with: null, group };
-        const nameDue = group !== null && group.name !== null;
-        return { index: this.#with({ ...EMPTY, ...who, id, state: "new", nameDue, tried }) };
+        const nameDue = group?.founder === this.#own && group.name !== null;
+        const there = (one: string) => got.some((each) => each.account === one);
+        const absent = accounts.filter((one) => !there(one));
+        const place = replaces && { replaces, goesOn: true, absent };
+        const entry = { ...EMPTY, ...who, id, state: "new", nameDue, tried, ...place } as const;
+        return { index: this.#with(entry) };
       },
     );
     if (made === null) throw new Refusal("not_reachable");
     return made.outcome;
   }
 
+  /** The conversation `id`, which is written down whatever the hub does not answer. */
+  async #sent(id: string): Promise<GroupResult> {
+    await this.#started(id).catch((error: unknown) => {
+      if (!(error instanceof Halt)) throw error;
+    });
+    return { ok: true, id, waiting: this.#find(id).entry.state === "new" };
+  }
+
   /** Whether the hub took the conversation `id`. */
   async #started(id: string): Promise<GroupResult> {
     const error = await this.#deliver();
     const { state } = this.#find(id).entry;
-    if (state === "refused") throw new Refusal(this.#refusals.get(id) ?? "not_reachable");
+    if (state === "refused") throw this.#refusals.get(id) ?? new Refusal("not_reachable");
     return state === "new" && error !== null
       ? { ok: false, error, accounts: [] }
       : { ok: true, id, waiting: state === "new" };
@@ -990,7 +1349,7 @@ export class Messages {
         if (this.#find(id).entry.state !== "open") throw new Refusal("over");
         if (done()) return { ok: true, id, waiting: false };
         const refusal = this.#refusals.get(id);
-        if (refusal !== undefined) throw new Refusal(refusal);
+        if (refusal !== undefined) throw refusal;
         // An earlier change waits, and no other one goes out before it.
         if (this.#request(id) !== null) throw new Refusal(halted ?? this.#failed ?? "busy");
         if (halted !== null) throw new Halt(halted);
@@ -1034,6 +1393,7 @@ export class Messages {
       const again = await this.#each((id) => this.#transmit(id));
       if (!changed && !again) break;
     }
+    await this.#tell();
     return this.#failed;
   }
 
@@ -1147,9 +1507,11 @@ export class Messages {
   #lose(id: string, state: "behind" | "stuck"): Index {
     const there = this.#index.conversations.find((c) => c.id === id);
     if (there !== undefined && !RETURNS.includes(there.state)) return this.#index;
-    const live = there !== undefined && LIVE.includes(there.state);
+    const live = there !== undefined && !LOST.includes(there.state);
     if (!live && this.#index.lost?.[id] !== undefined) return this.#index;
     const index = live ? this.#with({ ...there, state }) : this.#index;
+    const next = this.#next(id);
+    if (next !== undefined) return this.#goOn(index, next);
     return { ...index, lost: { [id]: 0, ...index.lost } };
   }
 
@@ -1182,6 +1544,91 @@ export class Messages {
       if (refused === null || gone) continue;
       if (refused.status === 429) return;
       this.#note(new Halt(refused));
+    }
+  }
+
+  /** The conversation in which this device goes on in the place of `id`. */
+  #next(id: string): Entry | undefined {
+    return this.#index.conversations.find(
+      ({ goesOn, replaces, state }) => goesOn && replaces?.id === id && state === "open",
+    );
+  }
+
+  /**
+   * The index once this device goes on in `entry`. If the one that it replaces
+   * is over here, the device asks no more to be added there, and the hub has to
+   * hear of it.
+   */
+  #goOn(index: Index, entry: Entry): Index {
+    const { goesOn, group, replaces } = entry;
+    // Whoever joined does not have the name from its founder.
+    const names = !goesOn && group?.founder === this.#own && group.name !== null;
+    const now = { ...entry, state: "open", goesOn: true, ...(names && { nameDue: true }) } as const;
+    const next = this.#with(now, index);
+    if (replaces === undefined) return next;
+    const old = index.conversations.find((c) => c.id === replaces.id);
+    const { [replaces.id]: waits, ...lost } = index.lost ?? {};
+    // Also one that this device never got into and waits for.
+    const over = old === undefined ? waits !== undefined : [...LOST, "ended"].includes(old.state);
+    if (!over) return next;
+    const passed = (index.passed ?? []).filter((one) => one !== replaces.id);
+    return {
+      ...next,
+      conversations: next.conversations.map((c) => (c === old ? { ...c, state: "ended" } : c)),
+      lost,
+      passed: [...passed, replaces.id],
+    };
+  }
+
+  /**
+   * Whether this device goes on without a question in the group `now`, which
+   * takes the place of `old`: what it says fits what the device knew of `old`
+   * (protocol section 8.10). `people` are those of a thread by the hub's list.
+   */
+  #follows(now: Entry, old: Entry, without: string | null, people: readonly string[]): boolean {
+    const isThread = old.group?.thread !== undefined;
+    const known = isThread ? people : this.#others(old.id);
+    const other = this.#index.conversations.some(
+      ({ id, goesOn, replaces, state }) =>
+        id !== now.id &&
+        goesOn &&
+        replaces?.id === old.id &&
+        state !== "refused" &&
+        // The hub refuses the second one that leaves out the same.
+        !(state === "new" && replaces.without === without),
+    );
+    // The messenger does not know one that comes from a backup.
+    const blamed =
+      old.state === "restored" ? undefined : call(() => this.#messenger.blamed(old.id));
+    const founder = old.group?.founder ?? null;
+    return (
+      LOST.includes(old.state) &&
+      !other &&
+      (old.group === null) === (now.group === null) &&
+      old.group?.thread === now.group?.thread &&
+      this.#there(now.id).every((one) => known.includes(one)) &&
+      (without === null || without === blamed) &&
+      (now.group?.founder ?? null) === (founder === without ? null : founder)
+    );
+  }
+
+  /** Tells the hub of the groups that go on in another one here, so that they can end there. */
+  async #tell(): Promise<void> {
+    for (const id of this.#index.passed ?? []) {
+      const path = { group: id };
+      const answer = await this.#options.client.post("/messaging/groups/{group}/followed", {
+        path,
+      });
+      const refused = problem(answer);
+      // This device is in the new one no more, or not yet by what the hub knows.
+      if (refused !== null && !refused.is("not_a_member")) {
+        this.#note(new Halt(refused));
+        return;
+      }
+      await this.#store(() => {
+        const passed = (this.#index.passed ?? []).filter((one) => one !== id);
+        return { index: { ...this.#index, passed } };
+      });
     }
   }
 
@@ -1233,6 +1680,11 @@ export class Messages {
   ): Promise<void> {
     const { group_id: id, received_at: at, sender } = entry;
     const json = JSON.stringify(entry);
+    const replaced = this.#index.conversations.find((c) => c.id === entry.replaces?.group_id);
+    // Without the list of a thread the device asks the person.
+    const people = replaced
+      ? await this.#belong(replaced).catch((error: unknown) => this.#note(error) || [])
+      : [];
     /** The line that `account`, which this one blocks, wrote. */
     const hide = (there: Entry, account: string) =>
       there.hidden === account
@@ -1247,24 +1699,59 @@ export class Messages {
           return { index: this.#lose(id, "stuck") };
         }
         if (outcome.kind === "joined") {
-          const founder = entry.group?.founder ?? there?.group?.founder ?? null;
-          // Of a group that it knows, the device does not take the hub's word for this.
+          // Of a group that it was in, the device does not take the hub's word for whose thread it
+          // is. A backup says less than the hub: a false one could bring in the people of a request.
           const heard = there === undefined || there.state === "restored";
-          const thread = (heard ? entry.group?.thread : undefined) ?? there?.group?.thread;
+          // The hub says of a founder who was deleted that there is none, and a backup can be older.
+          const last = heard && entry.group ? null : (there?.group?.founder ?? null);
+          const founder = entry.group?.founder ?? last;
+          const named = heard && entry.group ? entry.group : there?.group;
+          const thread = named?.thread ?? undefined;
+          const replaces = this.#replaces(id);
+          const old = this.#index.conversations.find((c) => c.id === replaces?.id);
+          // The one that it knew, until the founder gives it again.
+          const name = old?.group?.name ?? null;
           const who =
             outcome.with === null
-              ? { with: null, group: { founder, name: null, thread, full: false } }
+              ? { with: null, group: { founder, name, thread, full: false } }
               : { with: outcome.with, group: null };
-          // Somebody brought it to a person it blocks (protocol section 7.2).
-          const met = entry.group?.invited === true && this.#meets(id, blocked);
-          const state = met ? "left" : "open";
+          // Somebody brought it to a person it blocks (protocol section 7.2). For
+          // the hub nobody of the old group is new in the one that replaces it.
+          const meets = entry.group?.invited === true && this.#meets(id, blocked);
+          // Whoever left the old one leaves the new one too.
+          const met = meets || (old?.state === "left" && there?.goesOn !== true);
           // Of one that was over: who is in there now is not who was when the person wrote.
           const waiting = there !== undefined && LIVE.includes(there.state) ? there.waiting : [];
-          // A backup says neither who founded a group nor whose thread it is.
           const known = there?.group && { ...there, group: { ...there.group, founder, thread } };
           const before = known ?? there ?? { ...EMPTY, ...who, id };
           const { [id]: _, ...lost } = this.#index.lost ?? {};
-          return { index: { ...this.#with({ ...before, state, met, waiting }), lost } };
+          const now: Entry = {
+            ...before,
+            state: met ? "left" : "open",
+            met,
+            waiting,
+            ...(replaces && {
+              replaces,
+              absent: there?.absent ?? this.#absent(id, old, people),
+            }),
+          };
+          const index = { ...this.#with(now), lost };
+          // A member added it again where it goes on in another one. The hub hears that again.
+          if (there?.state === "ended" && isPassed(this.#index.conversations, id)) {
+            const next = this.#next(id);
+            const over = this.#with({ ...now, state: "ended" }, index);
+            return { index: next === undefined ? over : this.#goOn(over, next) };
+          }
+          if (met || replaces === null) return { index };
+          const follows =
+            there?.goesOn === true ||
+            old === undefined ||
+            this.#follows(now, old, replaces.without, people);
+          return {
+            index: follows
+              ? this.#goOn(index, now)
+              : this.#with({ ...now, state: "asking" }, index),
+          };
         }
         if (there === undefined) return {};
         if (there.met && (outcome.kind === "message" || outcome.kind === "name")) return {};
@@ -1290,7 +1777,7 @@ export class Messages {
           }
           case "changed": {
             const { came, went } = outcome;
-            if (there.state !== "open") return {};
+            if (!INSIDE.includes(there.state)) return {};
             // One that comes back changes nothing for the person.
             const among = (devices: MessageDevice[]) => (one: MessageDevice) =>
               devices.some(({ device }) => device === one.device);
@@ -1302,9 +1789,11 @@ export class Messages {
             const names = group?.founder === this.#own && group.name !== null && comes;
             // Whoever comes back is asked for at once.
             const tried = Object.entries(there.tried ?? {}).filter(([one]) => !went.includes(one));
+            const moved = [...came, ...went];
             const now = {
               ...there,
               tried: Object.fromEntries(tried),
+              ...(there.absent && { absent: there.absent.filter((one) => !moved.includes(one)) }),
               ...(names && { nameDue: true }),
             };
             if (added.length + removed.length === 0) return { index: this.#with(now) };
@@ -1318,11 +1807,11 @@ export class Messages {
           }
           case "devices_go": {
             const gone = entry.kind === "leave" || entry.kind === "account_deleted";
-            if (!gone || there.group !== null || there.state !== "open") return {};
+            if (!gone || there.group !== null || !INSIDE.includes(there.state)) return {};
             return { index: this.#with({ ...there, state: "gone" }) };
           }
-          // No line says so yet (protocol section 8.10).
           case "left_out":
+            return { index: this.#with({ ...there, leftOut: at }) };
           case "repeated":
           case "refused":
             return {};
@@ -1340,16 +1829,23 @@ export class Messages {
   async #change(id: string): Promise<boolean> {
     const { client } = this.#options;
     // The state now: another tab may have moved it on since the call began.
-    const { state, group } = this.#find(id).entry;
+    const { state, group, replaces, only } = this.#find(id).entry;
     // A thread waits for whoever comes next: the hub knows no other group for it.
     const ends = group !== null && group.thread === undefined;
-    if (state === "open" && ends && this.members(id).length === 0) {
+    if (state === "open" && ends && this.#others(id).length === 0) {
       this.#due.add(id);
       await this.#move(id, "gone");
       return true;
     }
     const over = state === "left" || state === "gone";
     if (!over && !LIVE.includes(state)) return false;
+    // A member added this device to the old one again, so it goes on there. Mostly the hub never
+    // heard of this one. If it took it and only the answer was lost, that member's commit was
+    // already on its way: the others can then go on in this one, and add this device to it.
+    const old = this.#index.conversations.find((c) => c.id === replaces?.id);
+    if (state === "new" && old?.state === "open") {
+      await this.#operate((messenger, now) => messenger.answered(id, "already_replaced", now));
+    }
     let request = this.#request(id);
     if (request === null && state === "new") await this.#move(id, "refused");
     if (request === null && state !== "new" && this.#due.has(id)) {
@@ -1362,19 +1858,54 @@ export class Messages {
     const answer =
       "create" in request
         ? await client.post("/messaging/groups", {
-            body: { ...request.create, thread: group?.thread ?? null },
+            // The hub takes the thread of a replacement from the old group.
+            body: { ...request.create, thread: replaces ? null : (group?.thread ?? null) },
           })
         : "commit" in request
           ? await client.post("/messaging/groups/{group}/commits", { path, body: request.commit })
-          : await client.post("/messaging/groups/{group}/leave", { path, body: request.leave });
+          : await client.post("/messaging/groups/{group}/leave", {
+              path,
+              body: { ...request.leave, ...(only && { only_this_group: true }) },
+            });
     const refused = problem(answer);
     const code = refused === null ? undefined : (codeOf(refused) ?? "unknown");
+    // A creation that is refused is no longer there to ask.
+    const brings = replaces !== undefined && "commit" in request;
+    const lost = brings ? call(() => this.#messenger.missing(id)) : [];
     await this.#operate((messenger, now) => messenger.answered(id, code, now));
+    if (code === "account_left") await this.#forgo(id, lost);
     const queued = code === undefined || code === "epoch_conflict" || code === "fell_behind";
     if (refused === null || queued) return true;
     if (this.#request(id) !== null) throw new Halt(refused);
-    this.#refusals.set(id, REFUSALS.find((reason) => refused.is(reason)) ?? refused);
+    const reason = REFUSALS.find((one) => refused.is(one)) ?? refused;
+    this.#refusals.set(id, new Refusal(reason, refused.read().accounts ?? []));
     return true;
+  }
+
+  /** Counts those of `lost` no more as missing whom the messenger gave up since then. */
+  async #forgo(id: string, lost: readonly string[]): Promise<void> {
+    if (lost.length === 0) return;
+    const now = call(() => this.#messenger.missing(id));
+    const stays = (one: string) => !lost.includes(one) || now.includes(one);
+    await this.#update(id, (entry) => ({
+      index: this.#with({ ...entry, absent: entry.absent?.filter(stays) ?? [] }),
+    }));
+  }
+
+  /** What a conversation takes the place of, as whoever started it meant it. */
+  #replaces(id: string): Replaces | null {
+    const replaces: { group_id: string; without: string | null } | null = JSON.parse(
+      call(() => this.#messenger.replaces(id)),
+    );
+    return replaces && { id: replaces.group_id, without: replaces.without };
+  }
+
+  /** Who belongs to `old`, or in a thread to the hub's list, and has no device in the group `id`. */
+  #absent(id: string, old: Entry | undefined, people: readonly string[]): readonly string[] {
+    if (old === undefined) return [];
+    const there = this.#there(id);
+    const all = old.group?.thread === undefined ? this.#others(old.id) : people;
+    return all.filter((one) => !there.includes(one));
   }
 
   #request(id: string): Request {
@@ -1391,16 +1922,19 @@ export class Messages {
    * comparison asks for that account again, and after each such answer it takes
    * twice as long, up to a day, as the hub counts the requests. Those who belong to a thread
    * and are not in it come the same way. If the hub does not say who they are,
-   * the others still go.
+   * the others still go. Who is missing in a replacement comes one account with
+   * each commit: the hub refuses all of a commit for one who left the old group.
    */
   async #compare(id: string): Promise<void> {
     const { entry } = this.#find(id);
     const there = call(() => this.#messenger.devices(id));
-    const members = call(() => this.#messenger.accounts(id));
+    const lost = call(() => this.#messenger.missing(id));
+    const members = this.#others(id).filter((one) => !lost.includes(one));
     const listed = await this.#listed([...members, this.#own]);
+    const isThread = entry.group?.thread !== undefined;
     try {
-      const guests = (await this.#belong(entry)).filter((one) => !members.includes(one));
-      listed.push(...(await this.#listed(guests)));
+      const guests = isThread ? await this.#belong(entry) : lost;
+      listed.push(...(await this.#listed(guests.filter((one) => !members.includes(one)))));
     } catch (error) {
       this.#note(error);
     }
@@ -1415,8 +1949,9 @@ export class Messages {
       before = others;
     }
     let packages: readonly Package[] = [];
+    const alone = isThread ? [] : lost;
     try {
-      const { got, tried } = forOneCommit(await this.#packages(missing, before));
+      const { got, tried } = forOneCommit(await this.#packages(missing, before, alone));
       packages = got;
       if (tried !== before) {
         await this.#update(id, (now) => ({ index: this.#with({ ...now, tried }) }));
@@ -1433,6 +1968,8 @@ export class Messages {
       return false;
     });
     if (!done) await this.#settle(id, []);
+    // The next one who is missing comes with another commit.
+    else if (packages.some((one) => alone.includes(one.account))) this.#due.add(id);
     // Packages that the hub did not give say nothing about the room.
     if (packages.length === 0 && missing.length > 0) return;
     await this.#update(id, (now) =>
@@ -1531,7 +2068,7 @@ export class Messages {
   ): Promise<"sent" | "refused" | boolean> {
     const made = await this.#operate<null, string>(encrypt);
     if (made === null) {
-      if (this.members(id).length === 0) return false;
+      if (this.#others(id).length === 0) return false;
       // A device has to go first, or no other account has one left.
       const fresh = !this.#due.has(id);
       this.#due.add(id);
@@ -1564,12 +2101,19 @@ export class Messages {
 
   /**
    * Key packages of `missing`, as far as the hub hands them out, from each
-   * account that `before` does not say to wait for, and what that is now.
+   * account that `before` does not say to wait for, and what that is now. Those
+   * of the accounts in `alone` of one account at most.
    */
-  async #packages(missing: readonly MessageDevice[], before: Tried): Promise<Packages> {
+  async #packages(
+    missing: readonly MessageDevice[],
+    before: Tried,
+    alone: readonly string[] = [],
+  ): Promise<Packages> {
     const all: Package[] = [];
     let tried = before;
     for (const account of new Set(missing.map((device) => device.account))) {
+      const isAlone = alone.includes(account);
+      if (isAlone && all.some((one) => alone.includes(one.account))) continue;
       const devices = missing.filter((d) => d.account === account).map(({ device }) => device);
       const last = before[account];
       const now = this.#clock();
@@ -1622,11 +2166,15 @@ export class Messages {
   }
 
   /** The index with `entry` in the place of its conversation, or as the last one. */
-  #with(entry: Entry): Index {
-    const all = [...this.#index.conversations];
-    const place = all.findIndex((c) => c.id === entry.id);
+  #with(entry: Entry, index = this.#index): Index {
+    const all = [...index.conversations];
+    const same = all.findIndex((c) => c.id === entry.id);
+    // One that the hub refused has no lines, so the next try can have its place.
+    const refused = ({ state, replaces }: Entry) =>
+      state === "refused" && replaces !== undefined && replaces.id === entry.replaces?.id;
+    const place = same === -1 ? all.findIndex(refused) : same;
     all[place === -1 ? all.length : place] = entry;
-    return { ...this.#index, conversations: all };
+    return { ...index, conversations: all };
   }
 
   #append({ hidden, ...entry }: Entry, line: MessageLine): Rows {

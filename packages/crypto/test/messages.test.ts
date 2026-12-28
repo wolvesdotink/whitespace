@@ -1,9 +1,16 @@
 // What the store of conversations holds, without a hub.
 
 import { createApiClient } from "@whitespace/api-client";
-import { loadCrypto, MemoryMessageStore, Messages, type Session } from "../src/index.ts";
+import {
+  type ConversationState,
+  loadCrypto,
+  MemoryMessageStore,
+  Messages,
+  type Session,
+} from "../src/index.ts";
 import { loadMessenger } from "../src/loadMessenger.ts";
 import { HEAD } from "../src/messageStore.ts";
+import { chainBefore, fromBackup, savedBefore } from "../src/messages.ts";
 import { loadFixture } from "./helpers.ts";
 
 const f = loadFixture();
@@ -60,4 +67,65 @@ test("a photo that no receiver would load or show is refused before it is sealed
   await expect(send("image/gif", 1)).rejects.toMatchObject({ code: "media_type_not_supported" });
   const largest = (await loadCrypto()).hubImageMaxBytes - 40;
   await expect(send("image/png", largest + 1)).rejects.toMatchObject({ code: "over_limit" });
+});
+
+test("one conversation goes on in the next, but not in a refused one, and never in a circle", () => {
+  const one = (id: string, old: string | null, state: ConversationState = "ended") => ({
+    id,
+    state,
+    goesOn: old !== null,
+    ...(old !== null && { replaces: { id: old, without: null } }),
+  });
+  const all = [one("a", null), one("b", "a"), one("c", "b", "open"), one("d", "c", "open")];
+  expect(chainBefore(all, "c")).toEqual(["a", "b"]);
+  expect(chainBefore(all, "d")).toEqual([]);
+  expect(chainBefore([one("a", null, "behind"), one("b", "a", "refused")], "b")).toEqual([]);
+
+  const circle = [one("a", "b"), one("b", "a"), one("c", "a", "open"), one("d", "d")];
+  const before = circle.map(({ id }) => chainBefore(circle, id));
+  expect(before).toEqual([[], [], ["a"], []]);
+});
+
+test("a backup names the old conversation only while the account can go on in a later one", () => {
+  const one = (id: string, state: ConversationState, old: string | null = null) => ({
+    ...{ id, state, goesOn: old !== null && state !== "asking" },
+    ...(old !== null && { replaces: { id: old, without: null } }),
+  });
+  const named = (state: ConversationState) =>
+    savedBefore([one("a", "ended"), one("b", state, "a")], "b");
+  for (const state of ["open", "behind", "stuck", "restored"] as const) {
+    expect(named(state)).toBe("a");
+  }
+  for (const state of ["new", "refused", "asking", "left", "gone", "ended"] as const) {
+    expect(named(state)).toBeUndefined();
+  }
+  const chain = (last: ConversationState) => [
+    one("a", "ended"),
+    one("b", "ended", "a"),
+    one("c", last, "b"),
+  ];
+  expect(["b", "c"].map((id) => savedBefore(chain("open"), id))).toEqual(["a", "b"]);
+  // Nobody is left in the last one, but others can still write in the first.
+  expect(["b", "c"].map((id) => savedBefore(chain("gone"), id))).toEqual([undefined, undefined]);
+});
+
+test("a restored conversation goes on in the place of one that is over here, and in no circle", () => {
+  const known = (id: string, state: ConversationState, old?: string) => ({
+    ...{ id, state, with: "a", group: null, lines: 1, at: 1, unread: false, waiting: [] },
+    ...(old !== undefined && { goesOn: true, replaces: { id: old, without: null } }),
+  });
+  const saved = { id: "new", with: "a", group: null, replaces: "old" };
+  const goesOn = (all: Parameters<typeof fromBackup>[1], chat = saved) =>
+    fromBackup(chat, all).goesOn === true;
+  expect(goesOn([])).toBe(true);
+  for (const state of ["restored", "behind", "ended"] as const) {
+    expect(goesOn([known("old", state)])).toBe(true);
+  }
+  for (const state of ["open", "new", "asking", "left", "gone"] as const) {
+    expect(goesOn([known("old", state)])).toBe(false);
+  }
+  expect(goesOn([known("old", "restored", "older"), known("older", "restored", "new")])).toBe(
+    false,
+  );
+  expect(goesOn([], { ...saved, replaces: "new" })).toBe(false);
 });

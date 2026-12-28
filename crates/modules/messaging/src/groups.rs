@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use sqlx::PgConnection;
-use ws_core::{AppState, Caller, Conversations, LookupFuture, Standing, ThreadGroup, hex};
+use ws_core::{AppState, Caller, Conversations, LookupFuture, Standing, ThreadGroup};
 use ws_mls::{CheckedCommit, CommitChange, DeviceKeyAnswer, HubError, HubGroup};
 use ws_protocol::{AccountId, KeyId, UnixTime, post::KeyStatus};
 
@@ -53,13 +53,24 @@ impl ActiveKey {
     }
 }
 
-/// The refusal of whatever would reach an account behind a block, or an
-/// unknown one.
-pub fn not_reachable(account: &AccountId) -> Failure {
-    let account = hex(account.as_bytes());
-    Failure::refuse(
+/// The refusal of whatever would reach `accounts` behind a block, or unknown
+/// ones.
+pub fn not_reachable(accounts: impl IntoIterator<Item = AccountId>) -> Failure {
+    let accounts = accounts.into_iter().collect();
+    Failure::About(
         Code::NotReachable,
-        format!("The account {account} cannot be reached."),
+        accounts,
+        "The account cannot be reached.",
+    )
+}
+
+/// The refusal to bring back `accounts`, which left.
+pub fn account_left(accounts: impl IntoIterator<Item = AccountId>) -> Failure {
+    let accounts = accounts.into_iter().collect();
+    Failure::About(
+        Code::AccountLeft,
+        accounts,
+        "The account left, and nobody brings it back.",
     )
 }
 
@@ -194,10 +205,11 @@ pub async fn begin(
     accounts.extend(added.iter().map(|device| device.account));
     let (mut tx, standings) = store::begin(state, &accounts).await?;
     let hidden = store::standing(state)?.hidden(&mut tx, &accounts).await?;
-    for (account, standing) in accounts.iter().zip(standings) {
-        if standing != Standing::Active || hidden.contains(account) {
-            return Err(not_reachable(account));
-        }
+    let all = accounts.iter().zip(standings);
+    let away = all.filter(|(one, standing)| *standing != Standing::Active || hidden.contains(one));
+    let away: BTreeSet<_> = away.map(|(account, _)| *account).collect();
+    if !away.is_empty() {
+        return Err(not_reachable(away));
     }
     let directory = store::directory(state)?;
     let mut active = async |id: KeyId| -> Result<bool, Failure> {
@@ -552,9 +564,10 @@ async fn deliver_commit(
         .ok_or(Failure::Internal("the app has no block check"))?;
     for account in &first {
         // Nobody blocks themselves, so the account may stand among the others.
+        // The refusal names one alone, as naming both says who blocks whom.
         let blocked = blocks.blocked_among(&mut tx, account, after);
         if !blocked.await?.is_empty() {
-            return Err(not_reachable(account));
+            return Err(not_reachable([*account]));
         }
     }
 

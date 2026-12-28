@@ -30,7 +30,7 @@ export function ConversationsScreen({ api }: { api: AccountApi }) {
     api.account,
   );
   const { restore } = useSnapshot(store.backup);
-  const chats = useMemo(() => chatsOf(conversations), [conversations]);
+  const chats = useMemo(() => chatsOf(conversations, store.placeOf), [conversations, store]);
   const { announcer } = storesFor(api);
   const linkTo = useLinkTo();
   const titleOf = (id: string, group: NonNullable<Chat["group"]>) => {
@@ -123,6 +123,9 @@ function ChatPanel({ chat, byline }: { chat: Chat; byline: TimelineByline }) {
         </Text>
       )}
       {chat.unread && <Text variant="label">{intl.formatMessage({ id: "messages.new" })}</Text>}
+      {chat.asks && (
+        <Text variant="label">{intl.formatMessage({ id: "messages.asking.waits" })}</Text>
+      )}
     </Panel>
   );
 }

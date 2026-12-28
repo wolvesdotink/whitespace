@@ -112,7 +112,8 @@ fn open_part(sealed: &[u8]) -> Result<Vec<BackupLine>, Error> {
 }
 
 /// The payload of an index with a direct chat, a group of which one other
-/// account is left, and the sealed `part`, by the tables of section 11.3.
+/// account is left, and the sealed `part`, by the tables of section 11.3. The
+/// group has every extension that a conversation can have.
 fn hand_index(part: &[u8]) -> Vec<u8> {
     let mut p = vec![1];
     p.extend([0xac; 16]);
@@ -125,7 +126,12 @@ fn hand_index(part: &[u8]) -> Vec<u8> {
     p.extend([0x62; 32]);
     p.extend(b"\x01\x00\x05Choir\x01");
     p.extend([0xbe; 16]);
-    p.push(0);
+    p.extend([3, 0, 1, 0, 32]);
+    p.extend([0x60; 32]);
+    p.extend([0, 3, 0, 16]);
+    p.extend([0xbe; 16]);
+    p.extend([0, 5, 0, 16]);
+    p.extend([0x71; 16]);
     p.extend([0, 1]);
     p.extend(ContentId::of(part).to_bytes());
     p.extend(PART_KEY);
@@ -170,12 +176,22 @@ fn index_outcome(case: &Value) -> Result<Value, Error> {
     let conversation = |c: &BackupConversation| {
         let members = match &c.members {
             BackupMembers::Direct(with) => json!({ "direct": hex(with.as_bytes()) }),
-            BackupMembers::Group { name, others } => {
+            BackupMembers::Group {
+                name,
+                others,
+                founder,
+                thread,
+            } => {
                 let others: Vec<_> = others.iter().map(|a| hex(a.as_bytes())).collect();
-                json!({ "group": { "name": name, "others": others } })
+                let founder = founder.map(|a| hex(a.as_bytes()));
+                let thread = thread.map(|id| hex(&id));
+                json!({ "group": {
+                    "name": name, "others": others, "founder": founder, "thread": thread,
+                } })
             }
         };
-        json!({ "group_id": hex(&c.group_id), "members": members })
+        let replaces = c.replaces.map(|id| hex(&id));
+        json!({ "group_id": hex(&c.group_id), "members": members, "replaces": replaces })
     };
     let part = |p: &BackupPart| {
         json!({
@@ -249,8 +265,10 @@ fn index_cases(valid: &[u8]) -> Cases {
     };
     let plain = |name: &str, payload, intended| case(name, payload, "device", "account", intended);
     // Offsets: version 0, account 1, written at 17, count 25, the group ids
-    // 27 and 77, the kinds 59 and 109, name 112, count of parts 135, content
-    // id 137, key 170, size 202, extension count 206.
+    // 27 and 77, the kinds 59 and 109, name 112, the group replaced 139 with
+    // its length 137, count of parts 211, content id 213, key 246, size 278,
+    // extension count 282.
+    let short = [&valid[..137], &[0, 31], &valid[139..170], &valid[171..]].concat();
     vec![
         plain("valid", valid.to_vec(), None),
         plain("version-2", patched(valid, 0, &[2]), Some(UnknownVersion)),
@@ -258,9 +276,10 @@ fn index_cases(valid: &[u8]) -> Cases {
         plain("conversation-named-twice", patched(valid, 77, &[0x61; 32]), Some(Malformed)),
         plain("conversation-of-kind-2", patched(valid, 59, &[2]), Some(Malformed)),
         plain("line-break-in-a-name", patched(valid, 112, b"\n"), Some(Malformed)),
-        plain("other-hash", patched(valid, 137, &[2]), Some(UnsupportedAlgorithm)),
-        plain("part-above-1-mib", patched(valid, 202, &0x0010_0001u32.to_be_bytes()), Some(OverLimit)),
-        plain("truncated", valid[..206].to_vec(), Some(Malformed)),
+        plain("replaced-group-of-31-bytes", short, Some(Malformed)),
+        plain("other-hash", patched(valid, 213, &[2]), Some(UnsupportedAlgorithm)),
+        plain("part-above-1-mib", patched(valid, 278, &0x0010_0001u32.to_be_bytes()), Some(OverLimit)),
+        plain("truncated", valid[..282].to_vec(), Some(Malformed)),
         plain("with-a-trailing-byte", [valid, &[0]].concat(), Some(Malformed)),
         case("of-another-device", valid.to_vec(), "other-device", "account", Some(WrongSigner)),
         case("wrong-account", valid.to_vec(), "device", "other-account", Some(WrongAccount)),
@@ -353,11 +372,15 @@ fn signed_index(part: &[u8]) -> SignedBackupIndex {
     let group = BackupMembers::Group {
         name: Some("Choir".into()),
         others: vec![AccountId::from_bytes([0xbe; 16])],
+        founder: Some(AccountId::from_bytes([0xbe; 16])),
+        thread: Some([0x71; 16]),
     };
     let direct = BackupMembers::Direct(AccountId::from_bytes([0xbd; 16]));
-    let conversations = [(0x62, group), (0x61, direct)].map(|(id, members)| BackupConversation {
+    let conversations = [(0x62, group, Some([0x60; 32])), (0x61, direct, None)];
+    let conversations = conversations.map(|(id, members, replaces)| BackupConversation {
         group_id: [id; 32],
         members,
+        replaces,
     });
     BackupIndex::new(account(), now(), conversations.into(), vec![part.unwrap()])
         .unwrap()
@@ -449,10 +472,16 @@ fn an_index_sealed_again_to_a_new_phrase_keeps_its_writer() {
 fn an_index_above_its_limits_is_not_made() {
     let index = |conversations: Vec<(u8, &str)>, parts: usize| {
         let conversations = conversations.into_iter().map(|(id, name)| {
-            let (name, others) = (Some(name.into()), Vec::new());
+            let members = BackupMembers::Group {
+                name: Some(name.into()),
+                others: Vec::new(),
+                founder: None,
+                thread: None,
+            };
             BackupConversation {
                 group_id: [id; 32],
-                members: BackupMembers::Group { name, others },
+                members,
+                replaces: None,
             }
         });
         let part = |_| {

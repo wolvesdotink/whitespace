@@ -157,6 +157,8 @@ export {
   type MessageRef,
   Messages,
   type MessagesOptions,
+  type Question,
+  type Replaces,
   type StartResult,
   type StoryRef,
 } from "./messages.ts";

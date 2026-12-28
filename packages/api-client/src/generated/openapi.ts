@@ -12339,6 +12339,13 @@ export interface components {
          */
         Problem: {
             /**
+             * @description The accounts that caused the problem, as 32 lowercase hex digits each.
+             *     An extension member in the sense of RFC 9457. The messaging module sets
+             *     it with `not_reachable` and `account_left`, so that a client can do
+             *     without them.
+             */
+            accounts?: string[] | null;
+            /**
              * Format: int32
              * @description The index of the block of a post that caused the problem, counted
              *     from 0. An extension member in the sense of RFC 9457, as section

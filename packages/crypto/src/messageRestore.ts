@@ -16,8 +16,21 @@ import type { MessageLine, MessagesOptions } from "./messages.ts";
 export interface SavedChat {
   readonly id: string;
   readonly with: string | null;
-  readonly group: { readonly name: string | null; readonly others: readonly string[] } | null;
+  readonly group: {
+    readonly name: string | null;
+    readonly others: readonly string[];
+    readonly founder?: string | null;
+    readonly thread?: string | undefined;
+  } | null;
+  /** The conversation that this one took the place of, if the device showed both as one. */
+  readonly replaces?: string | undefined;
 }
+
+/** Whether `chat` is shown as one with another of `all`: then it counts also without a message. */
+export const isInChain = (
+  all: readonly Pick<SavedChat, "id" | "replaces">[],
+  chat: Pick<SavedChat, "id" | "replaces">,
+) => chat.replaces !== undefined || all.some(({ replaces }) => replaces === chat.id);
 
 /**
  * What became of one backup.
@@ -79,8 +92,8 @@ export async function restoreBackups(
       }
       const { lines, whole } = await load(options, from, index.parts, provider ?? null, access);
       for (const chat of index.conversations) {
-        const saved = lines.get(chat.id);
-        if (saved === undefined) continue;
+        const saved = lines.get(chat.id) ?? [];
+        if (saved.length === 0 && !isInChain(index.conversations, chat)) continue;
         const known = chats.get(chat.id) ?? { chat, saved: [] };
         known.saved.push(saved.sort((a, b) => a.place - b.place).map(asKept));
         chats.set(chat.id, known);

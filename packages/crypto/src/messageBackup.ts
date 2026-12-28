@@ -17,6 +17,7 @@ import { addCertificates, deviceKeys, keyHash, pinServedRootKey } from "./direct
 import { CryptoError, call } from "./errors.ts";
 import { uploadSealed } from "./messagePhotos.ts";
 import {
+  isInChain,
   type RestoreOptions,
   type RestoreResult,
   restoreBackups,
@@ -56,6 +57,8 @@ export interface BackupState {
   readonly done: Numbers;
   /** The last line in the last backup. */
   readonly saved: Numbers;
+  /** Which conversation took the place of which, as the last backup says it. */
+  readonly chains?: readonly string[];
   /** The backups of other devices whose messages are all on this one, and when the hub got them. */
   readonly taken: readonly { readonly device: string; readonly writtenAt: number }[];
 }
@@ -81,11 +84,13 @@ const off = ({ statement, taken }: BackupState): BackupState => ({
   taken,
 });
 
+/** Which of `chats` took the place of which, to compare with the last backup. */
+const chainsOf = (chats: readonly BackupChat[]) =>
+  chats.flatMap(({ id, replaces }) => (replaces === undefined ? [] : [`${id} ${replaces}`]));
+
 /** A conversation that a backup takes in. */
-export interface BackupChat {
-  readonly id: string;
-  readonly with: string | null;
-  readonly group: { readonly name: string | null } | null;
+export interface BackupChat extends Pick<SavedChat, "id" | "with" | "replaces"> {
+  readonly group: Omit<NonNullable<SavedChat["group"]>, "others"> | null;
   /** The last line in front of the first one that is still on its way. */
   readonly upto: number;
 }
@@ -290,9 +295,12 @@ export class MessageBackup {
     const clock = this.#clock();
     const due = await this.#from.step(
       async (): Promise<HeldBackupKey | "needs_phrase" | "gone" | "early" | null> => {
-        const { on, writtenAt, saved, sealedTo } = this.#from.state();
+        const { on, writtenAt, saved, chains, sealedTo } = this.#from.state();
         if (!on) return null;
-        const fresh = this.#from.chats().some(({ id, upto }) => upto > (saved[id] ?? 0));
+        const chats = this.#from.chats();
+        const fresh =
+          chats.some(({ id, upto }) => upto > (saved[id] ?? 0)) ||
+          chainsOf(chats).join() !== (chains ?? []).join();
         const last = Math.max((fresh ? writtenAt : null) ?? 0, this.#triedAt);
         const early = Math.abs(clock - last) < (fresh ? HOUR : DAY);
         if ((!fresh && writtenAt === null) || (!now && early)) return "early";
@@ -326,15 +334,17 @@ export class MessageBackup {
       // Another tab learned of a new phrase meanwhile: the next backup is for it.
       if (sealedTo !== statement) throw new Overtaken();
       const parts = [...full, ...(last === null ? [] : [last])];
-      const chats = this.#from.chats().filter(({ id }) => id in saved);
+      const all = this.#from.chats();
+      const chats = all.filter((chat) => chat.id in saved || isInChain(all, chat));
       const index = {
         account: session.accountText,
         written_at: this.#clock(),
-        conversations: chats.map(({ id, with: other, group }) => ({
-          id,
-          with: other,
-          group: group && { name: group.name, others: this.#from.others(id) },
-        })),
+        conversations: chats.map(({ id, with: other, group, replaces }) => {
+          if (group === null) return { id, with: other, group, replaces };
+          const { name, founder, thread } = group;
+          const others = this.#from.others(id);
+          return { id, with: other, group: { name, others, founder, thread }, replaces };
+        }),
         parts,
       };
       const payload = call(() => this.#from.messenger().writeIndex(JSON.stringify(index)));
@@ -348,7 +358,7 @@ export class MessageBackup {
       }
       const { written_at: writtenAt } = need(answer);
       await this.#from.save((state) =>
-        state.on ? { ...state, writtenAt, saved, sealedTo } : state,
+        state.on ? { ...state, writtenAt, saved, chains: chainsOf(all), sealedTo } : state,
       );
       // Another tab turned it off while this one wrote.
       if (this.#from.state().on) await this.#replace();
