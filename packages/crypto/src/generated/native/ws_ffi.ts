@@ -214,9 +214,7 @@ export function postIdText(envelope: Uint8Array): string /*throws*/ {
  *
  * # Errors
  *
- * The parse errors of section 5, and `unknown_critical_extension` for a
- * partnership, whose fee [`CollaborationTerms`] cannot show yet: an app would
- * show it as work without a price.
+ * The parse errors of section 5.
  */
 export function readTerms(terms: Uint8Array): CollaborationTerms /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
@@ -460,15 +458,27 @@ export type CollaborationTerms = {
      */
     parts: Array<TermsPart>,
     /**
-     * The side that pays for the parts with a price, if one has one.
+     * The side that pays for the parts with a price, if one has one, or for
+     * each month of a partnership.
      */
     payer?: number,
     /**
-     * The platform's commission in hundredths of a percent of each price, of
-     * which it is rounded down to a whole cent.
+     * The platform's commission in hundredths of a percent of each price or
+     * fee, of which it is rounded down to a whole cent.
      * There with `payer`.
      */
-    commissionRate?: number
+    commissionRate?: number,
+    /**
+     * What `payer` pays for each month in euro cents, if the terms are a
+     * partnership. The parts then say what each month owes: none has a price,
+     * and `last_day` says nothing.
+     */
+    monthlyFee?: number,
+    /**
+     * The last day on which a month of a partnership begins, in days since
+     * 1970-01-01, in UTC, if it has one.
+     */
+    lastStart?: number
 }
 
 /**
@@ -506,7 +516,9 @@ const FfiConverterTypeCollaborationTerms = (() => {
                 agreed: FfiConverterString.readFromCursor(c), 
                 parts: FfiConverterSequenceTypeTermsPart.readFromCursor(c), 
                 payer: FfiConverterOptionalUInt8.readFromCursor(c), 
-                commissionRate: FfiConverterOptionalUInt16.readFromCursor(c)
+                commissionRate: FfiConverterOptionalUInt16.readFromCursor(c), 
+                monthlyFee: FfiConverterOptionalUInt32.readFromCursor(c), 
+                lastStart: FfiConverterOptionalUInt32.readFromCursor(c)
             };
         }
         writeIntoCursor(value: TypeName, c: UniffiCursor): void {
@@ -525,6 +537,8 @@ const FfiConverterTypeCollaborationTerms = (() => {
             FfiConverterSequenceTypeTermsPart.writeIntoCursor(value.parts, c);
             FfiConverterOptionalUInt8.writeIntoCursor(value.payer, c);
             FfiConverterOptionalUInt16.writeIntoCursor(value.commissionRate, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.monthlyFee, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.lastStart, c);
         }
         allocationSize(value: TypeName): number {
             return FfiConverterString.allocationSize(value.termsIdText) +
@@ -541,7 +555,9 @@ const FfiConverterTypeCollaborationTerms = (() => {
              FfiConverterString.allocationSize(value.agreed) +
              FfiConverterSequenceTypeTermsPart.allocationSize(value.parts) +
              FfiConverterOptionalUInt8.allocationSize(value.payer) +
-             FfiConverterOptionalUInt16.allocationSize(value.commissionRate);
+             FfiConverterOptionalUInt16.allocationSize(value.commissionRate) +
+             FfiConverterOptionalUInt32.allocationSize(value.monthlyFee) +
+             FfiConverterOptionalUInt32.allocationSize(value.lastStart);
             
         }
     };
@@ -7799,7 +7815,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_func_post_id_text() !== 27817) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_post_id_text");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_func_read_terms() !== 16477) {
+    if (nativeModule().uniffi_ws_ffi_checksum_func_read_terms() !== 42590) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_read_terms");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_func_sha256_text() !== 48539) {

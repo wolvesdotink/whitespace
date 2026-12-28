@@ -101,6 +101,7 @@ function hub(
       return { kind: "post", by: "second", lastDay: LAST_DAY, shows: "The loft.", price };
     }),
     payment: { payer: "first", commissionRate: 1000 },
+    monthly: null,
   });
   const read = (number: number, price: number): TermsRead => ({
     side: role === null ? "second" : "first",
@@ -511,6 +512,7 @@ const openBoth = ({ api, organisation }: ReturnType<typeof hub>, url?: string) =
   };
   return renderScreens(api, screens, url);
 };
+const OBJECT = "Object to this part";
 const follow = async (name: string) => fireEvent.press(await screen.findByRole("link", { name }));
 
 it("lets an admin of the payer object once, after a question, to a live part that is gone", async () => {
@@ -522,7 +524,7 @@ it("lets an admin of the payer object once, after a question, to a live part tha
     /not been public since January 14, 2027/,
   );
   expect(await objects()).toHaveTextContent(/you can object until January 20, 2027/);
-  await follow(en["collaborations.objection.object"]);
+  await follow(OBJECT);
   await fireEvent.changeText(await screen.findByTestId("objection-text"), "The label is missing. ");
   await press(en["collaborations.objection.send"]);
   const question = screen.getByTestId("confirm-question");
@@ -542,7 +544,7 @@ it("lets an admin of the payer object once, after a question, to a live part tha
     /You objected.*The label is missing\..*Mira.* can answer/,
   );
   expect(memory.requests).toContain(sent);
-  expect(screen.queryByRole("link", { name: en["collaborations.objection.object"] })).toBeNull();
+  expect(screen.queryByRole("link", { name: OBJECT })).toBeNull();
 });
 
 it("does not take a live part for a draft once the hub hides its drafts", async () => {
@@ -557,7 +559,7 @@ it("does not take a live part for a draft once the hub hides its drafts", async 
 it("lets the payer object to a draft once it can ask for no more changes, and shows it on the draft", async () => {
   const memory = hub("paid", { drafts: [waiting], rounds: 0 });
   await openBoth(memory, "/request-draft/1");
-  await follow(en["collaborations.objection.object"]);
+  await follow(OBJECT);
   await fireEvent.changeText(await screen.findByTestId("objection-text"), "Another harbour.");
   await press(en["collaborations.objection.send"]);
   expect(screen.getByTestId("confirm-question")).toHaveTextContent(
@@ -597,7 +599,7 @@ it("keeps what a side wrote when the answer is lost, also while it goes on writi
   const memory = hub("paid", { drafts: [live], stage: { object_until: at(4) } });
   memory.queue("objectToPart", refused({ kind: "unreachable" }));
   await openBoth(memory);
-  await follow(en["collaborations.objection.object"]);
+  await follow(OBJECT);
   await fireEvent.changeText(await screen.findByTestId("objection-text"), "The label is missing.");
   await press(en["collaborations.objection.send"]);
   // Without a line, the page cannot read the part again either.

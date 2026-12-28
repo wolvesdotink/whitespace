@@ -171,7 +171,7 @@ export class CollaborationTerms {
         return ret;
     }
     /**
-     * The commission in hundredths of a percent, if a part has a price.
+     * The commission in hundredths of a percent, there with `payer`.
      * @returns {number | undefined}
      */
     get commissionRate() {
@@ -193,6 +193,22 @@ export class CollaborationTerms {
         } finally {
             wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
+    }
+    /**
+     * The last day on which a month of a partnership begins, if it has one.
+     * @returns {number | undefined}
+     */
+    get lastStart() {
+        const ret = wasm.collaborationterms_lastStart(this.__wbg_ptr);
+        return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
+    }
+    /**
+     * What each month of a partnership costs in euro cents.
+     * @returns {number | undefined}
+     */
+    get monthlyFee() {
+        const ret = wasm.collaborationterms_monthlyFee(this.__wbg_ptr);
+        return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
     }
     /**
      * The number of this version.
@@ -221,7 +237,8 @@ export class CollaborationTerms {
         return v1;
     }
     /**
-     * The side that pays for the parts with a price, 1 or 2, if one has one.
+     * The side that pays for the parts with a price, 1 or 2, if one has one,
+     * or for each month of a partnership.
      * @returns {number | undefined}
      */
     get payer() {

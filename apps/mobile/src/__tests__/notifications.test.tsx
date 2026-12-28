@@ -598,6 +598,21 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
   },
 );
 
+it.each([
+  ["draft_submitted", "Open the parts"],
+  ["part_paid", "Open the parts or the partnership"],
+  ["month_over", "Open the partnership"],
+])("calls the page that an entry leads to what it can be: %s", (kind, label) => {
+  const entry = notification(1, { kind, request: CASE });
+  for (const [account, voice] of [
+    [OWN, false],
+    [NORTH, true],
+  ] as const) {
+    const { links } = notificationSentence(entry, account, voice);
+    expect(links.map((link) => en[link.label])).toEqual([label]);
+  }
+});
+
 it("shows an organisation its posts and the outcome of its complaints, and leaves the reader's own mark alone", async () => {
   const lodged = { lodged_at: 1_800_000_000, decided_at: 1_800_000_000, reasons: "Read again." };
   const memory = memoryApi({

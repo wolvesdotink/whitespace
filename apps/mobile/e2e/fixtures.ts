@@ -93,6 +93,8 @@ export interface WorkerFixtures {
   pages: boolean;
   /** Whether the app offers requests to work together. `true` gets a stack of its own. */
   collaborations: boolean;
+  /** Whether the hub takes payments (`support/provider.ts`). `true` gets a stack of its own, with the hub at its own address. */
+  payments: boolean;
   stack: Stack;
 }
 
@@ -189,6 +191,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   messages: [false, { scope: "worker", option: true }],
   pages: [false, { scope: "worker", option: true }],
   collaborations: [false, { scope: "worker", option: true }],
+  payments: [false, { scope: "worker", option: true }],
   stack: [
     async (
       {
@@ -200,10 +203,12 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
         messages,
         pages,
         collaborations,
+        payments,
       },
       use,
     ) => {
-      const own = handlers || ownComputer || recordings || messages || pages || collaborations;
+      const own =
+        handlers || ownComputer || recordings || messages || pages || collaborations || payments;
       if (Object.keys(hubEnv).length === 0 && hubOrigin === "same" && !own) {
         await use(sharedStack());
         return;
@@ -217,6 +222,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
         messages,
         pages,
         collaborations,
+        payments,
       });
       try {
         await use(stack);

@@ -1,6 +1,6 @@
 import type { CollaborationTerms, TermsPart, VerifiedFigures } from "@whitespace/crypto";
 import type { AccountApi, Outcome } from "../session/controller";
-import type { PartDraft, PartMoney, PartObjection } from "./api";
+import type { PartDraft, PartMoney, Partnership, PartnershipMonth, PartObjection } from "./api";
 import { readShown, type Shown } from "./TermsScreen";
 import { samePart } from "./TermsText";
 import { today } from "./termsDraft";
@@ -33,6 +33,25 @@ export type PartShown = {
   readonly figures: VerifiedFigures | "unverified" | null;
 };
 
+/** A paid month of a partnership, to which the side that pays can object as to a part. */
+export type MonthShown = Omit<
+  PartShown,
+  "part" | "lastDay" | "payment" | "at" | "author" | "figures"
+> & {
+  readonly month: PartnershipMonth;
+};
+
+export type PartnershipShown = {
+  /** Where it stands, by the hub's word. */
+  readonly stand: Partnership;
+  readonly terms: CollaborationTerms & Pick<Monthly, "monthly" | "payment">;
+  /** Whether the side that reads pays for it. */
+  readonly isPayer: boolean;
+  readonly months: readonly MonthShown[];
+};
+
+type Monthly = { [K in "monthly" | "payment"]: NonNullable<CollaborationTerms[K]> };
+
 export type PartsShown = {
   readonly shown: Shown;
   /** The version that holds, or `null` while none does. */
@@ -41,7 +60,10 @@ export type PartsShown = {
   readonly isOpen: boolean;
   /** In how many days a draft is answered. */
   readonly answerDays: number;
+  /** None for a partnership: what a month owes is no part to submit a draft for. */
   readonly parts: readonly PartShown[];
+  /** The partnership whose terms hold, or `null` if they are of parts. */
+  readonly partnership: PartnershipShown | null;
 };
 
 /**
@@ -65,7 +87,17 @@ export async function readParts(
     const terms = versions.find(({ number }) => number === holds)?.terms ?? null;
     if ((stand.value.holds ?? null) !== holds) continue;
     const { verifyFigures } = api.collaborations;
-    const parts = (terms?.parts ?? []).map((part, at): PartShown => {
+    let partnership: PartnershipShown | null = null;
+    if (terms !== null && terms.monthly !== null && terms.payment !== null) {
+      const { monthly, payment } = terms;
+      const now = await api.collaborations.of(organisation).readPartnership(request);
+      if (!now.ok) return now;
+      if (now.value.holds !== holds) continue;
+      const isPayer = payment.payer === side;
+      const months = now.value.months.map((month) => monthOf(month, isPayer));
+      partnership = { stand: now.value, terms: { ...terms, monthly, payment }, isPayer, months };
+    }
+    const parts = (partnership === null ? (terms?.parts ?? []) : []).map((part, at): PartShown => {
       const {
         drafts = [],
         money = null,
@@ -105,11 +137,27 @@ export async function readParts(
         isOpen: stand.value.paid_work_open,
         answerDays: terms?.answerDays ?? 0,
         parts,
+        partnership,
       },
     };
   }
   return { ok: false, problem: { kind: "collaboration", code: "terms_changed" } };
 }
+
+const monthOf = (month: PartnershipMonth, isPayer: boolean): MonthShown => ({
+  month,
+  isOwn: !isPayer,
+  money: month.money,
+  key: month.id,
+  objectUntil: isPayer ? (month.confirm_by ?? null) : null,
+  objection: month.objection ?? null,
+  rounds: 0,
+  drafts: [],
+});
+
+/** Whether `month` is over. The hub knows its end a few minutes after the payment. */
+export const isMonthOver = ({ ends_at }: PartnershipMonth) =>
+  ends_at != null && ends_at * 1000 <= Date.now();
 
 /** Whether the last day of the part is over, so that nobody submits another draft. */
 export const isLate = ({ lastDay }: PartShown) => lastDay < today();
@@ -130,7 +178,13 @@ export function isHeldByDraft({ drafts: [newest] }: PartShown): boolean {
  * that is live, for as long as the hub says, or to a draft that waits, once it
  * can ask for no more changes.
  */
-export function mayObject({ isOwn, money, objectUntil, rounds, drafts }: PartShown): boolean {
+export function mayObject({
+  isOwn,
+  money,
+  objectUntil,
+  rounds,
+  drafts,
+}: PartShown | MonthShown): boolean {
   if (objectUntil !== null) return objectUntil * 1000 > Date.now();
   const [newest] = drafts;
   const isWaiting = newest !== undefined && newest.answer == null && newest.live_at == null;
@@ -138,7 +192,7 @@ export function mayObject({ isOwn, money, objectUntil, rounds, drafts }: PartSho
 }
 
 /** Whether the side that reads delivers the part and can still answer the objection to it. */
-export const mayAnswer = ({ isOwn, money, objection }: PartShown): boolean =>
+export const mayAnswer = ({ isOwn, money, objection }: PartShown | MonthShown): boolean =>
   isOwn &&
   money === "objected" &&
   objection !== null &&

@@ -15,6 +15,7 @@ import type {
 } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import type { Area } from "../areas/areas";
+import type { OwnPartnership } from "../collaborations/partners";
 import { type ComposeProblem, type NamedPhoto, placeOf } from "../compose/refusals";
 import type { Speaker } from "../compose/voices";
 import type { FileBytes, PhotoPrep, PhotoRefusal, PickedPhoto } from "../photos/prepare";
@@ -189,6 +190,12 @@ export type Draft = {
   readonly voice: Speaker | null;
   /** The id of the one picked, now or before the app ended. Until it is read and set, nothing is published. */
   readonly unreadVoice: string | null;
+  /**
+   * The partnership it counts for, or `null`. The person chooses it anew for
+   * each post. Such a post is theirs, says that it is advertising and stands
+   * on their profile alone.
+   */
+  readonly partnership: OwnPartnership | null;
   /** The photos in the post's order. */
   readonly photos: readonly DraftPhoto[];
   /** At most one: an upload has to end within the time of a grant, and each fills up to 1 GiB. */
@@ -266,6 +273,7 @@ const EMPTY: Omit<Draft, "pending"> = {
   unplaced: null,
   voice: null,
   unreadVoice: null,
+  partnership: null,
   photos: [],
   recording: null,
   refused: [],
@@ -349,7 +357,7 @@ export class DraftStore {
     const words = kept.read("post");
     const { text, language, paidPartnership, pages: unread = EMPTY.unread } = words;
     const { commentsFrom = EMPTY.commentsFrom, topic = null, area = null } = words;
-    const { voice: unreadVoice = null } = words;
+    const { voice: unreadVoice = null, partnership = null } = words;
     this.#draft = {
       ...this.#draft,
       text,
@@ -360,6 +368,7 @@ export class DraftStore {
       topic,
       area,
       unreadVoice,
+      partnership,
     };
     this.#recording = new RecordingFiles({
       kit: api.recordings,
@@ -406,8 +415,9 @@ export class DraftStore {
     const settled = publishing.kind === "open" || publishing.kind === "published";
     const sent = settled ? null : signed ? "maybe" : "no";
     const voice = next.voice?.id ?? next.unreadVoice;
+    const { partnership } = next;
     const words = { text, language, paidPartnership, pages, commentsFrom, topic, area, voice };
-    this.#kept.keep("post", { ...words, photos: photos.length, sent });
+    this.#kept.keep("post", { ...words, partnership, photos: photos.length, sent });
     for (const listener of this.#listeners) listener();
   }
 
@@ -435,7 +445,7 @@ export class DraftStore {
   }
 
   setPaidPartnership(paidPartnership: boolean): void {
-    if (this.#open()) this.#edit({ paidPartnership });
+    if (this.#open() && this.#draft.partnership === null) this.#edit({ paidPartnership });
   }
 
   setCommentsFrom(commentsFrom: CommentsFrom): void {
@@ -451,20 +461,35 @@ export class DraftStore {
   }
 
   setPage(kind: PageKind, page: PlacePage | null): void {
-    if (!this.#open() || this.#draft.voice !== null) return;
+    const { voice, partnership } = this.#draft;
+    if (!this.#open() || voice !== null || partnership !== null) return;
     const { pages, unread } = this.#draft;
     this.#edit({ pages: { ...pages, [kind]: page }, unread: { ...unread, [kind]: null } });
   }
 
   /** Whom the post is to be by, once that organisation is read. Until then it goes out for nobody. */
   pickVoice(id: string): void {
-    if (this.#open()) this.#edit(picking(this.#draft, id));
+    if (this.#open()) this.#edit({ ...picking(this.#draft, id), partnership: null });
+  }
+
+  /**
+   * The partnership that the post counts for. An organisation's counts for
+   * none. It sets the label, which stays when the person takes the partnership
+   * off: whoever still gets something for the post has to leave it on.
+   */
+  setPartnership(partnership: OwnPartnership | null): void {
+    const { voice, unreadVoice } = this.#draft;
+    if (!this.#open() || voice !== null || unreadVoice !== null) return;
+    const placed =
+      partnership === null ? {} : { pages: NO_PAGES, unread: EMPTY.unread, paidPartnership: true };
+    this.#edit({ ...placed, partnership });
   }
 
   /** Whom the post is by. */
   setVoice(voice: Speaker | null): void {
     if (!this.#open()) return;
-    const placed = voice === null ? {} : { pages: NO_PAGES, unread: EMPTY.unread };
+    const placed =
+      voice === null ? {} : { pages: NO_PAGES, unread: EMPTY.unread, partnership: null };
     this.#edit({ ...placed, ...speaking(this.#draft, voice) });
   }
 
@@ -748,7 +773,7 @@ export class DraftStore {
         if (recording !== null && !(recordingReady(recording) && recording.rights)) return false;
         const held = this.#pending.value;
         const from = held !== null && !held.abandoned ? held : null;
-        const { text, paidPartnership, commentsFrom, topic } = this.#draft;
+        const { text, paidPartnership, commentsFrom, topic, partnership } = this.#draft;
         const prepared = this.#api.preparePost(
           {
             text,
@@ -761,6 +786,7 @@ export class DraftStore {
             topic,
             organisation: this.#part?.organisation ?? voice?.id ?? null,
             part: this.#part,
+            partnership: partnership?.id ?? null,
           },
           from,
         );

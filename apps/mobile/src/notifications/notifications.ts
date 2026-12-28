@@ -224,12 +224,16 @@ const ofTerms = (sentence: MessageId, voice: MessageId): KindWords => ({
   voice: { sentence: voice, links: [{ label: "collaborations.terms.open", href: termsHref }] },
 });
 
-/** The words of a kind that leads to the parts of the terms and their drafts. */
-const ofParts = (sentence: MessageId, voice: MessageId): KindWords => ({
+/** The words of a kind that leads to the page of the parts of the terms, which is also the one of a partnership. */
+const ofParts = (
+  sentence: MessageId,
+  voice: MessageId,
+  label: MessageId = "collaborations.parts.open",
+): KindWords => ({
   members: new Set(["kind", "request"]),
   sentence,
-  links: [{ label: "collaborations.parts.open", href: (request) => partsPath(request) }],
-  voice: { sentence: voice, links: [{ label: "collaborations.parts.open", href: partsPath }] },
+  links: [{ label, href: (request) => partsPath(request) }],
+  voice: { sentence: voice, links: [{ label, href: partsPath }] },
 });
 
 /** Leads to the page where the person says that they take part, for the organisation that added them. */
@@ -282,21 +286,61 @@ const COLLABORATION_KINDS: ReadonlyArray<[string, KindWords]> = [
     "draft_answer_due",
     ofParts("notifications.draftAnswerDue", "notifications.voice.draftAnswerDue"),
   ],
-  ["part_paid", ofParts("notifications.partPaid", "notifications.voice.partPaid")],
-  ["part_returned", ofParts("notifications.partReturned", "notifications.voice.partReturned")],
-  ["part_objected", ofParts("notifications.partObjected", "notifications.voice.partObjected")],
+  [
+    "part_paid",
+    ofParts(
+      "notifications.partPaid",
+      "notifications.voice.partPaid",
+      "notifications.openPartsOrPartnership",
+    ),
+  ],
+  [
+    "part_returned",
+    ofParts(
+      "notifications.partReturned",
+      "notifications.voice.partReturned",
+      "notifications.openPartsOrPartnership",
+    ),
+  ],
+  [
+    "part_objected",
+    ofParts(
+      "notifications.partObjected",
+      "notifications.voice.partObjected",
+      "notifications.openPartsOrPartnership",
+    ),
+  ],
   [
     "objection_decided",
-    ofParts("notifications.objectionDecided", "notifications.voice.objectionDecided"),
+    ofParts(
+      "notifications.objectionDecided",
+      "notifications.voice.objectionDecided",
+      "notifications.openPartsOrPartnership",
+    ),
   ],
-  ["month_over", ofParts("notifications.monthOver", "notifications.voice.monthOver")],
+  [
+    "month_over",
+    ofParts(
+      "notifications.monthOver",
+      "notifications.voice.monthOver",
+      "collaborations.partnership.open",
+    ),
+  ],
   [
     "month_not_charged",
-    ofParts("notifications.monthNotCharged", "notifications.voice.monthNotCharged"),
+    ofParts(
+      "notifications.monthNotCharged",
+      "notifications.voice.monthNotCharged",
+      "collaborations.partnership.open",
+    ),
   ],
   [
     "partnership_ended",
-    ofParts("notifications.partnershipEnded", "notifications.voice.partnershipEnded"),
+    ofParts(
+      "notifications.partnershipEnded",
+      "notifications.voice.partnershipEnded",
+      "collaborations.partnership.open",
+    ),
   ],
   ["part_gone", ofParts("notifications.partGone", "notifications.voice.partGone")],
   ...(MESSAGES_OFFERED ? [OFFERED_THREAD] : []),

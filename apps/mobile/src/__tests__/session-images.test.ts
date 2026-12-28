@@ -243,6 +243,7 @@ const pictureRun = (): Parameters<AccountApi["publishImageStory"]>[0] => ({
   mention: null,
   organisation: null,
   part: null,
+  partnership: null,
   resumable: null,
   signal: new AbortController().signal,
   onProgress: () => {},

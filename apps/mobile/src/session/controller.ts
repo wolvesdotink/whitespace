@@ -588,6 +588,8 @@ export type ComposedPost = {
   readonly heldAt?: string | null;
   /** The part of a collaboration it is a draft of, which nobody else reads. */
   readonly part?: PartOfTerms | null;
+  /** The request whose partnership it counts for. */
+  readonly partnership?: string | null;
 };
 
 /** A video or a sound of a post as the composer holds it: its clean copy, described. */
@@ -638,6 +640,8 @@ type MediaStoryRun = {
   readonly organisation: string | null;
   /** The part of a collaboration it is a draft of, or `null` to publish it. */
   readonly part: PartOfTerms | null;
+  /** The request whose partnership it counts for, or `null`. */
+  readonly partnership: string | null;
   /** What the run before of the same story returned, or null for a new story. */
   readonly resumable: MediaStoryResumable | null;
   readonly signal: AbortSignal;
@@ -1053,13 +1057,15 @@ export interface AccountApi extends BlocksApi {
    * the hub, so a retry after a lost answer makes no second story. A story
    * the hub refused as `story_stale` is never published: sign anew. So is
    * one of `organisation` whose key it refused. With `part` it goes to the
-   * other side of a collaboration as a draft, and nobody publishes it.
+   * other side of a collaboration as a draft, and nobody publishes it. With
+   * `partnership` it counts for the one of that request.
    */
   publishStory(
     story: SignedStory,
     organisation: string | null,
     signal: AbortSignal,
     part?: PartOfTerms | null,
+    partnership?: string | null,
   ): Promise<Outcome<null>>;
   /**
    * Advances a photo story with this device's key (`publishImageStory` of
@@ -2848,7 +2854,7 @@ export class SessionController {
         | null,
     ): Promise<MediaStoryOutcome> => {
       const { language, paidPartnership, organisation, resumable, signal, onProgress } = run;
-      const { mention, part } = run;
+      const { mention, part, partnership } = run;
       const words = { ...run.words, text: constructText(run.words.text) };
       const session = this.#session;
       if (!live() || session === undefined || session.accountText !== account) {
@@ -2873,6 +2879,7 @@ export class SessionController {
           voice,
           organisation,
           part,
+          partnership,
           ...(language !== null && { language }),
           paidPartnership,
           ...(words.text !== "" && { words }),
@@ -3596,13 +3603,14 @@ export class SessionController {
           spoken?.session.dispose();
         }
       },
-      publishStory: async (story, organisation, signal, part = null) => {
+      publishStory: async (story, organisation, signal, part = null, partnership = null) => {
         const answer = await env.core.publishStory({
-          ...{ client: hub, story, signal, part, organisation },
+          ...{ client: hub, story, signal, part, organisation, partnership },
         });
         if (answer.ok) return { ok: true, value: null };
         const { error } = answer;
-        const code = part !== null && error.kind === "problem" ? error.read().code : null;
+        const isAgreed = part !== null || partnership !== null;
+        const code = isAgreed && error.kind === "problem" ? error.read().code : null;
         const refusal = code == null ? null : collaborationRefusal(code);
         if (refusal !== null) return { ok: false, problem: refusal };
         // The request is signed by the device, so its key is refused with a 401.
@@ -3987,6 +3995,7 @@ export class SessionController {
           highlight: post.highlight ?? false,
           heldAt: post.heldAt ?? null,
           part: post.part ?? null,
+          partnership: post.partnership ?? null,
         };
         try {
           const prepared =

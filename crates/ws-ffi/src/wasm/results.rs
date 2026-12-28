@@ -846,16 +846,29 @@ impl CollaborationTerms {
         self.0.parts.iter().cloned().map(TermsPart).collect()
     }
 
-    /// The side that pays for the parts with a price, 1 or 2, if one has one.
+    /// The side that pays for the parts with a price, 1 or 2, if one has one,
+    /// or for each month of a partnership.
     #[wasm_bindgen(getter)]
     pub fn payer(&self) -> Option<u8> {
         self.0.payer
     }
 
-    /// The commission in hundredths of a percent, if a part has a price.
+    /// The commission in hundredths of a percent, there with `payer`.
     #[wasm_bindgen(getter, js_name = commissionRate)]
     pub fn commission_rate(&self) -> Option<u16> {
         self.0.commission_rate
+    }
+
+    /// What each month of a partnership costs in euro cents.
+    #[wasm_bindgen(getter, js_name = monthlyFee)]
+    pub fn monthly_fee(&self) -> Option<u32> {
+        self.0.monthly_fee
+    }
+
+    /// The last day on which a month of a partnership begins, if it has one.
+    #[wasm_bindgen(getter, js_name = lastStart)]
+    pub fn last_start(&self) -> Option<u32> {
+        self.0.last_start
     }
 }
 

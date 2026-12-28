@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { type TextInput, View } from "react-native";
+import { PartnershipChoice } from "../collaborations/PartnershipChoice";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
@@ -280,7 +281,10 @@ export function StoryWriter({
                 image: { ...preview.image, altText: constructText(draft.altText) },
               }
         }
-        advertised={{ paidPartnership: draft.paidPartnership || part?.isPaid === true }}
+        advertised={{
+          paidPartnership: draft.paidPartnership || part?.isPaid === true,
+          ...(draft.partnership !== null && { paidBy: { name: draft.partnership.name } }),
+        }}
         caption={intl.formatMessage({ id: "storyWriter.previewCaption" })}
         label={intl.formatMessage({ id: "storyWriter.preview" })}
         testID="story-preview"
@@ -451,10 +455,18 @@ export function StoryWriter({
           why={intl.formatMessage({ id: "storyWriter.languageWhy" })}
           onChoose={(choice) => storyDraft.setLanguage(choice)}
         />
+        {voice === null && unreadVoice === null && part === undefined && (
+          <PartnershipChoice
+            api={api}
+            partnership={draft.partnership}
+            editable={!sending}
+            onChoose={(chosen) => storyDraft.setPartnership(chosen)}
+          />
+        )}
         <AdvertisingChoice
           words="storyWriter"
           checked={draft.paidPartnership}
-          isPaidPart={part?.isPaid === true}
+          paidFor={draft.partnership !== null ? "partnership" : part?.isPaid ? "part" : null}
           editable={!sending}
           onChange={(paid) => storyDraft.setPaidPartnership(paid)}
         />

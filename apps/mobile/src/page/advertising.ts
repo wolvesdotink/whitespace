@@ -5,8 +5,8 @@ import { isolate } from "../i18n/isolate";
 export type Advertised = {
   readonly paidPartnership: boolean;
   readonly markedAsAd?: true;
-  /** Who paid for it, by the hub's word: an organisation with a public page. */
-  readonly paidBy?: Payer;
+  /** Who paid for it, by the hub's word: an organisation with a public page. A preview names it without the way there. */
+  readonly paidBy?: Pick<Payer, "name"> & Partial<Payer>;
 };
 
 export type Payer = { readonly id: string; readonly name: string };

@@ -445,7 +445,7 @@ function Answer({
         <>
           <Text>{intl.formatMessage({ id: "collaborations.objection.toDraft" })}</Text>
           <PillButton
-            label={intl.formatMessage({ id: "collaborations.objection.object" })}
+            label={intl.formatMessage({ id: "collaborations.objection.object" }, { of: "part" })}
             {...object}
           />
         </>

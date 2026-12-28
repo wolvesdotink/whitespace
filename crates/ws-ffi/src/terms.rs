@@ -38,12 +38,20 @@ pub struct CollaborationTerms {
     pub agreed: String,
     /// The parts, in order.
     pub parts: Vec<TermsPart>,
-    /// The side that pays for the parts with a price, if one has one.
+    /// The side that pays for the parts with a price, if one has one, or for
+    /// each month of a partnership.
     pub payer: Option<u8>,
-    /// The platform's commission in hundredths of a percent of each price, of
-    /// which it is rounded down to a whole cent.
+    /// The platform's commission in hundredths of a percent of each price or
+    /// fee, of which it is rounded down to a whole cent.
     /// There with `payer`.
     pub commission_rate: Option<u16>,
+    /// What `payer` pays for each month in euro cents, if the terms are a
+    /// partnership. The parts then say what each month owes: none has a price,
+    /// and `last_day` says nothing.
+    pub monthly_fee: Option<u32>,
+    /// The last day on which a month of a partnership begins, in days since
+    /// 1970-01-01, in UTC, if it has one.
+    pub last_start: Option<u32>,
 }
 
 /// One part of the terms.
@@ -86,16 +94,14 @@ pub(crate) fn side(code: u8) -> Result<Side> {
 ///
 /// # Errors
 ///
-/// The parse errors of section 5, and `unknown_critical_extension` for a
-/// partnership, whose fee [`CollaborationTerms`] cannot show yet: an app would
-/// show it as work without a price.
+/// The parse errors of section 5.
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn read_terms(terms: &[u8]) -> Result<CollaborationTerms> {
     let terms = Terms::from_bytes(terms)?;
     let fields = terms.fields();
-    if fields.monthly.is_some() {
-        return Err(ErrorCode::UnknownCriticalExtension.into());
-    }
+    let (payment, monthly) = (fields.payment, fields.monthly);
+    let of_parts = payment.map(|payment| (payment.payer, payment.commission_rate));
+    let paid = of_parts.or(monthly.map(|monthly| (monthly.payer, monthly.commission_rate)));
     let account = |side| hex(terms.account(side).as_bytes());
     Ok(CollaborationTerms {
         terms_id_text: terms.id().to_text(),
@@ -121,7 +127,9 @@ pub fn read_terms(terms: &[u8]) -> Result<CollaborationTerms> {
                 price: part.price,
             })
             .collect(),
-        payer: fields.payment.map(|payment| payment.payer.code()),
-        commission_rate: fields.payment.map(|payment| payment.commission_rate),
+        payer: paid.map(|(payer, _)| payer.code()),
+        commission_rate: paid.map(|(_, rate)| rate),
+        monthly_fee: monthly.map(|monthly| monthly.fee),
+        last_start: monthly.and_then(|monthly| monthly.last_start),
     })
 }

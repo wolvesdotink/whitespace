@@ -981,6 +981,17 @@ test("the hub is told that a post is a highlight, and nothing of an ordinary one
   }
 });
 
+test("the hub is told for which partnership a post counts, also after a change", async () => {
+  const { world, run } = harness();
+  const partnership = "0b".repeat(16);
+  const revised = revisePost(crypto, prepared(draftWith([])), { ...draftWith([]), partnership });
+  if (!revised.ok) throw new Error(revised.fault.code);
+  expectPublished(await run(revised.pending));
+  const [sent] = world.sent("PUT /posts/");
+  const body = JSON.parse(new TextDecoder().decode(sent?.body ?? new Uint8Array()));
+  expect(body.partnership).toBe(partnership);
+});
+
 describe("a post by an organisation", () => {
   const organisation = "0e".repeat(16);
   const north = (images: readonly Uint8Array[], text?: string) => ({

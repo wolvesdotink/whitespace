@@ -224,6 +224,11 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     reason: "The views of a part that were shared with the other side, for the two sides.",
   },
   {
+    file: "apps/mobile/src/collaborations/PartnershipPage.tsx",
+    name: "count",
+    reason: "How many posts and stories were published for a paid month, for the two sides.",
+  },
+  {
     file: "apps/mobile/src/collaborations/api.ts",
     name: "followers",
     reason: "Whether the sender attaches how many follow them, a yes or no that they choose.",

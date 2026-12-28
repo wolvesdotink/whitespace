@@ -53,6 +53,11 @@
 //! with it the time of the payments module, and no worker runs the steps of
 //! that module: a control does. Without the setting the
 //! hub takes no payments, as every hub does today.
+//! `WS_TEST_HUB_PAID_WORK=yes` opens all paid work between two sides that
+//! signed terms, which no hub does yet (decision 0011, section 12): the parts
+//! with a price and the partnerships, at the commission the ledger holds. It
+//! opens projects with it, where a paid part takes place. Nobody can pay for
+//! any without `WS_TEST_HUB_PAYMENTS`.
 //! The hub writes the views of posts and stories once a second, not every half
 //! minute as `ws-api` does.
 //! `WS_TEST_HUB_ROOT_SEED` is the seed of the hub root key, 32 bytes in
@@ -520,6 +525,16 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     };
     let state = match std::env::var("WS_TEST_HUB_VOICES").as_deref() {
         Ok("yes") => state.with_extension(ws_core::VoicesOpen),
+        _ => state,
+    };
+    let state = match std::env::var("WS_TEST_HUB_PAID_WORK").as_deref() {
+        Ok("yes") => {
+            state
+                .with_extension(ws_core::ProjectsOpen)
+                .with_extension(ws_core::PaidWorkOpen(std::sync::Arc::new(
+                    ws_costs::StoredRate,
+                )))
+        }
         _ => state,
     };
     let review_state = state.clone();

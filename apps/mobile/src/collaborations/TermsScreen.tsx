@@ -259,7 +259,11 @@ export function TermsScreen({
         )}
       {holds !== null && (
         <PillButton
-          label={intl.formatMessage({ id: "collaborations.parts.open" })}
+          label={intl.formatMessage({
+            id: newest?.terms?.monthly
+              ? "collaborations.partnership.open"
+              : "collaborations.parts.open",
+          })}
           {...linkTo(partsPath(request, organisation))}
         />
       )}
@@ -544,7 +548,7 @@ function Sign({
   const { confirming, ask, cancel, close, trigger } = useConfirmation(change.failed);
   const { number, terms } = version;
   // Prices make the project public later (section 5 of decision 0011).
-  const made = terms?.payment == null ? "none" : "paid";
+  const made = terms?.payment == null ? "none" : terms.monthly === null ? "paid" : "partnership";
   const theirs = version.signatures[otherSide(side)];
   if (theirs === "failed" || theirs === "gone")
     return <Text>{intl.formatMessage({ id: "collaborations.sign.unconfirmed" })}</Text>;

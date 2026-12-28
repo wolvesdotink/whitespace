@@ -10,6 +10,7 @@ import type {
   SignedStory,
   StoryWords,
 } from "@whitespace/crypto";
+import type { OwnPartnership } from "../collaborations/partners";
 import type { Speaker } from "../compose/voices";
 import { PUBLISH_TYPE } from "../photos/plan";
 import type { PhotoPrep, PickedPhoto, PreparedPhoto } from "../photos/prepare";
@@ -70,6 +71,8 @@ type Shared = {
   readonly voice: Speaker | null;
   /** The id of the one picked, now or before the app ended. Until it is read and set, nothing is published. */
   readonly unreadVoice: string | null;
+  /** The partnership it counts for, or `null`, as that of a post. */
+  readonly partnership: OwnPartnership | null;
   /**
    * The last story sent may be published: a send of it ended without an
    * answer, and no answer since said the hub does not hold it. With a
@@ -132,6 +135,7 @@ const EMPTY: TextStory = {
   mention: null,
   voice: null,
   unreadVoice: null,
+  partnership: null,
   status: OPEN,
   kept: null,
   unanswered: false,
@@ -179,7 +183,8 @@ export function makingOf(draft: StoryDraft): boolean {
 /** The draft with its photo or its video gone: the text as the person left it. */
 function withoutMedia(draft: MediaStory): TextStory {
   const { text, language, paidPartnership, mention, voice, unreadVoice, unanswered } = draft;
-  return { ...EMPTY, text, language, paidPartnership, mention, voice, unreadVoice, unanswered };
+  const shared = { text, language, paidPartnership, mention, voice, unreadVoice, unanswered };
+  return { ...EMPTY, ...shared, partnership: draft.partnership };
 }
 
 /**
@@ -283,8 +288,10 @@ export class StoryDraftStore {
     this.#clock = clock;
     this.#kept = kept;
     this.#archive = archive;
-    const { text, language, paidPartnership, voice: unreadVoice = null } = kept.read("story");
-    this.#draft = { ...EMPTY, text, language, paidPartnership, unreadVoice };
+    const words = kept.read("story");
+    const { text, language, paidPartnership, voice: unreadVoice = null } = words;
+    const { partnership = null } = words;
+    this.#draft = { ...EMPTY, text, language, paidPartnership, unreadVoice, partnership };
     const show = (recording: DraftRecording) => {
       const draft = this.#draft;
       if (draft.kind === "video") this.#set({ ...draft, recording });
@@ -318,7 +325,8 @@ export class StoryDraftStore {
     const sent = unanswered || kind === "sending" ? "maybe" : kind === "waiting" ? "no" : null;
     const photos = next.kind === "photo" ? 1 : 0;
     const voice = next.voice?.id ?? next.unreadVoice;
-    this.#kept.keep("story", { text, language, paidPartnership, voice, photos, sent });
+    const words = { text, language, paidPartnership, voice, partnership: next.partnership };
+    this.#kept.keep("story", { ...words, photos, sent });
     for (const listener of this.#listeners) listener();
   }
 
@@ -360,7 +368,8 @@ export class StoryDraftStore {
   }
 
   setPaidPartnership(paidPartnership: boolean): void {
-    if (this.#open()) this.#edit({ ...this.#draft, paidPartnership });
+    if (this.#open() && this.#draft.partnership === null)
+      this.#edit({ ...this.#draft, paidPartnership });
   }
 
   /** Whom the story mentions. */
@@ -370,12 +379,28 @@ export class StoryDraftStore {
 
   /** Whom the story is to be by, as `DraftStore.pickVoice`. */
   pickVoice(id: string): void {
-    if (this.#open()) this.#edit({ ...this.#draft, ...picking(this.#draft, id) });
+    const picked = { ...picking(this.#draft, id), partnership: null };
+    if (this.#open()) this.#edit({ ...this.#draft, ...picked });
+  }
+
+  /** The partnership that the story counts for, as `DraftStore.setPartnership`. */
+  setPartnership(partnership: OwnPartnership | null): void {
+    const { voice, unreadVoice } = this.#draft;
+    if (this.#open() && voice === null && unreadVoice === null)
+      this.#edit({
+        ...this.#draft,
+        partnership,
+        ...(partnership !== null && { paidPartnership: true }),
+      });
   }
 
   /** Whom the story is by. */
   setVoice(voice: Speaker | null): void {
-    if (this.#open()) this.#edit({ ...this.#draft, ...speaking(this.#draft, voice) });
+    const spoken = {
+      ...speaking(this.#draft, voice),
+      ...(voice !== null && { partnership: null }),
+    };
+    if (this.#open()) this.#edit({ ...this.#draft, ...spoken });
   }
 
   /** The description of the photo or of the video. */
@@ -443,7 +468,8 @@ export class StoryDraftStore {
     const same =
       now.language === draft.language &&
       now.paidPartnership === draft.paidPartnership &&
-      now.mention === draft.mention;
+      now.mention === draft.mention &&
+      now.partnership === draft.partnership;
     const text = same ? draft : withoutMedia(now);
     this.#set({ ...text, pick: { name: picked.name, refusal } });
   }
@@ -516,8 +542,8 @@ export class StoryDraftStore {
 
   /** Keeps a copy of the story `id`, which the hub took. An organisation's story is not the person's. */
   async #keep(id: string, draft: StoryDraft, language: string | null): Promise<Keeping> {
-    const { paidPartnership, voice } = draft;
-    if (voice !== null || this.#part !== null) return "off";
+    if (draft.voice !== null || this.#part !== null) return "off";
+    const paidPartnership = this.#isLabelled(draft);
     const shared = { id, at: this.#api.storyTime(), language, paidPartnership };
     if (draft.kind === "text") {
       const text = constructText(draft.text);
@@ -571,7 +597,9 @@ export class StoryDraftStore {
       // The person read the sentence about a second story and pressed.
       mayHold = false;
     }
-    const answer = await this.#api.publishStory(story, by, this.#stop.signal, this.#part);
+    const answer = await this.#api.publishStory(
+      ...([story, by, this.#stop.signal, this.#part, draft.partnership?.id ?? null] as const),
+    );
     if (this.#stop.signal.aborted) return null;
     if (!answer.ok) {
       const { problem } = answer;
@@ -634,6 +662,7 @@ export class StoryDraftStore {
             ...(draft.voice !== null && { voice: null, language: undefined }),
             paidPartnership: false,
             mention: null,
+            partnership: null,
             unanswered: false,
           });
           return keeping;
@@ -685,7 +714,11 @@ export class StoryDraftStore {
     const { words, resumable } = draft;
     const paidPartnership = this.#isLabelled(draft);
     const mention = draft.mention?.account ?? null;
-    const by = { organisation: this.#organisationOf(draft), part: this.#part };
+    const by = {
+      organisation: this.#organisationOf(draft),
+      part: this.#part,
+      partnership: draft.partnership?.id ?? null,
+    };
     const shared = { ...by, language, paidPartnership, mention, words };
     const run = { ...shared, resumable, signal, onProgress };
     if (draft.kind === "photo") {

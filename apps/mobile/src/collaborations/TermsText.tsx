@@ -26,23 +26,15 @@ type Line = { readonly field: MessageId; readonly text: string };
 function linesOf(terms: CollaborationTerms, intl: IntlShape, who: Who): Line[] {
   const say = (id: MessageId, values?: Record<string, number>) =>
     intl.formatMessage({ id }, values);
-  const { answerDays: days, changeRounds: rounds, publicDays, payment } = terms;
+  const { answerDays: days, changeRounds: rounds, publicDays, payment, monthly } = terms;
   // The days say nothing about a story (collaborations protocol, section 5).
   const hasPost = terms.parts.some(({ kind }) => kind === "post");
-  return [
-    { field: "collaborations.terms.field.title", text: terms.title },
-    {
-      field: "collaborations.terms.field.owner",
-      text: who(terms.owner) ?? say("collaborations.terms.ownerYou"),
-    },
-    {
-      field: "collaborations.terms.field.answerDays",
-      text: say("collaborations.terms.answerDays", { days }),
-    },
-    {
-      field: "collaborations.terms.field.changeRounds",
-      text: say("collaborations.terms.changeRounds", { rounds }),
-    },
+  const title: Line = { field: "collaborations.terms.field.title", text: terms.title };
+  const agreed: Line = {
+    field: "collaborations.terms.field.agreed",
+    text: terms.agreed || say("collaborations.terms.agreedNothing"),
+  };
+  const shared: Line[] = [
     {
       field: "collaborations.terms.field.publicDays",
       text: hasPost
@@ -55,13 +47,67 @@ function linesOf(terms: CollaborationTerms, intl: IntlShape, who: Who): Line[] {
         terms.sharesFigures ? "collaborations.terms.figuresYes" : "collaborations.terms.figuresNo",
       ),
     },
+    agreed,
+  ];
+  if (monthly !== null && payment !== null)
+    return [title, ...shared, ...monthLines(monthly, payment, intl, who)];
+  return [
+    title,
     {
-      field: "collaborations.terms.field.agreed",
-      text: terms.agreed || say("collaborations.terms.agreedNothing"),
+      field: "collaborations.terms.field.owner",
+      text: who(terms.owner) ?? say("collaborations.terms.ownerYou"),
     },
+    {
+      field: "collaborations.terms.field.answerDays",
+      text: say("collaborations.terms.answerDays", { days }),
+    },
+    {
+      field: "collaborations.terms.field.changeRounds",
+      text: say("collaborations.terms.changeRounds", { rounds }),
+    },
+    ...shared,
     {
       field: "collaborations.terms.field.payment",
       text: payment === null ? say("collaborations.terms.paymentNone") : paid(payment, intl, who),
+    },
+  ];
+}
+
+/** What a month of a partnership costs, which is the last, and how one ends: section 5.7 of the protocol. */
+export function monthLines(
+  { fee, lastStart }: NonNullable<CollaborationTerms["monthly"]>,
+  { payer, commissionRate }: NonNullable<CollaborationTerms["payment"]>,
+  intl: IntlShape,
+  who: Who,
+): Line[] {
+  const { kept, left } = shares(fee, commissionRate);
+  const values = {
+    amount: euros(intl, fee),
+    kept: euros(intl, kept),
+    left: euros(intl, left),
+    rate: formatRate(intl, commissionRate),
+    // The one of the two who does not read.
+    who: who(payer) ?? who(payer === "first" ? "second" : "first") ?? "",
+    by: who(payer) === null ? "you" : "other",
+  };
+  return [
+    {
+      field: "collaborations.terms.field.payment",
+      text: intl.formatMessage({ id: "collaborations.terms.monthPaid" }, values),
+    },
+    {
+      field: "collaborations.terms.field.lasts",
+      text:
+        lastStart === null
+          ? intl.formatMessage({ id: "collaborations.terms.noLastMonth" })
+          : intl.formatMessage(
+              { id: "collaborations.terms.lastMonth" },
+              { day: dateOf(intl, lastStart) },
+            ),
+    },
+    {
+      field: "collaborations.terms.field.monthEnds",
+      text: intl.formatMessage({ id: "collaborations.terms.monthEnds" }, values),
     },
   ];
 }
@@ -106,6 +152,12 @@ export function saysTheSame(a: CollaborationTerms, b: CollaborationTerms, intl: 
   );
 }
 
+/** What stands above the parts: a partnership owes them in each month. */
+const PARTS = {
+  once: "collaborations.terms.parts",
+  monthly: "collaborations.terms.monthParts",
+} as const satisfies Record<string, MessageId>;
+
 /** The words of one version, with what stood in `before` where it says something else. */
 export function TermsText({
   terms,
@@ -123,8 +175,8 @@ export function TermsText({
   return (
     <>
       <Panel testID="terms-lines">
-        {linesOf(terms, intl, who).map(({ field, text }, at) => {
-          const was = earlier?.[at]?.text;
+        {linesOf(terms, intl, who).map(({ field, text }) => {
+          const was = earlier?.find((line) => line.field === field)?.text;
           return (
             <View key={field}>
               <Text variant="caption" tone="muted">
@@ -143,7 +195,9 @@ export function TermsText({
           );
         })}
       </Panel>
-      <Section title={intl.formatMessage({ id: "collaborations.terms.parts" })}>
+      <Section
+        title={intl.formatMessage({ id: PARTS[terms.monthly === null ? "once" : "monthly"] })}
+      >
         {terms.parts.map((part, at) => (
           // Parts have no id, and two can say the same.
           // biome-ignore lint/suspicious/noArrayIndexKey: a version never changes.
@@ -197,7 +251,7 @@ export function priceWords(intl: IntlShape, price: number, rate: number, name: s
     : intl.formatMessage({ id: "collaborations.terms.price" }, { ...money, who: name });
 }
 
-/** What a part is, who delivers it, what it shows, until when it goes live, and its price. */
+/** What a part is, who delivers it, what it shows, until when it goes live, if it is one of no partnership, and its price. */
 export function PartWords({
   part: { kind, by, lastDay, shows, price },
   payment,
@@ -210,7 +264,6 @@ export function PartWords({
 }) {
   const intl = useIntl();
   const name = who(by);
-  const day = dateOf(intl, lastDay);
   return (
     <>
       <Text variant="label" level={3}>
@@ -219,12 +272,21 @@ export function PartWords({
           : intl.formatMessage({ id: "collaborations.terms.part" }, { kind, who: name })}
       </Text>
       <Text>{shows}</Text>
-      <Text tone="muted">
-        {intl.formatMessage({ id: "collaborations.terms.partUntil" }, { day })}
-      </Text>
+      {lastDay !== 0 && (
+        <Text tone="muted">
+          {intl.formatMessage(
+            { id: "collaborations.terms.partUntil" },
+            { day: dateOf(intl, lastDay) },
+          )}
+        </Text>
+      )}
       {price !== null && <Text>{priceWords(intl, price, payment?.commissionRate ?? 0, name)}</Text>}
       {kind === "story" && (
-        <Text tone="muted">{intl.formatMessage({ id: "collaborations.terms.storyKept" })}</Text>
+        <Text tone="muted">
+          {intl.formatMessage({
+            id: lastDay === 0 ? "collaborations.terms.storyGone" : "collaborations.terms.storyKept",
+          })}
+        </Text>
       )}
     </>
   );

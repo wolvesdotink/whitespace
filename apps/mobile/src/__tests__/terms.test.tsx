@@ -36,6 +36,7 @@ const TERMS: CollaborationTerms = {
   agreed: "",
   parts: [PART],
   payment: null,
+  monthly: null,
 };
 
 const NOBODY = { first: "missing", second: "missing" } as const;
@@ -167,6 +168,30 @@ it("says who pays, the commission and what is left of a price before anybody sig
   );
   // The hub takes no prices now, and a version without them would drop these.
   expect(screen.queryByRole("button", { name: en["collaborations.write.new"] })).toBeNull();
+});
+
+it("says of a partnership what each month costs and brings, and how it ends, before anybody signs", async () => {
+  const partnership = (number: number, lastStart: number | null) =>
+    version(number, {
+      ...{ owner: "first", answerDays: 0, changeRounds: 0 },
+      parts: [{ ...PART, lastDay: 0, price: null }],
+      payment: { payer: "first", commissionRate: 500 },
+      monthly: { fee: 30_000, lastStart },
+    });
+  await open(hub([partnership(2, 20_900), partnership(1, null)]));
+  const lines = screen.getByTestId("terms-lines");
+  expect(lines).toHaveTextContent(
+    /Mira.* pays €300\.00 for each month, in advance\..* keeps €15\.00 .*\(5%\).* rest: €285\.00 less the fee/,
+  );
+  expect(lines).toHaveTextContent(/last month begins by the end of March 23, 2027/);
+  expect(lines).toHaveTextContent(/Before: .*No last month is agreed/);
+  expect(lines).toHaveTextContent(
+    /Both sides can end .* to the end of the paid month\..*Mira.* has 7 days to object.*confirmed/,
+  );
+  for (const none of [/draft/, /owns the project/]) expect(lines).not.toHaveTextContent(none);
+  expect(screen.getByTestId("terms-part")).not.toHaveTextContent(/Goes live by/);
+  await press("Sign version 2");
+  expect(screen.getByTestId("confirm-question")).not.toHaveTextContent(/project/);
 });
 
 it("shows the old price of a part whose price is gone", async () => {
