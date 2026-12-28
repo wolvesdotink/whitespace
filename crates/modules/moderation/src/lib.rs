@@ -75,6 +75,12 @@
 //! | `POST /moderation/orders` | Enters an order of an authority against content |
 //! | `GET /moderation/orders` | The orders, the one entered last first |
 //! | `POST /moderation/orders/{order_id}/end` | Says that an order no longer holds |
+//! | `POST /moderation/information-orders` | Enters an authority's order for information |
+//! | `GET /moderation/information-orders` | These orders, the one entered last first, for owners |
+//! | `POST /moderation/information-orders/{order_id}/answer` | Says that one is answered, or was none |
+//! | `POST /moderation/information-orders/{order_id}/silence` | Changes until when nobody may tell the person |
+//! | `POST /moderation/information-orders/{order_id}/tell` | Tells the person what was given out |
+//! | `GET /moderation/disclosures` | What authorities got about the caller, once they were told |
 //! | `GET /moderation/transparency` | The numbers of the years the operator published, for everybody |
 //! | `GET /moderation/transparency/{year}` | The numbers of any year, for staff who read the staff log |
 //! | `POST /moderation/transparency/{year}` | Publishes the numbers of a finished year |
@@ -103,6 +109,7 @@
 
 mod error;
 mod export;
+pub mod information;
 pub mod preserved;
 mod routes;
 mod store;
@@ -128,15 +135,17 @@ pub use routes::{
     CasePostState, CaseProfile, CaseProfileState, CaseProfileWords, CaseProject, CaseRequest,
     CaseRequestState, CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView,
     ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView, Contact, ContentRef,
-    CountedRemoval, DecisionView, EXPLANATION_MAX_CHARS, HeldEntry, HeldList, KnownImageView,
-    NamedContent, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint,
-    NewOrder, NewOrderEnd, NewRemoval, NewReport, NewSilence, NewSuspensionEnd, Order, OrderAnswer,
-    OrderList, OrderView, OrderedContent, OtherRead, OwnMessagesReport, OwnOrganisationReport,
-    OwnProfileReport, OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList,
-    OwnRequestReport, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
-    ReportedMessage, ReporterRecord, ReviewStatement, Statement, StatementList, StatementMessage,
-    StatementOrder, StatementOrganisation, StatementProject, StatementReview, SuspensionEnd,
-    TransparencyDraft, TransparencyYear, TransparencyYears, Unfounded,
+    CountedRemoval, DecisionView, Disclosure, DisclosureList, EXPLANATION_MAX_CHARS, HeldEntry,
+    HeldList, InformationGiven, InformationOrder, InformationOrderList, InformationOrderView,
+    KnownImageView, NamedContent, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision,
+    NewInformationOrder, NewOpenComplaint, NewOrder, NewOrderEnd, NewRemoval, NewReport,
+    NewSilence, NewSuspensionEnd, Order, OrderAnswer, OrderList, OrderView, OrderedContent,
+    OtherRead, OwnMessagesReport, OwnOrganisationReport, OwnProfileReport, OwnProjectReport,
+    OwnReport, OwnReportDecision, OwnReportList, OwnRequestReport, OwnStoryReport,
+    ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReportedMessage, ReporterRecord,
+    ReviewStatement, Statement, StatementList, StatementMessage, StatementOrder,
+    StatementOrganisation, StatementProject, StatementReview, SuspensionEnd, TransparencyDraft,
+    TransparencyYear, TransparencyYears, Unfounded,
 };
 pub use transparency::{SMALLEST_SHOWN, Tally, TransparencyNumbers};
 
@@ -951,6 +960,11 @@ impl Module for Moderation {
                 51,
                 "orders of authorities that no longer hold",
                 include_str!("../migrations/0051_ended_orders.sql"),
+            ),
+            Migration::new(
+                52,
+                "orders of authorities for information",
+                include_str!("../migrations/0052_information_orders.sql"),
             ),
         ]
     }

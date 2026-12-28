@@ -250,7 +250,7 @@ pub use message_tagger::{MessageChecker, MessageTagger};
 pub use migrate::core_migrations;
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use moderation::{
-    AccountSuspended, CommentRemoved, ComplaintDecided, MarkedAsAd, MessagesWarned,
+    AccountSuspended, CommentRemoved, ComplaintDecided, DataGiven, MarkedAsAd, MessagesWarned,
     OrganisationRemoved, PictureRemoved, PostAreaRemoved, PostRemoved, PostTopicRemoved,
     ProfileRemoved, ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, StoryRemoved,
     SuspensionEnded,

@@ -318,6 +318,16 @@ pub enum StaffAction {
     OrderSilence,
     /// A moderator said that an order of an authority no longer holds.
     OrderEnd,
+    /// An owner entered an order of an authority for information about a person.
+    InformationEnter,
+    /// An owner said that the authority has the answer to one, or that no
+    /// authority ordered it.
+    InformationAnswer,
+    /// An owner changed until when an authority forbids to tell the person that
+    /// it asked for information.
+    InformationSilence,
+    /// An owner told each person whose data was given out for such an order.
+    InformationTell,
     /// An owner published the transparency numbers of a finished year.
     TransparencyPublish,
     /// An owner let the author of a removal read it, whose pictures are those
@@ -386,6 +396,10 @@ impl StaffAction {
         StaffAction::OrderAnswer,
         StaffAction::OrderSilence,
         StaffAction::OrderEnd,
+        StaffAction::InformationEnter,
+        StaffAction::InformationAnswer,
+        StaffAction::InformationSilence,
+        StaffAction::InformationTell,
         StaffAction::TransparencyPublish,
         StaffAction::MatchTell,
         StaffAction::MatchView,
@@ -443,6 +457,10 @@ impl StaffAction {
             StaffAction::OrderAnswer => "order_answer",
             StaffAction::OrderSilence => "order_silence",
             StaffAction::OrderEnd => "order_end",
+            StaffAction::InformationEnter => "information_enter",
+            StaffAction::InformationAnswer => "information_answer",
+            StaffAction::InformationSilence => "information_silence",
+            StaffAction::InformationTell => "information_tell",
             StaffAction::TransparencyPublish => "transparency_publish",
             StaffAction::MatchTell => "match_tell",
             StaffAction::MatchView => "match_view",
@@ -541,6 +559,10 @@ impl StaffAction {
             | StaffAction::RevokeMember
             | StaffAction::AccountExport
             | StaffAction::AccountDelete
+            | StaffAction::InformationEnter
+            | StaffAction::InformationAnswer
+            | StaffAction::InformationSilence
+            | StaffAction::InformationTell
             | StaffAction::TransparencyPublish
             | StaffAction::MatchTell
             | StaffAction::KeptExport

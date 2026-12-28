@@ -206,6 +206,9 @@ pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Fai
         "UPDATE moderation.ordered SET named = '{}' WHERE ctid = ANY(ARRAY(
              SELECT ctid FROM moderation.ordered WHERE named ->> 'account' = encode($1, 'hex')
              LIMIT $2 FOR UPDATE))",
+        "UPDATE moderation.information_given SET account = NULL WHERE ctid = ANY(ARRAY(
+             SELECT ctid FROM moderation.information_given WHERE account = $1
+             ORDER BY order_id LIMIT $2 FOR UPDATE))",
     ] {
         loop {
             let count = sqlx::query(sql)

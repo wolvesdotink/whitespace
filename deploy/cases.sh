@@ -3,7 +3,9 @@
 # moderator that the last alert did not count, when a waiting case gets its
 # first report as against the law, when an order of an authority has no answer
 # a day after its entry, and again a day after the last alert. The line holds
-# three numbers and that yes or no, nothing of a case or a person.
+# four numbers and that yes or no, nothing of a case or a person. The last
+# counts the orders for information after which an owner has to tell the person
+# or enter a new day of silence: the hub never tells by itself.
 # Rings the people on call, as calls.sh says, while an order is not decided:
 # whoever entered it moved its mail, and orders.sh is silent then. Rings them
 # also while a post or a story is withheld that shows a picture on a list of
@@ -18,7 +20,7 @@ cd "$STATE_DIRECTORY"
 psql -qAt -v ON_ERROR_STOP=1 -v now="$now" whitespace >rows <<'SQL'
 SELECT pg_is_in_recovery() OR num_nulls(to_regclass('moderation.cases'), to_regclass('moderation.orders'),
   to_regclass('moderation.reports'), to_regclass('moderation.complaints'),
-  to_regclass('moderation.known_images')) > 0 AS early \gset
+  to_regclass('moderation.known_images'), to_regclass('moderation.information_given')) > 0 AS early \gset
 \if :early
 \quit
 \endif
@@ -43,7 +45,12 @@ WHERE answered_at IS NULL AND entered_at <= :now - 86400 AND to_jsonb(o) ->> 'en
                   WHERE n.order_id = o.order_id AND c.state = 'open')
   AND (SELECT bool_and(d.not_followed IS NOT DISTINCT FROM 'not_an_order')
        FROM moderation.ordered n JOIN moderation.decisions d USING (case_id)
-       WHERE n.order_id = o.order_id) IS NOT TRUE;
+       WHERE n.order_id = o.order_id) IS NOT TRUE
+UNION ALL SELECT 'unanswered information' || seq FROM moderation.information_orders
+WHERE answered_at IS NULL AND entered_at <= :now - 86400
+UNION ALL SELECT 'untold ' || seq FROM moderation.information_orders o
+WHERE answered_at IS NOT NULL AND told_at IS NULL AND coalesce(silent_until, 0) <= :now
+  AND EXISTS (SELECT FROM moderation.information_given g WHERE g.order_id = o.order_id AND account IS NOT NULL);
 SQL
 failed=0
 while read -r kind seq received entered; do
@@ -66,7 +73,7 @@ grep -Ev '^(undecided|matched) ' rows >now || exit "$failed"
 if grep -qvxFf told now || [ -n "$(find told -mmin +1439)" ] || [ told -nt now ]; then
   illegal=no
   ! grep -q ' illegal$' now || illegal=yes
-  curl -fsS --max-time 20 -o /dev/null --data-raw "$(hostname): waiting for a moderator: cases $(grep -c '^case ' now), complaints $(grep -c '^complaint ' now); reported as against the law: $illegal; orders without an answer for a day: $(grep -c '^unanswered ' now)" "$ALERT_URL"
+  curl -fsS --max-time 20 -o /dev/null --data-raw "$(hostname): waiting for a moderator: cases $(grep -c '^case ' now), complaints $(grep -c '^complaint ' now); reported as against the law: $illegal; orders without an answer for a day: $(grep -c '^unanswered ' now); orders after which a person is to be told: $(grep -c '^untold ' now)" "$ALERT_URL"
   # Only once it arrived: a failed alert is tried again at the next run.
   mv now told
 fi

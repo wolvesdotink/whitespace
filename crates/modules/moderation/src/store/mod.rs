@@ -37,6 +37,8 @@
 //! | [`answer_order`] | the order's row; 9 |
 //! | [`set_silence`] | the order's row; 5 each case of it, by case id; 9 |
 //! | [`end_order`], and [`answer_order`] that says there was none | the order's row; for each piece of content whose removal rested on it 1 or 3, then 5, then of 8 the suspension alone and for a page 2 its owners, and for each other piece 5; 9 |
+//! | [`enter_information`], [`answer_information`], [`silence_information`], [`tell_information`] | the row of the order for information; for the last the rows of what was given out for it, by account; 9 |
+//! | [`crate::information::gave`] | 2 the account; the row of the order for information, then that of what was given out |
 //! | [`hold`] | in the transaction of a publication, which has 1 for itself, or in one of its own: 1; 2 the author; 5 the open case, by opening or finding it |
 //! | [`appeal`] | 2 the writer; 3; 5 the appeal's case, by inserting it: an earlier one is read without a lock |
 //! | [`decide`] a report's case | for one that calls reports unfounded, among 6 their reporters' earlier ones of other cases that were; for no action on one with a known picture 1; for a removal 1, 2 the organisation that published it and its owners, or 2 and 3; 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
@@ -48,7 +50,7 @@
 //! | [`end_suspension`] | 5 with its decision; 7 the author's, shared; 8; 9 |
 //! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_media`], [`read_case_profile`], [`read_case_page`], [`read_case_request`], [`read_case_messages`] | 9 |
 //! | [`publish_year`] | the year's row, by inserting it; 9 |
-//! | [`unlink`], one batch | rows of messages, by case id, or 5, or 6, or 7, or rows of decisions, by case id |
+//! | [`unlink`], one batch | rows of messages, by case id, or 5, or 6, or 7, or rows of decisions, by case id, or of what was given out about the account |
 //! | [`clear_contacts`], one batch | 6 |
 //! | [`drop_unneeded`] | rows of messages of decided cases, which nothing else locks but [`unlink`] |
 //!
@@ -104,6 +106,7 @@ mod complaints;
 mod decisions;
 mod earlier;
 mod fallen;
+mod information;
 mod known;
 mod messages;
 mod notice;
@@ -143,6 +146,10 @@ pub(crate) use complaints::{
 pub(crate) use decisions::{Basis, Decided, Decision, Restrictions, Ruling, Sanction, decide};
 pub(crate) use earlier::Earlier;
 pub(crate) use fallen::end_order;
+pub(crate) use information::{
+    answer_information, disclosures, enter_information, information, silence_information,
+    tell_information,
+};
 pub(crate) use known::{expect_known, held, hold};
 pub(crate) use messages::{CaseMessage, ShownMessage, ShownMessages, drop_unneeded, photos_needed};
 pub(crate) use notice::{set_silence, tell, tell_due, told};

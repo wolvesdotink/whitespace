@@ -4,11 +4,13 @@
 //! account's own export and deletion, and write who asked for it to the
 //! staff log. `--export-kept` and `--extend-kept` hand out what a removal as
 //! terrorist content keeps and keep it longer, for an authority or a court,
-//! with the same entry. The guide is in `docs/deploy.md`.
+//! with the same entry. An export for an authority names its order for
+//! information, and holds the sections that it asks for alone. The guide is in
+//! `docs/deploy.md`.
 
 use std::fmt;
 use std::fs::{DirBuilder, OpenOptions};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
@@ -19,6 +21,7 @@ use ws_core::{
     format_day, hex, loggable_database_error, parse_day, parse_hex,
 };
 use ws_identity::operator as identity;
+use ws_moderation::information;
 use ws_profiles::Holder;
 use ws_profiles::fields::Handle;
 use ws_protocol::identity::Audience;
@@ -69,6 +72,65 @@ impl Order {
         identity::give_reason(conn, seq, &self.reason)
             .await
             .map_err(database)
+    }
+}
+
+/// What an export for an authority holds, and the order of the authority that
+/// asks for it, which an owner entered in the admin app.
+#[derive(Debug, Clone)]
+pub struct ForAuthority {
+    order_id: [u8; 16],
+    sections: Vec<&'static str>,
+}
+
+impl ForAuthority {
+    /// Reads the order id and the names of the sections, with commas between.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with them, for the operator.
+    pub fn parse(order_id: &str, records: &str) -> Result<Self, String> {
+        let order_id = parse_hex(order_id.as_bytes())
+            .ok_or("--order takes the id of an order for information, 32 lowercase hex digits")?;
+        let registry = ws_app::registry().map_err(|err| err.to_string())?;
+        let known = registry.account_exports();
+        let known: Vec<_> = known.iter().map(|section| section.section()).collect();
+        let named: Vec<_> = records.split(',').map(str::trim).collect();
+        if let Some(unknown) = named.iter().find(|name| !known.contains(name)) {
+            return Err(format!(
+                "--records does not know {unknown:?}. It takes, with commas between: {}",
+                known.join(", ")
+            ));
+        }
+        let sections = known.into_iter().filter(|name| named.contains(name));
+        Ok(Self {
+            order_id,
+            sections: sections.collect(),
+        })
+    }
+
+    /// The reason the hub keeps beside the entry of the staff log.
+    pub fn reason(&self) -> String {
+        format!("order {}", hex(&self.order_id))
+    }
+
+    /// The names of the sections, for the operator.
+    pub fn records(&self) -> String {
+        self.sections.join(", ")
+    }
+
+    /// Records that the export of `subject` was written for the order, so that
+    /// an owner can tell the person.
+    async fn gave(&self, pool: &PgPool, subject: &Subject) -> Result<(), String> {
+        let mut tx = pool.begin().await.map_err(database)?;
+        let standing = ws_identity::IdentityDirectory::new();
+        let account = &subject.account;
+        let written =
+            information::gave(&mut tx, &standing, self.order_id, account, &self.sections).await;
+        if !written.map_err(|err| format!("the export could not be recorded: {err}"))? {
+            return Err("the order was answered or the account deleted meanwhile".to_owned());
+        }
+        tx.commit().await.map_err(database)
     }
 }
 
@@ -146,6 +208,13 @@ impl fmt::Display for Subject {
 /// first, so the log can name an export that failed, never miss one. A
 /// failed export leaves no file.
 ///
+/// The bundle goes into a file beside it, named `.unfinished`, and takes the
+/// place of `path` once it is whole. With `authority` it holds the sections that
+/// the order asks for alone, and is recorded with the order before it takes that
+/// place: the record can then say too much, if the command ends in between, but
+/// never leave out what went out. Refused for an order that nobody entered or
+/// that is answered.
+///
 /// # Errors
 ///
 /// What went wrong, for the operator, also if `path` exists.
@@ -154,18 +223,34 @@ pub async fn export(
     audience: &Audience,
     subject: &Subject,
     order: &Order,
+    authority: Option<&ForAuthority>,
     path: &Path,
 ) -> Result<(), String> {
     let file = |err: std::io::Error| format!("cannot write {}: {err}", path.display());
-    let sections = ws_app::registry()
+    let mut sections = ws_app::registry()
         .map_err(|err| err.to_string())?
         .account_exports();
-    let mut out = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(file)?;
+    if let Some(authority) = authority {
+        let closed = information::closed(pool, authority.order_id).await;
+        if let Some(why) = closed.map_err(database)? {
+            return Err(why.to_owned());
+        }
+        sections.retain(|section| authority.sections.contains(&section.section()));
+    }
+    let mut beside = path.as_os_str().to_owned();
+    beside.push(".unfinished");
+    let beside = Path::new(&beside);
+    let create = |path| {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true).mode(0o600).open(path)
+    };
+    let mut out =
+        create(beside).map_err(|err| format!("cannot write {}: {err}", beside.display()))?;
+    // It keeps the name, so that the rename below replaces nothing of somebody else.
+    if let Err(err) = create(path) {
+        let _ = std::fs::remove_file(beside);
+        return Err(file(err));
+    }
     let written = async {
         let mut tx = pool.begin().await.map_err(database)?;
         order
@@ -176,21 +261,29 @@ pub async fn export(
             .with_block_check(ws_social::SocialBlockCheck::new())
             .with_content_cases(ws_moderation::Cases)
             .with_account_exports(sections);
-        let mut chunks = identity::export_unsealed(state, audience, subject.account)
-            .await
-            .map_err(say)?;
+        let for_authority = authority.is_some();
+        let export = identity::export_unsealed(state, audience, subject.account, for_authority);
+        let mut chunks = export.await.map_err(say)?;
         while let Some(chunk) = chunks.recv().await {
             out.write_all(&chunk.bytes).map_err(file)?;
             if chunk.last {
-                return out.sync_all().map_err(file);
+                out.sync_all().map_err(file)?;
+                if let Some(authority) = authority {
+                    authority.gave(pool, subject).await?;
+                }
+                return std::fs::rename(beside, path).map_err(file);
             }
         }
         Err("the export stopped before its end".to_owned())
     }
     .await;
-    written.map_err(|why| match std::fs::remove_file(path) {
-        Ok(()) => why,
-        Err(err) => format!("{why}. The file is still there ({err}): delete it"),
+    written.map_err(|why| {
+        let left = [beside, path].map(std::fs::remove_file);
+        let mut left = left.into_iter().filter_map(Result::err);
+        match left.find(|err| err.kind() != ErrorKind::NotFound) {
+            None => why,
+            Some(err) => format!("{why}. The file is still there ({err}): delete it"),
+        }
     })
 }
 

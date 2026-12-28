@@ -368,7 +368,7 @@ For each part:
 | Every minute at the latest | The database's log goes to the backups |
 | Every minute, day and night | The database server looks into the mailbox for authorities and calls the people on call while a mail lies in its inbox |
 | Every four minutes, day and night | The database server calls the people on call while an order of an authority is entered and not decided, or a post or a story is withheld for a picture that a list of known pictures of child abuse knows |
-| Every four minutes, day and night | The database server posts one line when a new case or complaint waits for a moderator: how many wait, whether one was reported as against the law, and how many orders of authorities have no answer. Again when a waiting case is first reported so, when an order is decided and has no answer a day after its entry, and a day after the last alert if anything still waits. An alert that did not arrive is tried again |
+| Every four minutes, day and night | The database server posts one line when a new case or complaint waits for a moderator: how many wait, whether one was reported as against the law, how many orders of authorities have no answer, and after how many orders for information an owner has to tell the person. Again when a waiting case is first reported so, when an order is decided, or asks for information, and has no answer a day after its entry, when an owner has to tell a person, and a day after the last alert if anything still waits. An alert that did not arrive is tried again |
 | Every minute | The database server posts one line for each change of staff: a member enrolled or revoked, a key added or revoked, other roles. "When staff was changed" says what to do. An alert that did not arrive is tried again, before any later one |
 | Every five minutes | The database server keeps the hash of the staff log's newest entry in a file of root, and looks whether the log still says what it said at the last one. "When the staff log was changed" says what to do if not |
 | Every five minutes | `watch.sh` on each server looks whether its services and background steps run, whether the hub answers at its public address with something from the database, and, on the database server, whether a comment waits for its review or a video for its smaller versions for more than an hour, whether the payments add up, and whether an objection to a paid part waits for a decision for more than ten days. A fault that is still there a minute later is posted once when it begins and once, with `over:` before it, when it ends. A line that did not arrive is tried again |
@@ -521,13 +521,13 @@ This works as long as the new release brought no migration. An older hub refuses
 
 ## When somebody who cannot sign in asks
 
-Somebody without their 24 words and devices still has a right to a copy of their data and to its deletion, and an answer within a month. So may a parent, an heir or an authority. Whoever has the 24 words does both in the app, on the account screen, after signing in with them if need be: send them there. A device that signed in with the words exports at once, and can delete the account 14 days later. The app names the day. Whoever is signed in without the words exports in the app, but the app asks for the words before it deletes: that deletion is yours to do.
+Somebody without their 24 words and devices still has a right to a copy of their data and to its deletion, and an answer within a month. So may a parent or an heir. For an authority read the next section. Whoever has the 24 words does both in the app, on the account screen, after signing in with them if need be: send them there. A device that signed in with the words exports at once, and can delete the account 14 days later. The app names the day. Whoever is signed in without the words exports in the app, but the app asks for the words before it deletes: that deletion is yours to do.
 
 **Know who is asking.** This is the hard part, and the hub helps little: it knows no phone number, no legal name and no email address of an account.
 
 - *What proves nothing:* the handle, the name, the account id, what the account published and when. Anyone can read that. An identity card says who a person is, not that the account is theirs. A signed-in phone proves only who has the phone: that is why the app asks for the words before it deletes.
 - *What speaks for them:* the name and email address in a report of illegal content that the account sent, or that the payment provider confirms the person behind an account that takes payments. Both can be missing, and the first is only what somebody typed.
-- *For somebody else's account* you need both: that the account belongs to the child or the dead person, and that the one who asks may act for them. For an authority, a written order, checked by calling the number you look up yourself, not the one in the letter. Give it only what the order names; the file holds everything.
+- *For somebody else's account* you need both: that the account belongs to the child or the dead person, and that the one who asks may act for them.
 - *The right account:* a handle can change hands after 30 days. Ask when they had it, and compare with "Made on" and "held since" that the commands show. If the handle is held since a later day, it is another person's account: stop.
 
 **If you are not sure, refuse, and say so in writing.** A stranger with a good story gets somebody's messages to moderators, their follows and their payments, or ends their account. Never:
@@ -543,7 +543,7 @@ Somebody without their 24 words and devices still has a right to a copy of their
 ```sh
 # hub server, as root, over `ssh -t`
 ( set -a; . /etc/whitespace/api.env
-  /opt/whitespace/current/bin/ws-api --export-account <handle or id> --by <owner> --reason "asked by the person, file 14" --to /root/export-14.jsonl )
+  /opt/whitespace/current/bin/ws-api --export-account <handle or id> --for-the-person --by <owner> --reason "asked by the person, file 14" --to /root/export-14.jsonl )
 ```
 
 The file is in the clear and only root can read it. `/root` is in no backup. Copy it with `scp` to an encrypted disk, run `rm /root/export-14.jsonl` on the server at once, and delete your copy once it is handed over. If the server fails during the export, a part of the file stays: delete that too.
@@ -565,6 +565,30 @@ It is the deletion the app makes, and nobody can undo it. If the person still ha
 runuser -u postgres -- psql whitespace -c "SELECT seq, to_timestamp(at), action, encode(actor, 'hex') AS owner, encode(resource, 'hex') AS account, reason FROM staff.log JOIN identity.operator_reasons ON entry = seq ORDER BY seq"
 runuser -u postgres -- psql whitespace -c "UPDATE identity.operator_reasons SET reason = 'asked by the person, file 14' WHERE entry = <seq>"
 ```
+
+## When an authority asks for information about somebody
+
+Give nothing out by phone, by habit or because it is urgent. The exception is a life in danger: then the police can ask by phone and send the order after it. Call them back first, on the number you look up yourself.
+
+1. **Check the order.** It is in writing, names a law, and comes from the office it says: call the number you look up yourself, not the one in the letter. If you are not sure that the law fits, ask a lawyer before anything goes out.
+2. **Enter it** in the admin app under "Orders for information", with the day until which nobody may tell the person, if it names one. Do not write there about whom it asks. The page shows the order id and the command.
+3. **Write only what it asks for.** `--records` names the parts of the export: `identity` (the id, the devices, the accepted terms), `profiles`, `social`, `posts`, `comments`, `stories`, `media`, `moderation`, `notifications`, `organisations`, `projects`, `messaging` (who is in which group), `payments`, `collaborations`, `costs`. The command shows whose account it is and asks for its handle, as above: a handle can have changed hands since the day the order speaks of. Run it again, with all parts, if the order asks for more.
+
+```sh
+# hub server, as root, over `ssh -t`
+( set -a; . /etc/whitespace/api.env
+  /opt/whitespace/current/bin/ws-api --export-account <handle or id> --order <order id> --records identity,profiles --by <owner> --to /root/order-15.jsonl )
+```
+
+4. **Take out what the order does not name.** A part can hold more than it asks for, also about other people. Then send the file encrypted, never as a plain attachment, and the password by another way. Remove the file on the server at once, as above. A file named `.unfinished` beside it is one that a stopped command left: remove it too, and send nothing of it.
+5. **Answer and say so** in the admin app. The page has the words, also for when there is nothing to give. After that the command writes nothing more for this order.
+6. **Tell the person** with the button there, as soon as the law and the authority let you. The hub never does it by itself. If the authority names no day but wants silence, ask it for one. From that day on, the alert asks you every day, until you tell the person or enter the authority's letter with a new day.
+
+If somebody asks whether an authority asked about them, do not answer before you know that you may: what the app shows them is what you told.
+
+If an authority asks you to preserve data first, export at once with the order it sends, keep the file offline and encrypted, and delete it when the time it names is over and no order for it came.
+
+The hub holds no name, birthday, phone number or email address of anyone, but for what somebody wrote in a report or a public legal notice, and no network address. Nobody here can read private messages. The address through which Apple, Google or a browser maker wakes a device is in no export: ask a lawyer if an order names it.
 
 ## When an authority asks for removed terrorist content
 

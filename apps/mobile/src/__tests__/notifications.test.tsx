@@ -126,6 +126,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     ["/decisions"],
   ],
   [
+    "data that an authority got",
+    { kind: "data_given", order_id: CASE },
+    "notifications.dataGiven",
+    ["/decisions"],
+  ],
+  [
     "a closed account",
     { kind: "account_closed", case_id: CASE },
     "notifications.accountClosed",

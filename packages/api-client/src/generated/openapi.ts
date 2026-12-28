@@ -3285,6 +3285,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/disclosures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the hub gave authorities about the caller, as far as an owner of the hub
+         *     told them.
+         * @description An authority can forbid that. Then nothing here, in the account export or in
+         *     a notification says that there is more. Reading writes nothing.
+         */
+        get: operations["list_disclosures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/held": {
         parameters: {
             query?: never;
@@ -3307,6 +3329,106 @@ export interface paths {
         get: operations["list_held"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/information-orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The orders of authorities for information, the one entered last first.
+         *     Requires `manage_staff`.
+         */
+        get: operations["list_information"];
+        put?: never;
+        /**
+         * Enter an order of an authority for information about a person. Requires
+         *     `manage_staff`.
+         * @description The hub gives nothing out by it and shows nothing about any account. An
+         *     owner writes what it asks for on the hub's server, with `ws-api
+         *     --export-account`, which names this order. The staff log gets
+         *     `information_enter`. The same order again gets the first.
+         */
+        post: operations["enter_information"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/information-orders/{order_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say that the authority has the answer to an order for information, or that
+         *     no authority ordered this. Requires `manage_staff`.
+         * @description The hub sends nothing. After an answer nothing more is given out for the
+         *     order. The staff log gets `information_answer`. Once it was said, it changes
+         *     nothing. Another owner than who entered the order can say `not_an_order`
+         *     instead, also after an answer, while nothing was given out for it.
+         */
+        post: operations["answer_information"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/information-orders/{order_id}/silence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change until when an authority forbids to tell the person that it asked for
+         *     information. Requires `manage_staff`.
+         * @description For the authority's written answer: it asks for more time, at most 184 days
+         *     from now and as often as it says so, or it lets the hub speak earlier, also
+         *     today. The staff log gets `information_silence`, and the order keeps the
+         *     letter's reference.
+         */
+        post: operations["silence_information"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/information-orders/{order_id}/tell": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Tell each person whose data was given out for an order. Requires
+         *     `manage_staff`.
+         * @description They get a notification and read who asked, on what basis, what was given,
+         *     when, and how to contest it (`GET /moderation/disclosures`). Nothing but this
+         *     tells them, and nobody can take it back. The staff log gets
+         *     `information_tell`. Once an owner did, it changes nothing.
+         */
+        post: operations["tell_information"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3663,7 +3785,7 @@ export interface paths {
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `project_removed`, `request_removed`,
          *     `picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
-         *     `suspension_ended`, `removal_fell`, `payout_failed`, `website_unproven`, `verification_ended`,
+         *     `suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
          *     `project_owned`, `project_named`, `project_announced`, `project_part_expected`, `key_shared`,
@@ -7100,6 +7222,11 @@ export interface components {
             kind: "removal_fell";
         } | {
             /** @enum {string} */
+            kind: "data_given";
+            /** @description The order id, 32 lowercase hex digits. */
+            order_id: string;
+        } | {
+            /** @enum {string} */
             kind: "post_commented";
             /** @description The post id, 66 lowercase hex digits. */
             post_id: string;
@@ -9871,6 +9998,36 @@ export interface components {
          * @enum {string}
          */
         DirectoryWork: "paid" | "unpaid" | "both";
+        /** @description What the hub gave an authority about the caller. */
+        Disclosure: {
+            /**
+             * Format: int64
+             * @description When, in seconds since the Unix epoch.
+             */
+            given_at: number;
+            /** @description The order: who asked, on what basis, and how to contest it. */
+            order: components["schemas"]["InformationOrder"];
+            /** @description The order id, 32 lowercase hex digits. */
+            order_id: string;
+            /**
+             * @description Which sections of the caller's account export the authority got at most,
+             *     by their names: an owner removes what the order does not name.
+             */
+            sections: string[];
+            /**
+             * Format: int64
+             * @description Since when the caller can read this, in seconds since the Unix epoch.
+             */
+            told_at: number;
+        };
+        /** @description What the hub gave authorities about the caller. */
+        DisclosureList: {
+            /**
+             * @description What an owner of the hub told the caller of, the last one first, at most
+             *     50.
+             */
+            disclosures: components["schemas"]["Disclosure"][];
+        };
         /**
          * @description The hub's display hints for one image (section 10.4 of
          *     docs/protocol/posts.md). Hub data: the creator did not sign them.
@@ -10355,6 +10512,115 @@ export interface components {
             de: string;
             /** @description English. */
             en: string;
+        };
+        /**
+         * @description What an owner gave out about one account for an order, with the command on
+         *     the hub's server.
+         */
+        InformationGiven: {
+            /** @description The account id, 32 lowercase hex digits, or null once it is deleted. */
+            account?: string | null;
+            /**
+             * Format: int64
+             * @description When the command wrote it last, in seconds since the Unix epoch.
+             */
+            given_at: number;
+            /** @description The sections of the account export that the file held, by their names. */
+            sections: string[];
+        };
+        /**
+         * @description An order for information as the authority wrote it. It never says about
+         *     whom: the entry shows nothing of an account, not even whether there is one.
+         */
+        InformationOrder: {
+            /**
+             * @description The office that ordered it, never an official's name: 1 to 200
+             *     characters on one line.
+             */
+            authority: string;
+            /** @description The country of the authority, two capital letters (ISO 3166-1). */
+            country: string;
+            /**
+             * Format: int64
+             * @description By when it must be answered, in seconds since the Unix epoch, at most
+             *     366 days after `received_at`, or null for none.
+             */
+            deadline_at?: number | null;
+            /** @description The law the order rests on, 1 to 200 characters on one line. */
+            legal_basis: string;
+            /**
+             * Format: int64
+             * @description When the mail arrived, in seconds since the Unix epoch, not in the
+             *     future.
+             */
+            received_at: number;
+            /**
+             * @description How the person can contest it with the authority or a court: 1 to 2000
+             *     characters of plain text.
+             */
+            redress: string;
+            /** @description The authority's own reference, 1 to 200 characters on one line. */
+            reference: string;
+        };
+        /** @description A page of orders for information. */
+        InformationOrderList: {
+            /**
+             * @description The cursor of the next page, or null on the last page. Treat it as
+             *     opaque.
+             */
+            next_cursor?: string | null;
+            /** @description The orders, the one entered last first, at most 50. */
+            orders: components["schemas"]["InformationOrderView"][];
+        };
+        /** @description An order for information that the hub holds. */
+        InformationOrderView: {
+            /**
+             * Format: int64
+             * @description When an owner said that the authority has the answer, or that no
+             *     authority ordered this, in seconds since the Unix epoch. Absent until then.
+             */
+            answered_at?: number | null;
+            /** @description Who did: a staff id, 32 lowercase hex digits. */
+            answered_by?: string | null;
+            /**
+             * Format: int64
+             * @description When, in seconds since the Unix epoch.
+             */
+            entered_at: number;
+            /** @description What was given out, one entry for each account. Empty when nothing was. */
+            given: components["schemas"]["InformationGiven"][];
+            /** @description Whether they said that no authority ordered this. Absent when not. */
+            not_an_order?: boolean;
+            /** @description The order. */
+            order: components["schemas"]["InformationOrder"];
+            /** @description The order id, 32 lowercase hex digits. */
+            order_id: string;
+            /**
+             * Format: int64
+             * @description Its number, in the order of entry.
+             */
+            seq: number;
+            /**
+             * @description The authority's reference of the letter that changed that time last.
+             *     Absent while it is the one of the order itself.
+             */
+            silence_reference?: string | null;
+            /**
+             * Format: int64
+             * @description Until when the authority forbids to tell the person, in seconds since the
+             *     Unix epoch, also once that is over. Absent if it does not.
+             */
+            silent_until?: number | null;
+            /** @description Who entered it: a staff id, 32 lowercase hex digits. */
+            staff: string;
+            /**
+             * Format: int64
+             * @description When an owner told the person, in seconds since the Unix epoch. Absent
+             *     until then.
+             */
+            told_at?: number | null;
+            /** @description Who did: a staff id, 32 lowercase hex digits. */
+            told_by?: string | null;
         };
         /** @description One page of the caller's open invitations. */
         InvitationPage: {
@@ -11281,6 +11547,18 @@ export interface components {
              */
             recipient_key: string;
         };
+        /** @description An order for information to enter. */
+        NewInformationOrder: {
+            /** @description The order. */
+            order: components["schemas"]["InformationOrder"];
+            /**
+             * Format: int64
+             * @description Until when the authority forbids to tell the person, in seconds since the
+             *     Unix epoch: at most 184 days from now, or null if it does not. The hub
+             *     tells nobody by itself, also not then.
+             */
+            silent_until?: number | null;
+        };
         /** @description The body that adds a staff key to a member. */
         NewKey: {
             /** @description The staff key, encoded as in an enrolment. */
@@ -11585,7 +11863,7 @@ export interface components {
              * @description Until when the authority forbids to tell the person, in seconds since the
              *     Unix epoch: today or later. A time that is over ends the silence now. A
              *     later end than before lies for `terrorist` at most 42 days after that one,
-             *     once, and for `content` at most 184 days from now.
+             *     once, and for any other order at most 184 days from now.
              */
             silent_until: number;
         };
@@ -14351,7 +14629,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "legal_notice_remove" | "picture_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "books_read" | "objection_read" | "objection_decide" | "order_enter" | "order_answer" | "order_silence" | "order_end" | "transparency_publish" | "match_tell" | "match_view" | "collection_open" | "collection_edit" | "collection_order" | "collection_close" | "collection_add" | "collection_take";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "legal_notice_remove" | "picture_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "books_read" | "objection_read" | "objection_decide" | "order_enter" | "order_answer" | "order_silence" | "order_end" | "information_enter" | "information_answer" | "information_silence" | "information_tell" | "transparency_publish" | "match_tell" | "match_view" | "collection_open" | "collection_edit" | "collection_order" | "collection_close" | "collection_add" | "collection_take";
         /**
          * @description What started a case.
          * @enum {string}
@@ -24047,6 +24325,50 @@ export interface operations {
             };
         };
     };
+    list_disclosures: {
+        parameters: {
+            query?: {
+                /** @description The id of the organisation to read for, 32 lowercase hex digits: its owners and admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was given, the one told last first. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["DisclosureList"];
+                };
+            };
+            /** @description `malformed`: more than one `organisation`, or one that is no id. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_held: {
         parameters: {
             query?: {
@@ -24084,6 +24406,289 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_information: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of orders. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["InformationOrderList"];
+                };
+            };
+            /** @description `malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `manage_staff`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    enter_information: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewInformationOrder"];
+            };
+        };
+        responses: {
+            /** @description The same order was entered before: the first. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["InformationOrderView"];
+                };
+            };
+            /** @description The hub recorded the order now. */
+            201: {
+                content: {
+                    "application/json": components["schemas"]["InformationOrderView"];
+                };
+            };
+            /** @description `malformed`: the body is not JSON of this shape. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `manage_staff` or was revoked before the log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `manage_staff`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `order_entered`: another order with this country, reference and time of receipt was entered before. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_order`: a member breaks a rule; `pointer` names it. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    answer_information: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The order id, 32 lowercase hex digits. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderAnswer"];
+            };
+        };
+        responses: {
+            /** @description The order, with who said it first and when. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["InformationOrderView"];
+                };
+            };
+            /** @description `malformed`: the order id does not parse, or the body is not JSON of this shape. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `manage_staff` or was revoked before the log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `manage_staff`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `order_not_found`: no order for information has this id. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_order` at `/not_an_order`: the signer entered the order, or something was given out for it. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    silence_information: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The order id, 32 lowercase hex digits. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSilence"];
+            };
+        };
+        responses: {
+            /** @description The order with its new end, or with the same one if it had it. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["InformationOrderView"];
+                };
+            };
+            /** @description `malformed`: the order id does not parse, or the body is not JSON of this shape. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `manage_staff` or was revoked before the log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `manage_staff`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `order_not_found`: no order for information has this id. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_order` at `/silent_until`: the time is before today or more than 184 days ahead, no authority ordered this, or the person was told. At `/reference`: that is empty, too long or not one line. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    tell_information: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The order id, 32 lowercase hex digits. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The order, with who told them and when. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["InformationOrderView"];
+                };
+            };
+            /** @description `malformed`: the order id does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `manage_staff` or was revoked before the log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `manage_staff`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `order_not_found`: no order for information has this id. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `order_silent`: the authority forbids it until the day of the order. `nobody_to_tell`: the order is not answered yet, or nothing was given out about somebody who still has an account. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

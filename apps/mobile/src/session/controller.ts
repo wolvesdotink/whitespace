@@ -249,6 +249,7 @@ export type PostsPage = {
 export type Statement = components["schemas"]["Statement"];
 /** A post or a story that waits for a person's check, by its id, and since when. */
 export type HeldEntry = components["schemas"]["HeldEntry"];
+export type Disclosure = components["schemas"]["Disclosure"];
 
 /**
  * A report of a post, with `comment_id` of a comment under it, or with
@@ -769,6 +770,12 @@ export interface AccountApi extends BlocksApi {
    * it, nobody else sees until a person checked it, the last one first. Signed.
    */
   readHeld(organisation?: string): Promise<Outcome<readonly HeldEntry[]>>;
+  /**
+   * What the hub gave authorities about this account, or about `organisation`
+   * for its owners and admins, as far as it told them, the last one first. For
+   * another member there is nothing. Signed.
+   */
+  readDisclosures(organisation?: string): Promise<Outcome<readonly Disclosure[]>>;
   /**
    * One of this account's posts that a moderation decision withheld,
    * verified as the own posts are, or `null` when the hub serves none: it
@@ -3206,6 +3213,17 @@ export class SessionController {
         return answer.ok
           ? { ok: true, value: answer.data.held }
           : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      readDisclosures: async (organisation) => {
+        const answer = await hub.get("/moderation/disclosures", askedFor(organisation));
+        if (answer.ok) return { ok: true, value: answer.data.disclosures };
+        const { error } = answer;
+        // A hub from before this read has no such route.
+        const absent =
+          (error.kind === "problem" || error.kind === "response") && error.status === 404;
+        return absent || (organisation !== undefined && lostRole(error))
+          ? { ok: true, value: [] }
+          : { ok: false, problem: problemOf(error, "signed") };
       },
       readReports: async (cursor, organisation) => {
         const answer = await hub.get("/moderation/reports", {

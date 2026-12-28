@@ -99,6 +99,7 @@ test.each([
     [
       "/staff",
       "/moderation",
+      "/information",
       "/log",
       "/transparency",
       "/infrastructure",

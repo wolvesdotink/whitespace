@@ -75,6 +75,7 @@ import {
   type ComplaintAbout,
   type ComplaintReceived,
   constructText,
+  type Disclosure,
   type HeldEntry,
   type ImageStoryRun,
   isPostId,
@@ -969,6 +970,10 @@ export function memoryApi(
     readHeld: async (organisation) => {
       requests.push(`GET /moderation/held${ofOrganisation(organisation)}`);
       return queued<readonly HeldEntry[]>("readHeld") ?? { ok: true, value: [] };
+    },
+    readDisclosures: async (organisation) => {
+      requests.push(`GET /moderation/disclosures${ofOrganisation(organisation)}`);
+      return queued<readonly Disclosure[]>("readDisclosures") ?? { ok: true, value: [] };
     },
     readReports: async (cursor, organisation) => {
       requests.push(`GET /moderation/reports${ofOrganisation(organisation)}`);

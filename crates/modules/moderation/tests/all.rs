@@ -7,6 +7,7 @@ mod common;
 mod comments;
 mod complaints;
 mod decisions;
+mod information;
 mod open;
 mod orders;
 mod own;

@@ -3,6 +3,7 @@
 //! routes under `/moderation`, which require the permission `moderate`.
 
 mod bodies;
+mod information;
 mod open;
 mod orders;
 mod parse;
@@ -40,6 +41,10 @@ pub use bodies::{
     ReviewStatement, Statement, StatementList, StatementMessage, StatementOrder,
     StatementOrganisation, StatementProject, StatementReview, SuspensionEnd, Unfounded,
 };
+pub use information::{
+    Disclosure, DisclosureList, InformationGiven, InformationOrder, InformationOrderList,
+    InformationOrderView, NewInformationOrder,
+};
 pub use orders::{
     NamedContent, NewOrder, NewOrderEnd, NewSilence, Order, OrderAnswer, OrderList, OrderView,
     OrderedContent,
@@ -52,7 +57,8 @@ pub use transparency::{TransparencyDraft, TransparencyYear, TransparencyYears};
 /// complaint are `report`, a budget per account, so one person cannot
 /// flood the queue; the staff routes are `staff`, spent against the
 /// client address as every staff route; the author's statements, what of
-/// theirs waits for a check and the reporter's reports are `account_read`,
+/// theirs waits for a check, what authorities got about them and the reporter's
+/// reports are `account_read`,
 /// as every signed read of the caller's own records. A report without an account is `open_report`, spent
 /// against the client address, and so is a complaint with its code, which a
 /// moderator reads too; the read by the code is `post_read`, as other
@@ -130,6 +136,29 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::Staff, routes!(orders::answer_order)))
         .routes(limited(LimitClass::Staff, routes!(orders::set_silence)))
         .routes(limited(LimitClass::Staff, routes!(orders::end_order)))
+        .routes(limited(
+            LimitClass::Staff,
+            routes!(
+                information::list_information,
+                information::enter_information
+            ),
+        ))
+        .routes(limited(
+            LimitClass::Staff,
+            routes!(information::answer_information),
+        ))
+        .routes(limited(
+            LimitClass::Staff,
+            routes!(information::silence_information),
+        ))
+        .routes(limited(
+            LimitClass::Staff,
+            routes!(information::tell_information),
+        ))
+        .routes(open_to_closed(limited(
+            LimitClass::AccountRead,
+            routes!(information::list_disclosures),
+        )))
         .routes(limited(LimitClass::Staff, routes!(staff::list_complaints)))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_complaint)))
         .routes(limited(
