@@ -382,6 +382,8 @@ function PhotoSet({
           width: "100%",
           aspectRatio: frame.ratio,
           maxWidth: maxHeight * frame.ratio,
+          // A phone takes the height from the full width, before `maxWidth` narrows it.
+          maxHeight,
           alignSelf: "center",
           alignItems: "center",
           justifyContent: "center",
