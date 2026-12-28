@@ -80,7 +80,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, ContentCases, Event, KeyDirectory, LookupError,
     ManifestReleased, ManifestUse, PageKind, Pages, ProjectPlaces, ProjectsOpen, SignedRequest,
-    Standing, StoryEnded, StoryMentionChanged, acting_account,
+    Standing, StoryEnded, StoryMentionChanged, acting_account, acts_for_none, acts_in,
 };
 use ws_protocol::limits::STORY_LIFETIME_SECS;
 use ws_protocol::post::SignedPublication;
@@ -182,8 +182,8 @@ fn projects(state: &AppState) -> Result<(&dyn Pages, &dyn ProjectPlaces), Failur
 }
 
 /// Takes the story `story_id` off `project`, of which the account that `signed`
-/// acts for, the caller's or an organisation's they are at least an admin of,
-/// is the owner or an admin. Then its author alone reads it. Changes nothing if
+/// acts for, the caller's or an organisation's they act for there
+/// ([`acts_in`]), is the owner or an admin. Then its author alone reads it. Changes nothing if
 /// it is not there.
 ///
 /// # Errors
@@ -204,7 +204,11 @@ pub(crate) async fn take_off(
         .bind(&story_id.to_bytes()[..])
         .execute(&mut *tx)
         .await?;
-    let account = acting_account(state, &mut tx, signed, ActingRole::Admin).await?;
+    let account = acting_account(state, &mut tx, signed, ActingRole::Member).await?;
+    let caller = signed.caller().account();
+    if !acts_in(state, &mut tx, &caller, &account, project.as_bytes()).await? {
+        return Err(acts_for_none().into());
+    }
     let standings = standing.lock_standing(&mut tx, &[account]).await?;
     if standings.contains(&Standing::Deleted) {
         return Err(account_deleted());
@@ -212,6 +216,8 @@ pub(crate) async fn take_off(
     if !places
         .manages(&mut tx, &account, project.as_bytes())
         .await?
+        // Again under the project's lock, for whom the organisation named.
+        || !acts_in(state, &mut tx, &caller, &account, project.as_bytes()).await?
     {
         return Err(page_not_found());
     }

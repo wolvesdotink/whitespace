@@ -355,7 +355,7 @@ It stays while the photo would stay on hosted storage: while the hub renews the 
 
 ## Pictures of pages
 
-A person, an organisation and a project can each have one picture: a square JPEG of 64 to 384 pixels on a side and at most 128 KiB, without metadata that names a place, a person or a device. The app crops it, and the hub checks it with the scan of an image of a post. A person sets their own, and the owners and admins of an organisation or a project set its one, of a project also through an organisation. An archived project takes none.
+A person, an organisation and a project can each have one picture: a square JPEG of 64 to 384 pixels on a side and at most 128 KiB, without metadata that names a place, a person or a device. The app crops it, and the hub checks it with the scan of an image of a post. A person sets their own, and the owners and admins of an organisation or a project set its one, of a project also through an organisation, as do the members whom it named for that project. An archived project takes none.
 
 The answers that name a page name its picture by content id, so a new picture has a new address, and the old address answers 404 at once. Whoever may read the page may read the picture, which the hub asks at every read: with a reading pass for an organisation, for a project and for a person who shows their page to signed-in people alone, and with a signature for a page that only its members read. A picture comes from the hub alone and never from other people's computers, so the question before the app loads from one does not apply to it.
 

@@ -10,6 +10,7 @@
 //!    [`crate::invitations::accept`] and for the callers of
 //!    [`crate::PlaceRecords`]. `FOR NO KEY UPDATE` for a publication that can
 //!    take the project public (`ws_core::lock_projects_to_publish`).
+//!    The rows of `named` are written under the project's.
 //! 3. Invitation rows: `FOR UPDATE` in an accept, through the unique
 //!    constraint in an invite, through the delete in a removal and in
 //!    archiving.
@@ -135,7 +136,10 @@ pub(crate) async fn delete_without_members(
 }
 
 /// Publishes `event` in the caller's transaction.
-async fn record(tx: &mut Transaction<'_, Postgres>, event: &impl Event) -> Result<(), Failure> {
+pub(crate) async fn record(
+    tx: &mut Transaction<'_, Postgres>,
+    event: &impl Event,
+) -> Result<(), Failure> {
     ws_core::publish(tx, event).await.map_err(unpublished)?;
     Ok(())
 }
@@ -336,8 +340,10 @@ pub(crate) async fn set_words(
     new: Words<'_>,
     replaced: Words<'_>,
 ) -> Result<Project, Failure> {
-    let (mut tx, ref caller) = acting.begin_write().await?;
-    let (_, role) = lock_to_change(&mut tx, project, caller)
+    let (mut tx, actor) = acting.begin_write_in(project).await?;
+    let caller = &actor.account;
+    let (_, role) = acting
+        .lock(&mut tx, project, &actor)
         .await?
         .ok_or_else(not_a_member)?;
     if role < ROLE_ADMIN {
@@ -373,6 +379,7 @@ pub(crate) async fn set_words(
         name: new.0.to_owned(),
         description: new.1.to_owned(),
         links,
+        role: Some(role),
         ..old
     })
 }
@@ -808,9 +815,10 @@ pub(crate) async fn read(
 
 /// Reads one project for whom [`read`] shows it.
 pub(crate) async fn get(acting: &Acting<'_>, project: &[u8; 16]) -> Result<Project, Failure> {
-    let (mut tx, ref caller) = acting.begin_read().await?;
-    let found = read(&mut tx, caller, project).await?;
+    let (mut tx, actor) = acting.begin_read_in(project).await?;
+    let found = read(&mut tx, &actor.account, project).await?;
     let mut found = found.ok_or_else(not_a_member)?;
+    found.role = found.role.map(|role| actor.role(role));
     if let (None, Some((owner, _))) = (found.role, found.owner)
         && !acting.standing.hidden(&mut tx, &[owner]).await?.is_empty()
     {

@@ -2237,7 +2237,7 @@ export interface paths {
          * Set the picture of a page.
          * @description The page is the caller's own, by their account id, or that of an
          *     organisation or a project the caller is an owner or an admin of, a project
-         *     also through an organisation they are one of. The body is the picture
+         *     also through an organisation that they act for there. The body is the picture
          *     itself: a baseline JPEG, square, 64 to 384 pixels on a side, at most
          *     128 KiB, without metadata that names a place, a person or a device. The app
          *     crops it. The hub checks it as an image of a post and keeps it for no
@@ -3579,7 +3579,7 @@ export interface paths {
          *     `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
-         *     `project_owned`, `project_announced`, `project_part_expected`, `key_shared`,
+         *     `project_owned`, `project_named`, `project_announced`, `project_part_expected`, `key_shared`,
          *     `collaboration_requested`, `collaboration_accepted`, `terms_written`,
          *     `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
          *     `draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,
@@ -4821,8 +4821,8 @@ export interface paths {
         /**
          * The posts of a project, for its members.
          * @description What is in the project, newest first as in `GET /posts/by-account/{account}`,
-         *     also while the project is not public. The caller is a member of it, or an
-         *     owner or admin of an organisation that is one. Everybody else reads what
+         *     also while the project is not public. The caller is a member of it, or acts
+         *     there for an organisation that is one. Everybody else reads what
          *     everyone does: of a project that is not public, and of an id that is none,
          *     an empty page.
          */
@@ -5392,7 +5392,7 @@ export interface paths {
         /**
          * A post in a project, for its members.
          * @description The same answer as `GET /posts/{post_id}`, also while the project is not public,
-         *     for a member of it and for an owner or admin of an organisation that is one.
+         *     for a member of it and for whoever acts there for an organisation that is one.
          *     Everybody else gets what everyone does.
          */
         get: operations["get_project_post"];
@@ -5427,7 +5427,8 @@ export interface paths {
          *
          *     With `organisation` an owner or an admin of it says so for a post in its
          *     voice, which another organisation never takes and a project does that the
-         *     organisation is a member of.
+         *     organisation is a member of. An editor of it moves such a post into and out
+         *     of the projects for which it named them, and changes nothing else.
          */
         put: operations["put_post_pages"];
         post?: never;
@@ -5449,7 +5450,8 @@ export interface paths {
         post?: never;
         /**
          * Take a post off a page.
-         * @description An owner or an admin of an organisation or a project takes a post off it.
+         * @description An owner or an admin of an organisation or a project takes a post off it,
+         *     and so does whoever acts for an organisation that is one in the project.
          *     It stays where else it shows, and one that shows nowhere else is read by
          *     its author alone from then on. A post taken off a project that is not
          *     public shows nowhere, until its author says so. Idempotent: 204 also when
@@ -5665,6 +5667,27 @@ export interface paths {
          *     between the caller and its inviter.
          */
         get: operations["list_my_project_invitations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/named": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The projects in which organisations named the caller.
+         * @description The latest first, in pages, each with the organisation the caller acts for
+         *     there. A page can hold fewer entries than `limit` before the last one.
+         */
+        get: operations["list_projects_named_in"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5889,6 +5912,57 @@ export interface paths {
          *     who is not a member gets 204 whatever exists, and so does a repeat.
          */
         delete: operations["remove_project_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/named": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whom an organisation named to act for it in a project.
+         * @description For its owners and admins, who act for it anyway and are not in the list
+         *     unless somebody named them. No other member of the project learns of it.
+         */
+        get: operations["list_named_people"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/named/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Name a member of the organisation to act for it in a project.
+         * @description An owner or admin of the organisation names somebody who belongs to it. They
+         *     then read the project and do for the organisation what an admin of the project
+         *     may, as far as its role goes. Joining, leaving, what the owner of a project alone
+         *     decides, and naming others stay with the owners and admins. To post there in
+         *     the name of the organisation they need the role of an editor in it. A repeat
+         *     changes nothing.
+         */
+        put: operations["name_person"];
+        post?: never;
+        /**
+         * Take back that somebody acts for the organisation in a project.
+         * @description An owner or admin of the organisation, or the person who was named, also while
+         *     suspended. Answers 204 also when there is nothing to take back.
+         */
+        delete: operations["take_name_back"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6545,7 +6619,7 @@ export interface paths {
          * The live stories of a project, for its members.
          * @description As `GET /stories/by-account/{account}`, also while the project is not
          *     public, and with those sent while it was not. The caller is a member of it,
-         *     or an owner or admin of an organisation that is one. Everybody else reads
+         *     or acts there for an organisation that is one. Everybody else reads
          *     what everyone does. The caller's own story that was taken off the project is
          *     there too, with `taken_off`.
          */
@@ -6907,6 +6981,11 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "project_owned";
+            /** @description The project's id, 32 lowercase hex digits. */
+            project: string;
+        } | {
+            /** @enum {string} */
+            kind: "project_named";
             /** @description The project's id, 32 lowercase hex digits. */
             project: string;
         } | {
@@ -10640,6 +10719,41 @@ export interface components {
             project_id?: string | null;
             /** @description The story id, 66 lowercase hex digits. */
             story_id?: string | null;
+        };
+        /** @description Whom an organisation named to act for it in a project. */
+        NamedPeople: {
+            /**
+             * @description Their accounts, each 32 lowercase hex digits, in the order of these. At
+             *     most 20.
+             */
+            people: string[];
+        };
+        /** @description A project in which an organisation named the caller. */
+        NamedProject: {
+            /**
+             * Format: int64
+             * @description When the project was archived, in seconds since the Unix epoch, or
+             *     null.
+             */
+            archived_at?: number | null;
+            /** @description The project, 32 lowercase hex digits. */
+            id: string;
+            /** @description The project's name. */
+            name: string;
+            /** @description The organisation the caller acts for there, 32 lowercase hex digits. */
+            organisation: string;
+            /**
+             * @description What the caller may do there: the role of the organisation, and `admin`
+             *     where it is the owner.
+             */
+            role: string;
+        };
+        /** @description One page of the projects in which organisations named the caller. */
+        NamedProjectPage: {
+            /** @description The cursor of the next page, or null on the last page. */
+            next_cursor?: string | null;
+            /** @description The projects of this page, the latest name first. */
+            projects: components["schemas"]["NamedProject"][];
         };
         /**
          * @description A reserved account id and the first device certificate for it.
@@ -29639,7 +29753,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no post of the caller has this id, a moderator removed it, or it is a highlight. `page_not_found`: the caller is no member of an organisation or a project with this id, the project is archived, or this hub has no pages that take posts. `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key. */
+            /** @description `post_not_found`: no post of the caller has this id, a moderator removed it, or it is a highlight. `page_not_found`: the caller is no member of an organisation or a project with this id, the project is archived, or this hub has no pages that take posts. `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key, nor an editor whom it named for each project of the move. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -29674,7 +29788,7 @@ export interface operations {
     delete_post_page: {
         parameters: {
             query?: {
-                /** @description The id of an organisation that owns the project or is an admin of it, 32 lowercase hex digits. The caller is an owner or admin of the organisation, else 404 `organisation_not_found`. */
+                /** @description The id of an organisation that owns the project or is an admin of it, 32 lowercase hex digits. The caller is an owner or admin of the organisation, or a member it named for the project, else 404 `organisation_not_found`. */
                 organisation?: string;
             };
             header?: never;
@@ -29704,7 +29818,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `page_not_found`: the caller is neither owner nor admin of an organisation or a project with this id, or this hub has no pages that take posts. `organisation_not_found`: the caller is no owner or admin of an organisation with this id. */
+            /** @description `page_not_found`: the caller is neither owner nor admin of an organisation or a project with this id, or this hub has no pages that take posts. `organisation_not_found`: the caller is no owner or admin of an organisation with this id, and it did not name them for the project. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -30388,6 +30502,58 @@ export interface operations {
             };
         };
     };
+    list_projects_named_in: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. Without it, the first page. */
+                cursor?: string;
+                /** @description How many entries a page holds at most, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the projects. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["NamedProjectPage"];
+                };
+            };
+            /** @description `invalid_cursor`, `invalid_limit`, or `malformed`: the query has another parameter. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     search_projects: {
         parameters: {
             query: {
@@ -30435,7 +30601,7 @@ export interface operations {
     get_project: {
         parameters: {
             query?: {
-                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, or a member whom it named for this project, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
                 organisation?: string;
             };
             header?: never;
@@ -30465,7 +30631,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or it is private and the caller is not a member. */
+            /** @description `organisation_not_found`: the caller does not act for this organisation there. `not_found`: the project does not exist, or it is private and the caller is not a member. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -30494,7 +30660,7 @@ export interface operations {
     set_project_words: {
         parameters: {
             query?: {
-                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, or a member whom it named for this project, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
                 organisation?: string;
             };
             header?: never;
@@ -30534,7 +30700,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member. */
+            /** @description `organisation_not_found`: the caller does not act for this organisation there. `not_found`: the project does not exist, or the caller is not a member. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -30642,7 +30808,7 @@ export interface operations {
                 cursor?: string;
                 /** @description How many entries a page holds at most, by default 50. */
                 limit?: number;
-                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, or a member whom it named for this project, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
                 organisation?: string;
             };
             header?: never;
@@ -30678,7 +30844,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member. */
+            /** @description `organisation_not_found`: the caller does not act for this organisation there. `not_found`: the project does not exist, or the caller is not a member. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -30707,7 +30873,7 @@ export interface operations {
     invite_to_project: {
         parameters: {
             query?: {
-                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, or a member whom it named for this project, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
                 organisation?: string;
             };
             header?: never;
@@ -30758,13 +30924,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member. */
+            /** @description `organisation_not_found`: the caller does not act for this organisation there. `not_found`: the project does not exist, or the caller is not a member. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `already_a_member`, `invitation_limit_reached`: the project has 100 open invitations, or `project_archived`. */
+            /** @description `already_a_member`, `invitation_limit_reached`: the project has 100 open invitations, or `project_archived`. `page_not_public`: the organisation that invites has no public page. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -30799,7 +30965,7 @@ export interface operations {
     remove_project_invitation: {
         parameters: {
             query?: {
-                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, or a member whom it named for this project, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
                 organisation?: string;
             };
             header?: never;
@@ -30835,7 +31001,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id. */
+            /** @description `organisation_not_found`: the caller does not act for this organisation there. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -31004,7 +31170,7 @@ export interface operations {
                 cursor?: string;
                 /** @description How many entries a page holds at most, by default 50. */
                 limit?: number;
-                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, or a member whom it named for this project, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
                 organisation?: string;
             };
             header?: never;
@@ -31034,7 +31200,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or it is private and the caller is not a member. */
+            /** @description `organisation_not_found`: the caller does not act for this organisation there. `not_found`: the project does not exist, or it is private and the caller is not a member. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -31063,7 +31229,7 @@ export interface operations {
     set_project_member_role: {
         parameters: {
             query?: {
-                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, or a member whom it named for this project, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
                 organisation?: string;
             };
             header?: never;
@@ -31105,7 +31271,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller or the account is not a member. */
+            /** @description `organisation_not_found`: the caller does not act for this organisation there. `not_found`: the project does not exist, or the caller or the account is not a member. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -31146,7 +31312,7 @@ export interface operations {
     remove_project_member: {
         parameters: {
             query?: {
-                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, or a member whom it named for this project, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
                 organisation?: string;
             };
             header?: never;
@@ -31182,7 +31348,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id. */
+            /** @description `organisation_not_found`: the caller does not act for this organisation there. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -31190,6 +31356,195 @@ export interface operations {
             };
             /** @description `last_owner`: the owner tries to remove themselves. `project_archived`. `part_open`: the account is a side of the project's collaboration, and a part of it is open. */
             409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_named_people: {
+        parameters: {
+            query: {
+                /** @description The id of the organisation, 32 lowercase hex digits. */
+                organisation: string;
+            };
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The people the organisation named. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["NamedPeople"];
+                };
+            };
+            /** @description `malformed`: the id does not parse, or the query is not one `organisation`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the organisation is not a member. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    name_person: {
+        parameters: {
+            query: {
+                /** @description The id of the organisation, 32 lowercase hex digits. */
+                organisation: string;
+            };
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+                /** @description The member of the organisation, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The person acts for the organisation there. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: an id does not parse, or the query is not one `organisation`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the organisation is not a member. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `named_limit_reached`: the organisation named 20 members for this project. `project_archived`. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_a_member`: the account is no member of the organisation. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    take_name_back: {
+        parameters: {
+            query: {
+                /** @description The id of the organisation, 32 lowercase hex digits. */
+                organisation: string;
+            };
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+                /** @description The person who was named, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The person is not named there any more. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: an id does not parse, or the query is not one `organisation`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id, or takes back their own name and is no member of it. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -33268,7 +33623,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not in the private project the story is for, or in a block with whoever publishes. The answer does not say which. `draft_not_approved`: the other side of the collaboration did not approve `draft`, the story shows something else, or the story is a draft itself. `project_opens_later`: the story is a part with a price, and its project is public only from the time in `until` on. `partnership_not_running`: no paid month runs in `partnership`, or the story's account does not deliver in it. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
+            /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not on the list of members of the private project the story is for, or in a block with whoever publishes. The answer does not say which. `draft_not_approved`: the other side of the collaboration did not approve `draft`, the story shows something else, or the story is a draft itself. `project_opens_later`: the story is a part with a price, and its project is public only from the time in `until` on. `partnership_not_running`: no paid month runs in `partnership`, or the story's account does not deliver in it. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -33414,7 +33769,7 @@ export interface operations {
     delete_story_page: {
         parameters: {
             query?: {
-                /** @description The id of an organisation that owns the project or is an admin of it, 32 lowercase hex digits. The caller is an owner or admin of the organisation. */
+                /** @description The id of an organisation that owns the project or is an admin of it, 32 lowercase hex digits. The caller is an owner or admin of the organisation, or a member it named for the project. */
                 organisation?: string;
             };
             header?: never;
@@ -33450,7 +33805,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `page_not_found`: the caller is neither owner nor admin of a project with this id. `organisation_not_found`: the caller is no owner or admin of an organisation with this id. */
+            /** @description `page_not_found`: the caller is neither owner nor admin of a project with this id. `organisation_not_found`: the caller is no owner or admin of an organisation with this id, and it did not name them for the project. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

@@ -74,7 +74,7 @@ Every refusal is a problem detail with a `code`.
 | `project_opens_later` | 409 | The story is a part with a price, and its project goes public with it only from the time in `until` on, because members have 7 days from the first price ([projects module](../projects/README.md#going-public)). It can be published elsewhere now |
 | `partnership_not_running` | 409 | No paid month runs in the partnership that `partnership` names, or the story's account does not deliver in it. The same for an unknown one |
 | `missing_partnership_label` | 422 | A story with `partnership` does not carry the paid-partnership label |
-| `mention_refused` | 409 | The story cannot mention this account: the story's own, no person with an open account, one that is not in the private project the story is for, or one in a block with the story's account or with the member who asks. The answer does not say which |
+| `mention_refused` | 409 | The story cannot mention this account: the story's own, no person with an open account, one that is not on the list of members of the private project the story is for, or one in a block with the story's account or with the member who asks. The answer does not say which |
 | `unsupported_block` | 422 | The story's block is one this version cannot show, or a video while `WS_API_VIDEO_STORIES` is `off` |
 | `not_yet_valid` | 422 | The story's created at is more than 300 seconds after the hub clock |
 | `expired` | 422 | The story's created at is 300 seconds or more before the hub clock, the manifest is too old for the story, or a retry's story has ended |
@@ -90,7 +90,7 @@ Every refusal is a problem detail with a `code`.
 | `unused_media` | 422 | The manifest lists an original the story does not show |
 | `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long` | 422 | The text or alt text breaks the publish rule of posts section 9.1, or exceeds its limit (section 9.5, as section 14 of the stories protocol says until stories get their own limit) |
 | `story_not_found` | 404 | No story of the caller, or of the organisation, has this id, also a story of another account |
-| `page_not_found` | 404 | The story names a project that its account is not in or that is archived, the caller is only an editor of the organisation, or somebody else than the owner or an admin takes a story off it |
+| `page_not_found` | 404 | The story names a project that its account is not in or that is archived, the caller is an editor of the organisation whom it did not name for the project, or somebody takes a story off it who is neither its owner nor an admin, nor acts for an organisation that is one |
 | `organisation_not_found` | 404 | The query names an organisation for which the caller lacks the role |
 | `account_suspended` | 403 | A suspended person publishes nothing, and deletes nothing for an organisation |
 | `account_deleted` | 410 | The hub deleted the caller's account |
@@ -114,7 +114,7 @@ The hub clock never goes back, so P never decreases. A revocation of the signing
 
 A story can mention one person ([section 7.6 of the protocol](../../../docs/protocol/stories.md)). The signed story holds a commitment, and the hub the opening that names the account, in the column `mention` of the story's row: no event and no log line holds it, and the module keeps no request. The collaborations module holds the opening of a draft that two sides look at, until the story runs. `stories.mention_changed` says that a mention began or ended, with the story id alone. The notifications module then asks `PublishedStories::lock_mentioned` whom the story mentions now, and tells that person or removes what it told them.
 
-Whom a story can mention is asked once, when the story is published, under locks on the accounts and on a block between the story's account and the person, so that a deletion or a block that begins meanwhile finds the row. For a story of an organisation a block between the person and the member who asks counts too. In a private project only its members can be mentioned: a mention would tell anybody else that the story is there. That holds too for a paid part that takes its project public as it runs. The lock leaves the person the row in `social.accounts` that a like or a follow makes too, with their account id and nothing of the story or its author; it stays until their account is deleted.
+Whom a story can mention is asked once, when the story is published, under locks on the accounts and on a block between the story's account and the person, so that a deletion or a block that begins meanwhile finds the row. For a story of an organisation a block between the person and the member who asks counts too. In a private project only those on its list of members can be mentioned: a mention would tell anybody else that the story is there. Whoever acts there for an organisation reads the story and is refused all the same, because the other members do not learn who that is. That holds too for a paid part that takes its project public as it runs. The lock leaves the person the row in `social.accounts` that a like or a follow makes too, with their account id and nothing of the story or its author; it stays until their account is deleted.
 
 The opening goes, and never comes back, when
 

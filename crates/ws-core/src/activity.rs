@@ -161,6 +161,24 @@ impl Event for ProjectPlaceOffered {
     }
 }
 
+/// `projects.named`: an organisation named one of its members to act for it in a
+/// project. The projects module publishes it in the transaction that does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectNamed {
+    /// The project's id, as 32 lowercase hex digits.
+    pub project: String,
+    /// The person, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl Event for ProjectNamed {
+    const TOPIC: &'static str = "projects.named";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
+}
+
 /// `projects.announced`: everyone may read `project` from a time that its
 /// owner set, unless they call it off before, or that its first paid part set as
 /// it went live, and `account` is a member who is named there. The projects module
@@ -462,6 +480,9 @@ pub enum ProjectPlace {
     Invited(Option<AccountId>),
     /// It owns the project.
     Owner,
+    /// It is a person whom this organisation named to act for it there, whether
+    /// or not they still belong to it.
+    Named(AccountId),
     /// It is a member, in any role, and the project is public or announced to
     /// be: from this time on, in seconds since the Unix epoch.
     Announced(i64),
@@ -505,6 +526,30 @@ pub trait ProjectPlaces: Any + Send + Sync + 'static {
         person: &'a AccountId,
         project: &'a [u8; 16],
     ) -> LookupFuture<'a, bool>;
+
+    /// Whether `organisation`, a member of `project`, named `person` to act for
+    /// it there. It does not say whether they still belong to it: ask
+    /// [`acts_in`](crate::acts_in). Takes no lock. Whoever takes a name back
+    /// holds the project alone, so an answer read under
+    /// [`may_post`](Self::may_post), [`manages`](Self::manages) or
+    /// [`keep_names`](Self::keep_names) holds until the caller's transaction ends.
+    fn named<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+        organisation: &'a AccountId,
+        person: &'a AccountId,
+    ) -> LookupFuture<'a, bool>;
+
+    /// Locks `project`, if there is one, so that no organisation takes a name
+    /// back there before the caller's transaction ends. Call it where
+    /// [`may_post`](Self::may_post) goes, for a project whose posts `person`
+    /// already moves.
+    fn keep_names<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, ()>;
 }
 
 /// What an account is to a request to work together.

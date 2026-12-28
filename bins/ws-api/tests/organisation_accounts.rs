@@ -3609,7 +3609,7 @@ async fn refused_to(
         let own = route.ends_with("/signatures")
             || route.ends_with("/thread")
             || route.starts_with("/collaborations/objections");
-        if !route.starts_with(module) || own {
+        if !route.starts_with(module) || own || route == "/projects/named" {
             continue;
         }
         let fill = |at: String, (name, value): &(&str, &str)| at.replace(name, value);
@@ -3684,11 +3684,415 @@ async fn only_owners_and_admins_act_for_an_organisation_in_a_project(pool: PgPoo
     ];
     let below = ("/projects", &filled[..]);
     let asked = refused_to(&site, &org, [&editor, stranger], below, &words).await;
-    assert_eq!(asked, 16);
+    // Which projects named the caller is asked for nobody else.
+    assert_eq!(asked, 19);
     assert_eq!(
         site.own(owner, &as_org(&project, &org)).await["name"],
         "Moss Film"
     );
+}
+
+/// Asserts that the project at `path`, in which something was posted, is no
+/// project of `org` to `by`, who also gets no post of it.
+async fn no_place_in(site: &Site, by: &Device, org: &Device, path: &str) {
+    not_acting(&site.setup.call(by, "GET", &as_org(path, org)).await);
+    let posts = path.replace("/projects/", "/posts/by-project/");
+    assert_eq!(site.own(by, &posts).await["posts"], json!([]));
+}
+
+/// The new name of a project without a description, in place of the `old` one.
+fn words_of(new: &str, old: &str) -> Value {
+    json!({"name": new, "description": "", "replaces": {"name": old, "description": ""}})
+}
+
+/// Two projects that `org` is a member of with `role`, invited by its creator,
+/// who owns both and posted in each. Returns their ids.
+async fn projects_of(site: &Site, org: &Device, role: &str) -> [String; 2] {
+    let (setup, creator) = (&site.setup, &site.reporter);
+    let mut projects = Vec::new();
+    for key in ["02", "03"] {
+        let new = json!({"name": "Moss Film", "creation_key": key.repeat(16)});
+        let made = tell(setup, creator, "POST", "/projects", &new).await.json();
+        let project = made["id"].as_str().unwrap().to_owned();
+        come_in(site, org, &project, role).await;
+        let post = post_by(setup, creator, creator, "Moss.");
+        worked(&put(setup, creator, &at(&post, [None, Some(&*project)])).await);
+        projects.push(project);
+    }
+    projects.try_into().unwrap()
+}
+
+/// The organisation `org` of the site's owner joins `project` with `role`.
+async fn come_in(site: &Site, org: &Device, project: &str, role: &str) {
+    let path = format!("/projects/{project}");
+    let place = invited(&site.setup, &site.reporter, org, &path, role).await;
+    let accept = as_org(&format!("{place}/accept"), org);
+    worked(&site.setup.call(&site.owner, "POST", &accept).await);
+}
+
+/// The path at which `org` names `who` for `project`.
+fn name_in(project: &str, who: &Device, org: &Device) -> String {
+    as_org(&format!("/projects/{project}/named/{}", id(who)), org)
+}
+
+#[sqlx::test(migrations = false)]
+async fn whom_an_organisation_names_acts_for_it_in_that_project_alone(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, owner, creator) = (&site.setup, &site.owner, &site.reporter);
+    let [admin, editor, member, author] = [
+        setup.device().await,
+        setup.device().await,
+        setup.device().await,
+        setup.device().await,
+    ];
+    let org = with_account(&site).await;
+    for (who, role) in [(&admin, "admin"), (&editor, "editor"), (&member, "member")] {
+        join(setup, owner, who, &path(&org), role).await;
+    }
+    let [project, other] = projects_of(&site, &org, "admin").await;
+    let (page, elsewhere) = (format!("/projects/{project}"), format!("/projects/{other}"));
+    join(setup, creator, &author, &page, "contributor").await;
+    let there = [None, Some(&*project)];
+
+    // Its owners and admins name members of it, and nobody else does.
+    for (by, who) in [(&editor, &member), (creator, &member), (&member, &member)] {
+        not_acting(&setup.call(by, "PUT", &name_in(&project, who, &org)).await);
+    }
+    let stranger = setup
+        .call(&admin, "PUT", &name_in(&project, &author, &org))
+        .await;
+    refused(&stranger, 422, "not_a_member");
+    let unknown = setup
+        .call(&admin, "PUT", &name_in(&"0e".repeat(16), &member, &org))
+        .await;
+    refused(&unknown, 404, "not_found");
+    let own = format!("{page}/named/{}", id(&member));
+    refused(&setup.call(&admin, "PUT", &own).await, 400, "malformed");
+    no_place_in(&site, &editor, &org, &page).await;
+    for who in [&editor, &member, &member] {
+        worked(
+            &setup
+                .call(&admin, "PUT", &name_in(&project, who, &org))
+                .await,
+        );
+    }
+    let list = as_org(&format!("{page}/named"), &org);
+    let mut both = [id(&editor), id(&member)];
+    both.sort();
+    assert_eq!(site.own(owner, &list).await, json!({"people": both}));
+    not_acting(&setup.call(&editor, "GET", &list).await);
+    let mine = site.own(&member, "/projects/named").await;
+    let entry = json!({"id": project, "name": "Moss Film", "organisation": id(&org),
+                       "role": "admin", "archived_at": null});
+    assert_eq!(mine, json!({"projects": [entry], "next_cursor": null}));
+
+    // They read it as its members do, and the other project not at all.
+    let post = post_by(setup, &author, &author, "Moss.");
+    worked(&put(setup, &author, &at(&post, there)).await);
+    let posts = format!("/posts/by-project/{project}");
+    for by in [&editor, &member] {
+        assert_eq!(site.own(by, &as_org(&page, &org)).await["role"], "admin");
+        let members = as_org(&format!("{page}/members"), &org);
+        assert_eq!(
+            site.own(by, &members).await["members"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            site.own(by, &posts).await["posts"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        no_place_in(&site, by, &org, &elsewhere).await;
+    }
+
+    // They do what an admin of the project does.
+    let words = words_of("Fern Film", "Moss Film");
+    worked(&tell(setup, &member, "PUT", &as_org(&page, &org), &words).await);
+    let guest = setup.device().await;
+    join_project(setup, &member, &org, &guest, &page).await;
+    let guest = as_org(&format!("{page}/members/{}", id(&guest)), &org);
+    worked(&tell(setup, &member, "PUT", &guest, &json!({"role": "admin"})).await);
+    worked(&setup.call(&member, "DELETE", &guest).await);
+    let picture = format!("/media/pictures/{project}");
+    worked(&setup.call(&member, "DELETE", &picture).await);
+    let picture = format!("/media/pictures/{other}");
+    refused(
+        &setup.call(&member, "DELETE", &picture).await,
+        404,
+        "not_found",
+    );
+    let off = as_org(&format!("{}/pages/{project}", post.0), &org);
+    worked(&setup.call(&member, "DELETE", &off).await);
+    let (story, told) = story_in(setup, (&author, &author), &project, "Moss.").await;
+    worked(&story);
+    let off = as_org(&format!("/stories/{told}/pages/{project}"), &org);
+    worked(&setup.call(&member, "DELETE", &off).await);
+
+    // What ends or binds the organisation there its owners and admins decide.
+    let own = as_org(&format!("{page}/members/{}", id(&org)), &org);
+    let lower = tell(setup, &member, "PUT", &own, &json!({"role": "contributor"})).await;
+    refused(&lower, 403, "forbidden");
+    refused(&setup.call(&member, "DELETE", &own).await, 403, "forbidden");
+    for (method, rest) in [
+        ("POST", "leave"),
+        ("POST", "archive"),
+        ("PUT", "publication"),
+    ] {
+        let at = as_org(&format!("{page}/{rest}"), &org);
+        not_acting(&setup.call(&member, method, &at).await);
+    }
+
+    // To publish in its name they need the role for that too.
+    let moss = post_by(setup, &org, &org, "Moss of ours.");
+    refused(
+        &put(setup, &member, &at(&moss, there)).await,
+        403,
+        "wrong_account",
+    );
+    let not_there = put(setup, &editor, &at(&moss, [None, Some(&*other)])).await;
+    refused(&not_there, 404, "page_not_found");
+    worked(&put(setup, &editor, &at(&moss, there)).await);
+    let (story, _) = story_in(setup, (&editor, &org), &project, "Ours.").await;
+    worked(&story);
+    let (story, _) = story_in(setup, (&editor, &org), &other, "Ours.").await;
+    refused(&story, 404, "page_not_found");
+    // An editor moves its posts into and out of the project, and nowhere else.
+    let later = post_of(setup, &editor, &org).await;
+    let moves = as_org(&format!("/posts/{later}/pages"), &org);
+    let to = |project: Option<&str>, on_timeline: bool| json!({"organisation": null, "project": project, "on_timeline": on_timeline});
+    for (wanted, may) in [
+        (to(None, false), false),
+        (to(Some(&other), true), false),
+        (to(Some(&project), false), false),
+        (to(Some(&project), true), true),
+        (to(Some(&other), true), false),
+        (to(None, false), false),
+        (to(None, true), true),
+    ] {
+        let moved = tell(setup, &editor, "PUT", &moves, &wanted).await;
+        if may {
+            worked(&moved)
+        } else {
+            not_acting(&moved)
+        }
+        not_acting(&tell(setup, &member, "PUT", &moves, &wanted).await);
+    }
+
+    // In a project that the organisation owns they are no more than an admin.
+    let new = json!({"name": "Moss Film", "creation_key": "04".repeat(16)});
+    let made = tell(setup, owner, "POST", &as_org("/projects", &org), &new).await;
+    let owned = made.json()["id"].as_str().unwrap().to_owned();
+    let page = format!("/projects/{owned}");
+    join_project(setup, owner, &org, &author, &page).await;
+    worked(
+        &setup
+            .call(owner, "PUT", &name_in(&owned, &member, &org))
+            .await,
+    );
+    let there = as_org(&page, &org);
+    let mine = site.own(&member, "/projects/named").await;
+    assert_eq!(mine["projects"][0]["role"], "admin");
+    assert_eq!(site.own(&member, &there).await["role"], "admin");
+    assert_eq!(site.own(owner, &there).await["role"], "owner");
+    let saved = tell(
+        setup,
+        &member,
+        "PUT",
+        &there,
+        &words_of("Fern Film", "Moss Film"),
+    )
+    .await;
+    assert_eq!(saved.json()["role"], "admin");
+    let heir = as_org(&format!("{page}/members/{}", id(&author)), &org);
+    let heir = tell(setup, &member, "PUT", &heir, &json!({"role": "owner"})).await;
+    refused(&heir, 422, "invalid_role");
+    worked(
+        &setup
+            .call(owner, "DELETE", &name_in(&owned, &member, &org))
+            .await,
+    );
+
+    // The bundle of each says so, and nobody else reads of it.
+    let bundle = site.export(&member).await;
+    let named = bundle
+        .lines()
+        .find(|line| line.contains("named_at"))
+        .unwrap();
+    let named: Value = serde_json::from_str(named).unwrap();
+    let parts = ["project", "organisation", "person"].map(|part| named["data"][part].clone());
+    assert_eq!(parts, [json!(project), json!(id(&org)), json!(id(&member))]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_name_ends_with_what_it_rests_on(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, owner, creator) = (&site.setup, &site.owner, &site.reporter);
+    let org = with_account(&site).await;
+    let [project, other] = projects_of(&site, &org, "contributor").await;
+    let page = format!("/projects/{project}");
+    let name = async |who: &Device| {
+        worked(
+            &setup
+                .call(owner, "PUT", &name_in(&project, who, &org))
+                .await,
+        );
+        worked(&setup.call(who, "GET", &as_org(&page, &org)).await);
+    };
+    let member = setup.device().await;
+    let place = join(setup, owner, &member, &path(&org), "member").await;
+
+    // The hub tells the person, and nobody else of it.
+    name(&member).await;
+    site.run_outbox().await;
+    let about = json!({"kind": "project_named", "project": project});
+    let heard = told(&site, &member, NOTIFICATIONS).await;
+    assert_eq!(heard, [about.to_string()]);
+    assert!(!hears(&site, owner, &org, &about).await);
+
+    // Taken back by an owner, and by the person, also while suspended.
+    let own = name_in(&project, &member, &org);
+    for _ in 0..2 {
+        worked(&setup.call(owner, "DELETE", &own).await);
+        no_place_in(&site, &member, &org, &page).await;
+    }
+    let heard = told(&site, &member, NOTIFICATIONS).await;
+    assert_eq!(heard, Vec::<String>::new());
+    name(&member).await;
+    suspend(setup, &member).await;
+    worked(&setup.call(&member, "DELETE", &own).await);
+    no_place_in(&site, &member, &org, &page).await;
+    run(&pool, "DELETE FROM identity.suspensions").await;
+
+    // Whoever leaves the organisation is out at once, and comes back without it.
+    name(&member).await;
+    site.run_outbox().await;
+    let leave = format!("{}/leave", path(&org));
+    worked(&setup.call(&member, "POST", &leave).await);
+    no_place_in(&site, &member, &org, &page).await;
+    let mine = site.own(&member, "/projects/named").await;
+    assert_eq!(mine["projects"], json!([]));
+    let heard = told(&site, &member, NOTIFICATIONS).await;
+    assert_eq!(heard, Vec::<String>::new());
+    join(setup, owner, &member, &path(&org), "member").await;
+    site.run_outbox().await;
+    no_place_in(&site, &member, &org, &page).await;
+    // A name from since then stays when the worker takes the old one.
+    name(&member).await;
+    worked(&setup.call(&member, "POST", &leave).await);
+    join(setup, owner, &member, &path(&org), "member").await;
+    name(&member).await;
+    site.run_outbox().await;
+    worked(&setup.call(&member, "GET", &as_org(&page, &org)).await);
+    // A role that is lowered takes nothing that was said for the project.
+    name(&member).await;
+    let role = async |role: &str| {
+        worked(&tell(setup, owner, "PUT", &place, &json!({"role": role})).await);
+        site.run_outbox().await;
+    };
+    role("editor").await;
+    role("member").await;
+    worked(&setup.call(&member, "GET", &as_org(&page, &org)).await);
+
+    // With the organisation's own membership, also if it comes back.
+    let leave = as_org(&format!("{page}/leave"), &org);
+    worked(&setup.call(owner, "POST", &leave).await);
+    come_in(&site, &org, &project, "contributor").await;
+    no_place_in(&site, &member, &org, &page).await;
+
+    // 20 at most. An archived project takes no name, and gives one back.
+    for _ in 0..20 {
+        let next = setup.device().await;
+        join(setup, owner, &next, &path(&org), "member").await;
+        name(&next).await;
+    }
+    let more = setup.call(owner, "PUT", &own).await;
+    refused(&more, 409, "named_limit_reached");
+    let last = name_in(&other, &member, &org);
+    worked(&setup.call(owner, "PUT", &last).await);
+    let archive = format!("/projects/{other}/archive");
+    worked(&setup.call(creator, "POST", &archive).await);
+    refused(
+        &setup.call(owner, "PUT", &last).await,
+        409,
+        "project_archived",
+    );
+    let there = as_org(&format!("/projects/{other}"), &org);
+    worked(&setup.call(&member, "GET", &there).await);
+    worked(&setup.call(owner, "DELETE", &last).await);
+
+    // The hub keeps none of an account that is deleted.
+    run(
+        &pool,
+        "DELETE FROM projects.named WHERE person <> (SELECT min(person) FROM projects.named)",
+    )
+    .await;
+    name(&member).await;
+    site.delete_account(&member).await;
+    // Nor takes one before the organisation's list is done with it.
+    refused(&setup.call(owner, "PUT", &own).await, 422, "not_a_member");
+    site.run_outbox().await;
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM projects.named")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 1);
+}
+
+/// An act that waits for the project while the name is taken back does nothing.
+#[sqlx::test(migrations = false)]
+async fn a_name_taken_back_while_a_request_waits_acts_no_more(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let (org, editor) = (with_account(&site).await, setup.device().await);
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let [project, _] = projects_of(&site, &org, "admin").await;
+    let name = name_in(&project, &editor, &org);
+    let there = [None, Some(&*project)];
+    let page = as_org(&format!("/projects/{project}"), &org);
+    let words = words_of("Fern Film", "Moss Film");
+    let post = post_of(setup, &editor, &org).await;
+    let moves = as_org(&format!("/posts/{post}/pages"), &org);
+    let to = json!({"organisation": null, "project": project, "on_timeline": true});
+    worked(&setup.call(owner, "PUT", &name).await);
+    let inside = post_of(setup, &editor, &org).await;
+    let leaves = as_org(&format!("/posts/{inside}/pages"), &org);
+    worked(&tell(setup, &editor, "PUT", &leaves, &to).await);
+    let out = json!({"organisation": null, "project": null, "on_timeline": true});
+    let off = as_org(&format!("/posts/{post}/pages/{project}"), &org);
+    let new = at(&post_by(setup, &org, &org, "Moss."), there);
+    let story = story_by(setup, &org, &org, "Moss.");
+    let told = format!("/stories/{}", stories::id(&story));
+    let story = json!({"story": b64(&story), "project": project}).to_string();
+    let story_off = as_org(&format!("{told}/pages/{project}"), &org);
+    let picture = format!("/media/pictures/{project}");
+    for (method, at, body, code) in [
+        ("PUT", &page, words.to_string(), "not_found"),
+        ("PUT", &new.0, new.1.clone(), "page_not_found"),
+        ("PUT", &moves, to.to_string(), "organisation_not_found"),
+        ("PUT", &leaves, out.to_string(), "organisation_not_found"),
+        ("DELETE", &off, String::new(), "page_not_found"),
+        ("PUT", &told, story, "page_not_found"),
+        ("DELETE", &story_off, String::new(), "page_not_found"),
+        ("DELETE", &picture, String::new(), "not_found"),
+    ] {
+        worked(&setup.call(owner, "PUT", &name).await);
+        let request = setup.signed(&editor, method, at, &body);
+        let mut other = begin_write(&pool).await.unwrap();
+        let lock = "SELECT id FROM projects.projects FOR UPDATE";
+        sqlx::query(lock).execute(&mut *other).await.unwrap();
+        let (reply, ()) = tokio::join!(setup.send(request), async {
+            lock_waiters(&pool, 1).await;
+            let taken = sqlx::query("DELETE FROM projects.named");
+            taken.execute(&mut *other).await.unwrap();
+            other.commit().await.unwrap();
+        });
+        refused(&reply, 404, code);
+    }
 }
 
 /// Take the pages of every organisation down, and bring them back.
@@ -4200,6 +4604,13 @@ async fn the_project_of_an_organisation_is_run_by_whoever_acts_for_it(pool: PgPo
     refused(&hand().await, 409, "page_not_public");
     run(site.setup.state.pool(), PAGES_UP).await;
     assert_eq!(hand().await.json()["kind"], "organisation");
+    // It invites nobody under a name that a moderator took down.
+    run(site.setup.state.pool(), PAGES_DOWN).await;
+    let invitation = json!({"account": id(&author), "role": "contributor"});
+    let invitations = as_org(&format!("{project}/invitations"), &org);
+    let nobody = tell(setup, &admin, "POST", &invitations, &invitation).await;
+    refused(&nobody, 409, "page_not_public");
+    run(site.setup.state.pool(), PAGES_UP).await;
 
     // What nobody can take back needs a device of the admin that is not new.
     let publication = as_org(&format!("{project}/publication"), &org);
@@ -4531,10 +4942,11 @@ async fn story_in(
     (tell(setup, by, "PUT", &path, &body).await, story)
 }
 
-/// A mention would tell a stranger of a project that they cannot read. For an
-/// organisation the blocks of the member who asks count too.
+/// A mention would tell a stranger of a project that they cannot read, and its
+/// refusal the members who acts there for an organisation. For an organisation
+/// the blocks of the member who asks count too.
 #[sqlx::test(migrations = false)]
-async fn a_story_mentions_who_reads_its_project_and_nobody_the_member_blocked(pool: PgPool) {
+async fn a_story_mentions_who_is_in_its_project_and_nobody_the_member_blocked(pool: PgPool) {
     let site = moderated(pool).await;
     let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
     let (author, member) = (setup.device().await, setup.device().await);
@@ -4542,6 +4954,15 @@ async fn a_story_mentions_who_reads_its_project_and_nobody_the_member_blocked(po
     let at_project = format!("/projects/{project}");
     join(setup, owner, &author, &at_project, "contributor").await;
     join(setup, owner, &member, &at_project, "contributor").await;
+    let guest = with_account(&site).await;
+    let (admin, named) = (setup.device().await, setup.device().await);
+    join(setup, owner, &admin, &path(&guest), "admin").await;
+    join(setup, owner, &named, &path(&guest), "member").await;
+    let place = invited(setup, owner, &guest, &at_project, "contributor").await;
+    let accept = as_org(&format!("{place}/accept"), &guest);
+    worked(&setup.call(&admin, "POST", &accept).await);
+    let name = name_in(&project, &named, &guest);
+    worked(&setup.call(&admin, "PUT", &name).await);
     let block = format!("/social/blocks/{}", id(&member));
     worked(&setup.call(owner, "PUT", &block).await);
     let against = setup.device().await;
@@ -4550,7 +4971,9 @@ async fn a_story_mentions_who_reads_its_project_and_nobody_the_member_blocked(po
     let inside = json!({ "project": project });
     for (by, account, mentioned, mut sent, may) in [
         (&author, &author, &member, inside.clone(), true),
-        (&author, &author, stranger, inside, false),
+        (&author, &author, stranger, inside.clone(), false),
+        (&author, &author, &admin, inside.clone(), false),
+        (&author, &author, &named, inside, false),
         (&author, &author, stranger, json!({}), true),
         (owner, &org, stranger, json!({}), true),
         (owner, &org, &member, json!({}), false),

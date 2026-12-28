@@ -52,6 +52,11 @@ export const NAMED_LABELS = {
   declineInvitation: { label: "organisations.decline", name: "organisations.declineName" },
   /** The button that takes an organisation out of a project, with the project in its name. */
   leaveProject: { label: "project.leave", name: "projects.voice.leaveName" },
+  /** The button that ends that the person acts for an organisation in a project, with the project in its name. */
+  stopActing: { label: "projects.acting.stop", name: "projects.acting.stopName" },
+  /** The buttons that name a member of an organisation for a project, or take that back, with their name. */
+  nameForProject: { label: "projects.named.add", name: "projects.named.addName" },
+  unnameForProject: { label: "projects.named.takeBack", name: "projects.named.takeBackName" },
   /** The button that withdraws an invitation, with the invited person in its name. */
   withdrawInvitation: { label: "organisation.withdraw", name: "organisation.withdrawName" },
   /** The link to the form that asks somebody to work together, with their name in its name. */

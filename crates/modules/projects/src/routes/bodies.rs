@@ -256,3 +256,37 @@ pub struct FoundProjectPage {
     /// The cursor of the next page, or null on the last page.
     pub next_cursor: Option<String>,
 }
+
+/// Whom an organisation named to act for it in a project.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NamedPeople {
+    /// Their accounts, each 32 lowercase hex digits, in the order of these. At
+    /// most 20.
+    pub people: Vec<String>,
+}
+
+/// A project in which an organisation named the caller.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NamedProject {
+    /// The project, 32 lowercase hex digits.
+    pub id: String,
+    /// The project's name.
+    pub name: String,
+    /// The organisation the caller acts for there, 32 lowercase hex digits.
+    pub organisation: String,
+    /// What the caller may do there: the role of the organisation, and `admin`
+    /// where it is the owner.
+    pub role: String,
+    /// When the project was archived, in seconds since the Unix epoch, or
+    /// null.
+    pub archived_at: Option<i64>,
+}
+
+/// One page of the projects in which organisations named the caller.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NamedProjectPage {
+    /// The projects of this page, the latest name first.
+    pub projects: Vec<NamedProject>,
+    /// The cursor of the next page, or null on the last page.
+    pub next_cursor: Option<String>,
+}

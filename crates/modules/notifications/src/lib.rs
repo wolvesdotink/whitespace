@@ -43,13 +43,14 @@
 //! reads in its statements or its reports; the handler of
 //! `moderation.complaint_decided` ([`ws_core::ComplaintDecided`]) writes it.
 //!
-//! Seven kinds say what another account did: [`About::PostCommented`], once
+//! Eight kinds say what another account did: [`About::PostCommented`], once
 //! per post however many comments it gets, [`About::Followed`],
 //! [`About::OrganisationInvited`], [`About::ProjectInvited`],
-//! [`About::ProjectOwned`], [`About::ProjectAnnounced`] and
-//! [`About::ProjectPartExpected`], from [`ws_core::CommentPublished`],
+//! [`About::ProjectOwned`], [`About::ProjectNamed`],
+//! [`About::ProjectAnnounced`] and [`About::ProjectPartExpected`], from [`ws_core::CommentPublished`],
 //! [`ws_core::Followed`], [`ws_core::AccountInvited`],
-//! [`ws_core::ProjectPlaceOffered`], [`ws_core::ProjectAnnounced`] and
+//! [`ws_core::ProjectPlaceOffered`], [`ws_core::ProjectNamed`],
+//! [`ws_core::ProjectAnnounced`] and
 //! [`ws_core::ProjectPartExpected`].
 //! [`About::SupportReceived`] says that somebody gave the account money, from
 //! [`ws_core::SupportReceived`]. [`About::SupportGivenBack`] and
@@ -131,9 +132,10 @@ use ws_core::{
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Followed, FormerOwnerLogin,
     KeyShared, MarkedAsAd, MessagesWarned, Migration, Module, MonthlySupportChanged,
     OrganisationRemoved, PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved,
-    PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectPartExpected, ProjectPlaceOffered,
-    ProjectRemoved, ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved,
-    Subscription, SupportReceived, SupportWentBack, SuspensionEnded, Task, WebsiteUnproven,
+    PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectNamed, ProjectPartExpected,
+    ProjectPlaceOffered, ProjectRemoved, ReportDecided, RequestRemoved, StoryEnded,
+    StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
+    SuspensionEnded, Task, WebsiteUnproven,
 };
 
 pub use messages::{MessageChoice, MessageTargets};
@@ -361,6 +363,11 @@ impl Module for Notifications {
                 "a part that is gone",
                 include_str!("../migrations/0043_part_gone.sql"),
             ),
+            Migration::new(
+                44,
+                "a name for a project",
+                include_str!("../migrations/0044_project_named.sql"),
+            ),
         ]
     }
 
@@ -392,6 +399,7 @@ impl Module for Notifications {
             events::notify::<Followed>("notify_followed"),
             events::notify::<AccountInvited>("notify_organisation_invited"),
             events::notify::<ProjectPlaceOffered>("notify_project_place"),
+            events::notify::<ProjectNamed>("notify_project_named"),
             events::notify::<ProjectAnnounced>("notify_project_announced"),
             events::notify::<ProjectPartExpected>("notify_project_part_expected"),
             events::notify::<SupportReceived>("notify_support_received"),

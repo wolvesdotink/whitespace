@@ -174,6 +174,8 @@ const PAGE_MESSAGES = {
     page_not_public: "projects.error.notPublic",
     // The hub also answers it for a member who cannot become the owner.
     member_not_found: "projects.error.memberGone",
+    not_a_member: "projects.error.notNamed",
+    named_limit_reached: "projects.error.namedLimit",
     // The identity module's, which this one passes on.
     device_too_new: "projects.error.deviceTooNew",
     organisation_not_found: "projects.error.role",

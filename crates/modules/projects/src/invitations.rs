@@ -11,10 +11,11 @@ use ws_protocol::AccountId;
 
 use crate::acting::Acting;
 use crate::error::{Code, Failure};
+use crate::named::is_named;
 use crate::pages::role_of;
 use crate::store::{
     ERASE_BATCH, EXPORT_PAGE, Member, ORGANISATION, ROLE_ADMIN, ROLE_OWNER, announce, below_admin,
-    id, lock_to_change, membership, not_a_member, random_id, require_member, tell,
+    id, membership, not_a_member, random_id, require_member, tell,
 };
 
 /// How many open invitations one project may hold at most.
@@ -107,7 +108,7 @@ fn invitation_not_found() -> Failure {
 ///
 /// The caller's right to invite comes before everything the answer could
 /// tell about `target`, so only who may send this invitation reaches the
-/// neutral refusal. The lock on the project makes the count of open
+/// neutral refusal. An organisation invites while its page is public. The lock on the project makes the count of open
 /// invitations and the look for an existing one hold until the commit.
 pub(crate) async fn invite(
     acting: &Acting<'_>,
@@ -115,9 +116,10 @@ pub(crate) async fn invite(
     target: &AccountId,
     role: i16,
 ) -> Result<(Invitation, bool), Failure> {
-    let (mut tx, ref caller, standing) = acting.begin_write_on(target).await?;
-
-    let (project_name, caller_role) = lock_to_change(&mut tx, project, caller)
+    let (mut tx, actor, standing) = acting.begin_write_on_in(project, target).await?;
+    let caller = &actor.account;
+    let (project_name, caller_role) = acting
+        .lock(&mut tx, project, &actor)
         .await?
         .ok_or_else(not_a_member)?;
     if caller_role < ROLE_ADMIN {
@@ -131,6 +133,10 @@ pub(crate) async fn invite(
     }
     if caller == target {
         return Err(cannot_invite());
+    }
+    // The invitation shows its name to people who did not look for it.
+    if acting.kind(caller) == ORGANISATION {
+        acting.refuse_unverified(&mut tx, caller).await?;
     }
     if membership(&mut tx, project, target).await?.is_some() {
         return Err(Failure::refuse(
@@ -324,7 +330,8 @@ pub(crate) async fn remove(
     project: &[u8; 16],
     inv_id: &[u8; 16],
 ) -> Result<(), Failure> {
-    let (mut tx, ref caller) = acting.begin_write().await?;
+    let (mut tx, actor) = acting.begin_write_in(project).await?;
+    let caller = &actor.account;
     let member = membership(&mut tx, project, caller).await?;
     if member
         .as_ref()
@@ -436,9 +443,20 @@ impl ProjectPlaces for PlaceRecords {
             .bind(id(account))
             .bind(&ids)
             .bind(ROLE_OWNER)
+            .fetch_all(&mut *conn)
+            .await?;
+            let named: Vec<([u8; 16], [u8; 16])> = sqlx::query_as(
+                "SELECT project, organisation FROM projects.named
+                 WHERE person = $1 AND project = ANY($2)",
+            )
+            .bind(id(account))
+            .bind(&ids)
             .fetch_all(conn)
             .await?;
             let mut places = Vec::new();
+            for (project, by) in named {
+                places.push((project, ProjectPlace::Named(AccountId::from_bytes(by))));
+            }
             for (project, by) in invited {
                 let by = by.map(AccountId::from_bytes);
                 places.push((project, ProjectPlace::Invited(by)));
@@ -468,6 +486,30 @@ impl ProjectPlaces for PlaceRecords {
         project: &'a [u8; 16],
     ) -> LookupFuture<'a, bool> {
         Box::pin(holds(conn, project, person, ROLE_ADMIN, true))
+    }
+
+    fn named<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+        organisation: &'a AccountId,
+        person: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move { Ok(is_named(conn, project, organisation, person).await?) })
+    }
+
+    fn keep_names<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            sqlx::query("SELECT 1 FROM projects.projects WHERE id = $1 FOR SHARE")
+                .bind(&project[..])
+                .execute(conn)
+                .await?;
+            Ok(())
+        })
     }
 }
 
@@ -502,8 +544,8 @@ pub(crate) async fn of_project(
     after: Option<Position>,
     limit: usize,
 ) -> Result<Page<Invitation>, Failure> {
-    let (mut tx, ref caller) = acting.begin_read().await?;
-    if require_member(&mut tx, project, caller).await? < ROLE_ADMIN {
+    let (mut tx, actor) = acting.begin_read_in(project).await?;
+    if require_member(&mut tx, project, &actor.account).await? < ROLE_ADMIN {
         return Err(below_admin());
     }
     let rows: Vec<Row> = sqlx::query_as(

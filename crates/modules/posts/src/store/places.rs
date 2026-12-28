@@ -8,7 +8,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, Area, BlockCheck, PageKind, PageStanding, Pages,
     PlaceToPublish, ProjectsOpen, Reader, SignedRequest, Standing, Topic, acting_account,
-    lock_projects_to_publish, read_as_member,
+    acts_for_none, acts_in, lock_projects_to_publish, read_as_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -350,7 +350,7 @@ pub(crate) async fn place(
 ) -> Result<(), Failure> {
     let mut tx = begin(state.pool()).await?;
     lock_post(&mut tx, post_id).await?;
-    let author = acting_account(state, &mut tx, signed, ActingRole::Admin).await?;
+    let author = acting_account(state, &mut tx, signed, ActingRole::Editor).await?;
     let caller = signed.caller().account();
     lock_standing(state, &mut tx, &caller).await?;
     let now: Option<DbPlaces> = sqlx::query_as(
@@ -366,12 +366,20 @@ pub(crate) async fn place(
         .map(Places::from_db)
         .transpose()?
         .ok_or_else(post_not_found)?;
+    // Asked before a lock too: the refusals below would tell an editor whom
+    // nobody named of the organisation's projects.
+    if !moves(state, &mut tx, (&caller, &author), now, wanted).await? {
+        return Err(acts_for_none().into());
+    }
     if author != caller && wanted.organisation.is_some() {
         return Err(page_not_found());
     }
     // Of a paid part too, while the side that paid can object.
     let draft = wanted.project.is_some().then_some(post_id);
     lock_new(state, &mut tx, &author, wanted, Some(now), draft).await?;
+    if !moves(state, &mut tx, (&caller, &author), now, wanted).await? {
+        return Err(acts_for_none().into());
+    }
     let stays = |page: Option<AccountId>, now| page.filter(|_| page == now);
     let project = stays(wanted.project, now.project);
     let known: Vec<AccountId> = project.into_iter().collect();
@@ -415,6 +423,39 @@ pub(crate) async fn place(
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// Whether `person` decides that a post of `author` which shows on `now` shows
+/// on `wanted`: their own, or that of an organisation of which they are an
+/// owner or admin. An editor of it whom it named moves its posts into and out
+/// of the projects they act in, and says nothing about its timeline. The caller
+/// knows that they are at least an editor.
+async fn moves(
+    state: &AppState,
+    conn: &mut PgConnection,
+    (person, author): (&AccountId, &AccountId),
+    now: Places,
+    wanted: Places,
+) -> Result<bool, Failure> {
+    if person == author {
+        return Ok(true);
+    }
+    let Some(roles) = state.acts_for() else {
+        return Ok(false);
+    };
+    if roles
+        .holds_role(conn, person, author, ActingRole::Admin)
+        .await?
+    {
+        return Ok(true);
+    }
+    let projects: Vec<AccountId> = now.project.into_iter().chain(wanted.project).collect();
+    for project in &projects {
+        if !acts_in(state, conn, person, author, project.as_bytes()).await? {
+            return Ok(false);
+        }
+    }
+    Ok(!projects.is_empty() && now.on_timeline == wanted.on_timeline)
 }
 
 /// Starts a change of what the hub says about the post `post_id`, by its author
@@ -653,13 +694,15 @@ pub(super) async fn lock_new(
             ));
         }
     }
-    let project = wanted.project;
-    let project = project.filter(|_| now.and_then(|now| now.project) != wanted.project);
+    let (project, old) = (wanted.project, now.and_then(|now| now.project));
+    let leaves = old.filter(|_| old != project);
+    let project = project.filter(|_| old != project);
     let is_open = open_pages(state, PageKind::Project).and(state.project_places());
     if project.is_some() && is_open.is_none() {
         return Err(page_not_found());
     }
-    match lock_projects_to_publish(state, tx, author, project.as_ref(), draft).await? {
+    let (to, from) = (project.as_ref(), leaves.as_ref());
+    match lock_projects_to_publish(state, tx, author, to, from, draft).await? {
         PlaceToPublish::Open => Ok(()),
         PlaceToPublish::Closed => Err(page_not_found()),
         PlaceToPublish::OpensAt(at) => Err(Failure::opens_later(at)),
@@ -672,7 +715,7 @@ pub(super) async fn lock_new(
 
 /// Takes the post `post_id` off `page`, which the caller of `signed` owns or
 /// is an admin of, and changes nothing if it is not there. So does the caller
-/// off a project of the organisation that they act for ([`acting_account`]).
+/// off a project of the organisation that they act for there ([`acts_in`]).
 /// Off a private project, or one its author left while it was private, it shows
 /// nowhere: only its author makes it public.
 ///
@@ -690,8 +733,11 @@ pub(crate) async fn detach(
 ) -> Result<(), Failure> {
     let mut tx = begin(state.pool()).await?;
     lock_post(&mut tx, post_id).await?;
-    let member = acting_account(state, &mut tx, signed, ActingRole::Admin).await?;
+    let member = acting_account(state, &mut tx, signed, ActingRole::Member).await?;
     let caller = signed.caller().account();
+    if !acts_in(state, &mut tx, &caller, &member, page.as_bytes()).await? {
+        return Err(acts_for_none().into());
+    }
     lock_standing(state, &mut tx, &caller).await?;
     let mut manages = false;
     if let (Some(_), Some(roles)) = (open_pages(state, PageKind::Organisation), state.acts_for()) {
@@ -706,7 +752,9 @@ pub(crate) async fn detach(
         open_pages(state, PageKind::Project),
         state.project_places(),
     ) {
-        manages = projects.manages(&mut tx, &member, page.as_bytes()).await?;
+        manages = projects.manages(&mut tx, &member, page.as_bytes()).await?
+            // Again under the project's lock, for whom the organisation named.
+            && acts_in(state, &mut tx, &caller, &member, page.as_bytes()).await?;
         // Read under the lock: the project stays private until the commit.
         let known = standings(&mut tx, &[pages], None, &[*page]).await?;
         private = known.get(page).is_some_and(|page| page.is_private());

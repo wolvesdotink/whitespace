@@ -7,6 +7,7 @@ import MembersPostsRoute from "../app/members-posts/[project]";
 import PostCommentsRoute from "../app/post-comments/[post]";
 import ProjectRoute from "../app/project/[project]";
 import ProjectPageRoute from "../app/project-page/[project]";
+import YourProjectsRoute from "../app/your-projects";
 import type { AccountApi } from "../session/controller";
 import { inSentence } from "../testing/fixtures";
 import { memoryApi, OWN, profileOf, textPost } from "../testing/memoryApi";
@@ -64,6 +65,7 @@ const open = ({ memory }: ReturnType<typeof hub>, url: string) =>
       "project-page/[project]": ProjectPageRoute,
       "members-posts/[project]": MembersPostsRoute,
       "post-comments/[post]": PostCommentsRoute,
+      "your-projects": YourProjectsRoute,
     },
     url,
   );
@@ -95,6 +97,26 @@ it("shows a member the posts, newest first, and each with its comments on its ow
   // The hub counts no view of it, so the app names it in no report.
   await turnApp("background");
   expect(world.memory.count("POST /posts/views")).toBe(0);
+});
+
+it("shows them to whom an organisation named for the project, who is no member", async () => {
+  const world = hub(true);
+  const north = "9".repeat(32);
+  world.project.members.push({ account: north, role: "contributor" });
+  Object.assign(world.project, { named: { [north]: [OWN] } });
+  const member = { account: OWN, role: "member" as const };
+  world.memory.world.organisations.set(north, {
+    name: "North",
+    description: "",
+    members: [member],
+    invitations: [],
+  });
+  await open(world, "/your-projects");
+  const line = `You act for ${inSentence("North")} here. Role: Contributor`;
+  await press(`${inSentence("Night Shift")}, ${line}, open the project`);
+  await press(en["membersPosts.title"]);
+  expect(await screen.findByText("The last night")).toBeOnTheScreen();
+  expect(world.memory.count(`GET /projects/${ID}?organisation=${north}`)).toBe(2);
 });
 
 it("tells a former member that the project is gone or no longer theirs, and reads no post", async () => {

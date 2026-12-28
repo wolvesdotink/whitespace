@@ -19,12 +19,18 @@ export function projectPostsHref(id: string): Href {
   return { pathname: "/project-posts/[project]", params: { project: id } };
 }
 
-/** The posts of a project that only its members read, by the project's id. */
-export function membersPostsHref(id: string): Href {
-  return { pathname: "/members-posts/[project]", params: { project: id } };
+/** The posts of a project that only its members read, for the account or for `organisation`. */
+export function membersPostsHref(id: string, organisation: string | null = null): Href {
+  return {
+    pathname: "/members-posts/[project]",
+    params: { project: id, ...(organisation !== null && { organisation }) },
+  };
 }
 
-/** One project as its members see it, by id. */
-export function projectHref(id: string): Href {
-  return { pathname: "/project/[project]", params: { project: id } };
+/** One project as its members see it, for the account or for `organisation`. */
+export function projectHref(id: string, organisation: string | null = null): Href {
+  return {
+    pathname: "/project/[project]",
+    params: { project: id, ...(organisation !== null && { organisation }) },
+  };
 }

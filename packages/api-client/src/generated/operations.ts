@@ -2027,6 +2027,14 @@ export const operationTable = {
       }
     }
   },
+  "/projects/named": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/projects/search": {
     "get": {
       "signed": false,
@@ -2110,6 +2118,28 @@ export const operationTable = {
       "signed": true,
       "success": {
         "200": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/projects/{id}/named": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/projects/{id}/named/{account}": {
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
       }
     },
     "delete": {

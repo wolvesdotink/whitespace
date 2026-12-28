@@ -295,6 +295,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     [`/project/${CASE}`],
   ],
   [
+    "a project in which the account acts for an organisation",
+    { kind: "project_named", project: CASE },
+    "notifications.projectNamed",
+    ["/your-projects"],
+  ],
+  [
     "a project of the account that goes public",
     { kind: "project_announced", project: CASE, public_at: 1_800_000_000 },
     "notifications.projectAnnounced",
