@@ -48,6 +48,8 @@ pub(crate) enum Code {
     MentionRefused,
     DraftNotApproved,
     ProjectOpensLater,
+    PartnershipNotRunning,
+    MissingPartnershipLabel,
     StoryNotFound,
     PageNotFound,
     AccountDeleted,
@@ -92,6 +94,8 @@ impl Code {
             Self::MentionRefused => "mention_refused",
             Self::DraftNotApproved => "draft_not_approved",
             Self::ProjectOpensLater => "project_opens_later",
+            Self::PartnershipNotRunning => "partnership_not_running",
+            Self::MissingPartnershipLabel => "missing_partnership_label",
             Self::StoryNotFound => "story_not_found",
             Self::PageNotFound => "page_not_found",
             Self::AccountDeleted => "account_deleted",
@@ -131,14 +135,16 @@ impl Code {
             | Self::ExpiringManifest
             | Self::PosterMissing
             | Self::DurationMismatch
-            | Self::VideoTooLong => StatusCode::UNPROCESSABLE_ENTITY,
+            | Self::VideoTooLong
+            | Self::MissingPartnershipLabel => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ManifestMismatch
             | Self::MediaNotScanned
             | Self::StoryDeleted
             | Self::PageNotPublic
             | Self::MentionRefused
             | Self::DraftNotApproved
-            | Self::ProjectOpensLater => StatusCode::CONFLICT,
+            | Self::ProjectOpensLater
+            | Self::PartnershipNotRunning => StatusCode::CONFLICT,
             Self::StoryNotFound | Self::PageNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }

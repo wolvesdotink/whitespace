@@ -196,8 +196,16 @@ impl From<Option<PaidPart>> for CollaborationMoney {
         let Some(paid) = paid else {
             return Self::NotPaid;
         };
-        match paid.stage {
-            PartStage::Waits | PartStage::Live if paid.is_disputed => Self::Disputed,
+        Self::of(paid.stage, paid.is_disputed)
+    }
+}
+
+impl CollaborationMoney {
+    /// Where money that was paid is. `is_disputed` says that the bank of whoever
+    /// paid asks for it.
+    pub(crate) fn of(stage: PartStage, is_disputed: bool) -> Self {
+        match stage {
+            PartStage::Waits | PartStage::Live if is_disputed => Self::Disputed,
             PartStage::Waits | PartStage::Live => Self::Paid,
             PartStage::Objected => Self::Objected,
             PartStage::Done => Self::Released,

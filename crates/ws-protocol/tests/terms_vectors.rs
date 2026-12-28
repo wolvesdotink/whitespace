@@ -55,6 +55,8 @@ struct T {
     title: Vec<u8>,
     agreed: Vec<u8>,
     parts: Vec<(u8, u8, Vec<u8>)>,
+    /// The last day of every part.
+    last_day: u32,
     extensions: Vec<u8>,
     trailing: Vec<u8>,
 }
@@ -76,7 +78,7 @@ impl T {
         p.push(self.parts.len() as u8);
         for (kind, by, shows) in &self.parts {
             p.extend([*kind, *by]);
-            p.extend(20_900u32.to_be_bytes());
+            p.extend(self.last_day.to_be_bytes());
             p.extend(string(shows));
         }
         p.extend(&self.extensions);
@@ -99,6 +101,7 @@ fn terms() -> T {
             (1, 2, "Zehn Fotos vom Hafen.".into()),
             (2, 1, "Ein Blick hinter die Kulissen.".into()),
         ],
+        last_day: 20_900,
         extensions: vec![0],
         trailing: Vec::new(),
     }
@@ -109,6 +112,22 @@ fn priced(payer: u8, rate: u16, prices: &[u32]) -> Vec<u8> {
     let prices: Vec<u8> = prices.iter().flat_map(|p| p.to_be_bytes()).collect();
     let value = [&[payer][..], &rate.to_be_bytes(), &prices].concat();
     [&[1, 0, 2][..], &string(&value)].concat()
+}
+
+/// An extension list with the fee of a month, which the side `payer` pays.
+fn monthly(payer: u8, rate: u16, fee: u32, last_start: u32) -> Vec<u8> {
+    let numbers = [fee.to_be_bytes(), last_start.to_be_bytes()].concat();
+    let value = [&[payer][..], &rate.to_be_bytes(), &numbers].concat();
+    [&[1, 0, 4][..], &string(&value)].concat()
+}
+
+/// Turns `t` into a partnership: the first side pays 300 euros a month, of
+/// which the platform keeps 5 percent, for what the second delivers.
+fn partnership(t: &mut T) {
+    (t.owner, t.last_day) = (1, 0);
+    (t.numbers.0, t.numbers.1) = (0, 0);
+    t.parts[1].1 = 2;
+    t.extensions = monthly(1, 500, 30_000, 0);
 }
 
 fn with(f: impl Fn(&mut T)) -> Vec<u8> {
@@ -211,6 +230,13 @@ fn cases() -> Vec<Case> {
             t.parts[1].1 = 2;
             t.extensions = priced(1, 10_000, &[1000, 200_000]);
         }), OK),
+        case("partnership", "The first side pays 300 euros a month, without an end, for a post and a story in each month.", with(partnership), OK),
+        case("partnership-at-limits", "The second side pays 2000 euros a month, all of which goes to the platform, and the last month begins on day 21,000.", with(|t| {
+            partnership(t);
+            t.owner = 2;
+            t.parts = vec![(1, 1, "ä".repeat(500).into()); 10];
+            t.extensions = monthly(2, 10_000, 200_000, 21_000);
+        }), OK),
         signed("signed-at-skew", "Signed 300 seconds after now, the most the skew allows.", sign(payload("account", 1, NOW + 300, &plain), "creator"), OK),
         Case { directory: ("creator", "account", Some(NOW + 1)), ..signed("revoked-after-receipt", "The key was revoked one second after the receipt.", sign(payload("account", 1, NOW, &plain), "creator"), OK) },
 
@@ -221,6 +247,8 @@ fn cases() -> Vec<Case> {
         refused("public-too-long", "366 days public.", with(|t| t.numbers.2 = 366), OutOfRange),
         refused("price-too-low", "A part for 9.99 euros.", with(|t| t.extensions = priced(1, 500, &[999, 0])), OutOfRange),
         refused("price-too-high", "A part for 2000.01 euros.", with(|t| t.extensions = priced(1, 500, &[200_001, 0])), OutOfRange),
+        refused("fee-too-low", "A month for 9.99 euros.", with(|t| { partnership(t); t.extensions = monthly(1, 500, 999, 0); }), OutOfRange),
+        refused("fee-too-high", "A month for 2000.01 euros.", with(|t| { partnership(t); t.extensions = monthly(1, 500, 200_001, 0); }), OutOfRange),
         refused("title-too-long", "A title of 61 grapheme clusters.", with(|t| t.title = "ä".repeat(61).into()), TooLong),
         refused("title-of-two-lines", "A line break in the title.", with(|t| t.title = "Hafen\nNacht".into()), InvalidFormat),
         refused("agreed-too-long", "2001 grapheme clusters in what else is agreed.", with(|t| t.agreed = "ä".repeat(2001).into()), TooLong),
@@ -242,13 +270,34 @@ fn cases() -> Vec<Case> {
         bad("part-kind-unknown", "A part of the kind 3.", with(|t| t.parts[0].0 = 3), Malformed),
         bad("part-side-unknown", "A part that the side 0 delivers.", with(|t| t.parts[0].1 = 0), Malformed),
         bad("part-empty", "A part that shows nothing.", with(|t| t.parts[1].2.clear()), Malformed),
-        bad("critical-extension", "The unknown critical extension 4.", with(|t| t.extensions = vec![1, 0, 4, 0, 1, b'x']), UnknownCriticalExtension),
+        bad("critical-extension", "The unknown critical extension 6.", with(|t| t.extensions = vec![1, 0, 6, 0, 1, b'x']), UnknownCriticalExtension),
         bad("payer-unknown", "The side 3 pays.", with(|t| t.extensions = priced(3, 500, &[50_000, 0])), Malformed),
         bad("payer-delivers", "The side that pays delivers the part with the price.", with(|t| t.extensions = priced(2, 500, &[50_000, 0])), Malformed),
         bad("commission-above-the-whole", "A commission of 100.01 percent.", with(|t| t.extensions = priced(1, 10_001, &[50_000, 0])), Malformed),
         bad("no-price", "Prices of which none is above 0.", with(|t| t.extensions = priced(1, 500, &[0, 0])), Malformed),
         bad("price-missing", "One price for two parts.", with(|t| t.extensions = priced(1, 500, &[50_000])), Malformed),
         bad("price-beyond-parts", "Three prices for two parts.", with(|t| t.extensions = priced(1, 500, &[50_000, 0, 0])), Malformed),
+        bad("partnership-payer-unknown", "The side 3 pays for the months.", with(|t| { partnership(t); t.extensions = monthly(3, 500, 30_000, 0); }), Malformed),
+        bad("partnership-commission", "A commission of 100.01 percent of each month.", with(|t| { partnership(t); t.extensions = monthly(1, 10_001, 30_000, 0); }), Malformed),
+        bad("partnership-without-fee", "A month for nothing.", with(|t| { partnership(t); t.extensions = monthly(1, 500, 0, 0); }), Malformed),
+        bad("partnership-payer-delivers", "The side that pays for the months delivers a part.", with(|t| { partnership(t); t.parts[1].1 = 1; }), Malformed),
+        bad("partnership-with-day", "The parts of a partnership have a last day.", with(|t| { partnership(t); t.last_day = 20_900; }), Malformed),
+        bad("partnership-with-answer", "A partnership with days to answer a draft.", with(|t| { partnership(t); t.numbers.0 = 7; }), Malformed),
+        bad("partnership-with-rounds", "A partnership with rounds of changes.", with(|t| { partnership(t); t.numbers.1 = 2; }), Malformed),
+        bad("partnership-owner", "The side that delivers a partnership is the owner.", with(|t| { partnership(t); t.owner = 2; }), Malformed),
+        bad("partnership-with-prices", "A price for a part beside the fee of a month.", with(|t| {
+            partnership(t);
+            let fee = t.extensions.split_off(1);
+            t.extensions = [&[2], &priced(1, 500, &[50_000, 0])[1..], &fee].concat();
+        }), Malformed),
+        bad("partnership-short", "A partnership without its last day.", with(|t| {
+            partnership(t);
+            t.extensions = [&[1, 0, 4][..], &string(&[1, 1, 244, 0, 0, 117, 48])].concat();
+        }), Malformed),
+        bad("partnership-trailing", "A byte after the last day of a partnership.", with(|t| {
+            partnership(t);
+            t.extensions = [&[1, 0, 4][..], &string(&[1, 1, 244, 0, 0, 117, 48, 0, 0, 0, 0, 0])].concat();
+        }), Malformed),
         bad("terms-trailing", "A byte after the terms, within their length.", with(|t| t.trailing.push(0)), Malformed),
 
         signed("signature-version", "A signature of version 2.", sign([&[2], &payload("account", 1, NOW, &plain)[1..]].concat(), "creator"), Err(UnknownVersion)),
@@ -319,6 +368,12 @@ fn contents(signature: &TermsSignature) -> Value {
             "payment": f.payment.map(|payment| json!({
                 "payer": payment.payer.code(),
                 "commission_rate": payment.commission_rate,
+            })),
+            "monthly": f.monthly.map(|monthly| json!({
+                "payer": monthly.payer.code(),
+                "commission_rate": monthly.commission_rate,
+                "fee": monthly.fee,
+                "last_start": monthly.last_start,
             })),
             "extensions": extensions
                 .map(|e| json!({ "type": e.kind(), "value": hex(e.value()) }))
@@ -521,6 +576,13 @@ fn terms_that_nobody_could_read_cannot_be_made() {
     assert_eq!(beside, Ok(()));
     let nobody = made(|f| f.parts[0].price = Some(5000));
     assert_eq!([nothing, nobody], [Err(Error::Malformed); 2]);
+    // A last day of 0 would read as none.
+    let day_zero = Terms::from_bytes(&with(partnership)).and_then(|terms| {
+        let mut fields = terms.fields().clone();
+        fields.monthly.as_mut().unwrap().last_start = Some(0);
+        Terms::new(fields)
+    });
+    assert_eq!(day_zero, Err(Error::Malformed));
 }
 
 /// Terms with any texts and numbers that the format allows.
@@ -531,8 +593,9 @@ fn any_terms() -> impl Strategy<Value = Vec<u8>> {
     let parts = prop::collection::vec(part, 1..=10);
     // Whoever does not pay gets the price for each of their parts.
     let paid = prop::option::of((1..=2u8, 0..=10_000u16, 1u32..));
-    let all = (1u32.., 1..=2u8, numbers, texts, parts, paid);
-    all.prop_map(|(number, owner, numbers, texts, parts, paid)| {
+    let last_start = prop::option::of(any::<u32>());
+    let all = (1u32.., 1..=2u8, numbers, texts, parts, paid, last_start);
+    all.prop_map(|(number, owner, numbers, texts, parts, paid, last_start)| {
         with(|t| {
             (t.number, t.owner, t.numbers) = (number, owner, numbers);
             (t.title, t.agreed) = (texts.0.clone().into(), texts.1.clone().into());
@@ -543,6 +606,15 @@ fn any_terms() -> impl Strategy<Value = Vec<u8>> {
             let Some((payer, rate, price)) = paid else {
                 return;
             };
+            if let Some(last_start) = last_start {
+                // A partnership: whoever does not pay delivers every part.
+                (t.owner, t.numbers.0, t.numbers.1, t.last_day) = (payer, 0, 0, 0);
+                for part in &mut t.parts {
+                    part.1 = 3 - payer;
+                }
+                t.extensions = monthly(payer, rate, price, last_start);
+                return;
+            }
             let prices = t.parts.iter();
             let prices = prices.map(|(_, by, _)| if *by == payer { 0 } else { price });
             let prices: Vec<u32> = prices.collect();

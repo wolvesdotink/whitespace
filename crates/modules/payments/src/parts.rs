@@ -1,13 +1,13 @@
-//! How an organisation pays for a part of signed terms, and who reads that
-//! payment. Its money waits on the platform's balance until [`move_part`] or
-//! the time lets it go or gives it back. Sections 6 and 8 of
-//! `docs/decisions/0011-collaborations.md`.
+//! How an organisation pays for a part of signed terms or for a month of a
+//! partnership, and who reads that payment. Its money waits on the platform's
+//! balance until [`move_part`] or the time lets it go or gives it back.
+//! Sections 6, 8 and 9 of `docs/decisions/0011-collaborations.md`.
 
 use axum::Json;
 use axum::extract::State;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json as Jsonb;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -15,21 +15,23 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 use ws_core::{
     AccountStanding, ActingRole, AgreedParts, Agreements, AppState, CheckoutId, CheckoutState,
-    Currency, LimitClass, LookupError, LookupFuture, Money, Page, PaidPart, PaidWorkOpen,
-    PartMoney, PartName, PartStage, PartToPay, Position, Problem, SignedRequest, Standing,
-    begin_acting_on, begin_read_as, hex, limited, one_more, organisation_page_query,
-    organisation_query, parse_hex,
+    CollaborationChange, CollaborationChanged, Currency, LimitClass, LookupError, LookupFuture,
+    Money, MonthMoney, NextMonth, Page, PaidMonth, PaidMonths, PaidPart, PaidWorkOpen, PartMoney,
+    PartName, PartStage, PartToPay, Position, Problem, SignedRequest, Standing, begin_acting_on,
+    begin_read_as, hex, limited, one_more, organisation_page_query, organisation_query, parse_hex,
+    publish,
 };
 use ws_protocol::limits::{MAX_TERMS_PRICE, MIN_TERMS_PRICE};
 use ws_protocol::{AccountId, UnixTime};
 
 use crate::PaymentService;
+use crate::book::{Book, OBJECT_FOR};
 use crate::closing::expire;
 use crate::error::{Code, Failure};
 use crate::onboarding::{NotItsOwner, Refusals, service, standing};
 use crate::payees::payees_of;
 use crate::recipients::{owners_if_open, reading};
-use crate::store::{self, Error, Recipient, change, change_in, clock, open_payment, seconds};
+use crate::store::{self, Error, Recipient, change_in, clock, open_payment, seconds};
 use crate::support::{self, OPEN_FOR, hide_deleted, new_session, unavailable};
 use crate::transfers::{ASK_AGAIN, ask};
 use crate::words::{Kind, SupportState};
@@ -57,8 +59,10 @@ struct PartInput {
     request: String,
     /// The version of the terms that both sides signed.
     version: i32,
-    /// The place of the part in it, from 0.
-    index: u16,
+    /// The place of the part in it, from 0. Absent for a partnership: the
+    /// organisation pays its first month, and the hub asks for each one after
+    /// that until the partnership ends.
+    index: Option<u16>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -79,8 +83,10 @@ pub(crate) struct PartPaymentView {
     /// The request whose terms name the part, 32 lowercase hex digits.
     request: String,
     /// Which part it is, 64 lowercase hex digits, the same in each version of
-    /// the terms.
+    /// the terms. Each month of a partnership has one of its own.
     part: String,
+    /// Whether it pays a month of a partnership.
+    is_month: bool,
     /// Whether the reader pays. Otherwise they deliver the part.
     pays: bool,
     /// The account on the other side, 32 lowercase hex digits. `null` if it is
@@ -116,7 +122,7 @@ struct PartPaymentList {
 /// An owner does it for the organisation that pays, on a device that is not
 /// new. Answers the provider's page to pay on, to every owner and at each
 /// repeat the same one, so nobody pays twice. The platform holds the money
-/// until the part is done.
+/// until the part is done, or the month of a partnership.
 #[utoipa::path(
     post, path = "/parts", tag = "payments",
     params(("organisation" = String, Query, description = "The organisation that pays, 32 lowercase hex digits.")),
@@ -130,7 +136,8 @@ struct PartPaymentList {
         (status = 404, description = "`part_not_found`: the organisation has no such part to pay \
             now. `organisation_not_found`: the caller owns no such organisation.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`part_paid`: it was paid, also if the money went back. \
+        (status = 409, description = "`part_paid`: it was paid, also if the money went back, or \
+            a month of the partnership runs or is to follow. \
             `parts_limit_reached`: the hub holds as much of the payer as it takes. \
             `cannot_receive`: it cannot be paid now. The hub does not say why.",
             body = Problem, content_type = "application/problem+json"),
@@ -201,7 +208,7 @@ fn paid() -> Failure {
     Failure::refuse(Code::PartPaid, "Somebody paid for this part.")
 }
 
-/// The payment for a part that nobody paid yet.
+/// The payment for a part, or for a month of a partnership.
 #[derive(Deserialize)]
 struct Stored {
     id: Uuid,
@@ -212,6 +219,8 @@ struct Stored {
     /// Whether it asks for what the terms say now.
     is_current: bool,
     is_paid: bool,
+    /// The first month of a partnership, or `None` for a part.
+    monthly: Option<Uuid>,
 }
 
 /// Stores the payment, or finds it stored.
@@ -255,7 +264,7 @@ async fn store(
     let (Some((_, giver)), Some((_, gets))) = (row(payer), row(payee)) else {
         return Err(Failure::Internal("an account has no row"));
     };
-    let live = live(&mut tx, name, &part, (*giver, *gets)).await?;
+    let live = live(&mut tx, name, &part, (*giver, *gets), seconds(now)).await?;
     if live.as_ref().is_some_and(|live| live.is_paid) {
         return Err(paid());
     }
@@ -293,6 +302,7 @@ async fn store(
         let again = sqlx::query(again).bind(live.id).bind(live.is_current);
         again.bind(expires_at).execute(&mut *tx).await?;
         if live.is_current {
+            begin_months(&mut tx, &live, &part, expires_at).await?;
             tx.commit().await?;
             return Ok(Stored { expires_at, ..live });
         }
@@ -303,26 +313,47 @@ async fn store(
         return Err(Failure::Internal("a new id stands for another payment"));
     }
     sqlx::query(
-        "INSERT INTO payments.parts (payment, giver, request, part, commission_rate, expires_at) \
-         VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO payments.parts \
+             (payment, giver, request, part, monthly, commission_rate, expires_at) \
+         VALUES ($1, $2, $3, coalesce($4, decode(repeat('00', 16), 'hex') || uuid_send($1)), \
+             CASE WHEN $4 IS NULL THEN $1 END, $5, $6)",
     )
     .bind(id)
     .bind(giver)
     .bind(&name.request[..])
-    .bind(&part.key[..])
+    .bind(part.key.as_ref().map(|key| &key[..]))
     .bind(i32::from(part.commission.value()))
     .bind(expires_at)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
-    Ok(Stored {
+    let stored = Stored {
         id,
         amount: part.price,
         checkout: None,
         expires_at,
         is_current: true,
         is_paid: false,
-    })
+        monthly: part.key.is_none().then_some(id),
+    };
+    begin_months(&mut tx, &stored, &part, expires_at).await?;
+    tx.commit().await?;
+    Ok(stored)
+}
+
+/// Has the worker look at the partnership that `stored` begins, if it does,
+/// once its page is over.
+async fn begin_months(
+    conn: &mut PgConnection,
+    stored: &Stored,
+    part: &PartToPay,
+    expires_at: i64,
+) -> Result<(), sqlx::Error> {
+    let begin = "INSERT INTO payments.monthly (id, next_try, commission_basis_points) \
+                 SELECT $1, $2, $3 WHERE $1 IS NOT NULL \
+                 ON CONFLICT (id) DO UPDATE SET next_try = EXCLUDED.next_try";
+    let begin = sqlx::query(begin).bind(stored.monthly).bind(expires_at);
+    let begin = begin.bind(i32::from(part.commission.value()));
+    begin.execute(conn).await.map(|_| ())
 }
 
 /// Whether `payer` can pay `payee` for work now: the provider pays the payee and
@@ -348,9 +379,51 @@ async fn is_possible(
         && !blocks.blocked_between(conn, payer, payee).await?)
 }
 
+/// What an organisation pays or would pay again, and for whom.
+pub(crate) struct Asked {
+    pub(crate) payer: AccountId,
+    pub(crate) payee: AccountId,
+    pub(crate) request: [u8; 16],
+    /// The part, or `None` for a month.
+    pub(crate) key: Option<[u8; 32]>,
+    pub(crate) amount: i64,
+    /// The commission in basis points.
+    pub(crate) rate: i32,
+    /// When the month begins, in Unix seconds.
+    pub(crate) begins_at: i64,
+}
+
+impl Asked {
+    /// Whether the terms ask for exactly this now and the payee can be paid.
+    /// Locks the request.
+    pub(crate) async fn holds(
+        &self,
+        state: &AppState,
+        conn: &mut PgConnection,
+    ) -> Result<bool, Error> {
+        let unknown = Error::Internal("the app has no signed terms");
+        let Agreements(terms) = state.extension::<Agreements>().ok_or(unknown)?;
+        let (payer, request) = (&self.payer, &self.request);
+        let now = match &self.key {
+            Some(key) => terms.still_to_pay(conn, payer, request, key),
+            None => {
+                let begins_at = UnixTime::from_secs(self.begins_at.unsigned_abs());
+                terms.month(conn, payer, request, begins_at)
+            }
+        };
+        let is_same = now.await.map_err(Failure::from)?.is_some_and(|(to, part)| {
+            let asks = (i64::from(part.price), i32::from(part.commission.value()));
+            to == self.payee && asks == (self.amount, self.rate)
+        });
+        Ok(is_same && is_possible(state, conn, payer, &self.payee).await?)
+    }
+}
+
 /// Whether the hub first hears of a charge for the payment `name`, which is for
 /// a part that nobody is to pay any more as its page asked: the terms, a side or
-/// a block between them changed since. Then the charge goes back.
+/// a block between them changed since. Then the charge goes back. The same for
+/// the first month of a partnership. The worker asked the terms for each later
+/// one minutes before its charge.
 ///
 /// Locks the request. Without the terms it is an error, so the charge comes
 /// again: nobody is to work for money that goes back.
@@ -363,61 +436,72 @@ pub(crate) async fn off(
         Option<[u8; 16]>,
         Option<[u8; 16]>,
         [u8; 16],
-        [u8; 32],
+        Option<[u8; 32]>,
         i64,
         i32,
+        i64,
         bool,
     );
     let row: Option<Row> = sqlx::query_as(
-        "SELECT g.account, y.account, request, part, amount, commission_rate::int, \
-             ended OR stage = 'back' \
+        "SELECT g.account, y.account, request, CASE WHEN monthly IS NULL THEN part END, amount, \
+             commission_rate::int, opened_at, ended OR stage = 'back' \
          FROM payments.parts JOIN payments.payments p ON p.id = payment \
          JOIN payments.payees g ON g.payee = giver JOIN payments.payees y ON y.payee = p.payee \
-         WHERE p.id = $1 AND charge_id IS NULL",
+         WHERE p.id = $1 AND charge_id IS NULL AND (monthly IS NULL OR monthly = payment)",
     )
     .bind(name.parse::<Uuid>().ok())
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((payer, payee, request, key, amount, rate, ended)) = row else {
+    let Some((payer, payee, request, key, amount, rate, begins_at, ended)) = row else {
         return Ok(false);
     };
     let (Some(payer), Some(payee), false) = (payer, payee, ended) else {
         return Ok(true);
     };
     let unknown = Error::Internal("nobody here knows the signed terms");
-    let state = state.ok_or(unknown)?;
-    let unknown = Error::Internal("the app has no signed terms");
-    let Agreements(terms) = state.extension::<Agreements>().ok_or(unknown)?;
-    let (payer, payee) = (AccountId::from_bytes(payer), AccountId::from_bytes(payee));
-    let now = terms.still_to_pay(conn, &payer, &request, &key);
-    let holds = now.await.map_err(Failure::from)?.is_some_and(|(to, part)| {
-        let asked = (i64::from(part.price), i32::from(part.commission.value()));
-        to == payee && asked == (amount, rate)
-    });
-    Ok(!holds || !is_possible(state, conn, &payer, &payee).await?)
+    let asked = Asked {
+        payer: AccountId::from_bytes(payer),
+        payee: AccountId::from_bytes(payee),
+        request,
+        key,
+        amount,
+        rate,
+        begins_at,
+    };
+    Ok(!asked.holds(state.ok_or(unknown)?, conn).await?)
 }
 
 /// The payment of the part that is paid or can be. `giver` and `payee` are the
-/// rows of who pays and who gets it now.
+/// rows of who pays and who gets it now. For a partnership it is a page that is
+/// open, or a month that is not over at `now` or that another may follow. A page
+/// from before the partnership ended is not current: no month would follow it.
 async fn live(
     conn: &mut PgConnection,
     name: &PartName,
     part: &PartToPay,
     (giver, payee): (Uuid, Uuid),
+    now: i64,
 ) -> Result<Option<Stored>, sqlx::Error> {
     let live: Option<Jsonb<Stored>> = sqlx::query_scalar(
         "SELECT to_jsonb(s) || to_jsonb(p) || jsonb_build_object( \
              'is_paid', charge_id IS NOT NULL, \
-             'is_current', (giver, payee, amount, commission_rate) = ($3, $4, $5, $6)) \
+             'is_current', (giver, payee, amount, commission_rate) = ($3, $4, $5, $6) \
+                 AND m.ended_at IS NULL) \
          FROM payments.parts s JOIN payments.payments p ON p.id = payment \
-         WHERE request = $1 AND part = $2 AND NOT ended",
+             LEFT JOIN payments.monthly m ON m.id = s.monthly \
+         WHERE s.request = $1 AND NOT s.ended AND CASE WHEN $2 IS NULL \
+             THEN m.id IS NOT NULL AND (charge_id IS NULL OR m.ended_at IS NULL \
+                 OR coalesce(s.ends_at > $7, true)) \
+             ELSE s.part = $2 END \
+         ORDER BY charge_id IS NULL LIMIT 1",
     )
     .bind(&name.request[..])
-    .bind(&part.key[..])
+    .bind(part.key.as_ref().map(|key| &key[..]))
     .bind(giver)
     .bind(payee)
     .bind(i64::from(part.price))
     .bind(i32::from(part.commission.value()))
+    .bind(now)
     .fetch_optional(conn)
     .await?;
     Ok(live.map(|Jsonb(live)| live))
@@ -430,7 +514,8 @@ async fn begin(
     service: &PaymentService,
     stored: &Stored,
 ) -> Result<(String, i64), Failure> {
-    let made = new_session(service, stored.id, stored.amount, stored.expires_at, false).await?;
+    let (id, amount, monthly) = (stored.id, stored.amount, stored.monthly.is_some());
+    let made = new_session(service, id, amount, stored.expires_at, monthly).await?;
     let counts = "UPDATE payments.parts SET \
              expires_at = CASE WHEN checkout_id IS NULL THEN $3 ELSE expires_at END, \
              checkout_id = coalesce(checkout_id, $2) \
@@ -486,6 +571,7 @@ pub(crate) struct PartPayment {
     id: Uuid,
     request: String,
     part: String,
+    is_month: bool,
     pays: bool,
     other: Option<String>,
     amount: i64,
@@ -518,6 +604,7 @@ pub(crate) async fn list(
     let rows: Vec<Jsonb<PartPayment>> = sqlx::query_scalar(
         "SELECT to_jsonb(s) || to_jsonb(p) || jsonb_build_object( \
              'request', encode(request, 'hex'), 'part', encode(part, 'hex'), \
+             'is_month', s.monthly IS NOT NULL, \
              'paid_at', charge.entered_at, 'pays', giver = me.payee, \
              'other', encode(other.account, 'hex')) \
          FROM payments.payees me \
@@ -561,6 +648,7 @@ impl PartPaymentView {
             id: hex(part.id.as_bytes()),
             request: part.request,
             part: part.part,
+            is_month: part.is_month,
             pays: part.pays,
             other: part.other,
             amount: part.amount,
@@ -650,9 +738,118 @@ impl PartMoney for PartPayments {
     }
 }
 
+/// The columns of a [`PaidMonth`] beside its stage: its payment and key, when
+/// it began and ends, and when it went live. Then when what repeats ended, and
+/// when its last charge failed.
+type MonthRow = (
+    Uuid,
+    [u8; 32],
+    i64,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
+
+impl MonthMoney for PartPayments {
+    fn months<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, PaidMonths> {
+        Box::pin(async move {
+            let rows = "SELECT payment, part, opened_at, ends_at, live_at, m.ended_at, failed_at \
+                        FROM payments.parts JOIN payments.payments p ON p.id = payment \
+                        JOIN payments.monthly m ON m.id = monthly \
+                        WHERE request = $1 AND charge_id IS NOT NULL AND NOT ended \
+                        ORDER BY opened_at DESC, payment DESC LIMIT 24";
+            let rows = sqlx::query_as(rows).bind(&request[..]);
+            let rows: Vec<MonthRow> = rows.fetch_all(&mut *conn).await?;
+            // While one that repeats goes on, nobody can begin another. So the
+            // newest month says what follows.
+            let next = rows.first().map(|row| match (row.5, row.6) {
+                (Some(at), _) => NextMonth::Ended(at),
+                (None, Some(_)) => NextMonth::Failed,
+                (None, None) => NextMonth::Asked,
+            });
+            let mut months = Vec::new();
+            for (payment, key, begins_at, ends_at, live_at, ..) in rows {
+                let stage = store::book(&mut *conn, payment).await?.part_stage();
+                months.extend(stage.map(|(stage, is_disputed)| {
+                    PaidMonth {
+                        key,
+                        begins_at,
+                        ends_at,
+                        confirm_by: live_at
+                            .filter(|_| stage == PartStage::Live)
+                            .map(|at| at.saturating_add(OBJECT_FOR)),
+                        stage,
+                        is_disputed,
+                    }
+                }));
+            }
+            Ok(PaidMonths { months, next })
+        })
+    }
+
+    fn end<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            let now = clock(&mut *conn).await?;
+            // Two statements, so the rows are locked in the order of a deletion.
+            let page = "UPDATE payments.parts SET next_try = 0 \
+                        FROM payments.payments p WHERE p.id = payment AND request = $1 \
+                            AND monthly IS NOT NULL AND charge_id IS NULL AND NOT ended";
+            let page = sqlx::query(page).bind(&request[..]);
+            page.execute(&mut *conn).await?;
+            let end = "UPDATE payments.monthly \
+                       SET ended_at = $2, end_reason = 'not_renewed', next_try = 0 \
+                       WHERE ended_at IS NULL \
+                           AND id IN (SELECT monthly FROM payments.parts \
+                               WHERE request = $1 AND NOT ended)";
+            let end = sqlx::query(end).bind(&request[..]).bind(seconds(now));
+            end.execute(conn).await?;
+            Ok(())
+        })
+    }
+}
+
+/// Publishes what became of the partnership of which `payment` is a month: to
+/// the payer, and that it ended also to whoever delivers. A deleted account
+/// hears of nothing.
+pub(crate) async fn tell_of_month(
+    tx: &mut Transaction<'_, Postgres>,
+    payment: Uuid,
+    change: CollaborationChange,
+) -> Result<(), Error> {
+    let sides: Vec<(String, String)> = sqlx::query_as(
+        "SELECT encode(request, 'hex'), encode(account, 'hex') \
+         FROM payments.parts JOIN payments.payments p ON p.id = payment \
+         JOIN payments.payees y ON y.payee = giver OR $2 AND y.payee = p.payee \
+         WHERE p.id = $1 AND account IS NOT NULL ORDER BY y.payee",
+    )
+    .bind(payment)
+    .bind(change == CollaborationChange::PartnershipEnded)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (request, account) in sides {
+        let changed = CollaborationChanged {
+            request,
+            account,
+            change,
+        };
+        let told = publish(tx, &changed).await;
+        told.map_err(|_| Error::Internal("publishing an event failed"))?;
+    }
+    Ok(())
+}
+
 /// Looks at the money of the part that has waited longest. Lets it go seven days
-/// after the part went live without an objection, and gives it back if nothing
-/// let it go in time.
+/// after the part went live without an objection or the month was over, which the payer hears then,
+/// and gives it back if nothing let it go in time.
 /// Answers `false` if none waits. `now` is the database's time when the step
 /// begins.
 pub async fn part_step(pool: &PgPool, now: UnixTime) -> Result<bool, Error> {
@@ -669,7 +866,12 @@ pub async fn part_step(pool: &PgPool, now: UnixTime) -> Result<bool, Error> {
     .fetch_optional(pool)
     .await?;
     if let Some(payment) = claimed {
-        change(pool, payment, now, |book, now| book.look_at_part(now)).await?;
+        let mut tx = store::begin(pool).await?;
+        let is_over = change_in(&mut tx, payment, now, Book::look_at_part).await?;
+        if is_over {
+            tell_of_month(&mut tx, payment, CollaborationChange::MonthOver).await?;
+        }
+        tx.commit().await?;
     }
     Ok(claimed.is_some())
 }

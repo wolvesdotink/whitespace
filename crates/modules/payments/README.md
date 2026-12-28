@@ -30,7 +30,7 @@ Without a provider in its settings (`WS_STRIPE_KEY`) a hub takes no payments, an
 | `PUT /payments/projects/{id}/split` | Declares it, for the owner | 200, 400, 401, 403, 404, 409, 410, 413, 429, 503 |
 | `POST /payments/projects/{id}/split/acceptance` | Accepts the caller's share | 200, 400, 401, 404, 409, 410, 413, 429, 503 |
 | `GET /payments/projects/{id}/terms` | Whether the caller can support a project, on which terms, and how its money is divided | 200, 400, 401, 410, 413, 429, 503 |
-| `POST /payments/parts` | Answers the provider's page on which an organisation pays for a part of signed terms | 200, 400, 401, 403, 404, 409, 410, 413, 429, 503 |
+| `POST /payments/parts` | Answers the provider's page on which an organisation pays for a part of signed terms, or without an `index` for the first month of a partnership | 200, 400, 401, 403, 404, 409, 410, 413, 429, 503 |
 | `GET /payments/parts` | The payments for parts that the caller delivers, or that an organisation they own pays for or delivers, newest first, in pages | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `GET /payments/platform` | Whether the platform itself can be supported, and the smallest and the largest amount, for everybody | 200, 429, 503 |
 | `GET /payments/projects/{id}/received` | The payments a project got, for its members, newest first, in pages | 200, 400, 401, 404, 410, 413, 429, 503 |
@@ -262,7 +262,7 @@ What is in a member's account at the provider already goes to their bank as alwa
 
 ## A part of a collaboration
 
-An organisation pays for a part of terms that two sides signed, and the money waits on the platform's balance until the part is done ([decision 0011](../../../docs/decisions/0011-collaborations.md), sections 4 to 8). The collaborations module holds the terms, says when a part went live, and gives the money back when it is over without that. **The screens for an objection are missing.** So no hub may take any: `POST /payments/parts` answers `paid_work_closed` without `PaidWorkOpen` in the `AppState`, which no hub installs.
+An organisation pays for a part of terms that two sides signed, and the money waits on the platform's balance until the part is done ([decision 0011](../../../docs/decisions/0011-collaborations.md), sections 4 to 8). The collaborations module holds the terms, says when a part went live, and gives the money back when it is over without that. **The screens for an objection are missing.** So no hub may take any: `POST /payments/parts` answers `paid_work_closed` without `PaidWorkOpen` in the `AppState`, which no hub installs. **Whoever opens it installs it in two places:** in the state of `ws-api`, and in that of `ws-worker`, which otherwise ends every partnership before its next month.
 
 **What the module knows of the terms** it asks through `ws_core::AgreedParts`: who delivers, the price, the commission and a key that names the part, the same in each version of the terms. The client names the version and the place of the part in it, so nobody pays another price than the one they read. Rejected: the collaborations module calls this one. The hub stores a payment, asks the provider outside a transaction and stores the session, and that order would then stand in two modules.
 
@@ -297,6 +297,24 @@ A live part pays out although the account of whoever delivers was deleted, becau
 **It is no support:** it counts for no goal, no total raised and no list, and nobody is told that support arrived. `GET /payments/received/years` has it as `work`. On the cost page it counts with the other charges, because it pays the same commission.
 
 **Locks.** Everybody takes them in this order: the post, the accounts, the rows of the organisations, the project, the request, the rows of `payments.payees` in the order of the accounts, the payment.
+
+## A month of a partnership
+
+An organisation pays the fee of a partnership for each month, in advance ([decision 0011](../../../docs/decisions/0011-collaborations.md), section 9). `POST /payments/parts` without an `index` answers the page for the first month. **Each month is a part:** a row of `payments.parts` with a key of its own, so the stages, the seven days, the returns, the export and the rules after a deletion are the ones above. **What repeats is the row of `payments.monthly`** that a monthly support has too, without terms for supporters. The view `payments.months` names the payments of both. Rejected: tables and a worker of its own, which would repeat every rule about a charge that comes late or fails.
+
+**When a month is over.** `parts.ends_at` holds the end of the month that the provider names. The money waits until then and longer than the seven days of a part, and `part_step` moves the month to `live` within an hour after its end. Then the seven days begin. If whoever delivers deletes their account while a month runs, that month goes back whole. A month that ended before that pays out. Rejected: a share of the month, since the terms name no price for a day.
+
+**The next month.** The worker asks for it in the last three days, as for support, and first asks `AgreedParts::month` whether the terms that hold name the same fee, commission and person for a month that begins then. It also needs `PaidWorkOpen` in the state of the worker, both public pages, no block and a recipient who can receive. Otherwise, or if money of a month went back or somebody asks for it, no month follows. The terms are asked again until minutes before the charge. The first charge asks them as a part does, and if it goes back, none follows.
+
+**A charge that fails** is tried again by the provider for up to two weeks, as for support. Until one comes through no month is paid: `MonthMoney` answers `NextMonth::Failed`, the organisation cannot begin another partnership with the same person, and nothing that is published counts. The partnership ends when the provider gives up.
+
+**Beginning anew.** Another fee needs a new payment, because a page of the provider shows the amount that repeats. While a month runs or another is to follow, the answer is `part_paid`. After that the organisation can pay the first month of what the terms then say. A page from before the end is closed and not used again, also if the terms say the same, because no month would follow it. Of two owners who pay at once both get one page, under the lock of the request. Rejected: raising the amount by itself, which an owner would find on the bill of a card and in no page they opened.
+
+**The limit** of 10,000 euros counts the months that are not done, and the hub asks it only for a first month. A partnership of 2000 euros never holds more than two of them.
+
+Nothing here publishes `payments.monthly_support_changed`, since a partnership is no support.
+
+**What the collaborations module asks.** `PartPayments` answers it the paid months of a request (`ws_core::MonthMoney`) and asks for no further one when a side ends the partnership. An open page for the first month ends then too. `part_step` tells the payer that a month is over, and the worker for monthly payments that one could not be charged. It tells both sides when the hub ends the partnership by itself. All three are `collaborations.changed`, so one row for each request stands in the notifications.
 
 ## The transfer worker
 
@@ -434,7 +452,7 @@ The step stores the lines, because the view adds up the whole ledger. `deploy/wa
 | `apply` | Brings one payment to what the provider says of its charge, its transfer, a refund or a dispute, or to a reversal the provider refused |
 | `needs_staff` | The 100 oldest payments staff must look at, each with a reason |
 | `transfer_step` | One step of the transfer worker |
-| `monthly_step` | Looks at one monthly support: enters its month, ends it or asks for the next month |
+| `monthly_step` | Looks at one monthly support or partnership: enters its month, ends it or asks for the next month |
 | `move_part` | Says that a part is live, done or goes back, see "A part of a collaboration" |
 | `part_step` | Gives the money of one part back if its time is over |
 | `refund_step` | One refund the hub has to ask for |
@@ -515,6 +533,7 @@ A reversal needs no step here: the next request finds the account open. A sessio
 | What a refund or dispute did so far | Read from the ledger's entries, plus the stage of each refund and dispute | Flags on the payment, which could disagree with the entries |
 | Rules and tables | The rules work on a payment loaded whole, without a database or a clock | Rules in SQL, one statement per case, where no single place shows what a payment adds up to |
 | Who at the platform learns who supports it | Nobody from the hub: the request has to say `unnamed`, and no list shows such payments. Whoever may open the platform's account at the provider sees there who paid, and the form says so | The giver's choice, as for a recipient: it would name givers to the people who also moderate them. A list for staff who hold `finance`: the same people, and nothing they do needs it |
+| Which paid work is open | None. `PaidWorkOpen` opens parts and partnerships together, and has to be in the state of the hub and of the worker | A name in `PaymentService::also`, which the collaborations module could not read |
 | Which support is open | One gift to a person with the provider, and organisations, projects, monthly support, goals and the platform itself each only when `PaymentService::also` names it. A closed kind does not begin: nobody sets an organisation up, reads or declares a split, begins to give each month or gives to the platform (`payments_off`), an organisation that is set up and a project count as recipients that cannot receive (`can_receive` is false), the worker lets each monthly support end as `not_renewed` before its next charge, and nobody sets a goal or sees one of somebody else. Money that came in before is paid out, given back and read as ever | The provider alone, which would open all of it on the day of the first gift, before the answers that decision 0006 waits for. A switch for each route, since a closed one could then strand money that is already here |
 | A hub without a provider | The route exists and answers `payments_off`, as the media routes do without hosted storage. The API document is the same for every hub | A route that exists only with a provider, which the document could not describe |
 | The provider in the `AppState` | A `PaymentService` extension, a type no other module can name, which holds the provider and the rate together | An accessor of `AppState` that every module can call, with a test that forbids it |
@@ -546,6 +565,7 @@ A reversal needs no step here: the next request finds the account open. A sessio
 | An intent after a lost dispute below the charge | Cancelled, and a new one over what is left | Another amount in the same intent: a transfer of the old amount can turn up, and would then fit no intent |
 | The next month of a support | The hub asks for each one, so while it is away at most one more is charged. The first page sets no end, so the hub sets it when it first reads the paid session. A hub that cannot do that has a support without an end | A subscription that runs until it is cancelled, which goes on charging for as long as the hub is away |
 | What a month is in the ledger | A payment like the first, with a copy of its terms | Several charges on one payment, for which the ledger's rules, the refunds and the reconciliation would each need a second case |
+| Where a partnership repeats | In `payments.monthly`, with its months in `payments.parts` | In `payments.support`, whose lists, caps, goals and export are about gifts |
 | New terms for a monthly support | It ends unless the giver agrees before the next charge | Going on under the old terms, which the operator does not serve any more; taking silence for a yes |
 | A month charged after the giver stopped | Goes back, by the provider's time of the charge | Kept because the hub had asked for it |
 | Stopping while the provider is away | Stored and answered with `ending` | An error, after which the person has to come back |

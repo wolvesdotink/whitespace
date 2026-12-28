@@ -463,7 +463,7 @@ pub(crate) async fn decide(
         .ok_or(Failure::Internal("the app has no key directory"))?;
     let mut tx = begin_write(state.pool()).await?;
     let request = with_id(&mut tx, id).await?.request;
-    sqlx::query("SELECT 1 FROM collaborations.requests WHERE id = $1 FOR UPDATE")
+    sqlx::query("SELECT 1 FROM collaborations.requests WHERE id = $1 FOR NO KEY UPDATE")
         .bind(&request[..])
         .execute(&mut *tx)
         .await?;

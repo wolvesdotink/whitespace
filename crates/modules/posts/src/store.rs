@@ -318,13 +318,14 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row as _, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, CommentLimit, ContentCases, DeviceKeyRecord,
-    DraftStanding, FollowGraph, GoesLive, HeldManifest, HeldPost, HubDirectory, ImageHints,
-    KeyDirectory, ManifestReceipt, ManifestRecords, ManifestReleased, ManifestUse, PageKind,
-    PageStanding, Pages, PostStanding, ShowsImage, SignedRequest, Standing, acting_account,
-    may_act, publish as publish_event,
+    DraftStanding, FollowGraph, ForPartnership, GoesLive, HeldManifest, HeldPost, HubDirectory,
+    ImageHints, KeyDirectory, ManifestReceipt, ManifestRecords, ManifestReleased, ManifestUse,
+    PageKind, PageStanding, Pages, PostStanding, ShowsImage, SignedRequest, Standing,
+    acting_account, may_act, publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
+use ws_protocol::terms::PartKind;
 use ws_protocol::{AccountId, ContentId, KeyId, SignedDerivation, UnixTime};
 
 use crate::check::{self, Media, Scans};
@@ -628,7 +629,8 @@ async fn told(state: &AppState, conn: &mut PgConnection, case: &[u8]) -> Result<
 /// the caller, or returns the record of an earlier
 /// publication of the same post id. A new post shows at `wanted`, or without it
 /// on its author's timeline alone; a retry changes no place. A highlight needs
-/// room ([`room_for_highlight`]). Section 12.1, in
+/// room ([`room_for_highlight`]). With `partnership`, a request, it counts for the
+/// month of that partnership, and a retry changes nothing there. Section 12.1, in
 /// its order:
 ///
 /// 1. Take the post id's lock, read what the store has for the id, lock
@@ -688,6 +690,7 @@ pub(crate) async fn publish(
     wanted: Option<Places>,
     limit: Option<CommentLimit>,
     topic: Option<Topic>,
+    partnership: Option<[u8; 16]>,
     env: &Env,
 ) -> Result<Outcome, Failure> {
     let post_id = signed.content_id();
@@ -839,6 +842,20 @@ pub(crate) async fn publish(
             )),
         };
     };
+    if partnership.is_some() {
+        if approved.is_some() {
+            return Err(Failure::refuse(
+                Code::Malformed,
+                "The draft of a part counts for no partnership.",
+            ));
+        }
+        if !post.contents().paid_partnership() {
+            return Err(Failure::refuse(
+                Code::MissingPartnershipLabel,
+                "A post for a partnership carries the paid-partnership label.",
+            ));
+        }
+    }
     let words = search::indexed_text(post.contents());
     // The receipt time: read after the keys' locks are held, and before
     // the wait for the counter, by a reading that holds no lock of the
@@ -986,6 +1003,23 @@ pub(crate) async fn publish(
                 paid_by: Some(payer),
             } => paid::note(state, &mut tx, &post_id, &payer).await?,
         }
+    }
+    if let Some(request) = &partnership {
+        let drafts = state.collaboration_drafts();
+        let drafts = drafts.ok_or(Failure::Internal("the app has no collaborations"))?;
+        let counts = ForPartnership {
+            request,
+            author: &account,
+            content: &post_id,
+            kind: PartKind::Post,
+            at: now,
+        };
+        let payer = drafts.counts_for_partnership(state, &mut tx, counts);
+        let payer = payer.await?.ok_or(Failure::refuse(
+            Code::PartnershipNotRunning,
+            "No paid month of this partnership runs, or the author does not deliver in it.",
+        ))?;
+        paid::note(state, &mut tx, &post_id, &payer).await?;
     }
     if let Some(limit) = limit {
         state

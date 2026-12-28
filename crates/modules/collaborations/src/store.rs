@@ -635,7 +635,7 @@ pub(crate) async fn answer(
     let row: Option<Row> = sqlx::query_as(concat!(
         "SELECT ",
         columns!(),
-        " FROM collaborations.requests WHERE id = $1 AND recipient = $2 FOR UPDATE"
+        " FROM collaborations.requests WHERE id = $1 AND recipient = $2 FOR NO KEY UPDATE"
     ))
     .bind(&request[..])
     .bind(id(caller))
@@ -682,7 +682,7 @@ pub(crate) async fn withdraw(
 ) -> Result<(), Failure> {
     let (mut tx, ref caller) = writing(state, signed).await?;
     let state: Option<i16> = sqlx::query_scalar(
-        "SELECT state FROM collaborations.requests WHERE id = $1 AND sender = $2 FOR UPDATE",
+        "SELECT state FROM collaborations.requests WHERE id = $1 AND sender = $2 FOR NO KEY UPDATE",
     )
     .bind(&request[..])
     .bind(id(caller))
@@ -1052,6 +1052,13 @@ pub(crate) async fn erase(
         .bind(id(account))
         .execute(&mut *tx)
         .await?;
+        sqlx::query(
+            "DELETE FROM collaborations.partnership_posts WHERE request = ANY($1) AND author = $2",
+        )
+        .bind(&kept)
+        .bind(id(account))
+        .execute(&mut *tx)
+        .await?;
         for (request, ..) in rows.iter().filter(|(.., accepted)| *accepted) {
             let request = hex(request);
             announce(&mut tx, &ThreadPeopleChanged { request }).await?;
@@ -1065,10 +1072,13 @@ pub(crate) async fn erase(
     .bind(id(account))
     .execute(pool)
     .await?;
-    sqlx::query("DELETE FROM collaborations.sides WHERE account = $1")
-        .bind(id(account))
-        .execute(pool)
-        .await?;
+    for forget in [
+        "DELETE FROM collaborations.partnership_pages WHERE account = $1",
+        "DELETE FROM collaborations.sides WHERE account = $1",
+    ] {
+        let forget = sqlx::query(forget).bind(id(account));
+        forget.execute(pool).await?;
+    }
     directory::remove(&mut *pool.acquire().await?, account).await
 }
 

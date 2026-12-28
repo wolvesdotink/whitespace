@@ -22,7 +22,7 @@ use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, ActingRole, AppState, FollowGraph, HubDirectory, HubRecordSigner,
     KeyDirectory, LimitClass, ManifestRecords, ObjectHints, Problem, Reader, SeenContent,
-    SignedRequest, ViewCounts, asked_ids, limited, reading_account, seen_ids,
+    SignedRequest, ViewCounts, asked_ids, limited, parse_hex, reading_account, seen_ids,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::story::{MentionOpening, SignedStory};
@@ -199,6 +199,8 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
 /// it shows the same, and mentions the same account. The hub reads `draft` when
 /// it publishes the story: one that is published already stays what it was, and
 /// sending it again with `draft` does not make the part live.
+/// With `partnership` it counts for the paid month of that partnership, and names
+/// who paid. A retry changes nothing there either.
 /// For a text story, the hub checks the
 /// publish rule of the text. For an image or a video story, the manifest
 /// must already be published (`PUT /media/manifests/{id}`), must have an
@@ -283,6 +285,8 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
                            is a draft itself. \
                            `project_opens_later`: the story is a part with a price, and its \
                            project is public only from the time in `until` on. \
+                           `partnership_not_running`: no paid month runs in `partnership`, or \
+                           the story's account does not deliver in it. \
                            `media_not_scanned`: the hub \
                            holds no pixel size for the image or the poster, or has not finished \
                            with the video.",
@@ -297,7 +301,9 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
         ),
         (
             status = 422,
-            description = "`unsupported_block`: the story's block is one this version cannot \
+            description = "`missing_partnership_label`: a story with `partnership` lacks the \
+                           paid-partnership label. \
+                           `unsupported_block`: the story's block is one this version cannot \
                            show, or a video while the hub takes no video stories. \
                            `not_yet_valid`: created at is more than 300 seconds after the hub \
                            clock. `expired`: created at is 300 seconds or more before the hub \
@@ -338,7 +344,8 @@ async fn put_story(
     nothing_else(!signed.query_pairs().is_empty(), &[])?;
     let body: NewStory = serde_json::from_slice(signed.body()).map_err(|_| {
         malformed(
-            "The body is not a JSON object with only a story, a project, a mention and a draft.",
+            "The body is not a JSON object with only a story, a project, a mention, a draft \
+             and a partnership.",
         )
     })?;
     let project = body
@@ -358,6 +365,15 @@ async fn put_story(
         .map(|id| ContentId::from_text(&id))
         .transpose()
         .map_err(|_| malformed("draft is not a content id."))?;
+    let partnership = body.partnership.map(|id| parse_hex(id.as_bytes()));
+    let partnership = partnership
+        .map(|id| id.ok_or_else(|| malformed("partnership is not 32 lowercase hex digits.")))
+        .transpose()?;
+    if partnership.is_some() && (project.is_some() || draft.is_some()) {
+        return Err(malformed(
+            "A story for a partnership is on its account's page, and no draft.",
+        ));
+    }
     let envelope = URL_SAFE_NO_PAD
         .decode(&body.story)
         .map_err(|_| malformed("story is not base64url without padding."))?;
@@ -383,6 +399,7 @@ async fn put_story(
             project,
             mention: mention.as_ref(),
             draft: draft.as_ref(),
+            partnership: partnership.as_ref(),
         },
     )
     .await?;
@@ -416,6 +433,7 @@ pub(crate) async fn check_draft(
         project: None,
         mention,
         draft: None,
+        partnership: None,
     };
     let outcome = store::publish(state, hub, asked, story, beside).await?;
     Ok(match outcome {

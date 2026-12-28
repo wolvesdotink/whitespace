@@ -172,6 +172,7 @@ mod migrate;
 mod moderation;
 mod module;
 pub mod money;
+mod months;
 mod name;
 mod organisations;
 mod page;
@@ -217,8 +218,8 @@ pub use auth::{
 };
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
 pub use drafts::{
-    CollaborationDrafts, DraftStanding, GoesLive, PlaceToPublish, PostDrafts, StoryDrafts,
-    lock_projects_to_publish,
+    CollaborationDrafts, DraftStanding, ForPartnership, GoesLive, PlaceToPublish, PostDrafts,
+    StoryDrafts, lock_projects_to_publish,
 };
 pub use erasure::{AccountDeleted, erase_account, erasure_pending};
 pub use error::{Error, loggable_database_error, loggable_error};
@@ -250,6 +251,7 @@ pub use moderation::{
     ProfileRemoved, ProjectRemoved, ReportDecided, RequestRemoved, StoryRemoved, SuspensionEnded,
 };
 pub use module::{AppState, Module, ModuleRegistry};
+pub use months::{MonthMoney, MonthsMoney, NextMonth, PaidMonth, PaidMonths};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use organisations::{
     ActingRole, ActsFor, OrganisationAccounts, OrganisationFuture, OrganisationMember, VoicesOpen,

@@ -6,6 +6,7 @@ use std::any::Any;
 use sqlx::PgConnection;
 use ws_protocol::post::SignedPost;
 use ws_protocol::story::{MentionOpening, SignedStory};
+use ws_protocol::terms::PartKind;
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use crate::{AppState, LookupError, LookupFuture, PageStanding, Problem, SignedRequest};
@@ -70,6 +71,21 @@ pub enum GoesLive {
         /// Who paid. The hub may have deleted it since.
         paid_by: Option<AccountId>,
     },
+}
+
+/// A post or story that its author publishes for a partnership.
+#[derive(Debug, Clone, Copy)]
+pub struct ForPartnership<'a> {
+    /// The request whose terms are the partnership.
+    pub request: &'a [u8; 16],
+    /// The account that the post or story names.
+    pub author: &'a AccountId,
+    /// The id of the post or story.
+    pub content: &'a ContentId,
+    /// Which of the two it is.
+    pub kind: PartKind,
+    /// When it is public.
+    pub at: UnixTime,
 }
 
 /// The drafts that two sides look at, for modules that serve parts of one or
@@ -157,6 +173,19 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
         ended: &'a [(ContentId, Option<u64>)],
         now: UnixTime,
     ) -> LookupFuture<'a, ()>;
+
+    /// Counts `post` for the month of its partnership, in the transaction that
+    /// publishes it. Answers who pays for the month. `None` if the author does not
+    /// deliver in that partnership or no paid month of it runs: then nothing
+    /// changed, and the caller publishes nothing. Call it after the locks of
+    /// device keys and the hub clock. It takes the key of the request shared, so
+    /// nobody who waits for one of those may hold the request `FOR UPDATE`.
+    fn counts_for_partnership<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        post: ForPartnership<'a>,
+    ) -> LookupFuture<'a, Option<AccountId>>;
 
     /// Whether the collaboration of `project` has an open part, so nobody
     /// archives the project, and with `account` whether that is one of its two

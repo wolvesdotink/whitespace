@@ -249,6 +249,11 @@ impl Module for Payments {
                 "objections",
                 include_str!("../migrations/0023_objections.sql"),
             ),
+            Migration::new(
+                24,
+                "partnerships",
+                include_str!("../migrations/0024_partnerships.sql"),
+            ),
         ]
     }
 

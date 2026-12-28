@@ -249,7 +249,7 @@ async fn look_at(
     };
     let can_answer = can_answer(&mut tx, others, acts_for, &sides, &other).await?;
     let removed: Option<bool> = sqlx::query_scalar(
-        "SELECT removed_by <> '{}' FROM collaborations.requests WHERE id = $1 FOR UPDATE",
+        "SELECT removed_by <> '{}' FROM collaborations.requests WHERE id = $1 FOR NO KEY UPDATE",
     )
     .bind(&request[..])
     .fetch_optional(&mut *tx)

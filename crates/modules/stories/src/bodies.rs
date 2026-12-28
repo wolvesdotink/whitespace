@@ -24,6 +24,11 @@ pub struct NewStory {
     /// 66 lowercase hex digits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<String>,
+    /// The partnership that the story counts for, as the id of its request, 32
+    /// lowercase hex digits. The story carries the paid-partnership label, and
+    /// `project` and `draft` are absent: it is on its account's page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partnership: Option<String>,
 }
 
 /// A published story's id and its publication record.

@@ -59,6 +59,14 @@ export const operationTable = {
       }
     }
   },
+  "/collaborations/partnerships/{account}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/collaborations/reach/{account}": {
     "get": {
       "signed": true,
@@ -189,6 +197,38 @@ export const operationTable = {
   },
   "/collaborations/requests/{id}/objections/answer": {
     "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/partnership": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/partnership/confirm": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/partnership/end": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/partnership/page": {
+    "put": {
       "signed": true,
       "success": {
         "200": "json"

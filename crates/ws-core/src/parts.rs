@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
-use ws_protocol::AccountId;
+use ws_protocol::{AccountId, UnixTime};
 
 use crate::{BasisPoints, CommissionRate, LookupFuture};
 
@@ -13,7 +13,8 @@ use crate::{BasisPoints, CommissionRate, LookupFuture};
 /// for work ([`with_extension`](crate::AppState::with_extension)). No hub
 /// installs it before the questions in section 12 of
 /// `docs/decisions/0011-collaborations.md` are answered. Without it, nobody can
-/// agree on a price or pay for a part. A price needs
+/// agree on a price or pay for a part, and a worker without it asks for no
+/// month of a partnership. A price needs
 /// [`ProjectsOpen`](crate::ProjectsOpen) too, since a paid part takes its
 /// project public.
 ///
@@ -22,24 +23,25 @@ use crate::{BasisPoints, CommissionRate, LookupFuture};
 pub struct PaidWorkOpen(pub Arc<dyn CommissionRate>);
 
 /// A part as whoever pays for it read it: by its place in one version of the
-/// terms, so nobody pays another price than the one on their screen.
+/// terms, so nobody pays another price than the one on their screen. Or the
+/// first month of a partnership, whose terms have one fee for all its parts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PartName {
     /// The request that the terms belong to.
     pub request: [u8; 16],
     /// The number of the version.
     pub version: i32,
-    /// The place of the part in it, from 0.
-    pub index: u16,
+    /// The place of the part in it, from 0. `None` for a month.
+    pub index: Option<u16>,
 }
 
 /// What the signed terms say about a part that can be paid now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PartToPay {
     /// Names the part within its request, the same in each version of the
-    /// terms that keeps it.
-    pub key: [u8; 32],
-    /// The price in euro cents.
+    /// terms that keeps it. `None` for a month, which the payments module names.
+    pub key: Option<[u8; 32]>,
+    /// The price in euro cents, or the fee for the month.
     pub price: u32,
     /// The commission that both sides signed with the price.
     pub commission: BasisPoints,
@@ -83,6 +85,18 @@ pub trait AgreedParts: Send + Sync + 'static {
         request: &'a [u8; 16],
         key: &'a [u8; 32],
     ) -> LookupFuture<'a, Option<(AccountId, PartToPay)>>;
+
+    /// What `payer` has to pay for a month of the partnership `request` that
+    /// begins at `begins_at`, and who delivers in it, whatever version holds.
+    /// `None` if there is to be no such month. Otherwise as
+    /// [`still_to_pay`](Self::still_to_pay).
+    fn month<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        payer: &'a AccountId,
+        request: &'a [u8; 16],
+        begins_at: UnixTime,
+    ) -> LookupFuture<'a, Option<(AccountId, PartToPay)>>;
 }
 
 /// In the [`AppState`](crate::AppState) of a hub and of its worker, which both
@@ -115,7 +129,8 @@ pub enum PartStage {
 /// A part that was paid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PaidPart {
-    /// Its [`key`](PartToPay::key).
+    /// Its [`key`](PartToPay::key), or the one the payments module gave to a
+    /// month.
     pub key: [u8; 32],
     /// Who paid, or `None` once their account is deleted.
     pub payer: Option<AccountId>,

@@ -45,6 +45,7 @@ async fn a_version_holds_the_words_of_its_writer_for_both_sides(pool: PgPool) {
             price: None,
         }],
         payment: None,
+        monthly: None,
         extensions: Vec::new(),
     };
     assert_eq!(terms_of(body, 1).fields(), &expected);

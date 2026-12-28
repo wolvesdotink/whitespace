@@ -69,7 +69,7 @@ pub(crate) const fn account_of(sides: &[AccountId; 2], side: Side) -> AccountId 
     }
 }
 
-const fn other_side(sides: &[AccountId; 2], side: Side) -> AccountId {
+pub(crate) const fn other_side(sides: &[AccountId; 2], side: Side) -> AccountId {
     let [first, second] = sides;
     match side {
         Side::First => *second,
@@ -123,7 +123,7 @@ pub(crate) async fn acting_side(
     let sides = sides.ok_or_else(not_found)?;
     let side = side_of(&sides, &me).ok_or_else(not_found)?;
     let removed: bool = sqlx::query_scalar(
-        "SELECT removed_by <> '{}' FROM collaborations.requests WHERE id = $1 FOR UPDATE",
+        "SELECT removed_by <> '{}' FROM collaborations.requests WHERE id = $1 FOR NO KEY UPDATE",
     )
     .bind(&request[..])
     .fetch_optional(&mut **tx)
@@ -193,7 +193,7 @@ impl<'a> Party<'a> {
             projects.lock_to_go_public(&mut tx, project).await?;
         }
         let removed: Option<bool> = sqlx::query_scalar(
-            "SELECT removed_by <> '{}' FROM collaborations.requests WHERE id = $1 FOR UPDATE",
+            "SELECT removed_by <> '{}' FROM collaborations.requests WHERE id = $1 FOR NO KEY UPDATE",
         )
         .bind(&request[..])
         .fetch_optional(&mut *tx)
@@ -250,6 +250,9 @@ impl<'a> Party<'a> {
     ///
     /// Prices need a hub that is open for paid work, and an organisation that
     /// pays. The page of every organisation is public then, as for a payment.
+    /// A partnership needs the same, and a person who delivers. Its versions
+    /// are partnerships from the first to the last: a month that is paid would
+    /// otherwise stand under terms that owe nothing for it.
     /// Returns the parts with a price that go once `terms` hold.
     async fn check_changes(
         &mut self,
@@ -267,13 +270,34 @@ impl<'a> Party<'a> {
                 "The owner stays as agreed. The project itself is where it is handed over.",
             ));
         }
+        let kept = held.as_ref().map(Terms::fields);
+        let TermsFields {
+            parts,
+            payment,
+            monthly,
+            ..
+        } = terms.fields();
+        if kept.is_some_and(|kept| kept.monthly.is_some() != monthly.is_some()) {
+            return Err(invalid_terms(
+                "Agreed parts do not become a partnership, nor a partnership parts.",
+            ));
+        }
         let today = now.as_secs() / 86_400;
-        for part in &terms.fields().parts {
-            let kept = held.as_ref();
-            if kept.is_some_and(|held| held.fields().parts.contains(part)) {
-                continue;
-            }
-            let last_day = u64::from(part.last_day);
+        let days: Vec<u32> = if let Some(monthly) = monthly {
+            let is_kept = kept
+                .and_then(|kept| kept.monthly)
+                .is_some_and(|kept| kept.last_start == monthly.last_start);
+            monthly
+                .last_start
+                .filter(|_| !is_kept)
+                .into_iter()
+                .collect()
+        } else {
+            let mut parts: Vec<_> = parts.iter().collect();
+            parts.retain(|part| kept.is_none_or(|kept| !kept.parts.contains(part)));
+            parts.iter().map(|part| part.last_day).collect()
+        };
+        for last_day in days.into_iter().map(u64::from) {
             if last_day < today {
                 return Err(last_day_passed());
             }
@@ -281,10 +305,14 @@ impl<'a> Party<'a> {
                 return Err(invalid_terms("A last day is at most 366 days ahead."));
             }
         }
-        if let Some(payment) = terms.fields().payment {
+        let paid = payment.map(|payment| payment.payer);
+        if let Some(payer) = paid.or(monthly.map(|monthly| monthly.payer)) {
             prices::open(state)?;
-            if !self.organisations.contains(&terms.account(payment.payer)) {
-                return Err(invalid_terms("Only an organisation pays for a part."));
+            if !self.organisations.contains(&terms.account(payer)) {
+                return Err(invalid_terms("Only an organisation pays."));
+            }
+            if monthly.is_some() && self.organisations.len() > 1 {
+                return Err(invalid_terms("A person delivers a partnership."));
             }
             self.check_pages(state).await?;
         }
@@ -295,7 +323,8 @@ impl<'a> Party<'a> {
     }
 
     /// Makes the project once both sides signed `terms`, unless an earlier
-    /// version made it.
+    /// version made it. A partnership has none: its posts stand on the page of
+    /// whoever delivers them.
     async fn found_project(&mut self, state: &AppState, terms: &Terms) -> Result<(), Failure> {
         let due: bool = sqlx::query_scalar(
             "SELECT project IS NULL AND EXISTS (
@@ -305,7 +334,7 @@ impl<'a> Party<'a> {
         .bind(&self.request[..])
         .fetch_one(&mut *self.tx)
         .await?;
-        if !due {
+        if !due || terms.fields().monthly.is_some() {
             return Ok(());
         }
         self.check_pages(state).await?;
@@ -420,14 +449,16 @@ pub(crate) async fn write(
 ) -> Result<bool, Failure> {
     let mut party = Party::begin(state, signed, &fields.request).await?;
     fields.sides = party.sides;
-    if let Some(payment) = &mut fields.payment {
+    let of_parts = fields.payment.as_mut().map(|p| &mut p.commission_rate);
+    let of_months = fields.monthly.as_mut().map(|m| &mut m.commission_rate);
+    if let Some(stated) = of_parts.or(of_months) {
         let held = party.held().await?.map(|(_, terms)| terms);
         let rate = prices::commission(state, &mut party.tx, held.as_ref());
-        payment.commission_rate = rate.await?;
+        *stated = rate.await?;
     }
     let new = fields.number;
     let terms = Terms::new(fields)
-        .map_err(|_| invalid_terms("The number counts from 1, and terms have 1 to 10 parts, each of which says what it shows. One side pays, and delivers no part with a price."))?;
+        .map_err(|_| invalid_terms("The number counts from 1, and terms have 1 to 10 parts, each of which says what it shows. One side pays, and delivers no part with a price. A partnership has a fee and no other price, names the payer as the owner, and 0 for each last day, the days to answer and the rounds."))?;
     terms.check_agreeable().map_err(|_| {
         invalid_terms("A number is out of its range, or a text is too long or oddly spaced.")
     })?;

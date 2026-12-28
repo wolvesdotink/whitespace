@@ -353,7 +353,7 @@ The codes of posts section 18.1, with these meanings for stories:
 | `unsupported_block` | the story's block is one this version cannot show. New in this document; posts section 18.2 uses the same code for the hub's refusal of such a block in a post |
 | `lasting_manifest` | a story with media names a manifest without an expiry time. New in this document |
 
-Of the hub alone, beside the codes of posts section 18.2: `mention_refused`, the story's account may not mention this account (section 10, step 5), and `draft_not_approved` and `project_opens_later` (step 6).
+Of the hub alone, beside the codes of posts section 18.2: `mention_refused`, the story's account may not mention this account (section 10, step 5), `draft_not_approved` and `project_opens_later` (step 6), and `partnership_not_running` for a story that counts for a partnership, as for a post.
 
 ## 13. Test vectors
 

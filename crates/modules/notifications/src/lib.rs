@@ -351,6 +351,11 @@ impl Module for Notifications {
                 "objections",
                 include_str!("../migrations/0041_objections.sql"),
             ),
+            Migration::new(
+                42,
+                "partnerships",
+                include_str!("../migrations/0042_partnerships.sql"),
+            ),
         ]
     }
 
