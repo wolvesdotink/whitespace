@@ -18,6 +18,7 @@ import {
   GIVEN_PATH,
   MONTHLY_PATH,
   organisationMoneyHref,
+  organisationSupportHref,
   projectSharesHref,
   RECEIVE_PATH,
   RECEIVED_PATH,
@@ -216,6 +217,14 @@ const VOICE_PROJECTS: KindLinks = [
   {
     label: "projects.voice.title",
     href: (_, organisation) => organisationProjectsHref(organisation),
+  },
+];
+
+/** The hub tells the editors too, but shows the list to its owners alone, as the sentences say. */
+const VOICE_SUPPORT: KindLinks = [
+  {
+    label: "money.organisation.received",
+    href: (_, organisation) => organisationSupportHref(organisation),
   },
 ];
 
@@ -588,6 +597,7 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       members: new Set(["kind", "payment"]),
       sentence: "notifications.supportReceived",
       links: [{ label: "money.received.title", href: RECEIVED_PATH }],
+      voice: { sentence: "notifications.voice.supportReceived", links: VOICE_SUPPORT },
     },
   ],
   [
@@ -604,6 +614,7 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       members: new Set(["kind", "payment"]),
       sentence: "notifications.supportTakenBack",
       links: [{ label: "money.received.title", href: RECEIVED_PATH }],
+      voice: { sentence: "notifications.voice.supportTakenBack", links: VOICE_SUPPORT },
     },
   ],
   [

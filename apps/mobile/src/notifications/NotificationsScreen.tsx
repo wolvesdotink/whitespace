@@ -1,6 +1,7 @@
 import { excerptOf, Panel, PillButton, Text } from "@whitespace/ui";
 import { useState } from "react";
 import { useIntl } from "react-intl";
+import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { BylineView } from "../page/Timeline";
@@ -21,6 +22,7 @@ import {
 const WORDS: DecisionsWords = {
   title: "notifications.title",
   intro: "notifications.intro",
+  ...(COLLABORATIONS_OFFERED && { note: "notifications.work" }),
   loading: "notifications.loading",
   empty: "notifications.empty",
   rule: null,
@@ -32,6 +34,7 @@ const VOICE_WORDS: DecisionsWords = {
   ...WORDS,
   title: "notifications.voice.title",
   intro: "notifications.voice.intro",
+  ...(COLLABORATIONS_OFFERED && { note: "notifications.voice.work" }),
   empty: "notifications.voice.empty",
 };
 
