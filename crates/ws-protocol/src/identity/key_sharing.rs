@@ -15,6 +15,7 @@ use crate::{
     AccountId, Error, KeyId, UnixTime,
     codec::{Reader, Writer},
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
+    identity::ROOT_KEY_ALGORITHM,
     ids::check_not_future,
     object::{Extension, read_extensions, write_extensions},
     post::KeyStatus,
@@ -227,17 +228,10 @@ impl SharedKey {
     }
 }
 
-/// The seed of an organisation's voice key or root key, sealed to one
-/// device's [`ReceivingKey`].
-///
-/// A share is not signed, so nothing in it says who made it.
-/// [`open`](Self::open) proves what matters: the seed inside is the one of
-/// the key the recipient already trusts.
+/// What stands in the open part of a share beside the kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyShare {
-    bytes: Box<[u8]>,
-    kind: SharedKey,
-    organisation: AccountId,
+struct OpenPart {
+    account: AccountId,
     key_id: KeyId,
     recipient: ContentHash,
 }
@@ -252,6 +246,108 @@ fn sealing_key(shared_secret: &SharedSecret, open_part: &[u8]) -> SymmetricKey {
             ContentHash::of(open_part).as_bytes(),
         ],
     )
+}
+
+/// The bytes of a share with the kind byte `kind`.
+fn seal_seed(
+    kind: u8,
+    account: AccountId,
+    key: &SigningKey,
+    recipient: &EncapsulationKey,
+) -> Result<Vec<u8>, Error> {
+    if recipient.algorithm() != RECEIVING_KEY_ALGORITHM {
+        return Err(Error::UnsupportedAlgorithm);
+    }
+    let (ciphertext, secret) = recipient.encapsulate().map_err(|_| Error::Signing)?;
+    let mut w = Writer::new();
+    w.bytes(&KEY_SHARE_MAGIC);
+    w.u8(KEY_SHARE_VERSION);
+    w.u8(kind);
+    w.bytes(account.as_bytes());
+    w.bytes(KeyId::of(key.verifying_key()).as_bytes());
+    w.bytes(ContentHash::of(recipient.as_bytes()).as_bytes());
+    w.bytes(ciphertext.as_bytes());
+    let mut bytes = w.into_vec();
+    let sealed = sealing_key(&secret, &bytes)
+        .seal(key.export_seed(), b"")
+        .map_err(|_| Error::Signing)?;
+    bytes.extend_from_slice(&sealed);
+    Ok(bytes)
+}
+
+/// Reads the open part of a share whose kind `kind_of` knows.
+fn read_share<K>(
+    bytes: &[u8],
+    kind_of: impl FnOnce(u8) -> Option<K>,
+) -> Result<(K, OpenPart), Error> {
+    let mut r = Reader::new(bytes);
+    if r.array::<4>()? != KEY_SHARE_MAGIC {
+        return Err(Error::Malformed);
+    }
+    if r.u8()? != KEY_SHARE_VERSION {
+        return Err(Error::UnknownVersion);
+    }
+    let kind = kind_of(r.u8()?).ok_or(Error::UnsupportedAlgorithm)?;
+    let account = AccountId::from_bytes(r.array()?);
+    let key_id = KeyId::from_bytes(r.array()?);
+    let recipient = ContentHash::from_bytes(&r.array::<32>()?).map_err(|_| Error::Malformed)?;
+    if r.bytes(CIPHERTEXT_LEN)?.first() != Some(&ML_KEM_1024_CIPHERTEXT_TAG) {
+        return Err(Error::UnsupportedAlgorithm);
+    }
+    r.bytes(SEALED_SEED_LEN)?;
+    r.finish()?;
+    let part = OpenPart {
+        account,
+        key_id,
+        recipient,
+    };
+    Ok((kind, part))
+}
+
+/// Unseals the seed in `bytes`, which [`read_share`] read as `part`, and
+/// returns its key once it is the one that the share names.
+fn open_seed(
+    bytes: &[u8],
+    part: &OpenPart,
+    algorithm: SignatureAlgorithm,
+    recipient: &DecapsulationKey,
+) -> Result<SigningKey, Error> {
+    if part.recipient != ContentHash::of(recipient.encapsulation_key().as_bytes()) {
+        return Err(Error::BadSignature);
+    }
+    let (open_part, sealed) = bytes
+        .split_last_chunk::<SEALED_SEED_LEN>()
+        .ok_or(Error::Malformed)?;
+    let (_, ciphertext) = open_part
+        .split_last_chunk::<CIPHERTEXT_LEN>()
+        .ok_or(Error::Malformed)?;
+    let ciphertext = KemCiphertext::from_bytes(ciphertext).map_err(|_| Error::Malformed)?;
+    let secret = recipient
+        .decapsulate(&ciphertext)
+        .map_err(|_| Error::UnsupportedAlgorithm)?;
+    let seed = sealing_key(&secret, open_part)
+        .open(sealed, b"")
+        .map(Zeroizing::new)
+        .map_err(|_| Error::BadSignature)?;
+    let seed: &[u8; SIGNING_SEED_LEN] = seed.as_slice().try_into().map_err(|_| Error::Malformed)?;
+    let key = SigningKey::from_random_seed(algorithm, seed);
+    if KeyId::of(key.verifying_key()) != part.key_id {
+        return Err(Error::WrongSigner);
+    }
+    Ok(key)
+}
+
+/// The seed of an organisation's voice key or root key, sealed to one
+/// device's [`ReceivingKey`].
+///
+/// A share is not signed, so nothing in it says who made it.
+/// [`open`](Self::open) proves what matters: the seed inside is the one of
+/// the key the recipient already trusts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyShare {
+    bytes: Box<[u8]>,
+    kind: SharedKey,
+    part: OpenPart,
 }
 
 impl KeyShare {
@@ -270,24 +366,8 @@ impl KeyShare {
         key: &SigningKey,
         recipient: &EncapsulationKey,
     ) -> Result<Self, Error> {
-        if recipient.algorithm() != RECEIVING_KEY_ALGORITHM {
-            return Err(Error::UnsupportedAlgorithm);
-        }
-        let (ciphertext, secret) = recipient.encapsulate().map_err(|_| Error::Signing)?;
-        let mut w = Writer::new();
-        w.bytes(&KEY_SHARE_MAGIC);
-        w.u8(KEY_SHARE_VERSION);
-        w.u8(SharedKey::of(key.algorithm())?.code());
-        w.bytes(organisation.as_bytes());
-        w.bytes(KeyId::of(key.verifying_key()).as_bytes());
-        w.bytes(ContentHash::of(recipient.as_bytes()).as_bytes());
-        w.bytes(ciphertext.as_bytes());
-        let mut bytes = w.into_vec();
-        let sealed = sealing_key(&secret, &bytes)
-            .seal(key.export_seed(), b"")
-            .map_err(|_| Error::Signing)?;
-        bytes.extend_from_slice(&sealed);
-        Self::from_bytes(&bytes)
+        let kind = SharedKey::of(key.algorithm())?.code();
+        Self::from_bytes(&seal_seed(kind, organisation, key, recipient)?)
     }
 
     /// Reads a share. Nothing in it is proven until [`open`](Self::open)
@@ -296,35 +376,18 @@ impl KeyShare {
     /// # Errors
     ///
     /// [`Error::Malformed`], [`Error::UnknownVersion`], and
-    /// [`Error::UnsupportedAlgorithm`] for an unknown kind of key or a KEM
-    /// ciphertext that is not ML-KEM-1024.
+    /// [`Error::UnsupportedAlgorithm`] for a kind of key that no organisation
+    /// has or a KEM ciphertext that is not ML-KEM-1024.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let mut r = Reader::new(bytes);
-        if r.array::<4>()? != KEY_SHARE_MAGIC {
-            return Err(Error::Malformed);
-        }
-        if r.u8()? != KEY_SHARE_VERSION {
-            return Err(Error::UnknownVersion);
-        }
-        let kind = match r.u8()? {
-            1 => SharedKey::Voice,
-            2 => SharedKey::Root,
-            _ => return Err(Error::UnsupportedAlgorithm),
-        };
-        let organisation = AccountId::from_bytes(r.array()?);
-        let key_id = KeyId::from_bytes(r.array()?);
-        let recipient = ContentHash::from_bytes(&r.array::<32>()?).map_err(|_| Error::Malformed)?;
-        if r.bytes(CIPHERTEXT_LEN)?.first() != Some(&ML_KEM_1024_CIPHERTEXT_TAG) {
-            return Err(Error::UnsupportedAlgorithm);
-        }
-        r.bytes(SEALED_SEED_LEN)?;
-        r.finish()?;
+        let (kind, part) = read_share(bytes, |code| match code {
+            1 => Some(SharedKey::Voice),
+            2 => Some(SharedKey::Root),
+            _ => None,
+        })?;
         Ok(Self {
             bytes: bytes.into(),
             kind,
-            organisation,
-            key_id,
-            recipient,
+            part,
         })
     }
 
@@ -340,17 +403,17 @@ impl KeyShare {
 
     /// The organisation the share names.
     pub fn organisation(&self) -> AccountId {
-        self.organisation
+        self.part.account
     }
 
     /// The key id of the key the share says it carries.
     pub fn key_id(&self) -> KeyId {
-        self.key_id
+        self.part.key_id
     }
 
     /// The BLAKE3 hash of the encoded receiving key the share is sealed to.
     pub fn recipient(&self) -> ContentHash {
-        self.recipient
+        self.part.recipient
     }
 
     /// Opens the share and returns the key, once its seed gives `expected`.
@@ -372,36 +435,99 @@ impl KeyShare {
         expected: &VerifyingKey,
         recipient: &DecapsulationKey,
     ) -> Result<SigningKey, Error> {
-        if self.organisation != *organisation {
+        if self.part.account != *organisation {
             return Err(Error::WrongAccount);
         }
-        if self.key_id != KeyId::of(expected) || self.kind != SharedKey::of(expected.algorithm())? {
+        if self.part.key_id != KeyId::of(expected)
+            || self.kind != SharedKey::of(expected.algorithm())?
+        {
             return Err(Error::WrongSigner);
         }
-        if self.recipient != ContentHash::of(recipient.encapsulation_key().as_bytes()) {
-            return Err(Error::BadSignature);
-        }
-        let (open_part, sealed) = self
-            .bytes
-            .split_last_chunk::<SEALED_SEED_LEN>()
-            .ok_or(Error::Malformed)?;
-        let (_, ciphertext) = open_part
-            .split_last_chunk::<CIPHERTEXT_LEN>()
-            .ok_or(Error::Malformed)?;
-        let ciphertext = KemCiphertext::from_bytes(ciphertext).map_err(|_| Error::Malformed)?;
-        let secret = recipient
-            .decapsulate(&ciphertext)
-            .map_err(|_| Error::UnsupportedAlgorithm)?;
-        let seed = sealing_key(&secret, open_part)
-            .open(sealed, b"")
-            .map(Zeroizing::new)
-            .map_err(|_| Error::BadSignature)?;
-        let seed: &[u8; SIGNING_SEED_LEN] =
-            seed.as_slice().try_into().map_err(|_| Error::Malformed)?;
-        let key = SigningKey::from_random_seed(expected.algorithm(), seed);
+        let key = open_seed(&self.bytes, &self.part, expected.algorithm(), recipient)?;
         if key.verifying_key() != expected {
             return Err(Error::WrongSigner);
         }
         Ok(key)
+    }
+}
+
+/// The kind byte of a share that carries a person's root secret.
+const OPENER_SHARE_KIND: u8 = 3;
+
+/// The root secret of a person, sealed to one of their openers: a key share
+/// of kind 3, section 21.3 of the specification.
+///
+/// A type of its own, so that no code that takes an organisation's share can
+/// be handed a person's, and the reverse. It is not signed. Only an
+/// [`Opener`](super::Opener) opens it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenerShare {
+    bytes: Box<[u8]>,
+    part: OpenPart,
+}
+
+impl OpenerShare {
+    /// Seals the seed of `root_key`, the root key of `account`, to the public
+    /// key of an opener.
+    ///
+    /// The caller took `opener` from the opener itself, or from an entry of
+    /// the verified list that the person was shown.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnsupportedAlgorithm`] if `root_key` is not ML-DSA-87 or
+    /// `opener` not ML-KEM-1024, and [`Error::Signing`] if the random source
+    /// fails.
+    pub fn seal(
+        account: AccountId,
+        root_key: &SigningKey,
+        opener: &EncapsulationKey,
+    ) -> Result<Self, Error> {
+        if root_key.algorithm() != ROOT_KEY_ALGORITHM {
+            return Err(Error::UnsupportedAlgorithm);
+        }
+        Self::from_bytes(&seal_seed(OPENER_SHARE_KIND, account, root_key, opener)?)
+    }
+
+    /// Reads a share. Nothing in it is proven.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Malformed`], [`Error::UnknownVersion`], and
+    /// [`Error::UnsupportedAlgorithm`] for another kind or a KEM ciphertext
+    /// that is not ML-KEM-1024.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let ((), part) = read_share(bytes, |code| (code == OPENER_SHARE_KIND).then_some(()))?;
+        Ok(Self {
+            bytes: bytes.into(),
+            part,
+        })
+    }
+
+    /// The bytes of the share.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The account the share names.
+    pub fn account(&self) -> AccountId {
+        self.part.account
+    }
+
+    /// The key id of the root key whose secret the share says it carries.
+    pub fn key_id(&self) -> KeyId {
+        self.part.key_id
+    }
+
+    /// The BLAKE3 hash of the opener's encoded public key.
+    pub fn recipient(&self) -> ContentHash {
+        self.part.recipient
+    }
+
+    /// The root key in the share: the one that the share names, whoever made
+    /// it. The hub can make one, so whoever calls this goes on to check the
+    /// key.
+    pub(super) fn open(&self, opener: &DecapsulationKey) -> Result<SigningKey, Error> {
+        open_seed(&self.bytes, &self.part, ROOT_KEY_ALGORITHM, opener)
     }
 }

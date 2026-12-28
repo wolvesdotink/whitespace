@@ -98,6 +98,7 @@ mod answers;
 mod hub_key;
 mod provider;
 mod root_key;
+mod sign_in;
 mod standing;
 mod state;
 
@@ -114,6 +115,7 @@ pub use root_key::{
     ROOT_KEY_STATEMENT_VERSION, RootKeyChain, RootKeyPins, RootKeyStatement, RootKeyStep,
     SignedRootKeyStatement, VerifiedRootKeyStatement,
 };
+pub use sign_in::{OpenedAccount, SignInAnswer, open_account};
 pub use standing::{
     KEY_STANDING_VERSION, KeyStanding, Revocation, SignedKeyStanding, VerifiedKeyStanding,
     VerifiedRevocation,

@@ -16,8 +16,8 @@ use ws_protocol::{
         AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
         DeviceState, HttpRequest, KeyShare, RequestSignature, RootKeyChange, RootKeyChangeFields,
         SignOut, SignedAccountDeletion, SignedBackupKey, SignedDeviceCertificate,
-        SignedDeviceRevocation, SignedMlsKeyCertificate, SignedReceivingKey, SignedRootKeyChange,
-        SignedSignOut,
+        SignedDeviceRevocation, SignedMlsKeyCertificate, SignedOpenerRequest, SignedOpeners,
+        SignedReceivingKey, SignedRootKeyChange, SignedSignOut,
     },
     post::KeyStatus,
 };
@@ -316,13 +316,16 @@ proptest! {
             StructureType::ReceivingKey,
             StructureType::BackupKey,
             StructureType::BackupIndex,
+            StructureType::Openers,
+            StructureType::OpenerRequest,
         ]),
     ) {
         let key = match structure {
             StructureType::SignOut
             | StructureType::MlsKeyCertificate
             | StructureType::ReceivingKey
-            | StructureType::BackupIndex => cached("device"),
+            | StructureType::BackupIndex
+            | StructureType::OpenerRequest => cached("device"),
             _ => cached("root"),
         };
         let bytes = EnvelopeSpec::new(structure, payload.clone(), key).build();
@@ -368,6 +371,22 @@ proptest! {
                 if let Ok(v) = SignedBackupKey::from_bytes(&bytes)
                     .and_then(|s| s.verify(key.verifying_key(), &account, None, now()))
                 {
+                    prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
+                }
+            }
+            StructureType::Openers => {
+                if let Ok(v) = SignedOpeners::from_bytes(&bytes)
+                    .and_then(|s| s.verify(key.verifying_key(), &account, &audience(), None, now()))
+                {
+                    prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
+                }
+            }
+            StructureType::OpenerRequest => {
+                let root = cached("root").verifying_key();
+                if let Ok(v) = SignedOpenerRequest::from_bytes(&bytes).and_then(|s| {
+                    let device = key.verifying_key();
+                    s.verify(device, &account, &audience(), KeyStatus::Active, root, now())
+                }) {
                     prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
                 }
             }

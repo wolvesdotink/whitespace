@@ -162,6 +162,12 @@ pub enum Error {
     #[error("root key replaced without the old one")]
     RootKeyReplaced,
 
+    /// The list of openers has no entry of this opener, or the opener did not
+    /// make the entry's tag, or an opener request names another root key than
+    /// the account's current one. Identity section 21.
+    #[error("opener mismatch")]
+    OpenerMismatch,
+
     /// A hub key certificate names a key that the verifier already holds
     /// for another role.
     #[error("role conflict")]
@@ -246,6 +252,7 @@ impl Error {
             Self::RevocationMismatch => "revocation_mismatch",
             Self::RootKeyChanged => "root_key_changed",
             Self::RootKeyReplaced => "root_key_replaced",
+            Self::OpenerMismatch => "opener_mismatch",
             Self::RoleConflict => "role_conflict",
             Self::ClockWentBack => "clock_went_back",
             Self::MissingSignature => "missing_signature",
@@ -295,6 +302,7 @@ mod tests {
             Error::RevocationMismatch,
             Error::RootKeyChanged,
             Error::RootKeyReplaced,
+            Error::OpenerMismatch,
             Error::RoleConflict,
             Error::ClockWentBack,
             Error::MissingSignature,
