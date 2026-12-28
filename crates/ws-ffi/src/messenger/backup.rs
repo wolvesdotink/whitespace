@@ -66,8 +66,10 @@ impl Messenger {
     /// The payload of the index of a backup, for
     /// [`Session::seal_backup`](crate::Session::seal_backup): JSON with the
     /// `account`, `written_at`, `conversations` and `parts`. A conversation is
-    /// its `id` and either the account it is `with` or a `group` with a `name`
-    /// and the `others`. A part is a `content_id`, a `key` and a `size`.
+    /// its `id`, either the account it is `with` or a `group` with a `name` and
+    /// the `others`, and the group that it `replaces` if the device shows both
+    /// as one. A group can have a `founder` and a `thread`. A part is a
+    /// `content_id`, a `key` and a `size`.
     ///
     /// # Errors
     ///
@@ -255,43 +257,67 @@ struct Chat {
     id: String,
     with: Option<String>,
     group: Option<Members>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replaces: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
 struct Members {
     name: Option<String>,
     others: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    founder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread: Option<String>,
+}
+
+/// The bytes that `text` names, if it is there.
+fn optional<const N: usize>(text: Option<&str>) -> Result<Option<[u8; N]>> {
+    text.map(id).transpose()
 }
 
 impl Chat {
     fn write(&self) -> Result<BackupConversation> {
         let members = match (&self.with, &self.group) {
             (Some(with), None) => BackupMembers::Direct(AccountId::from_bytes(id(with)?)),
-            (None, Some(Members { name, others })) => BackupMembers::Group {
-                name: name.as_deref().map(Into::into),
-                others: all_accounts(others)?,
+            (None, Some(group)) => BackupMembers::Group {
+                name: group.name.as_deref().map(Into::into),
+                others: all_accounts(&group.others)?,
+                founder: optional(group.founder.as_deref())?.map(AccountId::from_bytes),
+                thread: optional(group.thread.as_deref())?,
             },
             _ => return Err(ErrorCode::InvalidInput.into()),
         };
         Ok(BackupConversation {
             group_id: id(&self.id)?,
             members,
+            replaces: optional(self.replaces.as_deref())?,
         })
     }
 
     fn read(conversation: &BackupConversation) -> Self {
         let (with, group) = match &conversation.members {
             BackupMembers::Direct(with) => (Some(hex(with.as_bytes())), None),
-            BackupMembers::Group { name, others } => {
-                let name = name.as_deref().map(Into::into);
-                let others = others.iter().map(|one| hex(one.as_bytes())).collect();
-                (None, Some(Members { name, others }))
+            BackupMembers::Group {
+                name,
+                others,
+                founder,
+                thread,
+            } => {
+                let group = Members {
+                    name: name.as_deref().map(Into::into),
+                    others: others.iter().map(|one| hex(one.as_bytes())).collect(),
+                    founder: founder.map(|one| hex(one.as_bytes())),
+                    thread: thread.map(|request| hex(&request)),
+                };
+                (None, Some(group))
             }
         };
         Self {
             id: hex(&conversation.group_id),
             with,
             group,
+            replaces: conversation.replaces.map(|replaced| hex(&replaced)),
         }
     }
 }

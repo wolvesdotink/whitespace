@@ -403,6 +403,8 @@ struct Chat {
     leave: Leave,
     /// What it takes the place of, as its id says.
     replaces: Option<Replaces>,
+    /// The account of the device whose welcome this one took last.
+    by: Option<[u8; 16]>,
 }
 
 /// What [`Messenger::advance`] is to do beside removing who has to go.
@@ -672,9 +674,9 @@ impl<R: Records> Messenger<R> {
     ) -> Result<bool> {
         let old: Option<Chat> = self.state.get(Kind::Conversation, &replaces.group)?;
         let refused = old.as_ref().and_then(|old| old.refused);
-        let out = replaces.without.is_none_or(|out| {
-            with.is_none() && refused == Some(*out.as_bytes()) && !accounts.contains(&out)
-        });
+        let out = replaces
+            .without
+            .is_none_or(|out| refused == Some(*out.as_bytes()) && !accounts.contains(&out));
         let same = old.is_none_or(|old| old.with == with);
         Ok(out && same && !accounts.contains(&self.account))
     }
@@ -828,6 +830,12 @@ impl<R: Records> Messenger<R> {
     /// started it meant it (messaging section 8.10).
     pub fn replaces(&self, id: &ConversationId) -> Result<Option<Replaces>> {
         Ok(self.last(id)?.0.replaces)
+    }
+
+    /// The account whose device added this one, by the signature in the welcome.
+    /// It can be the own one. `None` where this device started the conversation.
+    pub fn added_by(&self, id: &ConversationId) -> Result<Option<AccountId>> {
+        Ok(self.last(id)?.0.by.map(AccountId::from_bytes))
     }
 
     /// The other account whose commit this device refused (messaging section
@@ -1415,7 +1423,7 @@ impl<R: Records> Messenger<R> {
         let config = MlsGroupJoinConfig::builder()
             .wire_format_policy(PURE_PLAINTEXT_WIRE_FORMAT_POLICY)
             .build();
-        let group = StagedWelcome::build_from_welcome(&self.state, &config, welcome)
+        let staged = StagedWelcome::build_from_welcome(&self.state, &config, welcome)
             .map_err(mls)?
             .with_ratchet_tree(tree)
             .skip_lifetime_validation()
@@ -1425,10 +1433,12 @@ impl<R: Records> Messenger<R> {
                     MessengerError::TreeHashMismatch
                 }
                 _ => MessengerError::Mls,
-            })?
-            .into_group(&self.state)
-            .map_err(mls)?;
+            })?;
+        let sender = staged.welcome_sender_index();
+        let group = staged.into_group(&self.state).map_err(mls)?;
         let there = check(&group, &Chat::default(), basis)?;
+        let by = there.iter().find(|(index, ..)| *index == sender);
+        let by = by.map(|(_, device, _)| *device.account.as_bytes());
         let others = self.others(there.iter().map(|(_, device, _)| device));
         let with = direct(&others).filter(|_| !of_group);
         if with.is_none() && !of_group {
@@ -1459,6 +1469,7 @@ impl<R: Records> Messenger<R> {
             epoch,
             lost: lost.iter().map(|one| *one.as_bytes()).collect(),
             replaces,
+            by,
             ..Chat::default()
         };
         for (_, device, mark) in there {

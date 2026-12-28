@@ -374,6 +374,18 @@ impl Messenger {
         Ok(replaces.map_or(Value::Null, replacement).to_string())
     }
 
+    /// The account whose device added this one, as
+    /// `ws_mls::Messenger::added_by` says it.
+    #[cfg_attr(
+        all(target_arch = "wasm32", target_os = "unknown"),
+        wasm_bindgen(js_name = "addedBy")
+    )]
+    pub fn added_by(&self, conversation: &str) -> Result<Option<String>> {
+        let by = self.lock().engine.added_by(&id(conversation)?);
+        let by = by.map_err(|_| ErrorCode::InvalidInput)?;
+        Ok(by.map(|account| hex(account.as_bytes())))
+    }
+
     /// The account whose commit this device refused, as
     /// `ws_mls::Messenger::blamed` says it.
     pub fn blamed(&self, conversation: &str) -> Result<Option<String>> {

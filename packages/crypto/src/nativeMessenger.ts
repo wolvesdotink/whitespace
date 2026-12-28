@@ -26,6 +26,7 @@ export function messenger(native: NativeMessenger, run: <T>(use: () => T) => T):
     accounts: (id) => run(() => native.accounts(id)),
     missing: (id) => run(() => native.missing(id)),
     replaces: (id) => run(() => native.replaces(id)),
+    addedBy: (id) => run(() => native.addedBy(id)),
     blamed: (id) => run(() => native.blamed(id)),
     invite: (id, accounts, packages, now) => run(() => native.invite(id, accounts, packages, now)),
     expel: (id, account, now) => run(() => native.expel(id, account, now)),

@@ -531,6 +531,10 @@ export type Problem =
    * other side wrote nothing in it (404 `request_not_found`).
    */
   | { readonly kind: "request_gone" }
+  /** Another device already started a conversation in the place of this one. */
+  | { readonly kind: "goes_on" }
+  /** The conversation takes no message before the person says if they go on in it. */
+  | { readonly kind: "asks" }
   /** The hub has no conversation of this account by the id a report named (404 `conversation_not_found`). */
   | { readonly kind: "conversation_gone" }
   /**
@@ -1158,6 +1162,10 @@ export function messageOf(problem: Problem): {
       return { id: "report.organisationGone" };
     case "request_gone":
       return { id: "report.requestGone" };
+    case "goes_on":
+      return { id: "messages.goesOnElsewhere" };
+    case "asks":
+      return { id: "messages.asking.first" };
     case "conversation_gone":
       return { id: "report.messagesGone" };
     case "appeal_gone":

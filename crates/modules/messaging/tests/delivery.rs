@@ -364,10 +364,6 @@ async fn blocks_and_the_two_of_a_direct_chat_bound_who_joins(pool: PgPool) {
     let [mut alice, mut bob, carol, mut dave] = [1, 2, 3, 4].map(|n| site.device(account(n)));
     let phone = site.device(account(2));
     let block = |a, b| site.others.world().blocks.insert((account(a), account(b)));
-    let names = |reply: &Reply, n| {
-        let detail = reply.body["detail"].as_str();
-        detail.is_some_and(|text| text.contains(&hex(&[n; 16])))
-    };
 
     // A block between any two of the group counts, and nothing is kept.
     block(3, 2);
@@ -385,7 +381,7 @@ async fn blocks_and_the_two_of_a_direct_chat_bound_who_joins(pool: PgPool) {
     let blocked = change(&mut dave, &[&carol], &[]);
     let refused = commit(&site, &dave, 8, &blocked).await;
     refused.assert_refused(403, "not_reachable");
-    assert!(names(&refused, 3));
+    assert_eq!(refused.body["accounts"], json!([hex(&[3; 16])]));
 
     // A later block between members keeps no new device of theirs out.
     block(2, 1);
@@ -773,12 +769,12 @@ async fn a_revoked_device_and_a_deleted_or_closed_account_neither_commit_nor_joi
 
     site.others.world().deleted.insert(account(5));
     site.others.world().closed.insert(account(6));
-    for (id, gone) in [(9, &erin), (10, &closed)] {
-        hub::drop_pending(&mut alice.client);
-        let gone = creation(&mut alice, id, &[gone]);
-        let refused = post(&site, &alice, "/groups", &gone).await;
-        refused.assert_refused(403, "not_reachable");
-    }
+    hub::drop_pending(&mut alice.client);
+    let gone = creation(&mut alice, 9, &[&erin, &closed]);
+    let refused = post(&site, &alice, "/groups", &gone).await;
+    refused.assert_refused(403, "not_reachable");
+    let away = [5, 6].map(|n| hex(&[n; 16]));
+    assert_eq!(refused.body["accounts"], json!(away));
 
     revoke(&site, &bob);
     let update = change(&mut bob, &[], &[]);
@@ -1017,6 +1013,8 @@ async fn only_who_belongs_to_a_group_replaces_it_with_its_people_and_once(pool: 
     let left = leave(&site, dave, 7, &left).await;
     left.assert(StatusCode::NO_CONTENT);
     let phone = site.device(account(2));
+    let guests = [5, 6].map(|n| hex(account(n).as_bytes()));
+    let frank = site.device(account(6));
 
     let stranger = instead(erin, 8, &[bob], 7, None);
     let stranger = create(&site, erin, &stranger).await;
@@ -1039,12 +1037,15 @@ async fn only_who_belongs_to_a_group_replaces_it_with_its_people_and_once(pool: 
         let refused = create(&site, bob, body).await;
         refused.assert_refused(400, "malformed");
     }
-    let guest = instead(bob, 15, &[alice, erin], 7, None);
+    // The refusal names everybody whom the next try has to do without.
+    let guest = instead(bob, 15, &[alice, erin, &frank], 7, None);
     let guest = create(&site, bob, &guest).await;
     guest.assert_refused(403, "not_reachable");
+    assert_eq!(guest.body["accounts"], json!(guests));
     let back = instead(bob, 16, &[alice, dave], 7, None);
     let back = create(&site, bob, &back).await;
     back.assert_refused(409, "account_left");
+    assert_eq!(back.body["accounts"], json!([hex(account(4).as_bytes())]));
 
     // One for each account left out, and one for nobody. The founder is left
     // out like everybody else, and nobody takes the place.
@@ -1681,8 +1682,7 @@ async fn who_left_or_is_blocked_neither_sends_nor_receives(pool: PgPool) {
     for (device, other) in [(&mut alice, 3), (&mut carol, 1)] {
         let refused = say(&site, device, 8).await;
         refused.assert_refused(403, "not_reachable");
-        let detail = refused.body["detail"].as_str().expect("a detail");
-        assert!(detail.contains(&hex(&[other; 16])), "{detail}");
+        assert_eq!(refused.body["accounts"], json!([hex(&[other; 16])]));
     }
     let blocked = say(&site, &mut alice, 8).await;
     site.others.world().blocks.clear();

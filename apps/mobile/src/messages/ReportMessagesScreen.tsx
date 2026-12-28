@@ -51,7 +51,7 @@ const GROUP = {
  */
 export function ReportMessagesScreen({
   api,
-  place,
+  place: asked,
   other,
 }: {
   api: AccountApi;
@@ -59,8 +59,9 @@ export function ReportMessagesScreen({
   other: string | null;
 }) {
   const intl = useIntl();
-  const leave = useLeave(other === null ? `/group/${place}` : `/conversation/${place}`);
+  const leave = useLeave(other === null ? `/group/${asked}` : `/conversation/${asked}`);
   const { store, phase, people } = useConversations(api, other);
+  const place = other === null ? store.goesOnIn(asked) : asked;
   const [most, setMost] = useState(LINES);
   const [thread, setThread] = useState<Thread | null>(null);
   const [chosen, setChosen] = useState<readonly Message[]>([]);

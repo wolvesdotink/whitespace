@@ -32,6 +32,7 @@ describe("responses", () => {
         pointer: "/root_key",
         block: 2,
         objects: ["01aa", "01bb"],
+        accounts: ["02cc"],
         retry_after: 5,
         field: { name: "root_key" },
       }),
@@ -50,6 +51,7 @@ describe("responses", () => {
       pointer: "/root_key",
       block: 2,
       objects: ["01aa", "01bb"],
+      accounts: ["02cc"],
       // A declared member such as `pointer` is not an extension.
       extensions: { retry_after: 5, field: { name: "root_key" } },
     });
@@ -136,6 +138,7 @@ describe("responses", () => {
         pointer: ["/handle"],
         block: "2",
         objects: ["01aa", 7],
+        accounts: "02cc",
         code: 7,
         hint: "kept",
       }),
@@ -150,6 +153,7 @@ describe("responses", () => {
       pointer: null,
       block: null,
       objects: null,
+      accounts: null,
       code: null,
       extensions: { hint: "kept" },
     });

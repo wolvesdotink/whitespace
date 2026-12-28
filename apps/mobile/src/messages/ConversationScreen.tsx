@@ -1,6 +1,7 @@
 import { List, Notice, PillButton, Text, useTheme } from "@whitespace/ui";
 import {
   type ComponentRef,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -31,6 +32,7 @@ import { storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import { useStoriesOfBoth } from "../stories/useStories";
 import { BackupAsk } from "./BackupScreen";
+import { AskToGoOn } from "./GoingOn";
 import { namesIn } from "./group";
 import { type Among, LineView, stateOf } from "./lines";
 import { useAction } from "./MessageField";
@@ -151,6 +153,8 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
   useHeard(api, thread, front, among);
   const stories = useStoriesOfBoth(api, account);
   const ending = useConfirmation(thread?.open);
+  const top = useRef<FocusTarget>(null);
+  useAsked(api, thread, front, top);
 
   if (phase !== "ready" || byline === undefined || thread === null) {
     // `scroll` from the start, since the view tells its height once, as it comes.
@@ -181,9 +185,11 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
         />
       }
     >
-      <Text variant="title" level={1}>
-        {intl.formatMessage({ id: "messages.with" }, { name })}
-      </Text>
+      <View ref={top} tabIndex={-1}>
+        <Text variant="title" level={1}>
+          {intl.formatMessage({ id: "messages.with" }, { name })}
+        </Text>
+      </View>
       <View
         style={{
           flexDirection: "row",
@@ -226,9 +232,39 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
         among={among}
         stories={stories}
       />
+      {thread.asking !== null && (
+        <AskToGoOn
+          store={store}
+          id={thread.asking}
+          among={among}
+          onAnswer={(on) => {
+            storesFor(api).announcer.say(on ? "messages.asking.goesOn" : "messages.over.left");
+            refocus(top.current);
+          }}
+        />
+      )}
       <OpeningState store={store} phase={phase} problem={problem} />
     </ActionScreen>
   );
+}
+
+/** Says that the page asks once that happens in `front`, and moves focus to `view`: the field is gone. */
+function useAsked(
+  api: AccountApi,
+  thread: Thread | null,
+  front: boolean,
+  view: RefObject<FocusTarget | null>,
+): void {
+  const { announcer } = storesFor(api);
+  const asks = thread === null ? undefined : thread.asking !== null;
+  const before = useRef(asks);
+  useEffect(() => {
+    const began = before.current === false && asks === true;
+    before.current = asks;
+    if (!began || !front) return;
+    announcer.say("messages.asking.about");
+    refocus(view.current);
+  }, [announcer, asks, front, view]);
 }
 
 /** What is said of a message: its text, or that it is a photo, with its description. */
@@ -382,7 +418,7 @@ function Writer({
   store,
   account,
   name,
-  thread: { open, lines },
+  thread: { open, lines, asking },
   ending,
   blocked,
 }: {
@@ -419,6 +455,8 @@ function Writer({
       </View>
     );
   }
+  // The page asks about a conversation with this person already.
+  if (asking !== null) return null;
   if (open === null) {
     const label = busy ? "starting" : lines.length > 0 ? "startAgain" : "start";
     return (

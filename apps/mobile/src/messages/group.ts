@@ -158,6 +158,8 @@ export function whyNotChanged(
       return intl.formatMessage({ id: "messages.group.error.waiting" });
     case "name":
       return intl.formatMessage({ id: "messages.group.error.name" });
+    case "already_replaced":
+      return intl.formatMessage({ id: "messages.goesOnElsewhere" });
     // One person has ten devices at most, and the page of a group that is over says so.
     case "too_many_added":
     case "over":

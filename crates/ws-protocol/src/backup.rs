@@ -21,7 +21,7 @@ use crate::{
     ids::check_not_future,
     limits::MAX_SEALED_BACKUP_INDEX_LEN,
     message::read_name,
-    object::{read_extensions, write_extensions},
+    object::{Extension, read_extensions, write_extensions},
 };
 
 mod part;
@@ -53,13 +53,23 @@ const ML_KEM_1024_CIPHERTEXT_TAG: u8 = 0x22;
 const DIRECT: u8 = 0;
 const GROUP: u8 = 1;
 
-/// A conversation that a backup holds lines of.
+/// The types of the extensions of a conversation. A reader that does not know
+/// them skips them.
+const REPLACES: u16 = 1;
+const FOUNDER: u16 = 3;
+const THREAD: u16 = 5;
+
+/// A conversation that a backup holds lines of, or that stands between two
+/// of those.
 #[derive(Clone, PartialEq, Eq)]
 pub struct BackupConversation {
     /// The MLS group id.
     pub group_id: [u8; 32],
     /// Who is in it, as the device last knew.
     pub members: BackupMembers,
+    /// The group whose place this one took (messaging section 8.10), if the
+    /// device showed the lines of both as one conversation.
+    pub replaces: Option<[u8; 32]>,
 }
 
 /// What kind of conversation it is, and who is in it beside the account.
@@ -74,6 +84,11 @@ pub enum BackupMembers {
         name: Option<Box<str>>,
         /// The other accounts. At most 255.
         others: Vec<AccountId>,
+        /// Who leads it, if the device knew somebody. The hub decides what
+        /// goes through, and whom it names with a welcome counts.
+        founder: Option<AccountId>,
+        /// The request to work together that its messages are about.
+        thread: Option<[u8; 16]>,
     },
 }
 
@@ -89,14 +104,67 @@ impl fmt::Debug for BackupMembers {
     }
 }
 
+impl BackupConversation {
+    fn write(&self, w: &mut Writer) -> Result<(), Error> {
+        w.bytes(&self.group_id);
+        self.members.write(w)?;
+        let (founder, thread) = match &self.members {
+            BackupMembers::Group {
+                founder, thread, ..
+            } => (founder.as_ref(), thread.as_ref()),
+            BackupMembers::Direct(_) => (None, None),
+        };
+        let list = [
+            (REPLACES, self.replaces.as_ref().map(<[u8; 32]>::as_slice)),
+            (FOUNDER, founder.map(|one| one.as_bytes().as_slice())),
+            (THREAD, thread.map(<[u8; 16]>::as_slice)),
+        ];
+        let list: Vec<_> = list
+            .into_iter()
+            .filter_map(|(kind, value)| Some(Extension::of_known_type(kind, value?)))
+            .collect();
+        write_extensions(&list, w)
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        let group_id = r.array()?;
+        let mut members = BackupMembers::read(r)?;
+        let list = read_extensions(r)?;
+        let replaces = stated(&list, REPLACES)?;
+        let leads = stated(&list, FOUNDER)?.map(AccountId::from_bytes);
+        let request = stated(&list, THREAD)?;
+        // Nobody leads a direct chat, and it is about no request.
+        if let BackupMembers::Group {
+            founder, thread, ..
+        } = &mut members
+        {
+            (*founder, *thread) = (leads, request);
+        }
+        Ok(Self {
+            group_id,
+            members,
+            replaces,
+        })
+    }
+}
+
+/// The value of the extension of type `kind`, if `list` has one.
+fn stated<const N: usize>(list: &[Extension], kind: u16) -> Result<Option<[u8; N]>, Error> {
+    list.iter()
+        .find(|extension| extension.kind() == kind)
+        .map(|extension| extension.value().try_into().map_err(|_| Error::Malformed))
+        .transpose()
+}
+
 impl BackupMembers {
+    /// Writes the fields. What the extensions say comes after them.
     fn write(&self, w: &mut Writer) -> Result<(), Error> {
         match self {
             Self::Direct(other) => {
                 w.u8(DIRECT);
                 w.bytes(other.as_bytes());
             }
-            Self::Group { name, others } => {
+            Self::Group { name, others, .. } => {
                 w.u8(GROUP);
                 let name = name.as_deref().unwrap_or_default();
                 w.u16(narrow(name.len())?);
@@ -121,7 +189,12 @@ impl BackupMembers {
                 for _ in 0..r.u8()? {
                     others.push(AccountId::from_bytes(r.array()?));
                 }
-                Ok(Self::Group { name, others })
+                Ok(Self::Group {
+                    name,
+                    others,
+                    founder: None,
+                    thread: None,
+                })
             }
             _ => Err(Error::Malformed),
         }
@@ -248,9 +321,7 @@ impl Codec for BackupIndex {
         w.u64(self.written_at.as_secs());
         w.u16(narrow(self.conversations.len())?);
         for conversation in &self.conversations {
-            w.bytes(&conversation.group_id);
-            conversation.members.write(w)?;
-            write_extensions(&[], w)?;
+            conversation.write(w)?;
         }
         w.u16(narrow(self.parts.len())?);
         for part in &self.parts {
@@ -268,16 +339,14 @@ impl Codec for BackupIndex {
         let written_at = UnixTime::from_secs(r.u64()?);
         let mut conversations: Vec<BackupConversation> = Vec::new();
         for _ in 0..r.u16()? {
-            let group_id = r.array()?;
+            let conversation = BackupConversation::read(&mut r)?;
             if conversations
                 .last()
-                .is_some_and(|previous| previous.group_id >= group_id)
+                .is_some_and(|previous| previous.group_id >= conversation.group_id)
             {
                 return Err(Error::Malformed);
             }
-            let members = BackupMembers::read(&mut r)?;
-            read_extensions(&mut r)?;
-            conversations.push(BackupConversation { group_id, members });
+            conversations.push(conversation);
         }
         let mut parts = Vec::new();
         for _ in 0..r.u16()? {

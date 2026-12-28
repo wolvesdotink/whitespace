@@ -327,7 +327,7 @@ Any account may create a direct chat or a group, subject to the block and messag
 
 The hub enforces blocks in both directions, at the key package fetch, at the creation of a conversation and at every Add in a commit: an account MUST NOT be added to a group that holds an account it blocks or that blocks it. The check, and the message request setting below, apply only when the Add brings an account that has no leaf in the group and may not come back by section 7.7. A new device of a member joins whatever blocks were made since, or a block in a large group would lock its members' new devices out and tell the adder why.
 
-One neutral code, `not_reachable`, covers every refusal of this kind: a block in either direction and a message request that the target's setting refuses. A `not_reachable` answer carries a detail that says which account could not be reached and nothing about why. What the adder can infer: an adder who fetched B's key package and is then refused with `not_reachable` when adding B to a group can infer a block between B and a member. In an existing direct chat, `not_reachable` for a message shows a block or that the hub closed the account, since the message request setting gates only creation. Who sees the other's page can tell the two apart. That the hub deleted the account the members learn from a notice (section 5.5). This is the cost of blocks the hub enforces, and this document accepts it.
+One neutral code, `not_reachable`, covers every refusal of this kind: a block in either direction and a message request that the target's setting refuses. A `not_reachable` answer names in `accounts` which accounts could not be reached, 32 hex digits each, and says nothing about why. Of two accounts with a block between them it names one, since both would say between whom the block is. What the adder can infer: an adder who fetched B's key package and is then refused with `not_reachable` when adding B to a group can infer a block between B and a member. In an existing direct chat, `not_reachable` for a message shows a block or that the hub closed the account, since the message request setting gates only creation. Who sees the other's page can tell the two apart. That the hub deleted the account the members learn from a notice (section 5.5). This is the cost of blocks the hub enforces, and this document accepts it.
 
 The messaging module asks the social module about blocks through `BlockCheck` in ws-core.
 
@@ -457,7 +457,7 @@ Decision: such a block takes nobody off the list. Rejected alternative: an owner
 
 Decision: whoever hides the membership says themselves that they are in the thread. Rejected alternatives: they are on the list by their role and a sentence warns them, which tells the other side before they read it; they are never on it, which shuts out an organisation whose owner hides.
 
-What the hub learns: which group carries the thread of which request. It knew both lists of accounts before. What a hostile hub can do: name an account of its own, which every member then sees join, as in any group with a founder on its side. A device takes the mark of a thread only with the welcome by which it first learns of the group, or by its own creation. So a hub cannot turn a group that a device knows into a thread and have its people added by any member. For a group that the device does not know yet, it has the hub's word alone. The same goes for a group that it knows only from a backup, which does not say which groups are threads.
+What the hub learns: which group carries the thread of which request. It knew both lists of accounts before. What a hostile hub can do: name an account of its own, which every member then sees join, as in any group with a founder on its side. A device takes the mark of a thread only with the welcome by which it first learns of the group, or by its own creation. So a hub cannot turn a group that a device knows into a thread and have its people added by any member. For a group that the device does not know yet, it has the hub's word alone. The same goes for a group that it knows only from a backup: the backup says which groups are threads, but what the welcome says counts.
 
 ## 8. Delivery
 
@@ -579,7 +579,7 @@ id     = random || BLAKE3("whitespace/messaging/v1/replacement" || random || old
 3. `malformed`: `without` is there for a direct chat or a thread, or the commit adds it, or the hub does not know it from the old group: it has no device there, did not leave and did not lose its last one. Somebody who broke a group and then revoked the device can so be left out too.
 4. `thread_closed` for a thread that is closed. In a direct chat `account_left` if the other account left, and `not_reachable` if there is a block between the two or the hub closed the account.
 5. `already_replaced`: a replacement of the same old group with the same `without` exists. In a thread, one that replaced the old group through others counts too, so a thread goes on in one group.
-6. `not_reachable` for an added account that does not belong to the old group, or in a thread is not on the list, then `account_left` for one that left the old group. Both name the account.
+6. `not_reachable` for an added account that does not belong to the old group, or in a thread is not on the list, then `account_left` for one that left the old group. Both name every such account in `accounts`, so that the device can start once more without them.
 
 Then the hub records, in one step with the creation:
 
@@ -626,6 +626,14 @@ It MUST NOT say as a fact that somebody broke the group. Only a device that refu
 
 So a hostile member who calls a healthy group broken gets a second group that nobody writes in before they read who is missing. The old one goes on as before, with everybody in it. Whoever goes on in the new one while the old one works has two conversations, and can leave only one of them (below).
 
+A direct chat that another device replaced takes no message any more, also if it still works on this device, and whether the new one asks, goes on or is over. The device that began the new one gets nothing of the old one, and the hub does not tell the sender. At the end of the old one the app says that what the person wrote there last perhaps did not arrive on that device. If the new one is over too, the person can start an ordinary conversation.
+
+In a direct chat the person answers the question with "go on" or ends the conversation, which leaves both.
+
+Decision: no field for the old one. Rejected alternative: the field, as in a group. In a group the others still read there. In a direct chat a reply would show as sent, and the other person would perhaps never see it.
+
+Decision: no answer that leaves only the new one of two direct chats. The old one takes no message, so the person would have to start anew with the same person, which is what going on gives them.
+
 **The old conversation.** If it is over on the device, the app shows both as one, the old lines first. The device then tells the hub with `POST /messaging/groups/{group}/followed`, where the group is the old one: 204, also when sent again. The hub takes it only from a device that has a leaf in a replacement of that group, and answers any other `not_a_member`. From then on the device gets nothing of the old group but two notices: `replaced`, if a further replacement leaves its account out, and in a thread `account_deleted`, once its account is off the list (section 7.9). It does not wait to be added there (section 7.7), sends nothing there, and does not count as one that can commit. If a member adds it there again all the same, it is in the old group again until it sends the request once more. Once every device in the old group is revoked, is leaving or has followed, the hub deletes the old group with its tree and what waits (section 7.8).
 
 **How far a leave goes.** The conversation of a group is that group, every one that it replaces, and every one that replaces it or one of those. A leave (section 7.8) is for all of them unless the request says `"only_this_group": true`:
@@ -633,7 +641,7 @@ So a hostile member who calls a healthy group broken gets a second group that no
 - **The whole conversation.** The person wants out. The hub answers `account_left` to whoever adds the account to one of these groups or starts another replacement with it, for good (section 7.4). This holds whatever its devices did: went on, were revoked, or never heard of a replacement. A device that still used one of the other groups gets no message there any more, and `not_a_member` for what it sends. The others in that group hear nothing, so an app that can still sign there leaves it too with a request of its own, before or after.
 - **Only this group.** The person declines this replacement, or keeps the other one of two conversations that both go on. Nothing changes in the other groups. In particular, an honest replacement can still bring the account in. Another member can offer one more replacement, and the app asks again.
 
-Whoever leaves a conversation that the app shows as one leaves the whole. When a person declines a replacement, the app asks which of the two they mean, and MUST NOT send the whole conversation for somebody who only declined. A device that declines sends no `followed`: it did not go on.
+Whoever leaves a conversation that the app shows as one leaves the whole. When a person declines a replacement of a group, the app asks which of the two they mean, and MUST NOT send the whole conversation for somebody who only declined. A device that declines sends no `followed`: it did not go on.
 
 Decision: the request says it. Rejected alternative: the hub reads it from which devices went on. It cannot tell who declines a hostile replacement from who wants to be left alone. The first would then be shut out of the honest one, and the second brought back from the old group, as an old member and so past a block.
 
@@ -944,7 +952,16 @@ A conversation, as the device last knew it:
 | other accounts | `bytes[16]` each | only in a group |
 | extensions | extension list | storage section 6.6, see below |
 
-Extension type 1 of a conversation is the group that this one replaces (section 8.10): its value is that group id, 32 bytes. Another length is `malformed`. A reader shows the lines of both as one conversation, and of a chain all of them, and skips an id that the index does not hold or that leads back to the same conversation. The type is optional, so that a reader that does not know it shows two conversations and loses nothing.
+A conversation has three extensions. Each is optional, so a reader that does not know it skips it and loses no line. Another length is `malformed`.
+
+| Type | Value | When it is there |
+|---|---|---|
+| 1 | group id, `bytes[32]` | the group whose place this one took (section 8.10), if the device shows the lines of both as one conversation |
+| 3 | account, `bytes[16]` | who leads the group, if the device knows somebody |
+| 5 | request, `bytes[16]` | the request to work together that the messages are about (section 7.9) |
+
+- **Type 1** makes a reader show the lines of both as one conversation, and of a chain all of them. It skips an id that the index does not hold, and one that leads back to the same conversation. A device MUST write it only while the account can go on in the replacement, or in a later one of the chain: that one is open on the device, or the device fell behind in it, refused a commit or a welcome of it, or has it from a backup. A group in which nobody else is and nobody is still to come counts as over; a thread does not. A device MUST NOT write it for a replacement that waits for the answer of the person, or whose old conversation still works on the device. A restore would otherwise close a group in which others go on. The index also names a group without a message if it stands in such a chain.
+- **Types 3 and 5** count for a group only. A reader skips them in a direct chat. The leader is what this device wrote about itself. It decides what the app offers, and the hub still decides what goes through (section 7.6). If a welcome or the hub names another leader or request, or none, that counts.
 
 A part reference is the content id of the sealed part (`bytes[33]`), its key (`bytes[32]`) and the length of the sealed part in bytes (`u32`, at most 1 MiB).
 
@@ -979,6 +996,8 @@ Decisions:
 - **The index of a revoked device counts.** What a person restores is most often the history of a phone that is gone. So a thief who holds a signed-in device can leave false messages in its backup, as they can in the conversations themselves.
 - **At most 512 KiB**, the limit of every envelope. That is room for 7500 full parts, millions of messages. Rejected: a larger limit for this one structure, which every reader of envelopes would have to know.
 - **No sign that a newer index exists.** The hub can hand out an old one. The app says up to when the messages go, from written at. A new device has nobody else to ask.
+- **The leader and the request are in the index.** A device that starts a group in the place of a restored one gets no welcome that says who leads, and would take the messages about a request for an ordinary group. Rejected: the hub names the leader in its answer to a creation. That says nothing of the request, and the account knew both.
+- **Who was left out and who is missing are not in the index.** The welcome into the new group says the first again, and the id of that group proves it. The second would be out of date.
 - **The kind and the name of a group are in the index.** A group that all others but one left would otherwise come back as a direct chat with that one, and every group without its name. Both lie inside the sealed index, so the hub learns neither. Rejected: a message with the name in a part, since the lines of a conversation are its messages, and a device may have joined after the name was sent.
 - **The hub learns** which backup key an index is sealed to, its size, and the parts, which the device names beside it so that the hub keeps them. It does not learn which conversations are in it.
 
@@ -1024,6 +1043,12 @@ A new device that has the phrase lists the indexes, opens those it can, loads th
 ### 11.6 What a restored device can read
 
 A restored device reads the history the backup contains. It cannot read what was sent between the backup and its return, because it does not hold the keys of those epochs. It certifies a new MLS signing key, publishes key packages, and waits to be added to its conversations (section 7.7). If nobody adds it, because the others lost their devices too, the person starts a replacement group (section 8.10). Until then it shows them as restored and sends nothing: it is no member, and the hub refuses its messages.
+
+If the index says that one conversation took the place of another, the person already went on in the newer one. The restored device goes on in that one without a question, once a member adds it. The older one stays over on the device, also if a member adds the device there first, and also if it would work. If the older one works on the device already, or is over there because everybody else went, the device asks as section 8.10 says. If this account left the older one there, the device leaves the newer one too, without a question.
+
+A known limit: the newer one can end after the backup was written, while others still use the older one. If a member then adds the restored device to the older one, its messages arrive, but the person cannot answer there. The device cannot learn from the hub that the newer one ended: `not_a_member` is also the answer to a device that nobody added yet. A device whose index named the pair writes another backup when that changes, so this happens only if it did not come back after the end, or has the newer one only from a backup itself.
+
+Decision: the order in which members add the device changes nothing. Rejected alternative: to go on wherever it is added first. The person would see one conversation or two by chance, and could write where their other devices read nothing.
 
 ## 12. Reporting abuse
 
@@ -1326,7 +1351,7 @@ Each step is small enough for one change and states what it needs from the ones 
    1. **The core and the hub.** Done. `ws_mls::Messenger` starts a group with several accounts, joins one, and makes the commits that bring an account in (`invite`) and take one out (`expel`), and the message with the group's name. The hub keeps the founder and who left, and refuses by sections 7.4 and 7.6.
    2. **The client.** Done. `Messages` in `packages/crypto` starts and changes groups, tells the members the name again after somebody came, and keeps the rules for blocks of section 7.2.
    3. **The screens.** Done, behind the constant of step 7.
-   4. **The way out of a broken group** (sections 7.7, 8.9 and 8.10). In parts, each needs the ones before it: `lost` and `waiting` in the hub, done (`crates/modules/messaging/README.md`); a lost device comes back, done in the client (`packages/crypto/README.md`), and the core needed no change. The creation that names the group it replaces, the end of the old group, and reports and attachments across a replacement, in the hub: done, with no client that starts one or follows one. The notice to whom it leaves out, and whose commit a device refused (section 8.9): in the core, and no app shows either yet. The start and the join: in the core. Not built: following, asking and one conversation in the client; the screens; the extension of the backup index.
+   4. **The way out of a broken group** (sections 7.7, 8.9 and 8.10). In parts, each needs the ones before it: `lost` and `waiting` in the hub, done (`crates/modules/messaging/README.md`); a lost device comes back, done in the client (`packages/crypto/README.md`), and the core needed no change. The creation that names the group it replaces, the end of the old group, and reports and attachments across a replacement, in the hub: done. The notice to whom it leaves out, and whose commit a device refused (section 8.9): done in the client. Starting, following and asking: done in the client (`packages/crypto/README.md`) and in the app, behind the constant of step 7 (`apps/mobile/README.md`). The extensions of the backup index (section 11.3): done in the core, in the client and in the app.
    5. **The thread of a collaboration** (section 7.9). Done in the hub, in the client core and in the app, behind the switches for messages and for working together.
 
 9. **Attachments.** Photos. Needs: step 6. In parts: the grant, the leases and their end in the hub, done (`crates/modules/media/README.md`, "Attachments of private messages"); the seal, the reference and the upload in the client, done (`ws_protocol::message`, `Messages.sendPhoto`, `uploadPhotos` and `openPhoto`); the photo in the app, in direct chats and groups, done (`apps/mobile/README.md`); a reported message with a photo in the hub, done (section 18, item 3, and `crates/modules/moderation/README.md`, "The photo of a message"), and in the report form, the staff app and the statement, done (`apps/admin/README.md`).

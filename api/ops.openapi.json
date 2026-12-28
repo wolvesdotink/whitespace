@@ -488,6 +488,16 @@
           "status"
         ],
         "properties": {
+          "accounts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The accounts that caused the problem, as 32 lowercase hex digits each.\nAn extension member in the sense of RFC 9457. The messaging module sets\nit with `not_reachable` and `account_left`, so that a client can do\nwithout them."
+          },
           "block": {
             "type": [
               "integer",

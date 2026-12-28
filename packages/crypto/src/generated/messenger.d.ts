@@ -30,6 +30,11 @@ export class Messenger {
      */
     accounts(conversation: string): string[];
     /**
+     * The account whose device added this one, as
+     * `ws_mls::Messenger::added_by` says it.
+     */
+    addedBy(conversation: string): string | undefined;
+    /**
      * Takes the hub's answer to the [`request`](Self::request): the code of
      * its refusal, or `None`.
      */
@@ -268,8 +273,10 @@ export class Messenger {
      * The payload of the index of a backup, for
      * [`Session::seal_backup`](crate::Session::seal_backup): JSON with the
      * `account`, `written_at`, `conversations` and `parts`. A conversation is
-     * its `id` and either the account it is `with` or a `group` with a `name`
-     * and the `others`. A part is a `content_id`, a `key` and a `size`.
+     * its `id`, either the account it is `with` or a `group` with a `name` and
+     * the `others`, and the group that it `replaces` if the device shows both
+     * as one. A group can have a `founder` and a `thread`. A part is a
+     * `content_id`, a `key` and a `size`.
      *
      * # Errors
      *
@@ -287,6 +294,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_messenger_free: (a: number, b: number) => void;
     readonly messenger_accounts: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly messenger_addedBy: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_answered: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly messenger_attach: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: bigint) => [number, number, number, number];
     readonly messenger_blamed: (a: number, b: number, c: number) => [number, number, number, number];

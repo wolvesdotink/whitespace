@@ -417,6 +417,11 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_method_messenger_added_by": {
+      args: [FfiType.Handle, FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_method_messenger_answered": {
       args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.RustBuffer,
@@ -1058,6 +1063,11 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_ffi_checksum_method_messenger_accounts": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_messenger_added_by": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -1737,6 +1747,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_exportrequest_body(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_constructor_messenger_open(session: bigint, names: Uint8Array, values: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_messenger_accounts(uniffiSelf: bigint, conversation: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_messenger_added_by(uniffiSelf: bigint, conversation: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_answered(uniffiSelf: bigint, conversation: Uint8Array, refusal: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_attach(uniffiSelf: bigint, conversation: Uint8Array, message: Uint8Array, photo: Uint8Array, caption: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_blamed(uniffiSelf: bigint, conversation: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -1866,6 +1877,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_exportrequest_body(): number;
     uniffi_ws_ffi_checksum_constructor_messenger_open(): number;
     uniffi_ws_ffi_checksum_method_messenger_accounts(): number;
+    uniffi_ws_ffi_checksum_method_messenger_added_by(): number;
     uniffi_ws_ffi_checksum_method_messenger_answered(): number;
     uniffi_ws_ffi_checksum_method_messenger_attach(): number;
     uniffi_ws_ffi_checksum_method_messenger_blamed(): number;
