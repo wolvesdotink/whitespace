@@ -5,8 +5,10 @@ import {
   ApiRedirectError,
   ApiResponseError,
 } from "@whitespace/api-client";
+import type { StaffOpsClient } from "@whitespace/crypto";
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
+import { type Loads, loadSaid, readLoads, type ServerLoad } from "../infra/load";
 import {
   type OpsProgram,
   programLines,
@@ -277,6 +279,115 @@ test.each<[string, Record<string, unknown>, string, boolean, string | undefined]
     expect(intl.de.formatMessage({ id: "infra.reboot.end.error" }, { code })).toContain(code);
   }
 });
+
+// --- Load ---
+
+/** The end of the 24 hours, a month after `server()` was created. */
+const UNTIL = Date.parse("2026-12-21T12:00:00Z") / 1000;
+const HOUR = 3600;
+
+function load(measured: Partial<ServerLoad["measured"]> = {}): ServerLoad {
+  return {
+    until: UNTIL,
+    measured: {
+      hours: 24,
+      average_cores: 0.4166,
+      busiest_cores: 1.5,
+      busiest_from: UNTIL - 3 * HOUR,
+      sent_bytes: 4_320_000_000,
+      ...measured,
+    },
+  };
+}
+
+const none: ServerLoad = { until: UNTIL, measured: null };
+
+/** What the entry of `shown` says once its load `read` is here, with plain spaces before AM and PM. */
+function saidOf(locale: "en" | "de", shown: OpsServer, loads: Loads): string[] {
+  return loadSaid(intl[locale], shown, loads).map((line) => line.replaceAll("\u202F", " "));
+}
+const WINDOW = "Load in the 24 hours until Dec 21, 2026, 12:00 PM";
+const CORES =
+  "Busy cores, of 2: 0.42 on average, 1.5 in the busiest hour, from 9:00 AM to 10:00 AM";
+const SENT = "Sent over the public interface: 4.32 GB";
+
+test.each<[string, Partial<OpsServer>, ServerLoad, (string | RegExp)[]]>([
+  ["a whole day", {}, load(), [WINDOW, CORES, SENT]],
+  [
+    "almost nothing to do",
+    {},
+    load({ average_cores: 0.0031, busiest_cores: 0.0044, sent_bytes: 1234 }),
+    [WINDOW, /: 0\.0031 on average, 0\.0044 in/, "Sent over the public interface: 0.00123 MB"],
+  ],
+  [
+    "gaps in the day",
+    {},
+    load({ hours: 1 }),
+    [WINDOW, CORES, SENT, /^The numbers cover 1 hour of these 24\./],
+  ],
+  [
+    "a creation within the day",
+    { created: UNTIL - 5 * HOUR },
+    load({ hours: 5 }),
+    [WINDOW, CORES, SENT, /^The server was created within .* cover 5 hours of them\.$/],
+  ],
+  ["been off since", { status: "off" }, load(), [WINDOW, CORES, SENT, /^The server is off now/]],
+  ["no number", {}, none, [WINDOW, /^The provider has no numbers .* not off\. Look/]],
+  ["no number and is off", { status: "off" }, none, [WINDOW, /no numbers .* is off now\.$/]],
+  [
+    "no number and is new",
+    { created: UNTIL - HOUR + 1, status: "initializing" },
+    none,
+    [WINDOW, /^No numbers yet/],
+  ],
+])("the load of a server that has %s says so", (_, about, read, lines) => {
+  const shown = { ...server("example", "hub"), ...about };
+  const loads: Loads = { reading: false, read: new Map([[shown.id, read]]), ended: null };
+  expect(saidOf("en", shown, loads)).toEqual(
+    lines.map((line) => (typeof line === "string" ? line : expect.stringMatching(line))),
+  );
+  expect(saidOf("de", shown, loads)).toHaveLength(lines.length);
+});
+
+const lost = new ApiNetworkError(false);
+const forbidden = problem(403, "missing_permission");
+const unusable = problem(502, "provider_answer_unusable", waits);
+const unavailable = problem(502, "provider_unavailable", waits);
+
+test.each<[string, ApiError, ApiError | null, unknown]>([
+  ["is of a server that is gone", problem(404, "server_not_found"), null, /^No load: the provider/],
+  ["cannot be used", unusable, null, /^The provider's answer cannot be used/],
+  ["met a provider that is down", unavailable, unavailable, undefined],
+  ["got no answer from the service", lost, lost, undefined],
+  ["the role no longer allows", forbidden, forbidden, undefined],
+])(
+  "after a load that %s, the next server is read only if it can fare better",
+  async (_, error, ended, sentence) => {
+    const servers = [1, 2, 3].map((id) => ({ ...server("example", "hub"), id }));
+    const asked: number[] = [];
+    const shown: Loads[] = [];
+    const ops: Pick<StaffOpsClient, "load"> = {
+      load: async (id) => {
+        asked.push(id);
+        if (id === 2) return { ok: false, error };
+        return { ok: true, status: 200, data: load(), headers: new Headers() };
+      },
+    };
+    const signal = new AbortController().signal;
+    expect(await readLoads(ops, servers, signal, (loads) => shown.push(loads))).toEqual(ended);
+
+    expect(asked).toEqual(ended === null ? [1, 2, 3] : [1, 2]);
+    const said = (loads: Loads | undefined) =>
+      servers.map((one) => (loads === undefined ? undefined : saidOf("en", one, loads)[0]));
+    expect(said(shown.at(0))).toEqual([WINDOW, "Reading the load", "Reading the load"]);
+    const rest = ended === null ? WINDOW : undefined;
+    expect(said(shown.at(-1))).toEqual([
+      WINDOW,
+      sentence instanceof RegExp ? expect.stringMatching(sentence) : undefined,
+      rest,
+    ]);
+  },
+);
 
 // --- Volumes ---
 

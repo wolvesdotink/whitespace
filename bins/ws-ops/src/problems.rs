@@ -86,7 +86,8 @@ impl Code {
 }
 
 /// Why the service took no action on a server, as the `code` of its
-/// problem, where a read has no such reason.
+/// problem, where a read of a list has no such reason. A read of the load
+/// answers `server_not_found` too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionCode {
     /// The service only shows the servers: `WS_OPS_ACTIONS` is off.

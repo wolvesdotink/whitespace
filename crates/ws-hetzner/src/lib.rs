@@ -4,15 +4,19 @@
 //! to reboot one server gracefully, through
 //! `POST /v1/servers/{id}/actions/reboot`, and answers the [`Action`]; and
 //! reads such a reboot again by its action's id, through
-//! `GET /v1/actions/{id}`, and answers the [`Reboot`].
+//! `GET /v1/actions/{id}`, and answers the [`Reboot`]; and reads what one
+//! server was busy with over a day, through `GET /v1/servers/{id}/metrics`,
+//! and answers it as [`LoadHour`]s.
 //!
 //! # What leaves the service
 //!
 //! One `GET {base}/servers?sort=id:asc&page={n}&per_page=50` or
 //! `GET {base}/volumes?sort=id:asc&page={n}&per_page=50` per page,
-//! one `POST {base}/servers/{id}/actions/reboot` without a body, or one
-//! `GET {base}/actions/{id}`, on a new connection, with the [`Token`] in
-//! the `Authorization` header and nothing else of ours. The client follows no redirect, so the token reaches only
+//! one `POST {base}/servers/{id}/actions/reboot` without a body, one
+//! `GET {base}/actions/{id}`, or one `GET {base}/servers/{id}/metrics` with
+//! `type=cpu,network`, the day's start and end and a step, on a new
+//! connection, with the [`Token`] in the `Authorization` header and nothing
+//! else of ours. The client follows no redirect, so the token reaches only
 //! the host of the base it was built with. With an `https` base it speaks
 //! TLS 1.3 only, checks the certificate against the system's roots, and
 //! offers the hybrid key exchange X25519MLKEM768 first. The provider's
@@ -25,7 +29,9 @@
 //! range, counts as a page, and only a `201` of at most [`MAX_ACTION_LEN`]
 //! bytes that names a reboot of the server asked for counts as an action,
 //! and only a `200` of at most [`MAX_ACTION_LEN`] bytes that names the
-//! action asked for counts as a read of it; unknown fields are ignored and
+//! action asked for counts as a read of it, and only a `200` of at most
+//! [`MAX_METRICS_LEN`] bytes whose samples are numbers in range or gaps
+//! counts as a load; unknown fields are ignored and
 //! an unknown status becomes [`Status::Unrecognised`] or
 //! [`ActionStatus::Unrecognised`]. Everything else is an [`Error`] from a closed
 //! set, so nothing the provider wrote reaches an error or a log line. The
@@ -53,6 +59,7 @@
     )
 )]
 
+mod metrics;
 mod model;
 mod wire;
 
@@ -67,14 +74,16 @@ use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Request, Uri};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
-use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use time::{OffsetDateTime, UtcOffset};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 
 pub use crate::model::{
-    Action, ActionStatus, Location, Reboot, Server, ServerType, Status, Volume, VolumeStatus,
+    Action, ActionStatus, LoadHour, Location, Reboot, Server, ServerType, Status, Volume,
+    VolumeStatus,
 };
 use crate::wire::{Paged, refusal};
 
@@ -99,6 +108,18 @@ pub const MAX_ACTION_LEN: usize = 64 * 1024;
 /// The longest code of a failed action the client hands on. The codes the
 /// API reference names, such as `action_failed`, take under 30 bytes.
 pub const MAX_CODE_LEN: usize = 64;
+
+/// The largest metrics body the client reads. The five series of `cpu` and
+/// `network` with 289 samples of some 40 bytes each take 60 KB, and with the
+/// most samples the API gives, 500, twice that.
+pub const MAX_METRICS_LEN: usize = 256 * 1024;
+
+/// The hours [`Hetzner::load`] reads.
+pub const LOAD_HOURS: u32 = 24;
+
+/// The seconds between two samples the client asks for: 288 a day, below
+/// the 500 the API allows, and twelve an hour.
+const LOAD_STEP_SECS: u32 = 300;
 
 /// Servers or volumes per page: the most the API allows (`per_page`, at most 50).
 const PER_PAGE: u32 = 50;
@@ -173,9 +194,9 @@ pub enum Error {
     /// that may only read, act on one.
     #[error("the API token may not do this")]
     Forbidden,
-    /// An action names a server the provider does not have (404), or a
-    /// read names an action it does not have (404) or one that is not a
-    /// reboot of one server.
+    /// An action or a read of the load names a server the provider does
+    /// not have (404), or a read names an action it does not have (404) or
+    /// one that is not a reboot of one server.
     #[error("Hetzner has no server or no reboot with this id")]
     NotFound,
     /// The provider takes no action on the server now (409, 412, 423): one
@@ -200,7 +221,8 @@ pub enum Error {
     /// The TLS handshake failed or the certificate was refused.
     #[error("no trusted connection to Hetzner could be set up")]
     Tls,
-    /// A page is larger than [`MAX_PAGE_LEN`].
+    /// A page is larger than [`MAX_PAGE_LEN`], or another answer than its
+    /// bound.
     #[error("a page of Hetzner's answer is too large")]
     TooLarge,
     /// The provider answered "next" past [`MAX_PAGES`].
@@ -222,8 +244,8 @@ pub enum Error {
     UnexpectedStatus(u16),
 }
 
-/// Reads the servers and volumes of one project, reboots a server, and
-/// reads a reboot again.
+/// Reads the servers and volumes of one project and the load of a server,
+/// reboots a server, and reads a reboot again.
 pub struct Hetzner {
     /// The host to connect to, an IPv6 address without brackets.
     host: String,
@@ -422,6 +444,44 @@ impl Hetzner {
             let (status, headers, body) = self.call(Method::GET, &path, MAX_ACTION_LEN).await?;
             match status {
                 200 => wire::parse_reboot(&body, action),
+                404 => Err(Error::NotFound),
+                other => Err(refusal(other, &headers, &body)),
+            }
+        })
+        .await
+    }
+
+    /// The load of `server` in the [`LOAD_HOURS`] hours from `from` on, by
+    /// rising time: the hours for which the provider has both the processor
+    /// and the traffic, each over at least half of the hour. An hour without
+    /// is left out and is no zero, so a server without numbers gives an
+    /// empty list. A sample counts for the hour that holds its time.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotFound`] for a server the provider does not have, the
+    /// other [`Error`]s as for [`Hetzner::servers`]. A sample that is no
+    /// number, negative or beyond any server is [`Error::Malformed`].
+    pub async fn load(
+        &self,
+        server: NonZeroU64,
+        from: OffsetDateTime,
+    ) -> Result<Vec<LoadHour>, Error> {
+        let rfc3339 = |at: OffsetDateTime| at.format(&Rfc3339).map_err(|_| Error::Malformed);
+        let from = from.to_offset(UtcOffset::UTC);
+        let until = from
+            .checked_add(time::Duration::hours(i64::from(LOAD_HOURS)))
+            .ok_or(Error::Malformed)?;
+        let path = format!(
+            "{}/servers/{server}/metrics?type=cpu,network&start={}&end={}&step={LOAD_STEP_SECS}",
+            self.prefix,
+            rfc3339(from)?,
+            rfc3339(until)?,
+        );
+        in_time(async {
+            let (status, headers, body) = self.call(Method::GET, &path, MAX_METRICS_LEN).await?;
+            match status {
+                200 => metrics::parse_load(&body, from),
                 404 => Err(Error::NotFound),
                 other => Err(refusal(other, &headers, &body)),
             }

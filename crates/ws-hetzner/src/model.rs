@@ -50,6 +50,17 @@ pub struct Reboot {
     pub error_code: Option<String>,
 }
 
+/// What one server did in one hour.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoadHour {
+    /// When the hour starts.
+    pub start: OffsetDateTime,
+    /// How many cores were busy on average: 1.5 is one and a half.
+    pub cores: f64,
+    /// The bytes sent over the public interface, from the mean rate.
+    pub sent_bytes: f64,
+}
+
 /// The status of an action, by the API's list, and one for a status this
 /// version does not know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

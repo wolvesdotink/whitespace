@@ -1,6 +1,6 @@
 //! ws-ops against a real database with the staff module's verifier and
 //! staff log, and a stand-in for the provider on 127.0.0.1: who gets the
-//! servers, who reboots one and reads how it ended, who is refused before
+//! servers and their load, who reboots one and reads how it ended, who is refused before
 //! the provider is asked, what each failure of the provider becomes, what
 //! the staff log holds, what a browser of the admin app may do, and the API
 //! document.
@@ -61,12 +61,20 @@ async fn provider(answers: Vec<Vec<u8>>) -> Provider {
 /// A stand-in that answers each connection only once `gate` has a permit,
 /// and is silent until then.
 async fn gated(answers: Vec<Vec<u8>>, gate: Arc<Semaphore>) -> Provider {
+    let mut answers = answers.into_iter();
+    serving(gate, move |_| answers.next()).await
+}
+
+/// A stand-in that answers each request head with what `reply` makes of it.
+async fn serving(
+    gate: Arc<Semaphore>,
+    mut reply: impl FnMut(&str) -> Option<Vec<u8>> + Send + 'static,
+) -> Provider {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     let asked = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&asked);
     tokio::spawn(async move {
-        let mut answers = answers.into_iter();
         loop {
             let (mut socket, _) = listener.accept().await.unwrap();
             count.fetch_add(1, Ordering::SeqCst);
@@ -79,7 +87,7 @@ async fn gated(answers: Vec<Vec<u8>>, gate: Arc<Semaphore>) -> Provider {
                 head.push(byte[0]);
             }
             let _open = gate.acquire().await.unwrap();
-            if let Some(answer) = answers.next() {
+            if let Some(answer) = reply(&String::from_utf8_lossy(&head)) {
                 let _ = socket.write_all(&answer).await;
             }
         }
@@ -373,7 +381,12 @@ async fn the_staff_check_refuses_before_the_provider_is_asked(pool: PgPool) {
     let provider = provider(Vec::new()).await;
     let ops = ops(&pool, &provider);
 
-    for path in ["/ops/servers", "/ops/volumes", "/ops/programs"] {
+    for path in [
+        "/ops/servers",
+        "/ops/volumes",
+        "/ops/programs",
+        "/ops/servers/4711/load",
+    ] {
         for (label, who, expected) in [
             ("unsigned", None, "401 not_staff"),
             ("a moderator", Some(&moderator), "403 missing_permission"),
@@ -865,6 +878,129 @@ async fn a_client_that_asks_again_and_again_costs_one_read_a_minute(pool: PgPool
         2,
         "one list, one read"
     );
+}
+
+/// A stand-in with the servers 4711 and 4712 that answers a read of the
+/// load with samples of `values`, one each five minutes from the start the
+/// request names, and any other server with a 404.
+async fn measuring(values: Vec<&'static str>) -> Provider {
+    let open = Arc::new(Semaphore::new(Semaphore::MAX_PERMITS));
+    serving(open, move |head| {
+        if !head.contains("/metrics?") {
+            return Some(declared_and_not());
+        }
+        if !head.contains("/servers/4711/") {
+            return Some(answer(404, "", ""));
+        }
+        let start = parameter(head, "start");
+        let samples = |values: &[&str]| {
+            let at = (start..).step_by(300);
+            json!({"values": at.zip(values).collect::<Vec<_>>()})
+        };
+        let body = json!({"metrics": {
+            "start": "", "end": "", "step": 300,
+            "time_series": {"cpu": samples(&values), "network.0.bandwidth.out": samples(&values)},
+        }});
+        Some(answer(200, "", &body.to_string()))
+    })
+    .await
+}
+
+/// The time that the query parameter `name` of a request `head` holds.
+fn parameter(head: &str, name: &str) -> i64 {
+    let (_, value) = head.split_once(&format!("{name}=")).unwrap();
+    let (value, _) = value.split_once(['&', ' ']).unwrap();
+    time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
+        .unwrap()
+        .unix_timestamp()
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_operator_reads_the_load_of_a_server_from_one_read_a_minute(pool: PgPool) {
+    let hub = hub(&pool).await;
+    let owner = owner(&pool).await;
+    let operator = member(&hub, &owner, "operator").await;
+    // Two hours with numbers, the second the busier, and none after.
+    let values = [["50"; 12], ["150"; 12]].concat();
+    let provider = measuring(values).await;
+    let ops = ops(&pool, &provider);
+    let logged = entries(&pool).await;
+
+    for _ in 0..3 {
+        let (status, _, mut body) = call(&ops, &operator, "GET", "/ops/servers/4711/load").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let until = body["until"].as_i64().unwrap();
+        assert_eq!(until % 3600, 0, "a full hour");
+        let day_before = until - 24 * 3600;
+        assert_eq!(
+            body["measured"].take(),
+            json!({"hours": 2, "average_cores": 1.0, "busiest_cores": 1.5,
+                   "busiest_from": day_before + 3600, "sent_bytes": 720_000.0}),
+        );
+    }
+    let asked = || provider.asked.load(Ordering::SeqCst);
+    assert_eq!(asked(), 2, "one list, one load");
+    // Each server has a read of its own, also one nobody declared.
+    for _ in 0..2 {
+        let (status, headers, body) = call(&ops, &operator, "GET", "/ops/servers/4712/load").await;
+        assert_eq!(
+            (status, &body["code"]),
+            (StatusCode::NOT_FOUND, &json!("server_not_found"))
+        );
+        assert!(!headers.contains_key("retry-after"));
+    }
+    assert_eq!(asked(), 3, "gone at the provider, kept too");
+    assert_eq!(entries(&pool).await, logged, "a read logs nothing");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_load_without_numbers_is_null_and_a_failure_has_its_code(pool: PgPool) {
+    let hub = hub(&pool).await;
+    let owner = owner(&pool).await;
+    let operator = member(&hub, &owner, "operator").await;
+    let load = "/ops/servers/4711/load";
+
+    let silent = measuring(vec!["NaN"; 288]).await;
+    let (status, _, body) = call(&ops(&pool, &silent), &operator, "GET", load).await;
+    assert_eq!((status, &body["measured"]), (StatusCode::OK, &Value::Null));
+
+    let fail = |status| Some(answer(status, "", ""));
+    for (label, path, reply, expected, asked) in [
+        (
+            "not an id",
+            "/ops/servers/abc/load",
+            None,
+            "404 server_not_found",
+            0,
+        ),
+        (
+            "a server not listed",
+            "/ops/servers/9/load",
+            None,
+            "404 server_not_found",
+            1,
+        ),
+        ("token forbidden", load, fail(403), "502 token_refused", 2),
+        ("down", load, fail(503), "502 provider_unavailable", 2),
+        (
+            "no metrics",
+            load,
+            fail(200),
+            "502 provider_answer_unusable",
+            2,
+        ),
+    ] {
+        let provider = provider([declared_and_not()].into_iter().chain(reply).collect()).await;
+        let ops = ops(&pool, &provider);
+        for _ in 0..2 {
+            let (status, headers, body) = call(&ops, &operator, "GET", path).await;
+            let code = body["code"].as_str().unwrap_or_default();
+            assert_eq!(format!("{} {code}", status.as_u16()), expected, "{label}");
+            let retry = headers.contains_key("retry-after");
+            assert_eq!(retry, expected.starts_with("502"), "{label}");
+        }
+        assert_eq!(provider.asked.load(Ordering::SeqCst), asked, "{label}");
+    }
 }
 
 #[sqlx::test(migrations = false)]

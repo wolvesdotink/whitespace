@@ -1626,17 +1626,30 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
 
   // The member, an owner, reads the servers from the operations service,
   // whose stand-in for the provider lists one server that the declared
-  // infrastructure made and one it did not.
+  // infrastructure made and one it did not, and has the load of the first.
   await link(page, en["infra.title"]).click();
   await expect(heading(page, en["infra.title"])).toBeVisible();
   await expect(page.getByText(en["infra.age"])).toBeVisible();
   const servers = page.getByTestId("servers").getByRole("listitem");
   const made = "Status: runningType cpx22: 2 cores, 4 GB memory, 80 GB disk";
   const placed = "Location fsn1, country DECreated Nov 2, 2026, 9:30 AM";
-  await expect(servers).toHaveText([
-    `example-hub-1${made}${placed}For service example, role hub${en["infra.reboot"]}`,
-    `made-by-hand${made.replace("running", "off")}${placed}${en["infra.unlabelled"]}${en["infra.reboot.undeclared"]}`,
-  ]);
+  // The day of the load ends with the last full hour, so its times are not said here.
+  const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const day = "Load in the 24 hours until .+";
+  const busy = "0\\.16 on average, 1\\.5 in the busiest hour, from .+ to .+";
+  const sent = "Sent over the public interface: 4\\.32 GB";
+  const serverEntries = (declared: string, byHand: string) => [
+    new RegExp(
+      `^${literal(`example-hub-1${made}${placed}For service example, role hub`)}${day}Busy cores, of 2: ${busy}${sent}${literal(declared)}$`,
+    ),
+    new RegExp(
+      `^${literal(`made-by-hand${made.replace("running", "off")}${placed}${en["infra.unlabelled"]}`)}${day}${literal(en["infra.load.none_off"] + byHand)}$`,
+    ),
+  ];
+  await expect(servers).toHaveText(
+    serverEntries(en["infra.reboot"], en["infra.reboot.undeclared"]),
+  );
+  await expect(page.getByText(en["infra.load.about"])).toBeVisible();
   await expect(page.getByRole("heading", { name: "made-by-hand", level: 2 })).toBeVisible();
   // The volumes list shows the one volume of the stand-in, attached to the declared server by name.
   const volumes = page.getByTestId("volumes").getByRole("listitem");
@@ -1687,15 +1700,20 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
   await expect(checkReboot).toBeFocused();
   await expect(servers.first()).toContainText(en["infra.reboot.end.success"]);
   await checkStep(page, "reboot checked", shoot);
-  // The service gets the reads of its three lists, signed, on opening and
-  // on "Read again", the reboot, and the read of the action the reboot answered.
+  // The service gets the reads of its three lists and of the load of each
+  // server, signed, on opening and on "Read again", the reboot, and the read
+  // of the action the reboot answered.
   expect(opsSent).toEqual([
     { line: "GET /ops/servers", signed: true },
     { line: "GET /ops/volumes", signed: true },
     { line: "GET /ops/programs", signed: true },
+    { line: "GET /ops/servers/4711/load", signed: true },
+    { line: "GET /ops/servers/4712/load", signed: true },
     { line: "GET /ops/servers", signed: true },
     { line: "GET /ops/volumes", signed: true },
     { line: "GET /ops/programs", signed: true },
+    { line: "GET /ops/servers/4711/load", signed: true },
+    { line: "GET /ops/servers/4712/load", signed: true },
     { line: "POST /ops/servers/4711/reboot", signed: true },
     { line: "GET /ops/servers/4711/reboot/13", signed: true },
   ]);
@@ -1707,10 +1725,7 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
   });
   await readAgain.click();
   await expect(page.getByText(en["infra.reboot.actions_off"])).toBeVisible();
-  await expect(servers).toHaveText([
-    `example-hub-1${made}${placed}For service example, role hub`,
-    `made-by-hand${made.replace("running", "off")}${placed}${en["infra.unlabelled"]}`,
-  ]);
+  await expect(servers).toHaveText(serverEntries("", ""));
   await expect(page.getByRole("button", { name: /reboot/i })).toHaveCount(0);
   await checkStep(page, "infrastructure without actions", shoot);
   await page.unroute(`${admin.opsUrl}/ops/servers`);
@@ -1882,8 +1897,8 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
     [],
     [],
   ]);
-  // Nothing went to the service after the three reads of each list, the reboot and its read.
-  expect(opsSent).toHaveLength(11);
+  // Nothing went to the service after the three reads of each list and load, the reboot and its read.
+  expect(opsSent).toHaveLength(17);
   expect(unsigned()).toEqual([]);
   expect(violations).toEqual([]);
 });

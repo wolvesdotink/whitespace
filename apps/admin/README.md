@@ -209,15 +209,28 @@ An owner (`manage_staff`) publishes the year with `POST /moderation/transparency
 
 ## Infrastructure
 
-The section lists the project's servers and volumes and the hub's programs from the operations service (`bins/ws-ops`, see its README), each in the service's order. It reads the three when it opens and on "Read again", never on a timer, and one sentence says that the servers and volumes can be up to a minute old. A failure of one read does not hide the other lists.
+The section lists the project's servers and volumes and the hub's programs from the operations service (`bins/ws-ops`, see its README), each in the service's order. It reads the three, and then the load of each server, when it opens and on "Read again", never on a timer, and one sentence says that the servers and volumes can be up to a minute old. A failure of one read does not hide the other lists.
 
 Each server and volume stands under a heading of its name and says its status in a word (one the service does not know says so and to look at the provider), what it is, its location, when it was created, and what it is for, from the labels `service` and `role` that `infra/` sets; without either it says that the declared infrastructure did not make it. A volume also says whether deletion is protected and where it is attached: the server's name if the servers' list holds it, else its id, which the page calls unknown only once that list was read. Every string of the answer is shown as a case's text is (below, "Shown as text").
 
+### The load of a server
+
+Each server's entry says how many of its cores were busy in its last 24 full hours, on average and in the busiest hour, when that hour was, and how much the server sent. Two digits that count, so a server that is almost idle shows no zero. Above the list one sentence says that memory and disks are not in it, since the provider does not measure how full they are, and that `check.sh` reports a disk above 80 percent.
+
+A server without numbers gets a sentence and never a zero: it is newer than a full hour, or it is off, or neither, and then the page says to look at the provider. Where numbers cover a part of the day only, the entry says how many hours, and whether the server was created within the day. A server that is off and has numbers says that a low one can mean that it did not run. The page takes the reason only from the list, the time of creation and the status, and does not claim more.
+
+The page asks for one load after another, so it holds one of the eight places of the service for them, and shows each as it comes. An answer that cannot be used, or a server that is gone, says so in that server's entry, and the next is asked for. Any other failure would meet the next server too: it ends the reads and shows once above the list. Rejected: a chart of the hours. The two numbers answer whether a server is too small, and a chart needs a table beside it for whoever does not see it.
+
+### The programs
+
 Each program stands under its name and says whether it runs, its server, its version and when it started; one that has not reported for more than three minutes says when it was last seen. A version packed from files nobody committed says so. One sentence above the list says whether all programs that run have the same version, which is what an operator looks for after an update. Rejected: marking the program that is behind, since a version does not tell which of two is the wanted one.
+
+### What it sends
 
 | What | When | What it tells the service |
 | --- | --- | --- |
 | The servers, `GET /ops/servers`, signed | the section opens, and each "Read again" | that this member read the list, and when |
+| The load of each server in the list, `GET /ops/servers/{id}/load`, signed | the section opens, and each "Read again" | that this member read the load, and when |
 | The volumes, `GET /ops/volumes`, signed | the section opens, and each "Read again" | that this member read the list, and when |
 | The programs, `GET /ops/programs`, signed | the section opens, and each "Read again" | that this member read the list, and when |
 | A reboot, `POST /ops/servers/{id}/reboot`, signed | each confirmed question below | that this member asked to reboot that server, and when; the service writes it to the staff log |

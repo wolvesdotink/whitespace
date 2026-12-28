@@ -1,6 +1,6 @@
 # ws-hetzner
 
-Reads which servers and volumes a Hetzner Cloud project has, asks the provider to reboot a server, and reads such a reboot again. It is the first part of the service `ws-ops` that "Infrastructure in the admin app" in [docs/PLAN.md](../../docs/PLAN.md) describes: `ws-ops` holds the project's API token, and neither the hub nor a browser sees it. [bins/ws-ops](../../bins/ws-ops/README.md) uses it.
+Reads which servers and volumes a Hetzner Cloud project has and how busy a server was over a day, asks the provider to reboot a server, and reads such a reboot again. It is the first part of the service `ws-ops` that "Infrastructure in the admin app" in [docs/PLAN.md](../../docs/PLAN.md) describes: `ws-ops` holds the project's API token, and neither the hub nor a browser sees it. [bins/ws-ops](../../bins/ws-ops/README.md) uses it.
 
 `Hetzner::new(Token::new(secret)?)?.servers().await` returns the project's servers by rising id, or an `Error`, never part of a list; `volumes()` does the same for volumes. Both read `GET /v1/{servers,volumes}?sort=id:asc&page=N&per_page=50` on `https://api.hetzner.cloud`, on a new connection per page, until `meta.pagination.next_page` is null. A next page that is not the page after, or more than `MAX_PAGES` pages, is an error, so a provider that answers "next" for ever cannot keep the call in a loop.
 
@@ -21,6 +21,26 @@ A failure after the request left, such as `TimedOut`, `Unavailable` or `Malforme
 - `GET /v1/actions/{id}` answers 200 with `{"action": {"id", "command", "status", "progress", "started", "finished", "resources", "error"}}`, where `error` is null or `{"code", "message"}`, set if the action failed. The crate reads `id`, `command`, `status`, `resources` and the error's `code`.
 - The reference says neither how long an action stays readable nor which permission of a token the read needs: a 403 is `Forbidden`, and the other refusals map as for a read of servers.
 - The crate does not call `GET /v1/servers/{id}/actions/{action_id}`, which the reference marks deprecated since 30 April 2026.
+
+## The load of a server
+
+`load(id, from)` sends `GET /v1/servers/{id}/metrics?type=cpu,network&start=…&end=…&step=300`, for the `LOAD_HOURS` (24) hours from `from` on, with the same care: a new connection, no redirect, 30 seconds, `MAX_METRICS_LEN`. It returns a `LoadHour` for each hour that has numbers: when it starts, how many cores were busy on average, and the bytes sent over the public interface, the mean rate times 3600. Two series are read, `cpu` and `network.0.bandwidth.out`.
+
+**No zero stands for a gap.** `NaN`, an infinity, a missing sample and a missing series count for nothing. An hour is in the answer only if both series have samples for at least half of it, so a server without numbers gives an empty list. The caller says that in words. A sample that is negative, beyond any server or no number is `Malformed`, and so is a step below a second or above an hour.
+
+The reading is serde with a bound on the body and on each number, then one pass over the samples per hour. It cuts no bytes by hand, so it has no fuzz target.
+
+What the code assumes of the API, from its reference (`cloud.spec.json`, `info.version` 1.0.0, read on 2026-12-28), that **no real answer has confirmed**:
+
+- The shape: `{"metrics": {"start", "end", "step", "time_series": {name: {"values": [[Unix time, "number as text"]]}}}}`, for at most the last 30 days, with at most 500 samples a series.
+- `cpu` is in percent and 100 is one full core, so a server with two cores reaches 200. The reference says to divide by the number of cores for the whole. Read the other way, every number of cores would be too low.
+- `network.0.bandwidth.out` is in bytes a second, of the public interface alone. Whether what the private network carries is in it, the reference leaves open.
+
+What the reference does not say, and what the code does until a real server has shown it:
+
+- What a new server, or one that is off, gives: no series, no samples, `NaN` or zeros. The first three end as "no numbers". Zeros would be taken as measured.
+- Whether a sample stands for the seconds before or after its time. The code counts it for the hour that holds its time, which moves at most one sample of twelve.
+- Whether the provider keeps the step asked for. The code takes the step the answer names.
 
 ## A list that changes while it is read
 
@@ -77,6 +97,8 @@ Building aws-lc-sys compiles C with the system's C compiler; it needs no cmake o
 | A reboot's answer | Must name `reboot_server` and the server asked for, or it is `Malformed` | Taking any `201`: an answer that names another action or server is not the one asked for |
 | A read of an action | Must be a `reboot_server` of one server, or it is `NotFound` | Handing on any action: the provider answers every action of the project, of any resource and command. `Malformed` for another action: the provider kept its API, it is the action that is not one the crate reads |
 | A failed action's code | Handed on if it has the form of a code; the message never | The message: it is text from strangers. Any code: a provider's long or odd string would reach a screen |
+| What the load answers | The hours, each with both numbers or not at all | A day's mean: the busiest hour would be lost. Each series with gaps of its own: a caller would need a sentence for each mix, and both come from one place at the provider |
+| The day of a load | The caller names its start | The crate reads the clock: a test would need one too |
 | Connections | One per page; a project of the size `infra/` declares fits on one page | Keeping the connection for the next page: less code to get wrong for a gain only large projects see |
 | A volume's server | From `assignee` | From `server`: it carries the same id, but the reference deprecates it for `assignee` |
 | A volume assigned to something other than a server | Not attached | `Malformed`: a type the provider adds later would break every read |
@@ -84,4 +106,4 @@ Building aws-lc-sys compiles C with the system's C compiler; it needs no cmake o
 
 ## Not here
 
-Each is a later change: networks, firewalls, load balancers, prices and metrics; any action on a volume (resize, attach, detach, protect, delete); snapshots and backups; every call that changes something at the provider but the graceful reboot. `ws-ops` keeps the last answer for a minute; the crate keeps nothing. The token is not wiped from memory when the client is dropped: `hyper`'s header value cannot be wiped.
+Each is a later change: networks, firewalls, load balancers and prices; the metrics of the disks, which count operations and not how full a disk is; any action on a volume (resize, attach, detach, protect, delete); snapshots and backups; every call that changes something at the provider but the graceful reboot. `ws-ops` keeps the last answer for a minute; the crate keeps nothing. The token is not wiped from memory when the client is dropped: `hyper`'s header value cannot be wiped.
