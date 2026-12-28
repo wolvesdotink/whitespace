@@ -291,14 +291,14 @@ pub(crate) async fn remove_push(
 }
 
 /// Marks every target of `account` to be woken, except that of the device
-/// `except` and those of revoked devices. A redelivery can wake a device
+/// `except`, if given, and those of revoked devices. A redelivery can wake a device
 /// once more, never once less. It takes the place of a wake-up for news or a
 /// message, and does not wait for the next try of one. It locks the rows in the order of
 /// [`register_push`].
 pub(crate) async fn mark(
     pool: &PgPool,
     account: &AccountId,
-    except: &KeyId,
+    except: Option<&KeyId>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE notifications.push_targets
@@ -308,11 +308,11 @@ pub(crate) async fn mark(
                                ELSE '-infinity' END
          WHERE device IN (
              SELECT device FROM notifications.push_targets
-             WHERE account = $1 AND device <> $2 AND NOT ending
+             WHERE account = $1 AND device IS DISTINCT FROM $2 AND NOT ending
              ORDER BY device FOR UPDATE)",
     )
     .bind(account.as_bytes().as_slice())
-    .bind(except.as_bytes().as_slice())
+    .bind(except.map(|key| key.as_bytes().as_slice()))
     .execute(pool)
     .await
     .map(drop)

@@ -3,9 +3,9 @@
 //! The hub and the worker each read the same settings, because each asks for
 //! itself whether a part is open. They have to say the same in both: a worker
 //! that thinks paid work is closed asks for no further month of a partnership,
-//! and one that thinks organisations have no voice sends a push for a mention
-//! nobody can read. So each program records what it opened, and the worker does
-//! not run beside a hub that opened something else.
+//! and one that thinks organisations have no voice passes the project of an
+//! account that ended to none of them. So each program records what it opened,
+//! and the worker does not run beside a hub that opened something else.
 
 use std::sync::Arc;
 use std::time::Duration;

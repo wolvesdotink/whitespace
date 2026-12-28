@@ -497,7 +497,7 @@ async fn voice_of(
         .admit_organisation(organisation)
         .map_err(Failure::RateLimited)?;
     let mut public = !new;
-    for pages in state.pages() {
+    for pages in state.open_pages() {
         public = public || pages.lock_public(conn, &organisation).await?;
     }
     if !public {

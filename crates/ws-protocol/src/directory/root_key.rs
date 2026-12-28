@@ -219,8 +219,15 @@ pub enum RootKeyStep {
 }
 
 impl RootKeyStep {
-    /// Verifies `bytes` with the root keys it names itself.
-    fn verify(
+    /// Verifies `bytes`, a root key change or a replacement of `account`, with
+    /// the root keys it names itself. The caller checks that the old one is
+    /// the root key it knows.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`SignedRootKeyChange::verify`], or for a replacement of
+    /// [`SignedRootKeyReplacement::verify`].
+    pub fn verify(
         bytes: &[u8],
         account: &AccountId,
         audience: &Audience,

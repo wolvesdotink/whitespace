@@ -144,9 +144,17 @@ Identity section 20.6 and directory section 8.7 hold the formats and the rules. 
 
 **A planned change** is signed by the old and the new root key, as a person's is (type code 20) **[code]**. It goes inside the request of a current owner, and lists voice keys where a person's lists devices. Followers see nothing of it.
 
-**A replacement after a loss** is signed by the new root key alone and has a type code of its own, 24. It also goes inside an owner's request, and the organisation's website shows the code of the new root key. It shows nothing about who held the old one, so each follower's app asks before it takes the new root key.
+**A replacement after a loss** is signed by the new root key alone and has a type code of its own, 24. It also goes inside an owner's request, and the organisation's website shows the code of the new root key, in a file or a DNS record of its own. The replacement shows nothing about who held the old one, so each follower's app asks before it takes the new root key.
 
 **After a thief.** Somebody with an owner's unlocked device can make a planned change A to a root key of their own. The owner's replacement B then names A as the change before it. From then on nothing that A's root key or the one before it signs counts for an app that took B, and an honest hub records nothing from them. What a dishonest hub can still do with an old revocation is in identity section 20.6. A late change by the thief fails: after B with `broken_chain`, and in place of B with `root_key_changed`. Test vectors hold both.
+
+**Only a website the hub has known for 14 days counts.** Whoever has an owner's unlocked device can name a website of their own for the organisation and prove it within a minute. So the hub notes since when it has known a website as the organisation's, and a younger one vouches for no root key. The time counts up to the last look that found the code. When an owner names another website, the hub keeps the note for 30 days from that look, so an owner who gets back in can name the old one again and use it at once, if it had its 14 days. The hub looks once a day. A website that lost its verification after two weeks without the code therefore has about 16 of the 30 days left. The note goes at once when the website shows the code of another organisation. The cost: an organisation that is new or changed its website is without a way back for two weeks. During that time a lost root key leaves the voice as it is, and whoever has a stolen one can be stopped only once the time is over.
+
+**One look a minute for each owner.** A look can take 21 seconds, so the hub starts one a minute for an account, and gives these looks places of their own beside the checks of websites. It counts the account and not the organisation, or a thief who is an owner too could keep the others from the way back.
+
+**A suspended owner replaces nothing**, as a suspended person changes nothing for an organisation. If they are the only owner, a stolen root key stays with the thief until the suspension ends, and for good if a moderator closed their account.
+
+**No help from staff.** An owner who lost the root key and cannot prove the website can close the organisation, and no more. The app is to say so where they start (step 19d), and what then becomes of the posts and the money.
 
 **No change, but another root key.** If the hub shows a follower another root key without a change that leads to it, the app refuses and says so, as for a person today, and never asks.
 
@@ -159,7 +167,12 @@ Identity section 20.6 and directory section 8.7 hold the formats and the rules. 
 | The app keeps the root key of the organisations a person follows or belongs to | Keeping none, as today: a dishonest hub waits for the next start, and the question below is worth nothing. Keeping those of everybody seen: a list of whom a person looked at | Owner |
 | Each follower agrees once after a replacement, to exactly the root key whose code they compared | Showing the new posts with a notice: whoever breaks into the hub could post as any organisation | Owner, question 3 |
 | The website shows the code of the new root key before the hub takes a replacement | The random code of today, which no reader can compare with anything | Owner, with question 2 |
-| A replacement holds at once | 14 days in which others can object: nobody could shut out a stolen device for as long, and the website is the second proof | Owner |
+| The code of the root key has a place of its own on the website | One file with both codes: the check of the verification would have to accept something beside its code | Owner |
+| The website counts only once the hub has known it as the organisation's for 14 days | Any website that verifies the organisation: a thief with an owner's device names their own | Owner |
+| The 14 days end at the last look that found the code, and count again if the organisation comes back within 30 days | Counting on while the website does not verify the organisation: a website it left long ago, which somebody else may own by now, would vouch for it at once. Starting anew each time: a thief who names another website costs the owners two weeks | Owner |
+| A replacement holds at once | A waiting time in which another owner can object: the honest owner would be kept out for as long as the thief, who already holds the voice key, and the website is the second proof | Owner |
+| Staff cannot replace a root key | A staff action for who lost the website too: one staff account could take over every organisation | Owner |
+| Every owner and admin gets a notification and a push that no setting turns off, with who made the change | Telling the owners alone: a thief can be the only owner left, and an admin then notices first | Owner |
 | A planned change is silent for followers | Telling them, which makes a precaution public | Owner |
 | A replacement asks for no signature of the voice key | Asking for one: it can be lost too, and former editors have it | Settled here |
 
@@ -432,7 +445,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 18 | App: posting as the organisation. **Built**, behind a switch of the build. **Opens the voice to users** once the operator sets `WS_OPEN_VOICES` | 9, 12, 13b, 15, 16, 17 | 600 |
 | 18b | Projects: an organisation names other members of its own to act for it in one project, as the plan says. **Built**: they do what an admin of the project may, and what binds or ends the organisation there stays with its owners and admins ("Whom an organisation names" in the [projects module](../../crates/modules/projects/README.md)) | 13b, 18 | 300 |
 | 19a | `root-change-core`: type code 24, the chain with it, the vectors. Then `root-change-client`: the client core and its bindings. **Built**: identity section 20.6, directory section 8.7 | 18 | 700 |
-| 19b | `root-change-hub`: the route for both, the website with the new code, the notification, races, the places kept free for replacements and the limit on voice keys | 17, 19a | 450 |
+| 19b | `root-change-hub`: the route for both, the website with the new code, the notification, races, the places kept free for replacements and the limit on voice keys. **Built**: "Another root key" in the README of the organisations module. The apps follow in 19c to 19e | 17, 19a | 450 |
 | 19c | `root-change-keys`: owners' and members' devices, and the root keys that the app keeps. Gives the stored viewer state a new name, because its pins can then hold a replacement (`packages/crypto/README.md`) | 19a | 450 |
 | 19d | `root-change-app`: the owner's screens, and the way to the posts a thief may have written | 19b, 19c | 450 |
 | 19e | `root-change-readers`: the question, and the line on the public page | 19b, 19c | 450 |
@@ -446,7 +459,7 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 
 | Place | Since step 2 | Changes in |
 |---|---|---|
-| Requests, sign-out, revocation, root key change and deletion by a voice key | Refused, as from an unknown key or account | 19b for the root key change |
+| Requests, sign-out, revocation, root key change and deletion by a voice key | Refused, as from an unknown key or account. A root key change comes in the request of an owner since step 19b | |
 | Sign-in with a recovery phrase | The lookup does not find an organisation's root key | |
 | Count of people, for costs and the operator | Left out | |
 | Usage of storage | Counted for the organisation since step 5, shown to its owners and admins in the app | |
@@ -461,7 +474,7 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Export and deletion by the operator without a signature | Answered as for an unknown account | |
 | Root key and key standing in the directory | Shown. A reader needs them to verify a post | |
 
-Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which the operator turns on with `WS_OPEN_VOICES`. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Following an organisation and the routes of step 4 ask for the same switch. The other routes that act for an organisation do not: they answer 404 because no organisation has an account. It has to be the same in the hub and in `ws-worker`, which does not run beside a hub that opened something else: without the switch the worker does not see the pages of organisations, and would send a push for a mention by one whose page is not public. The routes stay shut although a voice key alone can publish nothing, because an account is for good: until step 19 a lost or stolen root key cannot be replaced, and an organisation that lost its own could only be closed.
+Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which the operator turns on with `WS_OPEN_VOICES`. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Following an organisation and the routes of step 4 ask for the same switch. The other routes that act for an organisation do not: they answer 404 because no organisation has an account. It has to be the same in the hub and in `ws-worker`, which does not run beside a hub that opened something else: without the switch the worker passes the project of an account that ended to no organisation. **The switch keeps out what is new, and hides nothing.** A post or story that an organisation published goes with its page whether the switch is on or off. Rejected: leaving the pages of organisations out everywhere without it, as we did first. The hub then took an organisation for a person, and its posts stayed after a moderator had removed its page. The routes stay shut although a voice key alone can publish nothing, because an account is for good: until step 19 a lost or stolen root key cannot be replaced, and an organisation that lost its own could only be closed.
 
 ### Publishing a project
 
@@ -490,7 +503,7 @@ The plan also lets members draft posts together before verification. Drafts shar
 
 ## 6. Questions for the owner
 
-1. **May organisations start to post before a lost or stolen main key can be replaced (step 19)?** The main key is a secret on the owners' devices that proves who the organisation is. Until step 19, only our server keeps out a former owner who still has it. An organisation whose owners all lose their devices can go on posting, but can no longer lock out a stolen device. Recommendation: yes.
+1. **May organisations start to post before a lost or stolen main key can be replaced (step 19)?** The main key is a secret on the owners' devices that proves who the organisation is. Until step 19, only our server keeps out a former owner who still has it. An organisation whose owners all lose their devices can go on posting, but can no longer lock out a stolen device. Recommendation: no. The steps are being built, and an app from before step 19e refuses the posts of an organisation whose main key was replaced.
 2. **Should the code an organisation puts on its website be the fingerprint of its main key?** Today it is a random code. With the fingerprint, anyone could check on the website that posts really come from this organisation, even if our server were broken into. The organisation would then have to set up its keys before its page goes public, and one that is verified already would check again. Recommendation: yes.
 3. **When an organisation had to replace a lost main key, must each follower agree before they see its new posts?** Recommendation: yes, with a plain message. Otherwise somebody who breaks into our server could post in its name unnoticed. Followers who do not answer see no new posts.
 4. **May an organisation comment?** Recommendation: not in version 1. The plan names posts and stories only, and it can follow later.

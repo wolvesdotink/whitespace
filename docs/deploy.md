@@ -335,7 +335,7 @@ Three parts of the hub are closed until a line in the site file opens them. Open
 | Line | What it opens | What has to be true before |
 | --- | --- | --- |
 | `WS_OPEN_PROJECTS=on` | A project can go public, 7 days after its owner announced it, with the names of its members | The owner of the platform confirmed that an organisation whose page a moderator removed invites nobody until it is back: question 11 of [decision 0007](decisions/0007-organisation-voice.md), built that way |
-| `WS_OPEN_VOICES=on` | An organisation publishes under its own name, and people can follow it | Step 18 of [decision 0007](decisions/0007-organisation-voice.md), and steps 19b to 19e, which are not built yet: until then an organisation that lost its main key can only be closed, and a thief who has it cannot be shut out. The owner of the platform decided whether it is enough that a moderator can remove what an organisation published and not suspend it. The terms say who answers for what an organisation publishes. The privacy statement says that its owners and admins see which member published a post |
+| `WS_OPEN_VOICES=on` | An organisation publishes under its own name, and people can follow it | Step 18 of [decision 0007](decisions/0007-organisation-voice.md), and steps 19c to 19e, which are not built yet. Today's app refuses the posts of an organisation from the moment its main key was replaced, so until step 19e its followers would lose it, and no app can replace a main key before step 19d. The owner of the platform decided whether it is enough that a moderator can remove what an organisation published and not suspend it. The terms say who answers for what an organisation publishes. The privacy statement says that its owners and admins see which member published a post |
 | `WS_OPEN_PAID_WORK=on` | An organisation pays for work, by the part or by the month | The two lines above, and [payments](#payments) with a key. The answers to all questions in section 12 of [decision 0011](decisions/0011-collaborations.md), and what step 17 of [decision 0006](decisions/0006-money.md) has to show. The tax adviser's answer to question 2 of [decision 0014](decisions/0014-vat-on-the-commission.md): if the platform itself sells the work, somebody has to build step 12 there first. The terms say what a payer and a recipient agree to |
 
 The terms and the privacy statement are the operator's: [What the operator must write](legal-texts.md).
@@ -358,7 +358,7 @@ For each part:
 
 **The hub and the worker always open the same.** `pack` gives both the same lines. If they still differ, the worker does not run: it stops within ten seconds, writes which side opened what into `journalctl -u ws@worker`, and starts again by itself once both agree. `watch.sh` tells you that it is away. With a worker on a server of its own, copy the new `worker.env` there in the same step.
 
-**Close a part again only in an emergency.** Take the switch out of the app first. What is public stays public, and each partnership ends before its next charge. An organisation publishes nothing new, but what it published no longer goes away with its page: while the voices are closed, a moderator who removes the page has to remove the posts too.
+**Close a part again only in an emergency.** Take the switch out of the app first. What is public stays public, and each partnership ends before its next charge. An organisation publishes nothing new, and nobody newly follows one. What it published stays until its page goes.
 
 ## What runs by itself
 

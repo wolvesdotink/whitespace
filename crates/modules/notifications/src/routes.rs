@@ -331,6 +331,21 @@ pub enum About {
         /// The organisation's id, 32 lowercase hex digits.
         organisation: String,
     },
+    /// The main key of an organisation that the caller owned or was an admin of
+    /// was changed, with the signature of the old one. `GET
+    /// /identity/root-key-changes` says who did it and when. It stays when the
+    /// caller loses the role, which a thief could take from them.
+    OrganisationKeyChanged {
+        /// The organisation's id, 32 lowercase hex digits.
+        organisation: String,
+    },
+    /// As `organisation_key_changed`, for a main key that took the place of a lost
+    /// one without its signature. Everybody who follows the organisation is asked
+    /// whether they take it.
+    OrganisationKeyReplaced {
+        /// The organisation's id, 32 lowercase hex digits.
+        organisation: String,
+    },
     /// The bank returned a payout of an organisation that the caller owns. An
     /// owner has to correct the bank details at the payment provider. The
     /// payouts are at `GET /payments/payouts` for the organisation.
@@ -645,6 +660,12 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
             payout: hex(&payout),
         },
         Subject::KeyShared(organisation) => About::KeyShared {
+            organisation: hex(&organisation),
+        },
+        Subject::OrganisationKeyChanged(organisation) => About::OrganisationKeyChanged {
+            organisation: hex(&organisation),
+        },
+        Subject::OrganisationKeyReplaced(organisation) => About::OrganisationKeyReplaced {
             organisation: hex(&organisation),
         },
         Subject::OrganisationPayoutFailed(organisation) => About::OrganisationPayoutFailed {

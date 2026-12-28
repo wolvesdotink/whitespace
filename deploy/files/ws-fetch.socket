@@ -15,7 +15,7 @@ SocketMode=0600
 Accept=yes
 # Above the slots of the hub's modules, which bound its fetches. A test of
 # ws-api compares the two.
-MaxConnections=200
+MaxConnections=264
 
 [Install]
 WantedBy=sockets.target

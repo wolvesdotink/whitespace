@@ -7,14 +7,17 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::{Reply, Site, TestStanding, account, hex, notice};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
-use ws_core::{PublishedPages, parse_hex};
-use ws_fetch::{Answer, CheckedAddress, Egress, FetchError};
+use ws_core::{PublishedPages, VoicesOpen, parse_hex};
+use ws_fetch::{Answer, CheckedAddress, Egress, FetchError, check_address};
 use ws_organisations::{
-    OrganisationRecords, Organisations, ReadFuture, RecordFuture, WebsiteReader, look_again,
+    CodePlace, HubReader, OrganisationRecords, Organisations, ReadFuture, RecordFuture,
+    WebsiteReader, look_again,
 };
 
 /// The status and the body of a website, or how the fetch fails.
@@ -24,7 +27,9 @@ type Served = Result<(u16, String), FetchError>;
 #[derive(Clone)]
 struct Web {
     answers: Arc<Mutex<HashMap<String, Served>>>,
-    /// The code in the DNS of a website, by host name.
+    /// The code of a root key at a website, by host name.
+    root_keys: Arc<Mutex<HashMap<String, String>>>,
+    /// The code in a DNS record, by its whole name.
     records: Arc<Mutex<HashMap<String, String>>>,
     /// Gets a permit when a fetch starts.
     started: Arc<Semaphore>,
@@ -33,11 +38,21 @@ struct Web {
 }
 
 impl WebsiteReader for Web {
-    fn read<'a>(&'a self, website: &'a CheckedAddress, _: &'a Egress) -> ReadFuture<'a> {
+    fn read<'a>(
+        &'a self,
+        website: &'a CheckedAddress,
+        place: CodePlace,
+        _: &'a Egress,
+    ) -> ReadFuture<'a> {
         Box::pin(async move {
             self.started.add_permits(1);
             self.finish.acquire().await.unwrap().forget();
-            let answer = self.answers.lock().unwrap().get(website.name()).cloned();
+            let answer = if place.file == "/.well-known/whitespace-root-key.txt" {
+                let code = self.root_keys.lock().unwrap().get(website.name()).cloned();
+                Some(Ok(code.map_or((404, String::new()), |code| (200, code))))
+            } else {
+                self.answers.lock().unwrap().get(website.name()).cloned()
+            };
             let (status, body) = answer.unwrap_or(Err(FetchError::NameNotResolved))?;
             Ok(Answer {
                 retry_after: None,
@@ -51,10 +66,12 @@ impl WebsiteReader for Web {
     fn has_record<'a>(
         &'a self,
         website: &'a CheckedAddress,
+        place: CodePlace,
         code: &'a str,
         _: &'a Egress,
     ) -> RecordFuture<'a> {
-        let record = self.records.lock().unwrap().get(website.name()).cloned();
+        let name = format!("{}.{}", place.record, website.name());
+        let record = self.records.lock().unwrap().get(&name).cloned();
         Box::pin(async move {
             let record = record.ok_or(FetchError::Unavailable)?;
             Ok(record == code)
@@ -66,17 +83,34 @@ impl Web {
     async fn start(pool: PgPool) -> (Site, Self) {
         let web = Self {
             answers: Arc::default(),
+            root_keys: Arc::default(),
             records: Arc::default(),
             started: Arc::new(Semaphore::new(0)),
             finish: Arc::new(Semaphore::new(1000)),
         };
-        let site = Site::with(pool, Organisations::with_reader(web.clone())).await;
+        let module = Organisations::with_reader(web.clone());
+        let site = Site::with_state(pool, module, |s| s.with_extension(VoicesOpen)).await;
         (site, web)
     }
 
     fn serve(&self, host: &str, answer: Result<(u16, &str), FetchError>) {
         let answer = answer.map(|(status, body)| (status, body.to_owned()));
         self.answers.lock().unwrap().insert(host.to_owned(), answer);
+    }
+
+    /// The website has the code of a root key.
+    fn shows(&self, host: &str, code: &str) {
+        let mut codes = self.root_keys.lock().unwrap();
+        codes.insert(host.to_owned(), code.to_owned());
+    }
+
+    /// Fails when the hub refused before it fetched anything.
+    async fn fetch_started(&self) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), self.started.acquire())
+            .await
+            .expect("the hub fetches")
+            .unwrap()
+            .forget();
     }
 
     fn fetches(&self) -> usize {
@@ -245,7 +279,7 @@ async fn a_dns_record_with_the_code_verifies_without_the_file(pool: PgPool) {
         web.records
             .lock()
             .unwrap()
-            .insert("example.org".to_owned(), record);
+            .insert("_whitespace-verification.example.org".to_owned(), record);
     };
     set("another code");
     let reply = check(&site, 1, &org).await;
@@ -492,7 +526,7 @@ async fn a_change_during_the_check_ends_it(pool: PgPool) {
             let (site, org) = (site.clone(), org.clone());
             async move { check(&site, 1, &org).await }
         });
-        web.started.acquire().await.unwrap().forget();
+        web.fetch_started().await;
         let changed = async {
             if change == "website" {
                 site.set_website(1, &org, "https://example.net").await
@@ -608,4 +642,227 @@ async fn the_legal_notice_follows_its_owner(pool: PgPool) {
     get(&site, 9, &org)
         .await
         .assert_refused(StatusCode::NOT_FOUND, "not_found");
+}
+
+/// An owner asks for a new root key in place of a lost one, whose code is
+/// `code`: the stand-in for the accounts takes it for the envelope.
+///
+/// Now, as if the last look for one were long ago.
+async fn replace(site: &Site, caller: u8, org: &str, code: &str) -> Reply {
+    site.run(&["UPDATE organisations.members SET root_key_look_at = NULL"])
+        .await;
+    replace_again(site, caller, org, code).await
+}
+
+async fn replace_again(site: &Site, caller: u8, org: &str, code: &str) -> Reply {
+    let body = json!({"change": URL_SAFE_NO_PAD.encode(code)});
+    let path = format!("/{org}/root-key-changes");
+    site.tell("POST", account(caller), &path, body).await
+}
+
+/// `days` pass for the websites that the hub knows.
+async fn pass(site: &Site, days: u8) {
+    let sql = format!(
+        "UPDATE organisations.proven_websites
+         SET proven_at = proven_at - interval '{days} days',
+             seen_at = seen_at - interval '{days} days'"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .execute(&site.pool)
+        .await
+        .unwrap();
+}
+
+/// The daily look at each verified website, which is due.
+async fn look_when_due(site: &Site, web: &Web) {
+    site.run(&["UPDATE organisations.verified_websites SET next_look_at = now()"])
+        .await;
+    look_again(&site.pool, web, &Egress::Own).await.unwrap();
+}
+
+/// An organisation names `host` and shows the code there.
+async fn move_to(site: &Site, web: &Web, owner: u8, org: &str, host: &str) {
+    let code = code(site, owner, org, &format!("https://{host}")).await;
+    web.serve(host, Ok((200, &code)));
+    check(site, owner, org).await.assert_status(StatusCode::OK);
+}
+
+/// So a thief with an owner's device cannot use a website of their own. The hub
+/// counts up to its last look that found the code.
+#[sqlx::test]
+async fn a_website_vouches_for_a_root_key_once_it_was_the_organisations_for_14_days(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let org = verified(&site, &web, 1).await;
+    web.shows("example.org", "12345");
+    web.shows("example.net", "12345");
+    pass(&site, 14).await;
+    let early = replace(&site, 1, &org, "12345").await;
+    early.assert_refused(StatusCode::CONFLICT, "website_too_new");
+    look_when_due(&site, &web).await;
+    let other = replace(&site, 1, &org, "54321").await;
+    other.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "website_file_wrong");
+    let reply = replace(&site, 1, &org, "12345").await;
+    assert_eq!(reply.assert_status(StatusCode::CREATED)["recorded_at"], 4);
+
+    code(&site, 1, &org, "https://example.net").await;
+    let named = replace(&site, 1, &org, "12345").await;
+    named.assert_refused(StatusCode::CONFLICT, "website_unproven");
+    move_to(&site, &web, 1, &org, "example.net").await;
+    let own = replace(&site, 1, &org, "12345").await;
+    own.assert_refused(StatusCode::CONFLICT, "website_too_new");
+}
+
+/// Somebody else can have made the organisation leave it. A website that it left
+/// long ago can have another holder, and one it had for a moment proves nothing.
+#[sqlx::test]
+async fn the_time_of_a_website_counts_for_30_days_after_the_organisation_left_it(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    for host in ["example.org", "example.net", "example.com"] {
+        web.shows(host, "12345");
+    }
+    let back = async |org: &str, host: &str| {
+        move_to(&site, &web, 1, org, host).await;
+        replace(&site, 1, org, "12345").await
+    };
+    let org = verified(&site, &web, 1).await;
+    pass(&site, 14).await;
+    look_when_due(&site, &web).await;
+    move_to(&site, &web, 1, &org, "example.net").await;
+    pass(&site, 29).await;
+    look_again(&site.pool, &web, &Egress::Own).await.unwrap();
+    let in_time = back(&org, "example.org").await;
+    in_time.assert_status(StatusCode::CREATED);
+
+    // It had the second one for a moment, 29 days ago.
+    let early = back(&org, "example.net").await;
+    early.assert_refused(StatusCode::CONFLICT, "website_too_new");
+    pass(&site, 31).await;
+    let late = back(&org, "example.org").await;
+    late.assert_refused(StatusCode::CONFLICT, "website_too_new");
+    look_again(&site.pool, &web, &Egress::Own).await.unwrap();
+    let left = "SELECT count(*) FROM organisations.proven_websites";
+    assert_eq!(site.count(left).await, 1, "the hub forgets the others");
+
+    // Whoever holds the website now is another organisation.
+    pass(&site, 14).await;
+    look_when_due(&site, &web).await;
+    verified(&site, &web, 3).await;
+    let again = back(&org, "example.org").await;
+    again.assert_refused(StatusCode::CONFLICT, "website_too_new");
+}
+
+/// Of the account and not of the organisation, whose other owner may be a thief.
+#[sqlx::test]
+async fn an_account_has_the_hub_look_for_a_root_key_once_a_minute(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let org = verified(&site, &web, 1).await;
+    site.join(&org, 2, 3).await;
+    pass(&site, 14).await;
+    look_when_due(&site, &web).await;
+    let fetched = web.fetches();
+    let wrong = StatusCode::UNPROCESSABLE_ENTITY;
+    replace_again(&site, 1, &org, "12345")
+        .await
+        .assert_refused(wrong, "website_file_missing");
+    let reply = replace_again(&site, 1, &org, "12345").await;
+    reply.assert_refused(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+    let wait: u64 = reply.header("retry-after").unwrap().parse().unwrap();
+    assert!((1..=60).contains(&wait), "{wait}");
+    replace_again(&site, 2, &org, "12345")
+        .await
+        .assert_refused(wrong, "website_file_missing");
+    assert_eq!(web.fetches(), fetched + 2);
+    site.run(&["UPDATE organisations.members
+                SET root_key_look_at = now() - interval '61 seconds'"])
+        .await;
+    replace_again(&site, 1, &org, "12345")
+        .await
+        .assert_refused(wrong, "website_file_missing");
+}
+
+#[sqlx::test]
+async fn a_change_of_website_or_role_during_the_look_leaves_the_root_key(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let org = verified(&site, &web, 1).await;
+    site.join(&org, 2, 3).await;
+    pass(&site, 14).await;
+    look_when_due(&site, &web).await;
+    web.shows("example.org", "12345");
+    web.finish.forget_permits(1000);
+    web.started.forget_permits(1000);
+    for (change, status, expected) in [
+        ("role", StatusCode::FORBIDDEN, "forbidden"),
+        ("website", StatusCode::CONFLICT, "website_unproven"),
+        // To one that vouches too, and did not show the code.
+        ("proven website", StatusCode::CONFLICT, "website_changed"),
+    ] {
+        if change == "proven website" {
+            web.finish.add_permits(1);
+            move_to(&site, &web, 2, &org, "example.org").await;
+            web.fetch_started().await;
+        }
+        let caller = if change == "role" { 1 } else { 2 };
+        let running = tokio::spawn({
+            let (site, org) = (site.clone(), org.clone());
+            async move { replace(&site, caller, &org, "12345").await }
+        });
+        web.fetch_started().await;
+        let changed = if change == "role" {
+            site.set_role(2, &org, 1, "admin").await
+        } else {
+            site.set_website(2, &org, "https://example.net").await
+        };
+        changed.assert_status(StatusCode::OK);
+        if change == "proven website" {
+            site.run(&[
+                "INSERT INTO organisations.verified_websites (website, organisation)
+                 SELECT website, id FROM organisations.organisations",
+                "INSERT INTO organisations.proven_websites
+                 SELECT id, website, now() - interval '14 days'
+                 FROM organisations.organisations",
+            ])
+            .await;
+        }
+        web.finish.add_permits(1);
+        running.await.unwrap().assert_refused(status, expected);
+    }
+    let told = "SELECT count(*) FROM ws_core.events WHERE topic = 'organisations.root_key_changed'";
+    assert_eq!(site.count(told).await, 0);
+}
+
+/// The hub's process takes each connection and never answers.
+#[tokio::test]
+async fn looks_for_root_keys_leave_the_checks_their_places() {
+    const ROOT_KEY: CodePlace = CodePlace {
+        file: "/.well-known/whitespace-root-key.txt",
+        record: "_whitespace-root-key",
+    };
+    const VERIFICATION: CodePlace = CodePlace {
+        file: "/.well-known/whitespace-verification.txt",
+        record: "_whitespace-verification",
+    };
+    let socket = std::env::temp_dir().join(format!("ws-looks-{}", std::process::id()));
+    let process = tokio::net::UnixListener::bind(&socket).unwrap();
+    let (reader, egress) = (
+        Arc::new(HubReader::default()),
+        Egress::Process(socket.clone()),
+    );
+    let look = |site: usize, place: CodePlace| {
+        let (reader, egress) = (Arc::clone(&reader), egress.clone());
+        tokio::spawn(async move {
+            let website = check_address(&format!("https://{site}.example.org")).unwrap();
+            reader.has_record(&website, place, "12345", &egress).await
+        })
+    };
+    let mut held = Vec::new();
+    // Every place there is: 32 looks with two requests each, 8 for one website.
+    let looks: Vec<_> = (0..64).map(|n| look(n % 8, ROOT_KEY)).collect();
+    while held.len() < looks.len() {
+        held.push(process.accept().await.unwrap());
+    }
+    tokio::select! {
+        reply = look(8, VERIFICATION) => panic!("{reply:?}"),
+        connected = process.accept() => held.push(connected.unwrap()),
+    }
+    std::fs::remove_file(socket).unwrap();
 }

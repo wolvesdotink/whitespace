@@ -5,15 +5,18 @@
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, ActingRole, ActsFor, Caller, LookupFuture, OrganisationAccounts,
-    OrganisationMember, begin_write, lock_caller,
+    AccountStanding, ActingRole, ActsFor, AppState, Caller, LookupFuture, OrganisationAccounts,
+    OrganisationKeyChanged, OrganisationMember, RateLimited, RootKeyChanged, begin_write, hex,
+    lock_caller, publish_all,
 };
+use ws_fetch::Egress;
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
-use crate::error::{Code, Failure};
+use crate::error::{Code, Failure, unpublished};
 use crate::store::{
     ROLE_ADMIN, ROLE_EDITOR, ROLE_MEMBER, ROLE_OWNER, id, lock_for_member, membership, not_a_member,
 };
+use crate::verification::{ROOT_KEY, WebsiteReader, look, start_look, vouching};
 
 /// Answers who acts for an organisation from the roles of its members.
 #[derive(Debug, Clone, Copy, Default)]
@@ -213,4 +216,85 @@ pub(crate) async fn revoke(
     let recorded_at = accounts.revoke(&mut tx, &org, envelope).await?;
     tx.commit().await?;
     Ok(recorded_at)
+}
+
+/// Records `envelope`, a change of the root key of `org` or its replacement
+/// (section 20.6 of the identity protocol), and tells every owner and admin.
+/// For a replacement the website of the organisation has to show the code of
+/// the new root key.
+///
+/// The first pass finds every other reason for a refusal before the hub asks
+/// the website, and undoes what it wrote: no lock is held while the hub waits
+/// for a website. The second one checks all of it again. Before it asks, the hub
+/// refuses an account that had it ask a short time ago.
+pub(crate) async fn change_root_key(
+    state: &AppState,
+    (standing, accounts): (&dyn AccountStanding, &dyn OrganisationAccounts),
+    (reader, egress): (&dyn WebsiteReader, &Egress),
+    caller: &Caller,
+    org: &[u8; 16],
+    envelope: &[u8],
+) -> Result<Result<RootKeyChanged, RateLimited>, Failure> {
+    let organisation = AccountId::from_bytes(*org);
+    let mut shown = None;
+    loop {
+        let tx = begin_as_owner(state.pool(), standing, accounts, caller, org).await?;
+        let mut tx = tx.ok_or_else(not_a_member)?;
+        let changed = accounts
+            .change_root_key(state, &mut tx, &organisation, envelope, caller)
+            .await?;
+        if !changed.new {
+            tx.commit().await?;
+            return Ok(Ok(changed));
+        }
+        if let Some(code) = &changed.replacement {
+            let website = vouching(&mut tx, org).await?;
+            match &shown {
+                Some(shown) if *shown == website => {}
+                Some(_) => {
+                    return Err(Failure::refuse(
+                        Code::WebsiteChanged,
+                        "The website changed during the check. Try again.",
+                    ));
+                }
+                None => {
+                    tx.rollback().await?;
+                    if let Some(refusal) = start_look(state.pool(), org, &caller.account()).await? {
+                        return Ok(Err(refusal));
+                    }
+                    look(reader, egress, &website, ROOT_KEY, code).await?;
+                    shown = Some(website);
+                    continue;
+                }
+            }
+        }
+        let replaced = changed.replacement.is_some();
+        tell_key_changed(&mut tx, org, replaced).await?;
+        tx.commit().await?;
+        return Ok(Ok(changed));
+    }
+}
+
+/// Tells every owner and admin of `org` that its root key is another one.
+async fn tell_key_changed(
+    tx: &mut Transaction<'_, Postgres>,
+    org: &[u8; 16],
+    replaced: bool,
+) -> Result<(), Failure> {
+    let told: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM organisations.members WHERE organisation = $1 AND role >= $2",
+    )
+    .bind(&org[..])
+    .bind(ROLE_ADMIN)
+    .fetch_all(&mut **tx)
+    .await?;
+    let events = told.iter().map(|account| OrganisationKeyChanged {
+        organisation: hex(org),
+        account: hex(account),
+        replaced,
+    });
+    publish_all(tx, &events.collect::<Vec<_>>())
+        .await
+        .map_err(unpublished)?;
+    Ok(())
 }

@@ -12,8 +12,8 @@ use crate::store::{self, Device};
 use crate::text;
 
 /// Writes what the hub records about the account's keys: the account with
-/// its root key, its suspensions, its root key changes, its backup key, the
-/// terms the person accepted, each device key with its certificate, its
+/// its root key, its suspensions, its root key changes, those it made for an
+/// organisation, its backup key, the terms the person accepted, each device key with its certificate, its
 /// revocation, the one that waits, its receiving key and what was shared with
 /// it, and the replay records of its keys. The format is in the crate README.
 pub(crate) struct IdentityExport;
@@ -22,7 +22,7 @@ fn export_error(failure: Failure) -> ExportError {
     match failure {
         Failure::Database(e) => ExportError::Database(e),
         Failure::Internal(what) => ExportError::Internal(what),
-        Failure::Refused(_) | Failure::RateLimited(_) => {
+        Failure::Refused(_) | Failure::RateLimited(_) | Failure::Suspended(_) => {
             ExportError::Internal("a read was refused")
         }
         Failure::HubKeyUnusable(_) => ExportError::Internal("a read found a hub key unusable"),
@@ -84,10 +84,22 @@ async fn write(
     let changes = store::root_key_changes(conn, account)
         .await
         .map_err(export_error)?;
-    for (number, envelope, recorded_at) in changes {
-        let envelope = text::base64(&envelope);
-        let record = json!({"number": number, "envelope": envelope, "recorded_at": recorded_at});
+    for (number, envelope, recorded_at, changed_by) in changes {
+        let mut record = json!({
+            "number": number,
+            "envelope": text::base64(&envelope),
+            "recorded_at": recorded_at,
+        });
+        if let Some(owner) = changed_by {
+            record["changed_by"] = text::hex(&owner).into();
+        }
         sink.record("root_key_change", &record).await?;
+    }
+    let made = store::organisation_changes_by(conn, account).await;
+    for (organisation, recorded_at) in made.map_err(export_error)? {
+        let organisation = text::hex(&organisation);
+        let record = json!({"organisation": organisation, "recorded_at": recorded_at});
+        sink.record("organisation_root_key_change", &record).await?;
     }
 
     if let Some(statement) = store::backup_key(conn, account)

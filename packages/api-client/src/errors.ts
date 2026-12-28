@@ -929,6 +929,8 @@ export const organisationProblemCodes = [
   "website_missing",
   "website_changed",
   "website_held",
+  "website_unproven",
+  "website_too_new",
   "website_unreachable",
   "website_redirects",
   "website_file_missing",

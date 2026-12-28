@@ -23,9 +23,9 @@ use ws_core::{
     AccountDeleted, AccountKeysChanged, AccountStanding, AppState, BlockCheck, Caller,
     CommentRemoved, ComplaintDecided, DeviceKeyRecord, DeviceRevoked, Dispatcher, DispatcherConfig,
     Event, ExportSink, KeyDirectory, LookupFuture, MessagePushes, Module, ModuleRegistry,
-    OrganisationRemoved, PostRemoved, Problem, ProfileRemoved, PushError, PushKind, PushProvider,
-    PushText, ReportDecided, RequestVerifier, Standing, StoryRemoved, UnverifiedRequest,
-    VerifyFuture, Wake, WakeFuture,
+    OrganisationKeyChanged, OrganisationRemoved, PostRemoved, Problem, ProfileRemoved, PushError,
+    PushKind, PushProvider, PushText, ReportDecided, RequestVerifier, Standing, StoryRemoved,
+    UnverifiedRequest, VerifyFuture, Wake, WakeFuture,
 };
 use ws_notifications::{MessageTargets, Notifications, wake_due};
 use ws_protocol::{AccountId, KeyId, UnixTime};
@@ -787,6 +787,20 @@ async fn a_sign_in_wakes_every_other_device_and_those_within_an_hour_share_a_pus
     assert_eq!(site.round().await, ["1", "2"]);
     site.pauses_end().await;
     assert_eq!(site.round().await, [""; 0]);
+}
+
+/// The device that changed the key can be the thief's, so none is left out.
+#[sqlx::test(migrations = false)]
+async fn another_root_key_of_an_organisation_wakes_every_device_of_its_owner(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1), (1, 2), (2, 4)]).await;
+    let changed = OrganisationKeyChanged {
+        organisation: "0e".repeat(16),
+        account: hex(account(1).as_bytes()),
+        replaced: false,
+    };
+    site.deliver([changed]).await;
+    assert_eq!(site.round().await, ["1", "2"]);
 }
 
 #[sqlx::test(migrations = false)]

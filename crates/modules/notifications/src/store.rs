@@ -228,6 +228,12 @@ pub(crate) enum Subject {
     PayoutFailed([u8; 16]),
     /// A new device of a member got a key of the organisation with this id.
     KeyShared([u8; 16]),
+    /// The root key of the organisation with this id, of which the account was an
+    /// owner or admin then, was changed.
+    OrganisationKeyChanged([u8; 16]),
+    /// The root key of the organisation with this id, of which the account was an
+    /// owner or admin then, was replaced without the old one.
+    OrganisationKeyReplaced([u8; 16]),
     /// The bank returned a payout of the organisation with this id, which the
     /// account owned then.
     OrganisationPayoutFailed([u8; 16]),
@@ -323,6 +329,8 @@ impl Subject {
             Self::MonthlyCommissionChanged(_) => "monthly_commission_changed",
             Self::PayoutFailed(_) => "payout_failed",
             Self::KeyShared(_) => KEY_SHARED,
+            Self::OrganisationKeyChanged(_) => "organisation_key_changed",
+            Self::OrganisationKeyReplaced(_) => "organisation_key_replaced",
             Self::OrganisationPayoutFailed(_) => PAYOUT_FAILED,
             Self::OrganisationLoginOpen(_) => LOGIN_OPEN,
             Self::CollaborationRequested(_) => "collaboration_requested",
@@ -383,6 +391,8 @@ impl Subject {
             | Self::MonthlyCommissionChanged(id)
             | Self::PayoutFailed(id)
             | Self::KeyShared(id)
+            | Self::OrganisationKeyChanged(id)
+            | Self::OrganisationKeyReplaced(id)
             | Self::OrganisationPayoutFailed(id)
             | Self::OrganisationLoginOpen(id)
             | Self::CollaborationRequested(id)
@@ -455,6 +465,8 @@ impl Subject {
             "monthly_commission_changed" => Self::MonthlyCommissionChanged,
             "payout_failed" => Self::PayoutFailed,
             KEY_SHARED => Self::KeyShared,
+            "organisation_key_changed" => Self::OrganisationKeyChanged,
+            "organisation_key_replaced" => Self::OrganisationKeyReplaced,
             PAYOUT_FAILED => Self::OrganisationPayoutFailed,
             LOGIN_OPEN => Self::OrganisationLoginOpen,
             "collaboration_requested" => Self::CollaborationRequested,
@@ -605,7 +617,8 @@ async fn add_on(
                           'objection_decided',
                           'month_over', 'month_not_charged', 'partnership_ended',
                           'part_gone',
-                          'website_unproven', 'verification_ended')
+                          'website_unproven', 'verification_ended',
+                          'organisation_key_changed', 'organisation_key_replaced')
              AND n.made_at < $5",
     )
     .bind(account.as_bytes().as_slice())

@@ -296,7 +296,7 @@ impl Audience<'_> {
 /// The pages of `kind`, unless the hub has not opened attaching to them.
 fn open_pages(state: &AppState, kind: PageKind) -> Option<&dyn Pages> {
     let open = kind != PageKind::Project || state.extension::<ProjectsOpen>().is_some();
-    let mut pages = state.pages().into_iter();
+    let mut pages = state.open_pages().into_iter();
     pages.find(|pages| open && pages.kind() == kind)
 }
 

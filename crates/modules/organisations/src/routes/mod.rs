@@ -36,6 +36,10 @@ use crate::{store, text};
 /// legal notice, each of 300 grapheme clusters of 16 characters of 4 bytes.
 const BODY_LIMIT: usize = 58_000;
 
+/// The largest body with a root key change: its envelope, with 1024 voice keys
+/// and two signatures of the root keys, has 50 KB, and base64url a third more.
+const CHANGE_LIMIT: usize = 72_000;
+
 /// The routes. `reader` fetches from the website of an organisation.
 pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> {
     let with_body = OpenApiRouter::default()
@@ -70,6 +74,13 @@ pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> 
             routes!(members::set_membership),
         )))
         .layer(DefaultBodyLimit::max(BODY_LIMIT));
+    let with_change = OpenApiRouter::default()
+        .routes(limited(
+            LimitClass::OwnKeys,
+            routes!(voice::change_organisation_root_key),
+        ))
+        .layer(Extension(Arc::clone(&reader)))
+        .layer(DefaultBodyLimit::max(CHANGE_LIMIT));
     // A body of one byte or more gets 413 before the signature is checked.
     let without_body = OpenApiRouter::default()
         .routes(limited(
@@ -131,7 +142,10 @@ pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> 
             routes!(invitations::list_org_invitations),
         ))
         .layer(DefaultBodyLimit::max(0));
-    with_body.merge(without_body).layer(map_response(no_store))
+    with_body
+        .merge(with_change)
+        .merge(without_body)
+        .layer(map_response(no_store))
 }
 
 fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {

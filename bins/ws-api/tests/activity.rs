@@ -14,9 +14,9 @@ use common::{run_outbox, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{
-    AccountDeleted, AccountSuspension, Event, MonthlyChange, MonthlySupportChanged, PayoutFailed,
-    ProfileRemoved, ProjectAnnounced, PushKind, PushProvider, PushText, SupportReceived,
-    SupportWentBack, Wake, WakeFuture, WebsiteUnproven,
+    AccountDeleted, AccountSuspension, Event, MonthlyChange, MonthlySupportChanged,
+    OrganisationKeyChanged, PayoutFailed, ProfileRemoved, ProjectAnnounced, PushKind, PushProvider,
+    PushText, SupportReceived, SupportWentBack, Wake, WakeFuture, WebsiteUnproven,
 };
 use ws_identity::IdentityDirectory;
 
@@ -489,6 +489,29 @@ async fn an_owner_is_told_of_a_website_without_its_code(pool: PgPool) {
     let shown: Vec<_> = shown.into_iter().map(|(_, about)| about).collect();
     let about = |kind: &str| json!({"kind": kind, "organisation": "01".repeat(16)});
     assert_eq!(shown, ["verification_ended", "website_unproven"].map(about));
+}
+
+#[sqlx::test(migrations = false)]
+async fn whoever_leads_an_organisation_is_told_each_time_its_root_key_changes(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let quill = setup.device().await;
+    let mut newest = 0;
+    for replaced in [false, true] {
+        let changed = OrganisationKeyChanged {
+            organisation: "01".repeat(16),
+            account: hex(quill.account.as_bytes()),
+            replaced,
+        };
+        deliver(&setup, &changed).await;
+        let shown = told(&setup, &quill, newest).await;
+        let kinds = ["organisation_key_changed", "organisation_key_replaced"];
+        let about = json!({"kind": kinds[usize::from(replaced)], "organisation": "01".repeat(16)});
+        assert_eq!(
+            shown.iter().map(|(_, about)| about).collect::<Vec<_>>(),
+            [&about]
+        );
+        newest = shown[0].0;
+    }
 }
 
 #[sqlx::test(migrations = false)]
