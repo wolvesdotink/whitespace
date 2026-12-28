@@ -18,6 +18,9 @@
 //! cannot be read or written are `unexpected`: neither says that a stored
 //! key is damaged.
 //!
+//! [`PieceServer`] hands the pieces of a video or a sound to the platform's
+//! player, and only pieces that match their content id.
+//!
 //! # Unsafe code
 //!
 //! The workspace forbids it. [`entry`] needs it, because Swift and Kotlin
@@ -25,7 +28,30 @@
 //! code that UniFFI's macros generate here and in `ws-ffi` is unsafe too;
 //! rustc does not apply the lint to what another crate's macro expands to.
 
+// Bytes from strangers reach this crate. In code outside tests, no index,
+// slice, arithmetic, cast or call in the lists of clippy.toml may panic or
+// wrap: use get, checked_*, try_from and iterators. See docs/engineering.md,
+// "Types that refuse wrong states".
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros
+    )
+)]
+
 mod entry;
+mod player;
 mod rows;
 
 use std::fmt;
@@ -39,6 +65,8 @@ use ws_ffi::{
     ClientError, ErrorCode, ExportRequest, PhraseFault, PostDraft, RootKey, Session, SignedPost,
 };
 use zeroize::{Zeroize, Zeroizing};
+
+pub use player::PieceServer;
 
 uniffi::setup_scaffolding!();
 

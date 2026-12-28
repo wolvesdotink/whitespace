@@ -5053,6 +5053,7 @@ name = "ws-native"
 version = "0.1.0"
 dependencies = [
  "jni",
+ "subtle",
  "uniffi",
  "ws-crypto",
  "ws-ffi",

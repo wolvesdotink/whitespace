@@ -889,6 +889,18 @@ Two storage keys live in the Keychain, or in the app's folder wrapped by the And
 - The conversations are files of their own in the folder `messages`, one inside it for each device key, sealed under keys that come from the device key. A write of several is one step: the new files go beside the old ones, then a list of them, whose rename makes the write count, and the next call carries out a list that is still there. `erase()` renames the folder before it deletes it, so a stop in between leaves no part of the rows to open. Rejected: one file to which each write appends, which keeps the old message keys; and a list that holds all bytes, which writes everything twice.
 - A locked iPhone makes the store reject, and nothing is then taken for missing or damaged. On Android the store works on a locked phone too. Before Android 12 a Keystore whose service fails says that it has no key, so there a wrapped key without its Keystore key makes the store reject too, and nothing is deleted. Rejected: starting anew, which lost the account after one failure. If the key never comes, as after a tool copied the app's folder to another phone, each start says that the storage could not be read, until the person deletes the app or its data.
 
+### The server for a phone's player
+
+`AVPlayer` and `ExoPlayer` take an address and fetch by themselves. An address of a provider would give them bytes that nobody checked, and the provider the address of the viewer. So the app loads and checks each piece as on the web, and `PieceServer` gives the pieces to the player on 127.0.0.1. No screen uses it yet.
+
+- `address()` and the content id of a piece in hexadecimal are its address, so the hub's playlists are served as they are. The app asks `wanted()` while something plays and answers each content id with `put` or `fail`. A request waits until then. `put` computes the content id itself, so also a mistake in the app gives the player no other bytes.
+- `wanted()` answers `undefined` once the server ended. iOS may end it while the app is in the background; the app then opens a new one.
+- `close()` when nothing plays. The port is then gone, and the pieces are out of memory.
+- It holds 64 MiB. Beyond them the piece that was read the longest ago goes, and is wanted again when the player goes back.
+- The other apps of the phone can reach the port. The path holds 16 random bytes for each server, compared in constant time, and nothing here writes it to a log. Every other request gets the same 404, and the app does not hear of it. Another app can take all 16 connections, each for two seconds at a time, and the player then waits.
+
+Rejected: a loader of our own in `AVPlayer`, which takes playlists from it and no segments; files that the player opens, which would leave what was watched on the flash; a call into JavaScript for each request, which needs its thread at a time the player chooses, where `wanted()` costs a short question; and an answer to `Range`, which no player needs for a playlist without byte ranges.
+
 ### What a script in the app reaches
 
 A script that runs in the app, such as a hostile npm package, can sign and seal with a handle while the app runs, and can open the sealed forms again as handles. Of the secret keys it gets the bytes only of a root key that the device still holds or that the person just typed, as the words of `RootKey.phrase()`. But `@ubjs/react-native` gives JavaScript a way to call any C symbol of the library with arguments it chooses, and so to read the memory of the process, where a live key is. So against a script written for this app the seal is a hurdle and not a wall, as on the web.
