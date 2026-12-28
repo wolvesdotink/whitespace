@@ -567,6 +567,8 @@ Rotating the hub grant key. Before the rotation, run `ws-api --print-grant-key` 
 
 The background task runs every ten minutes in both configurations. It renews media leases when hosted storage is on, and deletes manifests that nobody published with in seven days. The background task periodically removes grants that have expired by the hub clock plus the allowed skew, including while hosted storage is disabled.
 
+When staff reverse a removal, the photos, videos and sounds are back within seconds: the hub looks every two seconds for the leases that a reversal gives back, and renews those alone.
+
 The hub can be away for longer than its leases last, and can start from a backup that is some days old. The provider deletes no object whose lease the hub still renews, however late the renewal comes. Until then it answers 404 for the object. The first renewal pass starts as soon as the API listens. What the hub no longer renews goes before the API listens: photos of deleted manifests and accounts, stories past their end, uploads nobody registered.
 
 - While objects wait, each sweep logs `hosted storage keeps objects whose leases ended until the hub renews them` once, with their number, and each renewal that fails logs a warning and is tried again within the hour. If the warning stays, look at those renewals.

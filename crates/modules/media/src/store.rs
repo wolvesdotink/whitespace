@@ -2745,8 +2745,45 @@ pub struct RenewReport {
     pub grants_reclaimed: u64,
 }
 
+/// Which leases a renewal pass takes.
+#[derive(Clone, Copy)]
+pub(crate) enum Due<'a> {
+    /// Those whose next attempt has come by the hub clock.
+    ByClock,
+    /// Those that a reversal gives back and that no pass tried since.
+    /// [`delete`] alone sets their next attempt to 0, in the transaction in
+    /// which it finds that the hub serves the content again. Each attempt
+    /// asks again, so that a later removal counts before its event arrives.
+    ByReversal(&'a dyn ManifestUsers),
+}
+
+impl Due<'_> {
+    /// [`Due::ByReversal`] with the manifest users of `state`.
+    pub(crate) fn by_reversal(state: &AppState) -> Result<Due<'_>, Failure> {
+        let users = state
+            .manifest_users()
+            .ok_or(Failure::Internal("the app has no manifest users"))?;
+        Ok(Due::ByReversal(users))
+    }
+
+    /// The latest next attempt of such a lease, as the database has it.
+    pub(crate) async fn until(
+        self,
+        pool: &PgPool,
+        directory: &dyn KeyDirectory,
+    ) -> Result<i64, Failure> {
+        match self {
+            Self::ByClock => {
+                let mut conn = pool.acquire().await?;
+                db_time(directory.peek_hub_clock(&mut conn).await?)
+            }
+            Self::ByReversal(_) => Ok(0),
+        }
+    }
+}
+
 /// Renews every lease at `node`, or at the hosted provider without one, of a
-/// live manifest whose next attempt is due by the hub clock, earliest first,
+/// live manifest that is due as `due` says, earliest first,
 /// in pages of `batch`. A lease that fails or
 /// comes back incomplete gets its next attempt a backoff later, apart from
 /// its retain until, and the pass moves on past it, so failing leases
@@ -2762,14 +2799,12 @@ pub(crate) async fn renew_due(
     directory: &dyn KeyDirectory,
     hosted: &HostedMedia,
     node: Option<&Node>,
+    due: Due<'_>,
     batch: i64,
     env: &Env,
 ) -> Result<RenewReport, Failure> {
     let provider = node.map_or_else(|| hosted.provider_id(), |node| node.provider);
-    let now = {
-        let mut conn = pool.acquire().await?;
-        directory.peek_hub_clock(&mut conn).await?
-    };
+    let until = due.until(pool, directory).await?;
     let mut report = RenewReport::default();
     // Keyset paging: each page starts after the last row of the one
     // before, so the pass ends even if a row did not move.
@@ -2781,7 +2816,7 @@ pub(crate) async fn renew_due(
                AND provider_id = $5
              ORDER BY next_attempt_at, manifest_id LIMIT $4",
         )
-        .bind(db_time(now)?)
+        .bind(until)
         .bind(after.0)
         .bind(&after.1)
         .bind(batch)
@@ -2796,6 +2831,7 @@ pub(crate) async fn renew_due(
                 pool,
                 directory,
                 (hosted, node),
+                due,
                 &manifest_id,
                 &mut attempt,
                 env,
@@ -2973,6 +3009,7 @@ async fn renew_one(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     (hosted, node): (&HostedMedia, Option<&Node>),
+    due: Due<'_>,
     manifest_id: &ContentId,
     attempt: &mut Option<i64>,
     env: &Env,
@@ -2991,6 +3028,11 @@ async fn renew_one(
     let Some((true, next_attempt_at, failures, retain_until, seen)) = lease else {
         return Ok(Renewal::NotDue);
     };
+    if let Due::ByReversal(users) = due
+        && users.manifest_use(&mut tx, manifest_id).await? != ManifestUse::Served
+    {
+        return Ok(Renewal::NotDue);
+    }
     *attempt = Some(seen);
     let retain_until = time(retain_until)?;
     let found = row(&mut tx, manifest_id)

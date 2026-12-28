@@ -256,7 +256,7 @@ An upheld appeal publishes the comment as a pass of the review does. When the co
 
 What a withheld post's neighbours do:
 
-- **Media.** Kept for moderators alone. When the outbox delivers the removal, the hub's provider stops serving the photos of the post or story, to its author too, unless another post or a story of theirs shows them or another account holds the same bytes. A reversal lets the next round of lease renewals serve them again, within about ten minutes. With `delist_media`, see "Delisting the media".
+- **Media.** Kept for moderators alone. When the outbox delivers the removal, the hub's provider stops serving the photos of the post or story, to its author too, unless another post or a story of theirs shows them or another account holds the same bytes. A reversal has the hub renew their leases alone, and they are served again within seconds. With `delist_media`, see "Delisting the media".
 - **Comments.** Kept, not served: the comments of the post are listed only for a post `PublishedPosts` finds, and new comments are refused. A comment in review stays waiting and counts against its writer's cap until the writer deletes it or a reversal lifts the withholding. A deleted post's comments are removed instead. A writer still reads their own published comment under the post by its id.
 - **Likes.** Kept, not served: the author's list of likes answers `post_not_found`, a liker's own view shows the post as gone, and new likes are refused.
 

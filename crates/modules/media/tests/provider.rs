@@ -804,6 +804,64 @@ async fn a_photo_that_moderators_alone_need_is_served_to_nobody_and_stays(pool: 
     assert_eq!(seen().await, while_kept);
 }
 
+/// A reversal gives its own photo back without a round of renewals, at the
+/// hosted provider and at a node. A photo removed again since, also while the
+/// event of that removal is on its way, one that its author deleted and one
+/// that never was removed get nothing from it.
+#[sqlx::test(migrations = false)]
+async fn a_reversal_alone_gives_its_photo_back_at_once(pool: PgPool) {
+    use ManifestUse::{Kept, Served, Unused, Withheld};
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    world.connect_node(&wren).await;
+    let now = START + 2 * TERM;
+    // The last need of the second comes without its event.
+    let histories: [&[ManifestUse]; 7] = [
+        &[Withheld, Served],
+        &[Withheld, Served, Withheld],
+        &[Withheld, Served, Withheld],
+        &[Withheld, Served, Kept],
+        &[Withheld, Served, Unused],
+        &[Withheld],
+        &[Served],
+    ];
+    let mut posts = Vec::new();
+    for (seed, history) in (1..).zip(histories) {
+        let photo = object(seed, 700);
+        let id = world.upload(&quill, &photo).await;
+        let envelope = quill.manifest(&[&photo]);
+        let registered = world.site.register(&quill, &envelope).await;
+        registered.assert_status(StatusCode::CREATED);
+        let on_node = world.publish_on_node(&wren, seed, None).await;
+        posts.push((id, ContentId::of(&envelope), on_node, history));
+    }
+    // Every lease has ended, so also the untouched one is due by the clock.
+    world.set_clock(now).await;
+    for (post, (_, hosted, on_node, history)) in posts.iter().enumerate() {
+        for (step, need) in history.iter().enumerate() {
+            for (account, manifest) in [(quill.account, hosted), (wren.account, on_node)] {
+                world.site.need_manifest(manifest, *need).await;
+                if (post, step) != (1, 2) {
+                    world.site.release(account, manifest).await;
+                }
+            }
+        }
+    }
+
+    let report = ws_media::renew_reversed(&world.site.state).await.unwrap();
+    assert_eq!((report.renewed, report.failed), (1, 0));
+    let at_nodes = ws_media::renew_reversed_at_nodes(&world.site.state);
+    at_nodes.await.unwrap();
+    for (id, _, on_node, history) in posts {
+        let back = history == [Withheld, Served];
+        assert_eq!(world.served(id).await, back, "{history:?}");
+        let leases = world.site.storage.leases_for(on_node);
+        let renewed = leases.last().is_some_and(|lease| lease.0 == now);
+        assert_eq!(renewed, back, "{history:?}");
+    }
+}
+
 /// A reversal serves a story's photo again until the story's expiry and no
 /// longer. Its bytes then wait until the stories module says whether a case
 /// needs them, and at most two days.
