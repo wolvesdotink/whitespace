@@ -1,18 +1,17 @@
+import type { KeyFrom } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import { List, Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import { useRouter } from "expo-router";
-import { type ComponentRef, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
-import type { TextInput } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
-import { focusField } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
-import { PhraseField } from "../onboarding/PhraseField";
+import { useOwnKey } from "../passkeys/useOwnKey";
 import { useLeave } from "../people/useLeave";
 import type { SessionState } from "../session/controller";
-import { messageOf } from "../session/problems";
+import type { Problem } from "../session/problems";
 import { say } from "../statements/DecisionsPage";
 import { useHoldsKept } from "../stories/KeptStories";
 import { ifDecides } from "../voice/decides";
@@ -50,8 +49,8 @@ type Expected = { readonly kind: "handle"; readonly handle: string } | { readonl
  * asks the person to type their handle. The screen says what goes, what
  * becomes of their money, what stays and for how long, which organisations and projects close or change
  * hands, and offers the export first. A device that no
- * longer has the recovery phrase asks for it instead of the handle: only
- * the key it holds can sign the deletion. A device that signed in too
+ * longer holds the key to the account asks for a passkey or the 24 words
+ * instead of the handle: only that key can sign the deletion. A device that signed in too
  * recently says from when it can delete the account, in place of the button.
  *
  * It shows the session's problem only after it sent a deletion itself:
@@ -63,7 +62,7 @@ export function DeleteScreen({
   onDelete,
 }: {
   state: SignedIn;
-  onDelete: (phrase: string | null) => void;
+  onDelete: (from: KeyFrom | null) => void;
 }) {
   const intl = useIntl();
   const router = useRouter();
@@ -75,8 +74,10 @@ export function DeleteScreen({
   const [succession, setSuccession] = useState(SUCCESSION_RULES);
   const [typed, setTyped] = useState("");
   const [sent, setSent] = useState(false);
-  // The question closes when another tab confirms the phrase: from then on
-  // it asks for the words.
+  // Why the sheet gave no passkey. The rest is the session's.
+  const [unopened, setUnopened] = useState<Problem | null>(null);
+  // The question closes when another tab kept the account: from then on it
+  // asks for the key.
   const { confirming, askAfter, further, cancel, close, trigger } = useConfirmation(
     state.phraseDue,
   );
@@ -84,10 +85,21 @@ export function DeleteScreen({
   const asks: MessageId[] = ["deleteAccount.confirm"];
   if (holdsKept) asks.push("account.confirmKept");
   if (further !== null) asks.push(further);
-  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const busy = state.busy !== null;
+  const problem = unopened ?? (sent ? state.problem : null);
+  const key = useOwnKey(api, { problem, busy });
   const reset = () => {
     setTyped("");
     setSent(false);
+    setUnopened(null);
+    key.drop();
+  };
+  const go = async () => {
+    setUnopened(null);
+    const from = state.phraseDue ? null : await key.take();
+    if (from !== null && !from.ok) return setUnopened(from.problem);
+    setSent(true);
+    onDelete(from === null ? null : from.value);
   };
 
   useEffect(() => {
@@ -121,20 +133,13 @@ export function DeleteScreen({
   }, [api]);
 
   const word = intl.formatMessage({ id: "deleteAccount.word" });
-  const ready = !state.phraseDue
-    ? typed.trim() !== ""
-    : expected !== null &&
-      typedMatches(
-        typed,
-        expected.kind === "handle" ? expected.handle : word,
-        expected.kind === "handle",
-      );
-  const busy = state.busy !== null;
-  const problem = sent ? state.problem : null;
-  const phraseProblem = problem?.kind === "phrase" || problem?.kind === "sign_in" ? problem : null;
-  useEffect(() => {
-    if (phraseProblem !== null) focusField(field.current);
-  }, [phraseProblem]);
+  const ready =
+    expected !== null &&
+    typedMatches(
+      typed,
+      expected.kind === "handle" ? expected.handle : word,
+      expected.kind === "handle",
+    );
 
   return (
     <ActionScreen
@@ -146,14 +151,14 @@ export function DeleteScreen({
             question={asks.map((id) => intl.formatMessage({ id })).join(" ")}
             confirmLabel={intl.formatMessage({
               id:
-                state.busy === "delete" ? "deleteAccount.deleting" : "deleteAccount.confirmDelete",
+                state.busy === "delete"
+                  ? "deleteAccount.deleting"
+                  : state.phraseDue || key.byWords
+                    ? "deleteAccount.confirmDelete"
+                    : "deleteAccount.confirmPasskey",
             })}
             cancelLabel={intl.formatMessage({ id: "common.cancel" })}
-            // The gate disables the action until the text matches.
-            onConfirm={() => {
-              setSent(true);
-              onDelete(state.phraseDue ? null : typed);
-            }}
+            onConfirm={() => void go()}
             onCancel={() => {
               reset();
               cancel();
@@ -161,7 +166,7 @@ export function DeleteScreen({
             busy={busy}
             refused={
               problem !== null &&
-              phraseProblem === null && (
+              !key.told && (
                 <>
                   <ProblemNotice problem={problem} />
                   {(problem.kind === "unreachable" || problem.kind === "server") && (
@@ -170,45 +175,36 @@ export function DeleteScreen({
                 </>
               )
             }
-            gate={{
-              ready,
-              field: !state.phraseDue ? (
-                <PhraseField
-                  ref={field}
-                  value={typed}
-                  onChangeText={setTyped}
-                  {...(phraseProblem !== null && {
-                    error: intl.formatMessage(
-                      { id: messageOf(phraseProblem).id },
-                      messageOf(phraseProblem).values,
+            {...(!state.phraseDue
+              ? key.confirm
+              : {
+                  gate: {
+                    ready,
+                    field: (
+                      <TextField
+                        testID="delete-confirm-field"
+                        label={
+                          expected?.kind === "handle"
+                            ? intl.formatMessage(
+                                { id: "deleteAccount.typeHandle" },
+                                { handle: isolate(`@${expected.handle}`) },
+                              )
+                            : intl.formatMessage({ id: "deleteAccount.typeWord" }, { word })
+                        }
+                        value={typed}
+                        onChangeText={setTyped}
+                        autoCapitalize="none"
+                        autoComplete="off"
+                        autoCorrect={false}
+                        spellCheck={false}
+                        // Enter deletes nothing: only the button, which says
+                        // "for good", does. The field keeps the focus.
+                        blurOnSubmit={false}
+                        disabled={busy || expected === null}
+                      />
                     ),
-                  })}
-                  disabled={busy}
-                />
-              ) : (
-                <TextField
-                  testID="delete-confirm-field"
-                  label={
-                    expected?.kind === "handle"
-                      ? intl.formatMessage(
-                          { id: "deleteAccount.typeHandle" },
-                          { handle: isolate(`@${expected.handle}`) },
-                        )
-                      : intl.formatMessage({ id: "deleteAccount.typeWord" }, { word })
-                  }
-                  value={typed}
-                  onChangeText={setTyped}
-                  autoCapitalize="none"
-                  autoComplete="off"
-                  autoCorrect={false}
-                  spellCheck={false}
-                  // Enter deletes nothing: only the button, which says
-                  // "for good", does. The field keeps the focus.
-                  blurOnSubmit={false}
-                  disabled={busy || expected === null}
-                />
-              ),
-            }}
+                  },
+                })}
           />
         ) : (
           <PillButton
@@ -260,7 +256,11 @@ export function DeleteScreen({
         ) : (
           <Text tone="muted">
             {intl.formatMessage({
-              id: state.phraseDue ? "deleteAccount.key" : "deleteAccount.phrase",
+              id: state.phraseDue
+                ? "deleteAccount.key"
+                : key.byWords
+                  ? "deleteAccount.phrase"
+                  : "deleteAccount.passkey",
             })}
           </Text>
         )}

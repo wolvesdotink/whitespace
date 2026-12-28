@@ -397,6 +397,19 @@ describe("two tabs that both offer a passkey", () => {
     expect(signedIn(other.controller).phraseDue).toBe(false);
   });
 
+  it("make none over a passkey for which the other just forgot the root key", async () => {
+    const { place, controller, setup } = await twoTabs();
+    await press(controller, setup, "save");
+    const other = await start(place);
+    const second = (await opened(other)).setup;
+    place.proof = { ok: false, step: "closed" };
+    expect(await press(other, second, "check")).toMatchObject({ another: true });
+    place.proof = null;
+    expect((await press(controller, setup, "check")).step).toBe("kept");
+    expect((await press(other, second, "save")).step).toBe("kept");
+    expect(place.passkeys.create).toHaveBeenCalledTimes(1);
+  });
+
   it("end at the passkey that is left when the second made one over the first before the hub had either", async () => {
     const { place, controller, setup, other } = await twoTabs();
     place.passkeys.secretAtCreation = false;
@@ -423,6 +436,48 @@ it("makes another in place of a passkey that is gone before the hub heard of it"
     another: true,
   });
   expect((await press(one.controller, one.setup, "save")).step).toBe("kept");
+});
+
+describe("an act that needs the key to the account", () => {
+  /** A device that has no root key any more, with the passkey of its account. */
+  async function without(openRootKeyFrom: typeof core.openRootKeyFrom) {
+    const one = await named();
+    await press(one.controller, one.setup, "save");
+    const controller = await start(one.place, { openRootKeyFrom });
+    await press(controller, (await opened(controller)).setup, "check");
+    const { api } = signedIn(controller);
+    const listed = await api.passkeys.read();
+    if (!listed.ok) throw new Error(listed.problem.kind);
+    expect(listed.value).toMatchObject([{ id: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
+    const used = await api.passkeys.use(listed.value);
+    if (!used.ok) throw new Error(used.problem.kind);
+    expect(one.place.passkeys.open).toHaveBeenLastCalledWith([listed.value[0]?.credentialId]);
+    return { ...one, controller, api, passkey: used.value };
+  }
+
+  it.each([
+    [{ ok: false, step: "closed" }, "closed"],
+    [{ ok: false, step: "other_account" }, "other_account"],
+    [{ ok: false, step: "unverified", code: "broken_chain" }, "not_done"],
+  ] as const)("does nothing after %j", async (answer, why) => {
+    const { controller, api, passkey, place } = await without(async () => answer);
+    const problem = { kind: "passkey", why };
+    expect(await api.blockDevice("a".repeat(64), passkey)).toEqual({ ok: false, problem });
+    await controller.deleteAccount(passkey);
+    expect(signedIn(controller)).toMatchObject({ busy: null, problem });
+    expect(place.hub.count("POST /identity/accounts/{account}/deletion")).toBe(0);
+  });
+
+  it("deletes the account with the passkey", async () => {
+    const root = { key: null as core.RootKey | null };
+    const { controller, passkey } = await without(async () => {
+      if (root.key === null) throw new Error("no key");
+      return { ok: true, rootKey: root.key };
+    });
+    root.key = crypto.generateRootKey();
+    await controller.deleteAccount(passkey);
+    expect(controller.getState()).toMatchObject({ status: "none", ended: "deletion_accepted" });
+  });
 });
 
 it("reads the list again when another device changed it during the sheet", async () => {

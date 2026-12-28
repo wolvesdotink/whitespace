@@ -12,7 +12,13 @@ import {
   type PaymentProblemCode,
   type ProjectProblemCode,
 } from "@whitespace/api-client";
-import type { NotOpened, PhraseFault, SignInResult } from "@whitespace/crypto";
+import type {
+  NotOpened,
+  NotOwn,
+  OpenRootKeyResult,
+  PhraseFault,
+  SignInResult,
+} from "@whitespace/crypto";
 import type { PasskeyFailure } from "@whitespace/crypto/passkey";
 import type { MessageId } from "@whitespace/i18n";
 import { Platform } from "react-native";
@@ -425,6 +431,7 @@ export type SignInFault = "no_account" | "other_root_key" | "unverified" | "dele
  *   names them.
  * - `not_opening`, `not_fitting`, `other_account`: on a device that holds the
  *   account, where the same means something else.
+ * - `not_done`: the same at an act that needs the key to the account.
  * - `other_tab`: another tab of this browser is at the passkey right now.
  */
 export type PasskeyFault =
@@ -434,6 +441,7 @@ export type PasskeyFault =
   | "unverified"
   | "not_opening"
   | "not_fitting"
+  | "not_done"
   | "other_account"
   | "other_tab";
 
@@ -1135,6 +1143,26 @@ export const problemOfPasskey = ({ reason }: PasskeyFailure): Problem => ({
 /** Why a passkey signed nobody in. */
 export function problemOfOpening(result: NotOpened): Problem {
   return result.step === "read" ? problemOf(result.error) : { kind: "passkey", why: result.step };
+}
+
+/** Why the words or a passkey do not open the account of this device for an act. Nothing was done. */
+export function problemOfOwnKey(
+  result: NotOwn | Exclude<OpenRootKeyResult, { readonly ok: true }>,
+): Problem {
+  switch (result.step) {
+    case "phrase":
+    case "other_root_key":
+      return problemOfSignIn(result);
+    case "read":
+      return problemOf(result.error, "signed");
+    case "unverified":
+      return { kind: "passkey", why: "not_done" };
+    case "closed":
+    case "other_account":
+      return { kind: "passkey", why: result.step };
+    case "not_signed_in":
+      return { kind: "unexpected" };
+  }
 }
 
 /** What an error from a search means. */

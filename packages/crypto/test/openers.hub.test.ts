@@ -4,12 +4,14 @@
 
 import { ApiProblem, type FetchFunction } from "@whitespace/api-client";
 import {
+  blockDevice,
   createAccount,
   finalizeAccount,
   loadCrypto,
   loadRootKey,
   loadSession,
   MemorySecretStore,
+  openRootKeyFrom,
   provePasskey,
   readAccountRecord,
   readOpeners,
@@ -109,7 +111,10 @@ const answering =
 test("a passkey takes the place of the root key on the device and signs another one in", async () => {
   const made = await newAccount();
   const { store, account, passkeys } = made;
-  expect(await readOpeners(crypto, settings(store))).toEqual({ ok: true, openers: [], list: null });
+  expect(await readOpeners(crypto, settings(store))).toEqual({
+    ...{ ok: true, openers: [], list: null },
+    holdsRootKey: true,
+  });
 
   // The answer is lost, and the same list goes again.
   const list = await signed(made);
@@ -264,6 +269,45 @@ test("the root key stays until the hub confirms the list that the passkey was ch
   newer.mockRestore();
   expect(await holdsRootKey(store)).toBe(true);
   expect(await prove(fetch)).toMatchObject({ ok: true });
+});
+
+test("a passkey opens the root key for one act on a device that has none", async () => {
+  const one = await withPasskey();
+  const store = new MemorySecretStore();
+  const passkey = await used(one.passkeys);
+  const signedIn = await signInWithPasskey(crypto, { ...settings(store), passkey });
+  if (!signedIn.ok) throw new Error(signedIn.step);
+  await finalizeAccount(crypto, store, hub.rootKey, signedIn.record);
+  expect(await readOpeners(crypto, settings(store))).toMatchObject({
+    openers: [{ name: "one", opened: true }],
+  });
+
+  const from = await used(one.passkeys);
+  const opened = await openRootKeyFrom(crypto, settings(store), from);
+  if (!opened.ok) throw new Error(opened.step);
+  expect(from.secret).toEqual(new Uint8Array(32));
+  const { rootKey } = opened;
+  // This device is new, so the first one is paused.
+  const first = await loadSession(crypto, one.store, hub.rootKey);
+  const device = toHex(first?.deviceKeyId ?? new Uint8Array());
+  const blocked = await blockDevice(crypto, { ...settings(store), rootKey, device });
+  expect(blocked).toEqual({ ok: true, dueAt: expect.any(Number) });
+  const byWords = await openRootKeyFrom(crypto, settings(store), rootKey.phrase());
+  expect(byWords.ok && toHex(byWords.rootKey.keyId)).toBe(toHex(rootKey.keyId));
+  expect(await holdsRootKey(store)).toBe(false);
+
+  const other = await used((await withPasskey()).passkeys);
+  expect(await openRootKeyFrom(crypto, settings(store), other)).toEqual({
+    ok: false,
+    step: "other_account",
+  });
+  const nobody = settings(new MemorySecretStore());
+  const unasked = await used(one.passkeys);
+  expect(await openRootKeyFrom(crypto, nobody, unasked)).toEqual({
+    ok: false,
+    step: "not_signed_in",
+  });
+  expect(unasked.secret).toEqual(new Uint8Array(32));
 });
 
 test("no list of an account takes in a passkey that was made for another one", async () => {

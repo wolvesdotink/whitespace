@@ -188,6 +188,37 @@ it("someone else's device is blocked with the words, and the app says so until n
   expect(screen.queryByTestId("someone-else")).toBeNull();
 });
 
+it("a device is blocked with a passkey, or with the words by who asks for them", async () => {
+  const passkey = {
+    id: "p",
+    credentialId: new Uint8Array([7]),
+    name: "iPhone",
+    madeAt: AT,
+    opened: true,
+  };
+  const memory = memoryApi({ devices: [own, device("a", AT + 1)], passkeys: [passkey] });
+  const { api } = memory;
+  const use = jest.spyOn(api.passkeys, "use");
+  await renderScreens(api, { index: () => <DevicesScreen api={api} /> });
+  await fireEvent.press(await screen.findByRole("button", { name: en["devices.block"] }));
+  expect(screen.queryByTestId("phrase")).toBeNull();
+  const touch = () => screen.getByRole("button", { name: en["devices.blockPasskey"] });
+  memory.queue("usePasskey", refused({ kind: "passkey", why: "dismissed" }));
+  await fireEvent.press(touch());
+  expect(await screen.findByText(en["passkey.error.dismissed"])).toBeOnTheScreen();
+  expect(memory.requests.filter((sent) => sent.startsWith("block"))).toEqual([]);
+
+  // The words are for somebody whose passkey is somewhere else.
+  await fireEvent.press(screen.getByRole("button", { name: en["passkey.words"] }));
+  expect(await screen.findByTestId("phrase")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["common.cancel"] }));
+  await fireEvent.press(await screen.findByRole("button", { name: en["devices.block"] }));
+  await fireEvent.press(touch());
+  expect(await screen.findByText(/^Blocked, and signed out for good from/)).toBeOnTheScreen();
+  expect(use).toHaveBeenLastCalledWith([passkey]);
+  expect(memory.requests).toContain("block a with a passkey");
+});
+
 it.each([
   ["a device that is not new ends the pause of another one", null, 1],
   ["a new device cannot end a pause", AT + 14 * DAY, 0],

@@ -13,6 +13,7 @@ import { ConversationStore } from "../messages/store";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
 import type { OrganisationEntry } from "../organisations/api";
+import { type Passkey, passkeyList } from "../passkeys/passkeys";
 import { PushStore } from "../push/push";
 import type { ReportDraft } from "../report/report";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
@@ -178,6 +179,8 @@ export type AccountStores = {
   readonly newNotificationsOf: (organisation: string) => NewNotifications;
   /** The devices that signed in to the account. */
   readonly devices: PagedList<Device, DeviceList>;
+  /** The passkeys that open the account. */
+  readonly passkeys: PagedList<Passkey>;
   /** What became of a replacement of the recovery words. */
   readonly replacement: ReplacementStore;
   /** Whether the hub wakes this browser. */
@@ -386,6 +389,7 @@ export function storesFor(api: AccountApi): AccountStores {
       return mark;
     },
     devices,
+    passkeys: passkeyList(api),
     replacement: new ReplacementStore(api, () => void devices.refresh()),
     push: new PushStore(api),
     conversations: new ConversationStore(api, (accounts, known) => bylinesOf(api, accounts, known)),

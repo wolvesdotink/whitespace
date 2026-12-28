@@ -41,7 +41,7 @@ export type CryptoCore = Pick<
   | "loadRootPublicKey"
   | "deleteViewerState"
   | "forgetRootKey"
-  | "openRootKey"
+  | "openRootKeyFrom"
   | "readReplacements"
   | "prepareReplacement"
   | "replacePhrase"

@@ -22,6 +22,7 @@ import {
   type TermsRead,
   unixSecondsFromMillis,
 } from "@whitespace/crypto";
+import type { OpenedPasskey } from "@whitespace/crypto/passkey";
 import type { Area, Areas } from "../areas/areas";
 import type {
   DraftRead,
@@ -59,6 +60,7 @@ import {
 import { storedSeen } from "../notifications/seen";
 import type { SharedDraftsApi } from "../organisations/drafts";
 import { edits } from "../organisations/voiceMenu";
+import type { Passkey } from "../passkeys/passkeys";
 import type { PostRecording } from "../player/read";
 import { type News, NO_PUSH, storedPushChoice } from "../push/push";
 import type { RecordingKit } from "../recordings/prepare";
@@ -178,7 +180,9 @@ type Method = Exclude<
   | keyof MoneyApi
   | keyof OwnCollaborationsApi
   | PagesMethod
-  | `sharedDrafts.${keyof SharedDraftsApi}`,
+  | `sharedDrafts.${keyof SharedDraftsApi}`
+  | "readPasskeys"
+  | "usePasskey",
   | "account"
   | "hub"
   | "money"
@@ -188,6 +192,7 @@ type Method = Exclude<
   | "organisations"
   | "projects"
   | "voice"
+  | "passkeys"
   | "collaborations"
   | "sharedDrafts"
   | "of"
@@ -336,6 +341,8 @@ export type World = {
   notifications: Notification[];
   /** The devices of the own account, as the app orders them. */
   devices: Device[];
+  /** Or `null` for a device that can use none. */
+  passkeys: readonly Passkey[] | null;
   /** The versions of the terms, if the own account accepted none of them. */
   changedTerms: string[];
   /** What the replacements of the words say of this device. */
@@ -563,6 +570,7 @@ export function memoryApi(
     reports: world.reports ?? [],
     notifications: world.notifications ?? [],
     devices: world.devices ?? [],
+    passkeys: world.passkeys ?? null,
     changedTerms: world.changedTerms ?? [],
     replacements: world.replacements ?? { kept: [], endedAt: null },
     organisations: world.organisations ?? new Map(),
@@ -1954,8 +1962,23 @@ export function memoryApi(
     readReplacements: async () =>
       queued<Replacements>("readReplacements") ?? { ok: true, value: state.replacements },
     // It pauses the device for a day, as a new device does.
-    blockDevice: async (id, phrase) => {
-      requests.push(`block ${id} with ${phrase}`);
+    passkeys: {
+      offered: world.passkeys !== undefined && world.passkeys !== null,
+      read: async () =>
+        queued<readonly Passkey[]>("readPasskeys") ?? { ok: true, value: state.passkeys ?? [] },
+      use: async ([first]) =>
+        queued<OpenedPasskey>("usePasskey") ?? {
+          ok: true,
+          value: {
+            ok: true,
+            id: first?.credentialId ?? new Uint8Array(),
+            account: null,
+            secret: new Uint8Array(32),
+          },
+        },
+    },
+    blockDevice: async (id, from) => {
+      requests.push(`block ${id} with ${typeof from === "string" ? from : "a passkey"}`);
       const refused = queued<number | null>("blockDevice");
       if (refused !== undefined) return refused;
       const until = state.time + 86_400;

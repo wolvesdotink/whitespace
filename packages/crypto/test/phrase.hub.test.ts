@@ -279,8 +279,9 @@ test("after a refusal the same new phrase is signed again, and no other", async 
   // The tablet is blocked after its standing was read.
   const device = await deviceId(tablet);
   const before = await (await fetch(`${hub.url}/directory/key-standings/${device}`)).json();
+  const rootKey = opened(phrase);
   const refused = onChange(async (url, init) => {
-    const blocked = await blockDevice(crypto, { ...settings(first), phrase, device });
+    const blocked = await blockDevice(crypto, { ...settings(first), rootKey, device });
     expect(blocked).toMatchObject({ ok: true });
     return fetch(url, init);
   });
@@ -506,8 +507,9 @@ test("the list is read page by page, and a new device learns from when it can", 
 
 test("a device blocks another, at once or once it is no longer new", async () => {
   const { first, tablet, laptop, phrase } = await threeDevices();
+  const rootKey = opened(phrase);
   const block = async (from: SecretStore, to: SecretStore, fetch?: FetchFunction) =>
-    blockDevice(crypto, { ...settings(from, fetch), phrase, device: await deviceId(to) });
+    blockDevice(crypto, { ...settings(from, fetch), rootKey, device: await deviceId(to) });
   const cut: FetchFunction = async (url, init) => {
     await fetch(url, init);
     return lost();
@@ -517,10 +519,6 @@ test("a device blocks another, at once or once it is no longer new", async () =>
   expect(await block(first, laptop)).toEqual({ ok: true, endedAt: expect.any(Number) });
   expect(await block(tablet, first)).toEqual({ ok: true, dueAt: expect.any(Number) });
   expect(await acts(first)).toBe("device_paused");
-  const other = { phrase: crypto.generateRootKey().phrase(), device: await deviceId(first) };
-  expect(await blockDevice(crypto, { ...settings(tablet), ...other })).toMatchObject({
-    step: "other_root_key",
-  });
 });
 
 test("a change that cannot name every ended device names the first and the last", () => {
@@ -529,6 +527,13 @@ test("a change that cannot name every ended device names the first and the last"
   expect(listedAsEnded(ended, 3)).toEqual(["a", "d", "e"]);
   expect(listedAsEnded(ended, 0)).toEqual([]);
 });
+
+/** The root key of `phrase`, as `openRootKeyFrom` gives it. */
+function opened(phrase: string) {
+  const reading = crypto.readPhrase(phrase);
+  if (!reading.ok) throw new Error(reading.fault.kind);
+  return reading.rootKey;
+}
 
 async function clientOf(store: SecretStore) {
   const session = await loadSession(crypto, store, hub.rootKey);

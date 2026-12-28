@@ -3,7 +3,7 @@
 // back, on a made-up backup.
 // What a backup holds is tested in packages/crypto.
 
-import type { BackupHalt, Restored } from "@whitespace/crypto";
+import type { BackupHalt, KeyFrom, Restored } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
@@ -257,7 +257,7 @@ const unreachable: Came = { ok: false, problem: { kind: "unreachable" } };
  */
 async function signIn(...answers: (Came | Promise<Came>)[]) {
   const { api, openMessages } = device({ answered: true }, { others: ["a"] });
-  const typed: string[] = [];
+  const typed: KeyFrom[] = [];
   const back: AccountApi = {
     ...api,
     newestBackup: async () => ({ ok: true, value: AT }),

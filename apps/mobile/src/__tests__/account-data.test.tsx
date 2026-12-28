@@ -364,6 +364,31 @@ describe("deleting the account", () => {
   });
 });
 
+it("deletes the account with a passkey, whose sheet the last button opens", async () => {
+  const passkey = {
+    ...{ id: "p", credentialId: new Uint8Array([7]), name: "iPhone", madeAt: 0, opened: true },
+  };
+  const memory = memoryApi({ passkeys: [passkey] });
+  const { api } = memory;
+  const onDelete = jest.fn();
+  const state: SignedIn = {
+    ...{ status: "signed_in", record: "r", account: "a", step: "done", phraseDue: false },
+    ...{ api, storageKept: null, busy: null, problem: null },
+  };
+  await renderScreens(api, { index: () => <DeleteScreen state={state} onDelete={onDelete} /> });
+  expect(await screen.findByText(en["deleteAccount.passkey"])).toBeOnTheScreen();
+  await fireEvent.press(await button(en["deleteAccount.delete"]));
+  memory.queue("usePasskey", { ok: false, problem: { kind: "passkey", why: "dismissed" } });
+  await fireEvent.press(await button(en["deleteAccount.confirmPasskey"]));
+  expect(await screen.findByText(en["passkey.error.dismissed"])).toBeOnTheScreen();
+  expect(onDelete).not.toHaveBeenCalled();
+  await fireEvent.press(await button(en["deleteAccount.confirmPasskey"]));
+  await waitFor(() =>
+    expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: passkey.credentialId })),
+  );
+  expect(screen.queryByText(en["passkey.error.dismissed"])).toBeNull();
+});
+
 it("names the organisations and projects that end or change hands with the account, or says the rule when it cannot read them", async () => {
   const memory = memoryApi();
   const { api } = memory;

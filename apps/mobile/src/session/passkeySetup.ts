@@ -79,11 +79,8 @@ export class PasskeySetup {
     if (this.#made !== null) return done("use");
     const [handle, read] = await Promise.all([this.#parts.handle(), this.#readList()]);
     if (!handle.ok) return handle;
-    if (!read.ok) {
-      return read.step === "no_root_key"
-        ? done("kept")
-        : { ok: false, problem: problemOfCheck(read) };
-    }
+    if (!read.ok) return { ok: false, problem: problemOfCheck(read) };
+    if (!read.holdsRootKey) return done("kept");
     if (handle.value === null) return { ok: true, value: null };
     this.#handle = handle.value;
     return done(this.#openers.length === 0 ? "save" : "check");
@@ -139,6 +136,7 @@ export class PasskeySetup {
     const before = this.#before;
     const read = await this.#readList();
     if (!read.ok) return this.#failed(step, read);
+    if (!read.holdsRootKey) return this.#at("kept");
     if (read.list === before) return null;
     this.#made = null;
     return this.#at(read.openers.length === 0 ? "save" : "check");

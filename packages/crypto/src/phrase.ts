@@ -14,7 +14,6 @@ import {
   AccountRecordDamagedError,
   type CreateAccountOptions,
   keyIdOf,
-  type OpenRootKeyResult,
   openKeys,
   openRootKey,
   reencode,
@@ -303,8 +302,8 @@ export async function resumeReplacement(
 }
 
 export interface BlockDeviceOptions extends CreateAccountOptions {
-  /** The account's phrase as the person typed it. */
-  readonly phrase: string;
+  /** The account's root key, opened for this block. The caller disposes it. */
+  readonly rootKey: RootKey;
   /** The key id of the other device, 64 lowercase hex digits. */
   readonly device: string;
 }
@@ -317,33 +316,26 @@ export type BlockDeviceResult =
    * at `dueAt`. Only a replaced phrase lifts that.
    */
   | { readonly ok: true; readonly dueAt: number }
-  | Exclude<OpenRootKeyResult, { readonly ok: true }>
+  | { readonly ok: false; readonly step: "not_signed_in" }
   /** The hub did not take the revocation, or its answer was lost. Sending it again is safe. */
   | { readonly ok: false; readonly step: "revocation"; readonly error: ApiError };
 
-/** Revokes another device of the account with the phrase (section 9.7). */
+/** Revokes another device of the account (section 9.7). */
 export async function blockDevice(
   crypto: WhitespaceCrypto,
   options: BlockDeviceOptions,
 ): Promise<BlockDeviceResult> {
   return signedIn(crypto, options, async ({ session }) => {
-    const opened = await openRootKey(crypto, options.store, options.phrase);
-    if (!opened.ok) return opened;
-    const { rootKey } = opened;
-    try {
-      const now = (options.clock ?? systemClock)();
-      const { body } = rootKey.revokeDevice(session.account, fromHex(options.device), now);
-      const answer = await signing(options, session).post(
-        "/identity/accounts/{account}/revocations",
-        { path: { account: session.accountText }, body },
-      );
-      if (!answer.ok) return { ok: false, step: "revocation", error: answer.error };
-      return "due_at" in answer.data
-        ? { ok: true, dueAt: answer.data.due_at }
-        : { ok: true, endedAt: answer.data.recorded_at };
-    } finally {
-      rootKey.dispose();
-    }
+    const now = (options.clock ?? systemClock)();
+    const { body } = options.rootKey.revokeDevice(session.account, fromHex(options.device), now);
+    const answer = await signing(options, session).post(
+      "/identity/accounts/{account}/revocations",
+      { path: { account: session.accountText }, body },
+    );
+    if (!answer.ok) return { ok: false, step: "revocation", error: answer.error };
+    return "due_at" in answer.data
+      ? { ok: true, dueAt: answer.data.due_at }
+      : { ok: true, endedAt: answer.data.recorded_at };
   });
 }
 

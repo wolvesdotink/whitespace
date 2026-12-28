@@ -31,6 +31,7 @@ import type {
   HubHints,
   ImageStoryOptions,
   ImageVersion,
+  KeyFrom,
   MediaStoryResult,
   MediaStoryResumable,
   MemoryPendingStore,
@@ -98,6 +99,7 @@ import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import { type SharedDraftsApi, type SharedFiles, sharedDraftsApi } from "../organisations/drafts";
 import type { Payer } from "../page/advertising";
+import type { PasskeyApi } from "../passkeys/passkeys";
 import type { Camera } from "../photos/camera";
 import { PUBLISH_TYPE } from "../photos/plan";
 import {
@@ -147,6 +149,7 @@ import {
   problemOfDeletion,
   problemOfExport,
   problemOfOpening,
+  problemOfOwnKey,
   problemOfPasskey,
   problemOfSignIn,
   problemOfThrown,
@@ -1242,7 +1245,8 @@ export interface AccountApi extends BlocksApi {
    * it: for good, with `null`, or while this device is new paused until the
    * time that this answers, and then for good.
    */
-  blockDevice(device: string, phrase: string): Promise<Outcome<number | null>>;
+  blockDevice(device: string, from: KeyFrom): Promise<Outcome<number | null>>;
+  readonly passkeys: PasskeyApi;
   /**
    * Opens the conversations of this device. The first call loads the
    * messenger, on the web a script of its own; it fails if that does not
@@ -1253,20 +1257,19 @@ export interface AccountApi extends BlocksApi {
   holdsMessages(): Promise<boolean>;
   /** When the hub got the newest backup of another device of the account, or `null`. Loads no messenger. */
   newestBackup(): Promise<Outcome<number | null>>;
-  /** Brings back into `messages` what other devices backed up, with the recovery phrase as typed. */
+  /** Brings back into `messages` what other devices backed up. */
   restoreMessages(
     messages: Pick<Messages, "backup">,
-    phrase: string,
+    from: KeyFrom,
     signal: AbortSignal,
   ): Promise<Outcome<readonly Restored[]>>;
   /**
-   * Runs `use` with the root key that `phrase` opens, as the person typed it,
-   * and drops the key after. With `phrase` `null` it is the one this device
-   * still holds, or `null`. The problem says why the phrase opens none, or why
-   * `use` failed.
+   * Runs `use` with the root key that `from` opens, and drops the key after.
+   * With `from` `null` it is the one this device still holds, or `null`. The
+   * problem says why `from` opens none, or why `use` failed.
    */
   withRootKey<T>(
-    phrase: string | null,
+    from: KeyFrom | null,
     use: (rootKey: RootKey | null) => Promise<T>,
   ): Promise<Outcome<T>>;
   /** What the person dismissed on this device (`devices/devices.ts`). */
@@ -2338,7 +2341,7 @@ export class SessionController {
    * refuses the new one, whose device key it no longer knows, and the status
    * says so.
    */
-  deleteAccount(phrase: string | null = null): Promise<void> {
+  deleteAccount(from: KeyFrom | null = null): Promise<void> {
     return this.#action("signed_in", async (env, crypto) => {
       const state = this.#state;
       const session = this.#session;
@@ -2371,13 +2374,13 @@ export class SessionController {
       }
       let rootKey: RootKey | null = null;
       try {
-        if (phrase === null) {
+        if (from === null) {
           rootKey = await env.core.loadRootKey(crypto, env.store);
         } else {
-          const opened = await env.core.openRootKey(crypto, env.store, phrase);
+          const opened = await env.core.openRootKeyFrom(crypto, this.#options(env), from);
           if (opened.ok) rootKey = opened.rootKey;
           else if (opened.step !== "not_signed_in") {
-            stay(problemOfSignIn(opened));
+            stay(problemOfOwnKey(opened));
             return;
           }
         }
@@ -2919,15 +2922,15 @@ export class SessionController {
       if (this.#othersPins !== undefined) return this.#othersPins;
       return this.#newOthersPins(env, crypto, hub, account, live, stored).catch(() => null);
     };
-    const withRootKey: AccountApi["withRootKey"] = async (phrase, use) => {
+    const withRootKey: AccountApi["withRootKey"] = async (from, use) => {
       let rootKey: RootKey | null = null;
       try {
-        if (phrase === null) rootKey = await env.core.loadRootKey(crypto, env.store);
+        if (from === null) rootKey = await env.core.loadRootKey(crypto, env.store);
         else {
-          const opened = await env.core.openRootKey(crypto, env.store, phrase);
+          const opened = await env.core.openRootKeyFrom(crypto, this.#options(env), from);
           if (opened.ok) rootKey = opened.rootKey;
           else if (opened.step === "not_signed_in") throw new Error("no session");
-          else return { ok: false, problem: problemOfSignIn(opened) };
+          else return { ok: false, problem: problemOfOwnKey(opened) };
         }
         return { ok: true, value: await use(rootKey) };
       } catch (error: unknown) {
@@ -4583,8 +4586,8 @@ export class SessionController {
         const newest = Math.max(...others.map((one) => one.written_at));
         return { ok: true, value: others.length === 0 ? null : newest };
       },
-      restoreMessages: async ({ backup }, phrase, signal) => {
-        const restored = await withRootKey(phrase, async (rootKey) => {
+      restoreMessages: async ({ backup }, from, signal) => {
+        const restored = await withRootKey(from, async (rootKey) => {
           const viewer = await ownPins();
           if (rootKey === null || viewer === null) throw new Error("no session");
           return backup.restore(rootKey, { addresses: lookupOf(viewer), signal });
@@ -4595,19 +4598,46 @@ export class SessionController {
         return { ok: false, problem: problemOf(value.error, "signed") };
       },
       withRootKey,
-      blockDevice: async (device, phrase) => {
+      blockDevice: async (device, from) => {
         if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
-        const options = { ...this.#options(env), device, phrase };
-        const blocked = await env.core.blockDevice(crypto, options);
+        const answer = await withRootKey(from, async (rootKey) => {
+          if (rootKey === null) throw new Error("no session");
+          return env.core.blockDevice(crypto, { ...this.#options(env), device, rootKey });
+        });
+        if (!answer.ok) return answer;
+        const blocked = answer.value;
         if (blocked.ok) return { ok: true, value: "dueAt" in blocked ? blocked.dueAt : null };
-        switch (blocked.step) {
-          case "not_signed_in":
-            return { ok: false, problem: { kind: "unexpected" } };
-          case "revocation":
-            return { ok: false, problem: problemOf(blocked.error, "signed") };
-          default:
-            return { ok: false, problem: problemOfSignIn(blocked) };
-        }
+        const problem: Problem =
+          blocked.step === "revocation"
+            ? problemOf(blocked.error, "signed")
+            : { kind: "unexpected" };
+        return { ok: false, problem };
+      },
+      passkeys: {
+        offered: env.passkeys !== undefined,
+        read: async () => {
+          try {
+            const read = await env.core.readOpeners(crypto, this.#options(env));
+            if (!read.ok) return { ok: false, problem: problemOfOwnKey(read) };
+            const value = read.openers.map(({ id, credentialId, name, madeOn, opened }) => ({
+              id: env.core.toHex(id),
+              credentialId,
+              name,
+              madeAt: madeOn * 86_400,
+              opened,
+            }));
+            return { ok: true, value };
+          } catch (error: unknown) {
+            return { ok: false, problem: problemOfThrown(error) };
+          }
+        },
+        use: async (among) => {
+          const ids = among.flatMap(({ credentialId }) => credentialId ?? []);
+          const used = await (env.passkeys?.open(ids) ?? NO_PASSKEYS);
+          return used.ok
+            ? { ok: true, value: used }
+            : { ok: false, problem: problemOfPasskey(used) };
+        },
       },
       dismissedStorage: () => whileLive(env.dismissed.of(account)),
       readPush: async () => {

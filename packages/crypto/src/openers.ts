@@ -1,7 +1,7 @@
 // Passkeys that open an account, over the hub's routes for openers (identity
 // protocol section 21): signing in with one, giving one to an account whose
-// root key this device still holds, and the proof that one opens the account,
-// after which the device forgets that root key.
+// root key this device still holds, the proof that one opens the account,
+// after which the device forgets that root key, and opening it for one act.
 
 import { type ApiError, ApiProblem, createApiClient } from "@whitespace/api-client";
 import {
@@ -15,6 +15,8 @@ import {
   enrol,
   forgetRootKey,
   loadRootKey,
+  type OpenRootKeyResult,
+  openRootKey,
   sameBytes,
   transportOf,
 } from "./account.ts";
@@ -109,31 +111,33 @@ export interface OwnOpeners {
   readonly openers: readonly OwnOpener[];
   /** The signed list itself, or `null` before the first one. `signPasskey` takes it. */
   readonly list: string | null;
+  /** Whether this device holds the root key, with which it can sign another list. */
+  readonly holdsRootKey: boolean;
 }
 
 /**
  * Reads the openers of the account, verified with the root key that this
- * device holds. `newest` is the newest `list` that the app knows of: an older
+ * device pinned. `newest` is the newest `list` that the app knows of: an older
  * one, or none, is an answer that does not hold.
  */
 export async function readOpeners(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions & { readonly newest?: string | null },
-): Promise<({ readonly ok: true } & OwnOpeners) | NotSignedIn | NoRootKey | NotRead | NotVerified> {
-  return holding(crypto, options, async (own, rootKey) => {
+): Promise<({ readonly ok: true } & OwnOpeners) | NotSignedIn | NotRead | NotVerified> {
+  return signedIn(crypto, options, async (own) => {
     const answer = await signing(options, own.session).get("/identity/openers");
     if (!answer.ok) return notRead(answer.error);
     const { openers: list = null, notes } = answer.data;
     const { newest = null } = options;
     if (list === null && newest !== null) return notVerified("broken_chain");
-    const verified = verify(crypto, options, own, rootKey, list, newest);
+    const verified = verify(crypto, options, own, list, newest);
     if ("ok" in verified) return verified;
     const opened = new Set(
       notes.filter((note) => note.first_opened_on !== null).map((note) => note.opener),
     );
     const openers = verified.openers.map((one) => ({ ...one, opened: opened.has(toHex(one.id)) }));
     verified.dispose();
-    return { ok: true, openers, list };
+    return { ok: true, openers, list, holdsRootKey: own.info.rootKey === "held" };
   });
 }
 
@@ -190,7 +194,7 @@ export async function signPasskey(
       if (!sameBytes(options.passkey.account, own.session.account)) {
         return { ok: false, step: "not_signed_in" };
       }
-      const before = verify(crypto, options, own, rootKey, options.before);
+      const before = verify(crypto, options, own, options.before);
       if ("ok" in before) return before;
       const signedAt = (options.clock ?? systemClock)();
       const add = opener.entry({
@@ -210,7 +214,7 @@ export async function signPasskey(
           openers: toBase64Url(envelope),
           shares: shares.map(({ share }) => toBase64Url(share)),
         };
-        const after = verify(crypto, options, own, rootKey, list.openers);
+        const after = verify(crypto, options, own, list.openers);
         if ("ok" in after) return after;
         const { openers } = after;
         after.dispose();
@@ -238,17 +242,51 @@ export async function sendOpeners(
   });
 }
 
-export type ProofResult =
-  /** The passkey opens the account, and this device has no root key any more. */
-  | { readonly ok: true; readonly record: AccountRecord }
+/** Why a passkey did not open the account that is signed in here. */
+export type NotOwn =
   | NotSignedIn
-  | NoRootKey
   | NotRead
   | NotVerified
   /** The passkey is one of this account, and does not open it. */
   | { readonly ok: false; readonly step: "closed" }
   /** The passkey is one of another account. */
   | { readonly ok: false; readonly step: "other_account" };
+
+/**
+ * What opens the account's root key for one act: the recovery phrase as the
+ * person typed it, or what `Passkeys.open` just gave. The call that takes a
+ * passkey wipes its secret.
+ */
+export type KeyFrom = string | OpenedPasskey;
+
+/**
+ * Opens the root key of the signed-in account for one statement, such as the
+ * block of a device. The caller signs it and disposes the key. Nothing is
+ * stored. A passkey opens it from what the hub answers now, and the key has to
+ * be the one that this device pinned.
+ */
+export async function openRootKeyFrom(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  from: KeyFrom,
+): Promise<OpenRootKeyResult | NotOwn> {
+  if (typeof from === "string") return openRootKey(crypto, options.store, from);
+  try {
+    return await signedIn(crypto, options, async (own) => {
+      const opened = await openOwn(crypto, { ...options, passkey: from }, own);
+      if ("step" in opened) return opened;
+      // It is for the list of passkeys alone, so a lost note ends no act.
+      await noteOpened(signing(options, own.session), opened.opener);
+      return { ok: true, rootKey: opened.rootKey };
+    });
+  } finally {
+    from.secret.fill(0);
+  }
+}
+
+export type ProofResult =
+  /** The passkey opens the account, and this device has no root key any more. */
+  { readonly ok: true; readonly record: AccountRecord } | NoRootKey | NotOwn;
 
 /**
  * Proves that a passkey opens the account, and then deletes the root key from
@@ -264,19 +302,10 @@ export async function provePasskey(
   options: PasskeyOptions,
 ): Promise<ProofResult> {
   try {
-    return await holding(crypto, options, async (own, rootKey) => {
-      const { account } = own.session;
-      const opened = await open(crypto, options);
-      if ("ok" in opened) {
-        if (opened.step !== "no_account" && opened.step !== "closed") return opened;
-        const named = options.passkey.account ?? account;
-        return { ok: false, step: sameBytes(named, account) ? "closed" : "other_account" };
-      }
-      const same = sameBytes(opened.rootKey.verifyingKey, rootKey.verifyingKey);
+    return await holding(crypto, options, async (own) => {
+      const opened = await openOwn(crypto, options, own);
+      if ("step" in opened) return opened;
       opened.rootKey.dispose();
-      if (!sameBytes(opened.account, account)) return { ok: false, step: "other_account" };
-      if (!same) return notVerified("root_key_changed");
-
       const hub = signing(options, own.session);
       const listed = await hub.get("/identity/openers");
       if (!listed.ok) return notRead(listed.error);
@@ -332,15 +361,14 @@ function holding<T>(
 function verify(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
-  { session }: Own,
-  rootKey: RootKey,
+  { session, rootPublic }: Own,
   list: string | null,
   newest: string | null = null,
 ): OpenerList | NotVerified {
   if (list === null) return crypto.noOpeners(session.account, options.hubRootKey);
   const viewer = crypto.createViewerState(options.hubRootKey, options.clock);
   try {
-    viewer.pinOwnRootKey(session.account, rootKey.verifyingKey);
+    viewer.pinOwnRootKey(session.account, rootPublic);
     return viewer.verifyOpeners(
       session.account,
       fromBase64(list),
@@ -355,6 +383,26 @@ function verify(
 
 /** What a passkey opened, the hub's list as it came, and the id of the opener in hex. */
 type Opened = OpenedAccount & { readonly listed: string; readonly opener: string };
+
+/** `open`, where it has to end at the account and the root key of this device. */
+async function openOwn(
+  crypto: WhitespaceCrypto,
+  options: PasskeyOptions,
+  own: Own,
+): Promise<Omit<Opened, "account" | "openers"> | Exclude<NotOwn, NotSignedIn>> {
+  const { account } = own.session;
+  const opened = await open(crypto, options);
+  if ("step" in opened) {
+    if (opened.step !== "no_account" && opened.step !== "closed") return opened;
+    const named = options.passkey.account ?? account;
+    return { ok: false, step: sameBytes(named, account) ? "closed" : "other_account" };
+  }
+  const { rootKey } = opened;
+  const isOwn = sameBytes(opened.account, account);
+  if (isOwn && sameBytes(rootKey.verifyingKey, own.rootPublic)) return opened;
+  rootKey.dispose();
+  return isOwn ? notVerified("root_key_changed") : { ok: false, step: "other_account" };
+}
 
 /** What the hub has for the passkey, opened and checked. Its secret and its key are gone after that. */
 async function open(
