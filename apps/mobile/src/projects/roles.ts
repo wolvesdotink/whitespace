@@ -2,12 +2,15 @@
 // "Archiving" in crates/modules/projects/README.md). It decides only what
 // the app offers: the hub checks each request again and has the last word.
 
+import { PROJECTS_OFFERED } from "../members/offered";
 import type { Offers, RoleWords } from "../members/roles";
 import { type ProjectEntry, ROLES, type Role } from "./api";
 
 export const ROLE_WORDS: RoleWords<Role> = {
   name: (role, intl) => intl.formatMessage({ id: `projects.role.${role}` }),
-  means: (role, intl) => intl.formatMessage({ id: `projects.roleMeans.${role}` }),
+  // `roleDoes` speaks of posts, stories and money, which a project gets once it can be public.
+  means: (role, intl) =>
+    intl.formatMessage({ id: `projects.${PROJECTS_OFFERED ? "roleDoes" : "roleMeans"}.${role}` }),
 };
 
 /** The roles a person may invite with. Nobody is invited as the owner, or to an archived project. */
