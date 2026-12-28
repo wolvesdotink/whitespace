@@ -135,6 +135,9 @@ describe("when the sheet gave no passkey", () => {
     expect(screen.queryByTestId("phrase-reminder")).toBeNull();
     await press("button", en["ownProfile.account"]);
     expect(await screen.findByText(en["account.passkeySaved"])).toBeOnTheScreen();
+    // Nobody saw it open the account, and this is the last moment to say so.
+    await press("button", en["account.signOut"]);
+    expect(await screen.findByText(en["account.confirmDue"], { exact: false })).toBeOnTheScreen();
   });
 });
 
@@ -197,7 +200,7 @@ it("offers another passkey only where the one at the hub gives no answer for its
   expect(place.passkeys.create).toHaveBeenCalledTimes(2);
 });
 
-it("shows the words to somebody who has no handle yet to name a passkey by", async () => {
+it("shows the words to somebody who has no handle yet to name a passkey by, and lets them leave", async () => {
   const place = newPlace();
   await open(place);
   await createAccount(en);
@@ -205,6 +208,9 @@ it("shows the words to somebody who has no handle yet to name a passkey by", asy
   await press("link", en["account.keep"]);
   expect(await heading(en["recovery.title"])).toBeOnTheScreen();
   expect(place.passkeys.create).not.toHaveBeenCalled();
+  await press("button", en["recovery.later"]);
+  expect(await screen.findByText(en["account.phraseDue"])).toBeOnTheScreen();
+  expect(screen).toHavePathname("/account");
 });
 
 it("speaks of the words alone where there are no passkeys, at the sign-up and at the sign-in", async () => {
@@ -242,13 +248,18 @@ describe("signing in", () => {
     expect(await screen.findByTestId("phrase")).toBeOnTheScreen();
   });
 
-  it("waits for a press where a visitor's page led there", async () => {
+  it("waits for a press where a visitor's page led there, and says nothing of an earlier try", async () => {
     const place = newPlace();
     await open(place);
+    await press("link", en["welcome.signIn"]);
+    expect(await screen.findByText(en["passkey.error.dismissed"])).toBeOnTheScreen();
+    await press("button", en["common.back"]);
     await heading(en["welcome.title"]);
+    jest.mocked(place.passkeys.open).mockClear();
     await act(async () => router.push("/sign-in"));
     await screen.findByRole("button", { name: en["passkey.signIn.use"] });
     expect(place.passkeys.open).not.toHaveBeenCalled();
+    expect(screen.queryByText(en["passkey.error.dismissed"])).toBeNull();
     await press("button", en["common.back"]);
     expect(await heading(en["welcome.title"])).toBeOnTheScreen();
   });

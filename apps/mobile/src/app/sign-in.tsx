@@ -1,4 +1,5 @@
-import { Redirect } from "expo-router";
+import { Redirect, useFocusEffect } from "expo-router";
+import { useCallback } from "react";
 import { SignInPasskey } from "../onboarding/SignInPasskey";
 import { signInWithPasskey } from "../onboarding/signInWithPasskey";
 import { useLeave } from "../people/useLeave";
@@ -8,6 +9,7 @@ import { useSession } from "../session/SessionProvider";
 export default function SignInScreen() {
   const { state, actions } = useSession();
   const leave = useLeave("/welcome");
+  useFocusEffect(useCallback(() => () => actions.leavePasskey(), [actions]));
   if (state.status !== "none") return null;
   if (!actions.hasPasskeys()) return <Redirect href="/sign-in-with-phrase" />;
   return (

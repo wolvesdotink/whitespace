@@ -121,7 +121,7 @@ function SignedInDevice({
   const asks: MessageId[] = ["account.confirm"];
   if (MESSAGES_OFFERED) asks.push("account.confirmMessages");
   if (holdsKept) asks.push("account.confirmKept");
-  if (state.phraseDue && !state.passkeySaved) asks.push("account.confirmDue");
+  if (state.phraseDue) asks.push("account.confirmDue");
   if (atStake) asks.push("account.confirmUnsent");
   const { confirming, askAfter, further, cancel, trigger } = useConfirmation(asks.join());
   if (further !== null) asks.push(further);

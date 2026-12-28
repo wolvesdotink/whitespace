@@ -1888,11 +1888,15 @@ export class SessionController {
   signInWithPasskey(): Promise<void> {
     return this.#action("none", async (env, crypto) => {
       const { ended } = this.#state.status === "none" ? this.#state : {};
-      const show = (busy: boolean, problem: Problem | null) =>
+      const show = (busy: boolean, problem: Problem | null) => {
+        // Nobody is told of a sign-in whose page they left.
+        const isWatched = busy || (this.#state.status === "none" && this.#state.passkey);
         this.#set({
-          ...{ status: "none", busy, problem: null, passkey: { problem } },
+          ...{ status: "none", busy, problem: null },
+          ...(isWatched && { passkey: { problem } }),
           ...(ended !== undefined && { ended }),
         });
+      };
       show(true, null);
       let result: PasskeySignInResult;
       try {
@@ -1914,6 +1918,13 @@ export class SessionController {
       await forgetViewerState(env);
       await this.#afterCreation(env, crypto, result);
     });
+  }
+
+  /** The person left the page of the passkey, which says nothing of this try when they come back. */
+  leavePasskey(): void {
+    if (this.#state.status !== "none") return;
+    const { passkey, ...rest } = this.#state;
+    if (passkey !== undefined) this.#set(rest);
   }
 
   /** Sends the stored registration again, for a creation or a sign-in whose outcome is not known. */

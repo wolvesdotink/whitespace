@@ -478,9 +478,11 @@ describe("signing in", () => {
       passkey: { problem: { kind: "passkey", why } },
     });
     expect(await place.device.store.get("account")).toBeNull();
-    // The next try starts without the old answer.
+    // The next try starts without the old answer, and so does a page that opens again.
     seen.length = 0;
     await controller.signInWithPasskey();
     expect(none(seen[0] ?? controller.getState())?.passkey).toEqual({ problem: null });
+    controller.leavePasskey();
+    expect(none(controller.getState())?.passkey).toBeUndefined();
   });
 });

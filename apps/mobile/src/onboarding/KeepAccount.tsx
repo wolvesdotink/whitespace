@@ -2,7 +2,9 @@ import type { MessageId } from "@whitespace/i18n";
 import { Icon, Panel, PillButton, Text } from "@whitespace/ui";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
+import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useSystemBack } from "../components/systemBack";
 import type { SessionController } from "../session/controller";
@@ -41,17 +43,25 @@ type KeepAccountProps = {
 export function KeepAccount(props: KeepAccountProps) {
   const { actions, storageKept, askLater, onLater } = props;
   const [setup] = useState(() => actions.passkeySetup());
-  const [words, setWords] = useState(false);
-  if (setup !== null && !words) {
-    return <KeepPasskey {...props} setup={setup} onWords={() => setWords(true)} />;
+  // `alone` where no passkey can be made, so nothing leads to its page.
+  const [words, setWords] = useState<"alone" | "chosen" | null>(setup === null ? "alone" : null);
+  if (setup !== null && words === null) {
+    return (
+      <KeepPasskey
+        {...props}
+        setup={setup}
+        onWords={() => setWords("chosen")}
+        onNameless={() => setWords("alone")}
+      />
+    );
   }
   return (
     <KeepPhrase
       read={() => actions.readPhrase()}
       storageKept={storageKept}
       onKept={() => actions.forgetPhrase()}
-      onLater={setup === null ? onLater : () => setWords(false)}
-      askLater={setup === null && askLater}
+      onLater={words === "alone" ? onLater : () => setWords(null)}
+      askLater={words === "alone" && askLater}
     />
   );
 }
@@ -64,7 +74,13 @@ function KeepPasskey({
   onLater,
   onDone,
   onWords,
-}: KeepAccountProps & { setup: PasskeySetup; onWords: () => void }) {
+  onNameless,
+}: KeepAccountProps & {
+  setup: PasskeySetup;
+  onWords: () => void;
+  /** The account has no handle yet to name a passkey by. */
+  onNameless: () => void;
+}) {
   const intl = useIntl();
   const say = (id: MessageId) => intl.formatMessage({ id });
   const [at, setAt] = useState<(SetupState & { step: Step }) | null>(null);
@@ -72,6 +88,16 @@ function KeepPasskey({
   const [busy, setBusy] = useState(true);
   const running = useRef(false);
   const { confirming, ask, cancel, trigger } = useConfirmation(at?.step);
+  const heading = useRef<FocusTarget>(null);
+  const main = useRef<FocusTarget>(null);
+  // The button is off while it works, and a browser then drops the focus. It
+  // goes back there, or to the heading of what comes next.
+  const stood = useRef(at?.step);
+  useEffect(() => {
+    if (busy) return;
+    refocus(stood.current === at?.step ? main.current : heading.current);
+    stood.current = at?.step;
+  }, [busy, at?.step]);
 
   const go = async (run: () => Promise<SetupState | null>) => {
     // A second press can come before the button is disabled.
@@ -102,9 +128,8 @@ function KeepPasskey({
       setUnread(found.problem);
       return null;
     }
-    // Without a handle there is no name for a passkey.
     if (found.value === null) {
-      onWords();
+      onNameless();
       return null;
     }
     return press && found.value.step === "save" ? setup.press("save") : found.value;
@@ -149,6 +174,7 @@ function KeepPasskey({
             )}
             {(text !== null || unread !== null) && (
               <PillButton
+                ref={main}
                 variant="primary"
                 label={say(busy ? "passkey.busy" : (text?.press ?? "common.tryAgain"))}
                 onPress={() => void go(() => (at === null ? read(false) : setup.press(at.step)))}
@@ -161,9 +187,11 @@ function KeepPasskey({
     >
       <Panel gap="lg">
         <Icon name="key" decorative />
-        <Text variant="title" role="heading">
-          {say(text?.title ?? "account.keepTitle")}
-        </Text>
+        <View ref={heading} tabIndex={-1}>
+          <Text variant="title" role="heading">
+            {say(text?.title ?? "account.keepTitle")}
+          </Text>
+        </View>
         {/* First, since the rest can be longer than the screen. */}
         {unread !== null && <ProblemNotice problem={unread} />}
         {at !== null && at.problem !== null && !busy && <ProblemNotice problem={at.problem} />}

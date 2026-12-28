@@ -176,6 +176,12 @@ test("a passkey made at the sign-up opens the account at the next start, and in 
   await authenticator(page, { isUserVerified: false });
   await page.getByRole("button", { name: text("profileSetup.savePasskey") }).click();
   await expect(page.getByText(text("passkey.error.dismissed"))).toBeVisible();
+  // The button that opened the sheet is gone, and another closed sheet gives it back.
+  await expect(page.getByTestId("keep-account").locator(":focus")).toContainText(
+    text("passkey.save.title"),
+  );
+  await page.getByRole("button", { name: text("passkey.save.press") }).press("Enter");
+  await expect(page.getByRole("button", { name: text("passkey.save.press") })).toBeFocused();
   await check("no passkey yet");
   const { devtools } = await authenticator(page);
   // Another tab is at the passkey, so this one makes none beside it.

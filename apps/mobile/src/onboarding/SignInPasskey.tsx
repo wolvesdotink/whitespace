@@ -1,8 +1,10 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Icon, Panel, PillButton, Text } from "@whitespace/ui";
+import { useEffect, useRef } from "react";
 import { useIntl } from "react-intl";
 import { Platform } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
+import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useLinkTo } from "../navigation/useLinkTo";
 import type { Problem } from "../session/problems";
@@ -26,6 +28,11 @@ export function SignInPasskey({
   const intl = useIntl();
   const linkTo = useLinkTo();
   const say = (id: MessageId) => intl.formatMessage({ id });
+  // It is off while the sheet is open, and a browser then drops the focus.
+  const use = useRef<FocusTarget>(null);
+  useEffect(() => {
+    if (!busy) refocus(use.current);
+  }, [busy]);
   return (
     <ActionScreen
       testID="sign-in-passkey"
@@ -39,6 +46,7 @@ export function SignInPasskey({
             disabled={busy}
           />
           <PillButton
+            ref={use}
             variant="primary"
             label={say(busy ? "signIn.busy" : "passkey.signIn.use")}
             onPress={onUse}
