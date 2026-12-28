@@ -1,4 +1,5 @@
-import { Text as NativeText, type TextProps as NativeTextProps } from "react-native";
+import { createContext, useContext } from "react";
+import { Text as NativeText, type TextProps as NativeTextProps, Platform } from "react-native";
 import { useSpokenAlert } from "../accessibility";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
@@ -33,6 +34,16 @@ export type TextProps = Omit<
 };
 
 /**
+ * The app's own messages in the language of its page. A `Text` that is one of
+ * them, word for word, breaks a long word with the browser's hyphens. Any
+ * other text can hold a name, a handle or a link, which take none.
+ */
+export const OwnWords = createContext<ReadonlySet<string>>(new Set());
+
+/** From twelve letters on, with four before the hyphen and three after it: a short word goes to the next line whole. */
+const HYPHENS: Record<string, unknown> = { hyphens: "auto", hyphenateLimitChars: "12 4 3" };
+
+/**
  * Text in a style from the type scale, in the foreground colour of the
  * surface it sits on. It always follows the system font size: the props that
  * would stop it from growing are not accepted. With the role `alert` a
@@ -49,6 +60,9 @@ export function Text({
   const theme = useTheme();
   const surface = useSurface();
   const type = theme.typeScale[variant];
+  const own = useContext(OwnWords);
+  const { children } = props;
+  const isOwn = Platform.OS === "web" && typeof children === "string" && own.has(children);
   useSpokenAlert(
     props.role === "alert" && typeof props.children === "string" ? props.children : null,
   );
@@ -75,6 +89,7 @@ export function Text({
         fontFamily: theme.fontFamily,
         color,
         textAlign: align,
+        ...(isOwn && HYPHENS),
       }}
     />
   );

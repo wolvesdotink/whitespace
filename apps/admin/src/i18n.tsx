@@ -8,7 +8,8 @@ import {
   resolveLocale,
   SUPPORTED_LOCALES,
 } from "@whitespace/i18n/admin";
-import { type ReactNode, useCallback, useEffect } from "react";
+import { OwnWords } from "@whitespace/ui";
+import { type ReactNode, useCallback, useEffect, useMemo } from "react";
 import { IntlProvider, useIntl } from "react-intl";
 
 export const localeNow = () =>
@@ -19,9 +20,10 @@ export function AdminIntl({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
+  const own = useMemo(() => new Set(Object.values(ADMIN_MESSAGES[locale])), [locale]);
   return (
     <IntlProvider locale={locale} defaultLocale={DEFAULT_LOCALE} messages={ADMIN_MESSAGES[locale]}>
-      {children}
+      <OwnWords value={own}>{children}</OwnWords>
     </IntlProvider>
   );
 }
