@@ -58,6 +58,7 @@
 //! with it the time of the payments module, and no worker runs the steps of
 //! that module: a control does. It also takes the likes and views of parts
 //! that are due by then, and moves the months of a partnership into the past.
+//! Another control moves the hub's own clock and with it the last day of a part.
 //! Without the setting the hub takes no payments, as every hub does today.
 //! `WS_TEST_HUB_PAID_WORK=yes` opens all paid work between two sides that
 //! signed terms, which no hub does yet (decision 0011, section 12): the parts
@@ -534,6 +535,10 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     };
     let state = match &provider {
         Some(provider) => state
+            .with_request_verifier(ws_identity::IdentityVerifier::with_clock(
+                audience,
+                provider.clock.clone(),
+            ))
             .with_extension(provider.service.clone())
             .with_extension(ws_core::ShareOffers(std::sync::Arc::new(
                 provider.service.clone(),

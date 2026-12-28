@@ -147,10 +147,10 @@ use ws_core::{
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, DataGiven, Followed,
     FormerOwnerLogin, KeyShared, MarkedAsAd, MessagesWarned, Migration, Module,
     MonthlySupportChanged, OrganisationDeleted, OrganisationKeyChanged, OrganisationRemoved,
-    PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved, PostTopicRemoved,
-    ProfileRemoved, ProjectAnnounced, ProjectNamed, ProjectPartExpected, ProjectPlaceOffered,
-    ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, ShareOffered, StoryEnded,
-    StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
+    PartLive, PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved,
+    PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectNamed, ProjectPartExpected,
+    ProjectPlaceOffered, ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, ShareOffered,
+    StoryEnded, StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
     SuspensionEnded, TakenOffPage, Task, WebsiteTaken, WebsiteUnproven,
 };
 
@@ -414,6 +414,11 @@ impl Module for Notifications {
                 "an organisation that was deleted",
                 include_str!("../migrations/0050_organisation_deleted.sql"),
             ),
+            Migration::new(
+                51,
+                "a part that was published",
+                include_str!("../migrations/0051_part_live.sql"),
+            ),
         ]
     }
 
@@ -459,6 +464,7 @@ impl Module for Notifications {
             events::notify::<OrganisationKeyChanged>("notify_organisation_key"),
             events::notify::<FormerOwnerLogin>("notify_former_owner_login"),
             events::notify::<CollaborationChanged>("notify_collaboration"),
+            events::notify::<PartLive>("notify_part_live"),
             events::notify::<WebsiteUnproven>("notify_website_unproven"),
             events::notify::<WebsiteTaken>("notify_website_taken"),
             events::notify::<OrganisationDeleted>("notify_organisation_deleted"),

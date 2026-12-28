@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use ws_core::{
-    AppState, ContentCases, DraftStanding, GoesLive, LookupError, ManifestReleased, PartStage,
-    begin_write, hex, publish,
+    AppState, ContentCases, DraftStanding, GoesLive, LookupError, ManifestReleased, OBJECT_FOR,
+    PartLive, PartStage, begin_write, hex, publish,
 };
 use ws_protocol::limits::STORY_LIFETIME_SECS;
 use ws_protocol::story::SignedStory;
@@ -18,7 +18,7 @@ use crate::error::Failure;
 use crate::moderation::lookup;
 use crate::objections::WAITS_FOR;
 use crate::prices;
-use crate::store::{Others, id, published};
+use crate::store::{Others, announce, id, published};
 use crate::submitted::Submitted;
 use crate::terms::{held, read_side};
 
@@ -124,7 +124,8 @@ pub(crate) async fn lock_story(
 /// story ends, but not whom it mentions: the mentioned person can take their name
 /// out of the story, and only there. The post or the story keeps who paid, since
 /// this record goes before it.
-/// The hub looks after a part with a price, see [`watch`](crate::shown::watch).
+/// The hub looks after a part with a price, see [`watch`](crate::shown::watch), and
+/// tells the side that paid. It tells of one it withholds alike.
 pub(crate) async fn go_live(
     state: &AppState,
     conn: &mut PgConnection,
@@ -145,7 +146,7 @@ pub(crate) async fn go_live(
         .await?
         .ok_or(Failure::Internal("a part goes live without terms"))?;
     let is_paid = part_of(&terms, &key).is_some_and(|part| part.price.is_some());
-    if is_paid && !prices::go_live(state, conn, &request, key, is_withheld).await? {
+    if is_paid && !prices::go_live(state, conn, &request, key, at, is_withheld).await? {
         return Ok(GoesLive::NotPaid);
     }
     // The numbers of a story are final at its end, and gone afterwards.
@@ -167,10 +168,22 @@ pub(crate) async fn go_live(
     .bind(story.map(|story| story.to_bytes().to_vec()))
     .bind(is_paid)
     .bind(is_paid && is_withheld)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
     let payment = terms.fields().payment.filter(|_| is_paid);
     let paid_by = payment.map(|payment| terms.account(payment.payer));
+    if let Some(payer) = paid_by {
+        let live = PartLive {
+            request: hex(&request),
+            part: hex(&key.of_money()),
+            account: hex(payer.as_bytes()),
+            object_until: stamp(at)?.saturating_add(OBJECT_FOR),
+        };
+        // A part of the caller's transaction, as an event needs one.
+        let mut tx = conn.begin().await?;
+        announce(&mut tx, &live).await?;
+        tx.commit().await?;
+    }
     Ok(GoesLive::Live { paid_by })
 }
 

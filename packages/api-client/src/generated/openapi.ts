@@ -3820,10 +3820,10 @@ export interface paths {
          *     `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
          *     `draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,
          *     `objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,
-         *     `part_gone`, `support_received`, `support_given_back`,
+         *     `part_gone`, `part_live`, `support_received`, `support_given_back`,
          *     `support_taken_back`, `monthly_charge_failed`, `monthly_ended`,
          *     `monthly_terms_changed` and `monthly_commission_changed`.
-         *     Those from `comment_not_published` to `part_gone` are left out while the
+         *     Those from `comment_not_published` to `part_live` are left out while the
          *     comments, the mention, the follow, the invitation, the ownership, the announcement, the
          *     share, the role or the request do not stand, a mention, a follow, an invitation and a request that
          *     waits for an answer also while a block stands between the caller and the
@@ -7514,6 +7514,17 @@ export interface components {
             request: string;
         } | {
             /** @enum {string} */
+            kind: "part_live";
+            /**
+             * Format: int64
+             * @description Until when the caller can object to the part, in seconds since the Unix
+             *     epoch. The day in the parts counts, which can be later.
+             */
+            object_until: number;
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
             kind: "thread_offered";
             /**
              * @description The organisation's id, 32 lowercase hex digits. Absent in the account
@@ -8910,6 +8921,11 @@ export interface components {
              *     stays if both sides signed terms.
              */
             account?: string | null;
+            /**
+             * @description Whether both sides signed a version of the terms, so that one holds.
+             *     Absent when false.
+             */
+            agreed?: boolean;
             /** @description What the work is about. Empty like the title. */
             brief: string;
             /**

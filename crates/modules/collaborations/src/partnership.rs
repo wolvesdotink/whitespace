@@ -505,7 +505,10 @@ pub(crate) async fn confirm(
     let money = prices::money(state)?;
     // The payments module may not have seen yet that the month is over.
     for stage in [PartStage::Live, PartStage::Done] {
-        if !money.move_to(&mut acting.tx, request, key, stage).await? {
+        if !money
+            .move_to(&mut acting.tx, request, key, stage, None)
+            .await?
+        {
             return refuse(Code::PartNotPaid, "The money of this month is not there.");
         }
     }

@@ -355,6 +355,14 @@ const COLLABORATION_KINDS: ReadonlyArray<[string, KindWords]> = [
     ),
   ],
   ["part_gone", ofParts("notifications.partGone", "notifications.voice.partGone")],
+  [
+    "part_live",
+    {
+      ...ofParts("notifications.partLive", "notifications.voice.partLive"),
+      members: new Set(["kind", "request", "object_until"]),
+      since: "object_until",
+    },
+  ],
   ...(MESSAGES_OFFERED ? [OFFERED_THREAD] : []),
 ];
 

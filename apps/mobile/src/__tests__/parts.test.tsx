@@ -482,6 +482,7 @@ it("sends what should change, and keeps the words after a lost answer", async ()
   const memory = hub([[hers, [waiting]]], { drafts: [shows] });
   await openDraft(memory);
   await press(en["collaborations.draft.askChanges"]);
+  expect(screen.getByText(/After this, your side .* 1 more time\./)).toBeOnTheScreen();
   await fireEvent.changeText(screen.getByTestId("draft-note"), "Darker, please.");
   memory.queue("askForChanges", { ok: false, problem: { kind: "clock" } });
   await press(en["collaborations.draft.sendChanges"]);

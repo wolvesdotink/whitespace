@@ -69,6 +69,7 @@ function hub(
   money: PartMoney,
   {
     role = "owner",
+    by = "second",
     isOpen = true,
     drafts = [],
     removed = false,
@@ -79,6 +80,8 @@ function hub(
   }: {
     /** The role of the reader in the organisation that pays, or `null` for who delivers. */
     role?: Role | null;
+    /** Who delivers the part. */
+    by?: "first" | "second";
     isOpen?: boolean;
     drafts?: PartsStand["parts"][number]["drafts"];
     removed?: boolean;
@@ -98,7 +101,7 @@ function hub(
     ...{ owner: "first", answerDays: 3, changeRounds: rounds, publicDays: 30, sharesFigures: true },
     accounts: { first: NORTH, second },
     parts: Array.from({ length: alike }, () => {
-      return { kind: "post", by: "second", lastDay: LAST_DAY, shows: "The loft.", price };
+      return { kind: "post", by, lastDay: LAST_DAY, shows: "The loft.", price };
     }),
     payment: { payer: "first", commissionRate: 1000 },
     monthly: null,
@@ -461,7 +464,7 @@ it.each<[Role | null, RegExp, RegExp]>([
   ["admin", /until January 20, 2027.*it goes to .*Mira/, /done, and its money goes to .*Mira/],
   [
     null,
-    /7 days after everybody can read this part.*it goes to your side/,
+    /7 days from the moment when everybody can read this part.*the money goes to your side/,
     /done, and its money goes to the account of your side.*says when it goes on to the bank/,
   ],
 ])("says where the money of a live part goes: %s", async (role, waits, gone) => {
@@ -488,6 +491,45 @@ it("says that the money can be the reason why an approved draft is not published
   await fireEvent.press(question.getByRole("button", { name: en["collaborations.draft.publish"] }));
   expect(await screen.findByText(en["collaborations.error.partMoneyAway"])).toBeOnTheScreen();
 });
+
+it.each([
+  [
+    null,
+    true,
+    null,
+    /was approved\. .*It also makes the project .*Night Shift.* public for good, at once/,
+  ],
+  [null, true, at(3), /public for good, on January 19, 2027: everyone/],
+  ["owner", true, null, /page of .*Studio North.*, exactly.* public for good, at once/],
+  [null, false, null, null],
+  [null, "unread", null, /could not find out whether this one does/],
+] as const)(
+  "says before a paid part is published that the project goes public (%s, %s, %s)",
+  async (role, publicWithPart, partFrom, words) => {
+    const by = role === null ? "second" : "first";
+    const memory = hub("paid", { role, by, drafts: [approvedAt(-11)] });
+    const project = { name: "Night Shift", publicWithPart, partFrom };
+    memory.queue(
+      "projects.read",
+      publicWithPart === "unread" ? refused({ kind: "unreachable" }) : answer(project),
+    );
+    await renderScreens(memory.api, {
+      index: () => (
+        <DraftScreen
+          {...{ api: memory.api, organisation: memory.organisation }}
+          request={REQUEST}
+          draft="draft-1"
+        />
+      ),
+    });
+    await press(en["collaborations.draft.publish"]);
+    const question = await screen.findByTestId("confirm-question");
+    const acting = role === null ? "" : `?organisation=${NORTH}`;
+    expect(memory.requests).toContain(`GET /projects/${"d".repeat(32)}${acting}`);
+    if (words === null) expect(question).not.toHaveTextContent(/project/);
+    else expect(question).toHaveTextContent(words);
+  },
+);
 
 const live = { ...approvedAt(-4), live_at: at(-3) };
 /** An objection from two days before the last day of the part. */

@@ -397,6 +397,20 @@ async fn what_both_signed_stays_until_both_accounts_are_gone(pool: PgPool) {
     let accepted = table.site.answer(3, &without_terms, "accept").await;
     accepted.assert_status(StatusCode::NO_CONTENT);
     table.agree(1).await;
+    let sent = table
+        .site
+        .ask("GET", account(1), "/requests/sent")
+        .await
+        .body;
+    let sent = sent["requests"].as_array().unwrap().iter();
+    let agreed: Vec<_> = sent
+        .map(|one| (one["id"].clone(), one["agreed"] == true))
+        .collect();
+    assert!(agreed.contains(&(json!(table.id), true)), "{agreed:?}");
+    assert!(
+        agreed.contains(&(json!(without_terms), false)),
+        "{agreed:?}"
+    );
     table.site.attach_figures().await;
     let mut kept = table.read(2).await.body;
     kept["versions"][0]["note"] = json!("");

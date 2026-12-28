@@ -28,16 +28,18 @@ import { personByline } from "../people/PeopleList";
 import { commentsHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { PLAYS } from "../player/RecordingPlayer";
+import type { Project } from "../projects/api";
 import { type AccountApi, constructText, type Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { ImageStore } from "../state/images";
+import { dateOf } from "../statements/sentences";
 import { PREVIEW_HEIGHT, StoryFrame, VIDEO_HEIGHT } from "../stories/StoryFrame";
 import { StoryMention } from "../stories/StoryMention";
 import { OpenMainKeys } from "../voice/OpenMainKeys";
 import { ActsFor } from "./ActsFor";
-import type { ApprovedDraft, DraftRead } from "./api";
+import type { ApprovedDraft, DraftRead, PartDraft } from "./api";
 import { DraftState } from "./PartsScreen";
-import { isApproved, mayObject, type PartsShown, readParts } from "./parts";
+import { isApproved, mayObject, type PartShown, type PartsShown, readParts } from "./parts";
 import { objectionHref, partsPath } from "./routes";
 import { whoOf } from "./TermsScreen";
 import { PartWords } from "./TermsText";
@@ -49,7 +51,27 @@ type DraftShown = PartsShown & {
   readonly of: PartsShown["parts"][number];
   /** What it shows, or `null` once it is a live post, which has a page. */
   readonly read: DraftRead | null;
+  /** The project that this part takes public, `"unread"` if the app does not know that, or `null`. */
+  readonly opens: Opened | "unread" | null;
 };
+
+type Opened = Pick<Project, "name" | "partFrom">;
+
+/** The project that goes public once the reader publishes `draft`, the first with a price. */
+async function readOpened(
+  api: AccountApi,
+  { shown }: PartsShown,
+  { part, isOwn }: PartShown,
+  draft: PartDraft,
+  organisation: string | null,
+): Promise<DraftShown["opens"]> {
+  const { project } = shown;
+  if (!isOwn || !isApproved(draft) || part.price === null || project === null) return null;
+  const projects = organisation === null ? api.projects : api.projectsOf(organisation);
+  const read = await projects.read(project);
+  if (!read.ok) return "unread";
+  return read.value.publicWithPart ? read.value : null;
+}
 
 async function readDraft(
   api: AccountApi,
@@ -65,10 +87,13 @@ async function readDraft(
   if (of === undefined || draft === undefined)
     return { ok: false, problem: { kind: "collaboration", code: "draft_not_found" } };
   if (draft.live_at != null && of.part.kind === "post")
-    return { ok: true, value: { ...parts, of, draft, read: null } };
+    return { ok: true, value: { ...parts, of, draft, read: null, opens: null } };
   const { author } = of;
-  const read = await api.collaborations.of(organisation).readDraft({ request, draft: id, author });
-  return read.ok ? { ok: true, value: { ...parts, of, draft, read: read.value } } : read;
+  const [read, opens] = await Promise.all([
+    api.collaborations.of(organisation).readDraft({ request, draft: id, author }),
+    readOpened(api, parts, of, draft, organisation),
+  ]);
+  return read.ok ? { ok: true, value: { ...parts, of, draft, read: read.value, opens } } : read;
 }
 
 /** The photos of a draft, and the pictures of its videos and sounds. */
@@ -188,7 +213,7 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
         />
       ),
     );
-  const { shown, of, draft, read } = now;
+  const { shown, of, draft, read, opens } = now;
   const { part, payment, isOwn, drafts, rounds } = of;
   const who = whoOf(shown, intl, "collaborations.terms.nobody");
   const other = who(shown.side === "first" ? "second" : "first") ?? "";
@@ -283,7 +308,7 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
           ? read.kind !== "unverified" &&
             isApproved(draft) &&
             !isNameGone &&
-            !isDisputed && <Publish {...acts} draft={read} own={shown.own} />
+            !isDisputed && <Publish {...{ ...acts, opens }} draft={read} own={shown.own} />
           : draft.answer == null && (
               <Answer
                 {...{ ...acts, id, rounds, naming }}
@@ -391,6 +416,12 @@ function Answer({
   if (writing)
     return (
       <Panel gap="lg">
+        {/* Other terms, which allow no more, can hold by the time the page reads them again. */}
+        {rounds > 0 && (
+          <Text>
+            {intl.formatMessage({ id: "collaborations.draft.roundsLeft" }, { left: rounds - 1 })}
+          </Text>
+        )}
         <TextField
           testID="draft-note"
           label={intl.formatMessage({ id: "collaborations.draft.note" })}
@@ -511,6 +542,18 @@ function StoryShown({
   );
 }
 
+/** That the project goes public for good with this part, and when. */
+function openingOf(opens: Opened | "unread", intl: IntlShape): string {
+  if (opens === "unread") return intl.formatMessage({ id: "collaborations.draft.opensMaybe" });
+  const name = isolate(opens.name);
+  return opens.partFrom === null
+    ? intl.formatMessage({ id: "collaborations.draft.opens" }, { name })
+    : intl.formatMessage(
+        { id: "collaborations.draft.opensFrom" },
+        { name, date: dateOf(opens.partFrom) },
+      );
+}
+
 /** Publishes the approved draft, once the person said so. */
 function Publish({
   api,
@@ -519,25 +562,27 @@ function Publish({
   change,
   act,
   draft,
+  opens,
   own,
 }: Acts & {
   draft: ApprovedDraft;
+  opens: DraftShown["opens"];
   /** The name of the organisation on whose page it shows, if it is one's. */
   own: string | null;
 }) {
   const intl = useIntl();
   const { confirming, ask, cancel, trigger } = useConfirmation(change.failed);
   const asked = draft.kind === "story" ? "collaborations.draft.publishAskStory" : null;
+  const question =
+    own === null
+      ? intl.formatMessage({ id: asked ?? "collaborations.draft.publishAsk" })
+      : intl.formatMessage(
+          { id: asked ?? "collaborations.draft.publishAskFor" },
+          { organisation: isolate(own) },
+        );
   return confirming ? (
     <Confirm
-      question={
-        own === null
-          ? intl.formatMessage({ id: asked ?? "collaborations.draft.publishAsk" })
-          : intl.formatMessage(
-              { id: asked ?? "collaborations.draft.publishAskFor" },
-              { organisation: isolate(own) },
-            )
-      }
+      question={opens === null ? question : `${question} ${openingOf(opens, intl)}`}
       confirmLabel={intl.formatMessage({ id: "collaborations.draft.publish" })}
       cancelLabel={intl.formatMessage({ id: "common.cancel" })}
       onConfirm={() =>

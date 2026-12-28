@@ -564,6 +564,29 @@ impl Event for CollaborationChanged {
     }
 }
 
+/// `collaborations.part_live`: a part with a price was published. It comes once
+/// for each part, also for one that the hub withholds from the start: nobody but
+/// its author may read that, so nothing here tells it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartLive {
+    /// The request's id, as 32 lowercase hex digits.
+    pub request: String,
+    /// The key of the part in its request, as 64 lowercase hex digits.
+    pub part: String,
+    /// The side that paid, as 32 lowercase hex digits.
+    pub account: String,
+    /// Until when it can object, in seconds since the Unix epoch.
+    pub object_until: i64,
+}
+
+impl Event for PartLive {
+    const TOPIC: &'static str = "collaborations.part_live";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
+}
+
 /// Which invitations of an account still wait for its answer. The
 /// organisations module implements it.
 pub trait OpenInvitations: Any + Send + Sync + 'static {

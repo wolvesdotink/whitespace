@@ -368,6 +368,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     [`/project/${CASE}`],
   ],
   [
+    "a part that went live",
+    { kind: "part_live", request: CASE, object_until: 1_800_000_000 },
+    "notifications.partLive",
+    [`/request-parts/${CASE}`],
+  ],
+  [
     "a project that goes public with its first paid part",
     { kind: "project_part_expected", project: CASE, part_from: 1_800_000_000 },
     "notifications.projectPartExpected",
@@ -654,6 +660,13 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
   ["a month without a charge", "month_not_charged", { request: CASE }, /not go through/, [PARTS]],
   ["an ended partnership", "partnership_ended", { request: CASE }, /no further month/, [PARTS]],
   ["a part that is gone", "part_gone", { request: CASE }, /organisation can object/, [PARTS]],
+  [
+    "a part that went live",
+    "part_live",
+    { request: CASE, object_until: 1_800_000_000 },
+    /organisation can object to it at least until/,
+    [PARTS],
+  ],
   [
     "a share that waits",
     "share_offered",

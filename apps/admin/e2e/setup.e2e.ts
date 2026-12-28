@@ -2017,7 +2017,7 @@ test("a finance member finds nothing to do, then refunds a payment once, also wh
   await page.getByRole("button", { name: en["payments.do.refund"] }).click();
   await reason.fill("The payee closed their account.");
   await submit.click();
-  const question = page.getByText("Refund the supporter €10.50?", { exact: false });
+  const question = page.getByText("Refund the payer €10.50?", { exact: false });
   await expect(question.locator("..")).toBeFocused();
   await checkStep(page, "payment question", shoot);
   const confirm = (label: string) => page.getByRole("button", { name: label }).last();

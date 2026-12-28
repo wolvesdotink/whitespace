@@ -93,6 +93,9 @@ it.each([
     expect(rows[2]?.startsWith(row(["2027-03", large]))).toBe(true);
     expect(rows[3]?.startsWith(row([words["money.years.whole"], large]))).toBe(true);
     expect(rows).toContain(row([words["money.years.account"], OWN]));
+    // A refund can still wait for what the payment provider sent on.
+    expect(screen.getByTestId("years")).toHaveTextContent(new RegExp(words["money.years.later"]));
+    expect(rows).toContain(row([words["money.years.later"]]));
   },
 );
 
@@ -111,6 +114,7 @@ it("has a line and a column for agreed work in a year with some, and in no other
   expect(paid).toContain(`"${de["money.years.received"]}";"${de["money.years.work"]}";`);
   expect(paid).toContain(`"2028-03";"1234,56";"450,00";`);
   expect(other).not.toContain(de["money.years.work"]);
+  expect(paid).not.toContain(de["money.years.later"]);
 });
 
 it("stands nowhere before money came, and says when the hub did not answer", async () => {

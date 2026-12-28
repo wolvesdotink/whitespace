@@ -85,6 +85,10 @@ const PART_OBJECTED: &str = "part_objected";
 const OBJECTION_DECIDED: &str = "objection_decided";
 const PART_GONE: &str = "part_gone";
 
+/// The kind of a part that was published and paid by the account. Each part makes
+/// one.
+const PART_LIVE: &str = "part_live";
+
 /// The kinds of a partnership. One request makes one of each.
 const MONTH_OVER: &str = "month_over";
 const MONTH_NOT_CHARGED: &str = "month_not_charged";
@@ -107,7 +111,7 @@ const STORY_OFF_PROJECT: &str = "story_off_project";
 
 /// The kinds under the bound for decisions that a list leaves out once what
 /// they say has ended, or for whoever may not read of it.
-const ENDING: [&str; 25] = [
+const ENDING: [&str; 26] = [
     POST_OFF_PROJECT,
     STORY_OFF_PROJECT,
     ANNOUNCED,
@@ -130,6 +134,7 @@ const ENDING: [&str; 25] = [
     MONTH_NOT_CHARGED,
     PARTNERSHIP_ENDED,
     PART_GONE,
+    PART_LIVE,
     PAYOUT_FAILED,
     LOGIN_OPEN,
     COLLECTED,
@@ -317,6 +322,10 @@ pub(crate) enum Subject {
     /// The account's story with this id was taken off the project whose id
     /// follows it.
     StoryOffProject([u8; 49]),
+    /// A part that the account paid for was published: the id of the request, the
+    /// key of the part, and until when the account can object, 8 bytes in big
+    /// endian.
+    PartLive([u8; 56]),
 }
 
 impl Subject {
@@ -382,6 +391,7 @@ impl Subject {
             Self::MonthNotCharged(_) => MONTH_NOT_CHARGED,
             Self::PartnershipEnded(_) => PARTNERSHIP_ENDED,
             Self::PartGone(_) => PART_GONE,
+            Self::PartLive(_) => PART_LIVE,
             Self::ThreadOffered(_) => "thread_offered",
             Self::WebsiteUnproven(_) => "website_unproven",
             Self::VerificationEnded(_) => "verification_ended",
@@ -463,6 +473,7 @@ impl Subject {
             Self::PostOffOrganisation(id)
             | Self::PostOffProject(id)
             | Self::StoryOffProject(id) => id,
+            Self::PartLive(id) => id,
         }
     }
 
@@ -557,6 +568,11 @@ impl Subject {
                 return <[u8; 33]>::try_from(id)
                     .map(make)
                     .map_err(|_| Failure::Internal("a stored content id is not 33 bytes"));
+            }
+            PART_LIVE => {
+                return <[u8; 56]>::try_from(id)
+                    .map(Self::PartLive)
+                    .map_err(|_| Failure::Internal("a stored part is not 56 bytes"));
             }
             _ => return Err(Failure::Internal("a stored kind is unknown")),
         };

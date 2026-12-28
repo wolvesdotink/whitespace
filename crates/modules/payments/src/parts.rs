@@ -667,11 +667,12 @@ impl PartPaymentView {
 /// does not go `Back`. A repeat answers the same.
 ///
 /// The caller has locked what stands before the payment in the README's order
-/// of locks, in a transaction at `READ COMMITTED`. `now` is the database's time.
+/// of locks, in a transaction at `READ COMMITTED`. `now` is the database's time,
+/// and `at` when the part went `Live`, if that is not now.
 pub async fn move_part(
     conn: &mut PgConnection,
     (request, part): (&[u8; 16], &[u8; 32]),
-    to: PartStage,
+    (to, at): (PartStage, Option<UnixTime>),
     now: UnixTime,
 ) -> Result<bool, Error> {
     let find = "SELECT payment FROM payments.parts WHERE request = $1 AND part = $2 AND NOT ended";
@@ -679,7 +680,11 @@ pub async fn move_part(
     let Some(id) = find.fetch_optional(&mut *conn).await? else {
         return Ok(to == PartStage::Back);
     };
-    let moved = change_in(conn, id, now, |book, now| book.move_part(to, now)).await?;
+    let at = at.map(seconds);
+    let moved = change_in(conn, id, now, |book, now| {
+        book.move_part(to, at.unwrap_or(now), now)
+    });
+    let moved = moved.await?;
     if moved && to == PartStage::Back {
         // The page of one that nobody paid yet ends.
         let end = "UPDATE payments.parts SET next_try = 0 FROM payments.payments \
@@ -729,10 +734,11 @@ impl PartMoney for PartPayments {
         request: &'a [u8; 16],
         key: &'a [u8; 32],
         to: PartStage,
+        at: Option<UnixTime>,
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
             let now = clock(&mut *conn).await?;
-            let moved = move_part(conn, (request, key), to, now).await;
+            let moved = move_part(conn, (request, key), (to, at), now).await;
             moved.map_err(|error| match error {
                 Error::Database(error) => LookupError::Database(error),
                 _ => LookupError::Internal("the money of a part cannot move"),

@@ -139,9 +139,10 @@ pub(crate) async fn live_parts(
 }
 
 /// Until when the side that paid can object to `paid`, which went live at `live`,
-/// if it did. The money of a part that the hub withholds since then waits, and its
-/// days begin only once everybody can read it. The side that paid must not read
-/// that, so they count from the publication too.
+/// if it did. The payments module says it, counted from the publication
+/// ([`go_live`]). The money of a part that the hub withholds since then waits, and
+/// its days begin only once everybody can read it. The side that paid must not read
+/// that, so until then they count from the publication too.
 pub(crate) fn object_until(paid: &PaidPart, live: Option<i64>) -> Option<i64> {
     match paid.stage {
         PartStage::Waits => live.map(|at| at.saturating_add(OBJECT_FOR)),
@@ -150,15 +151,26 @@ pub(crate) fn object_until(paid: &PaidPart, live: Option<i64>) -> Option<i64> {
     }
 }
 
+/// When the part with the money `paid` went live, of which the drafts say `live`.
+/// Before both modules took one time for it, the payments module could count from
+/// a few seconds earlier. Then the part reads that time: the days end when the money
+/// goes, and exactly seven of them do not mark a part that the hub withholds.
+pub(crate) fn went_live(paid: Option<&PaidPart>, live: i64) -> i64 {
+    let counts = paid.filter(|paid| paid.stage == PartStage::Live);
+    let until = counts.and_then(|paid| paid.until);
+    until.map_or(live, |until| live.min(until.saturating_sub(OBJECT_FOR)))
+}
+
 /// Moves the money of the paid part `key` with the part that goes live, and takes
 /// the project public, as both sides signed: now, or on the day that its members
-/// were told. The money of one `is_withheld` waits until everybody can read it.
+/// were told. The hub publishes it at `at`. The money of one `is_withheld` waits until everybody can read it.
 /// Answers `false` if the money is not there, and then nothing changed.
 pub(crate) async fn go_live(
     state: &AppState,
     conn: &mut PgConnection,
     request: &[u8; 16],
     key: PartKey,
+    at: UnixTime,
     is_withheld: bool,
 ) -> Result<bool, Failure> {
     let (money, key) = (money(state)?, key.of_money());
@@ -167,7 +179,7 @@ pub(crate) async fn go_live(
     } else {
         PartStage::Live
     };
-    if !money.move_to(conn, request, &key, to).await? {
+    if !money.move_to(conn, request, &key, to, Some(at)).await? {
         return Ok(false);
     }
     let project: Option<[u8; 16]> =
@@ -363,7 +375,9 @@ pub(crate) async fn give_back(
     let money = money(state)?;
     for key in gone {
         let key = key.of_money();
-        money.move_to(conn, request, &key, PartStage::Back).await?;
+        money
+            .move_to(conn, request, &key, PartStage::Back, None)
+            .await?;
     }
     Ok(())
 }

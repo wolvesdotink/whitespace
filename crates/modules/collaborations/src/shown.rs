@@ -102,7 +102,7 @@ async fn look_at(state: &AppState, draft: &[u8]) -> Result<(), Failure> {
         // Not while the bank asks for the money. Then the next round does.
         let money = prices::money(state)?;
         money
-            .move_to(&mut tx, &request, &key, PartStage::Live)
+            .move_to(&mut tx, &request, &key, PartStage::Live, None)
             .await?;
     }
     if !is_public && gone == Some(live_at) {
