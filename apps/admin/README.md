@@ -4,7 +4,7 @@ The web app the people who run the platform (staff) work in, for desks, on an or
 
 1. **A key on this device.** On a device without a staff key, the app offers to make one (`generateStaffKey` of `@whitespace/crypto`), keeps it, and shows its public text to copy and give to an owner, who enrols it and gives back a staff id.
 2. **The staff id.** The member types it in. The app refuses anything but 32 lowercase hex digits before it sends a request, then reads `GET /staff/me` signed with the key. If the hub accepts, the app keeps the staff id and shows the member's roles. If the hub refuses, it says why in plain words, as far as the hub's code tells, and stays on this step.
-3. **What the roles allow.** The navigation holds the overview and each section the member's permissions allow, computed from the answer of `GET /staff/me` and nothing else. Seven sections exist: **Staff**, for `manage_staff`, the list of members with their roles, their keys and whether each is revoked (`GET /staff/members`), a change of a member's roles and their revocation, a key added to a member and a key revoked, and the enrolment of a new member, below; **Moderation**, for `moderate`, below; **Staff log** and **Transparency numbers**, both for `read_staff_log`, which auditors and owners hold, below; **Infrastructure**, for `operate_infrastructure`, which operators and owners hold, below; and **Costs** and **Payments**, both for `enter_costs`, which the finance role holds, below. A member without that permission sees no link to it, and its address opened by hand says that their roles do not include it, with no request sent. The navigation is a convenience, not a guard: the hub, and for Infrastructure the operations service, checks the permission of every request.
+3. **What the roles allow.** The navigation holds the overview and each section the member's permissions allow, computed from the answer of `GET /staff/me` and nothing else. Eight sections exist: **Staff**, for `manage_staff`, the list of members with their roles, their keys and whether each is revoked (`GET /staff/members`), a change of a member's roles and their revocation, a key added to a member and a key revoked, and the enrolment of a new member, below; **Moderation**, for `moderate`, below; **Staff log** and **Transparency numbers**, both for `read_staff_log`, which auditors and owners hold, below; **Infrastructure**, for `operate_infrastructure`, which operators and owners hold, below; **Costs** and **Payments**, both for `enter_costs`, which the finance role holds, below; and **Collections**, for `curate`, which curators and owners hold, below. A member without that permission sees no link to it, and its address opened by hand says that their roles do not include it, with no request sent. The navigation is a convenience, not a guard: the hub, and for Infrastructure the operations service, checks the permission of every request.
 4. **Forget this device.** After a question, the app removes the key and the staff id from the browser's storage and says that an owner should also revoke the key.
 
 ## Enrolling a member
@@ -275,6 +275,32 @@ An action sends as the form of a case's decision does. Its question names the am
 - **An unknown reason shows its code, and an unknown action no button.** Rejected: a button with the code as its label, since a member would confirm something this version cannot explain.
 - **What happened holds the start of the payment and what staff did.** The routes tell no more: refunds and disputes show in the reasons. Rejected: guessing an order of events from them.
 
+## Collections
+
+The section, for a member with `curate`, lists the collections in Explore, also those that ended, and holds the form that opens or changes one: a title and a sentence in English and German, an end, and 3 to 20 posts in order. The posts [README](../../crates/modules/posts/README.md#collections) says what a collection takes, and [decision 0012](../../docs/decisions/0012-explore-collections-and-places.md) why.
+
+A curator finds posts as a reader, in the app people post with, and puts the address of one into the form. The page shows its author's account, its topic, its texts and its descriptions, and says why no collection takes it, if so. Before they choose a post, curators:
+
+- read all of it, and look at every picture and play every recording in the app,
+- ask whose rights are in it, and who can be recognised in it,
+- choose no post of their own, and take no money, gift or favour for a choice. The hub cannot see either, since a staff id belongs to no account. The staff log says who chose which post.
+
+| What | When | What it tells the hub |
+| --- | --- | --- |
+| The collections, `GET /posts/staff/collections`, signed | the section opens, after each change, and after a refusal that says the list is old | that this member looks at the list |
+| A post, `GET /posts/staff/candidates/{post_id}`, signed, and the root key statement of its author, unsigned | "Read the post" | which post this member looks at; the hub logs nothing |
+| A whole collection, `PUT /posts/staff/collections/{id}`, signed | each confirmed question | what this member opened or changed, for the staff log |
+| Its end, `DELETE /posts/staff/collections/{id}`, signed | each confirmed question | that this member ended it, for the staff log |
+
+The form sends as the form of a case's decision does. "Try again" after a lost answer sends the same body, which changes nothing if the hub has it. A refusal about a post names its place in the order. When another curator changed the collection meanwhile, nothing is saved, the list shows what it is now, and what was typed stays in the form until the curator closes it.
+
+### Decisions
+
+- **No pictures here.** The page shows the descriptions, and the curator looks at the pictures where readers see them. Rejected: showing them as the page of a case does, whose reads through the hub exist for content that readers do not get.
+- **The post is verified as its author's,** which needs the author's root key statement, one unsigned read of what is public. Rejected: showing what the hub sent unchecked, in the one place where the platform vouches for a post.
+- **The posts of a saved collection show by id until they are read.** Rejected: reading all of them as the form opens, up to 20 requests to change a title.
+- **What a curator prepares lives in the form alone** and goes with the screen. Rejected: a draft in the browser's storage, which would stay on the device of a member who left.
+
 ## Run it
 
 The app runs from its export, the files it ships, because its content security policy names the hub, and the export writes that in. Build it for a hub, then serve the folder:
@@ -325,7 +351,7 @@ The browser test fails on any violation the page reports.
 - **A key made on request, not on opening.** The app makes a key when the member asks, so opening the page leaves nothing behind. Rejected: a key made on the first visit, which every visitor would leave in the browser.
 - **The staff id kept after a refusal at opening.** A refusal can be a passing one (no answer, the clock), so the id stays and fills the field again. Rejected: dropping it, which would make the member ask the owner again.
 - **The sentence about the staff log once, above the queue.** It stands where every way to a case passes. Rejected: a question before each case opens, which a moderator would learn to click through, and the sentence on every row, which would be read past.
-- **Public answers read unsigned.** The post a reported comment stands under, the root key statement of an author, the provider's entry and the bytes of an image of that post are public, so the app sends their requests unsigned, as anyone would, and no others; the staff log already records which case the member read. Rejected: signing them with the staff key, which tells the hub nothing it needs.
+- **Public answers read unsigned.** The post a reported comment stands under, the root key statement of an author, also of a post a curator reads, the provider's entry and the bytes of an image of that post are public, so the app sends their requests unsigned, as anyone would, and no others; the staff log already records which case the member read. Rejected: signing them with the staff key, which tells the hub nothing it needs.
 - **The reported post read through the hub's staff read.** It shows a post a removal withheld and tells it from a deleted one. Rejected: the public read, which answers both alike, so a moderator decided a complaint without the post; and the staff read only once the public one finds nothing, two ways to one post.
 - **A comment's removal may be sent unread.** When the comment is gone, does not verify or could not be read, the form still offers its removal, with a sentence that says why the moderator decides without having read it, as for a post the page could not show. The reports may suffice, and a removal of a comment already gone withholds nothing. Rejected: offering no action alone until the comment shows, which would leave a case open, or decided against what its reports show, whenever the hub's answer does not verify.
 - **The reported comment read through the hub's staff read.** One signed request tells whether the comment exists and in what state, and shows a hidden or withheld one. Rejected: paging the post's public list, unsigned, which cannot show a hidden or withheld comment, so a moderator decided the writer's complaint about a removal without reading it, and which costs a request for every 50 comments before the one reported; and reading the comment only once per visit, which would show it as it stood before a complaint's reversal served it again or removed it.

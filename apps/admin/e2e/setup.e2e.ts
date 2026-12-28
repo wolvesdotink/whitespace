@@ -3,7 +3,7 @@
 // reported post decided, its complaints, the staff log, and the device
 // forgotten; a reported comment and a reported story; a reported profile;
 // the servers and the costs; payment cases; suspensions and closings; an
-// organisation's page; reported messages. The tests share one hub, and each signs in with a new key. The
+// organisation's page; reported messages; the collections in Explore. The tests share one hub, and each signs in with a new key. The
 // steps are walked with the keyboard and checked by axe in light and dark,
 // and at 360 wide.
 
@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page, Route } from "@playwright/test";
+import { systemClock } from "@whitespace/crypto";
 import { scene } from "@whitespace/crypto/test-png";
 import { createIntl } from "react-intl";
 import en from "../../../packages/i18n/messages/admin/en.json";
@@ -2328,4 +2329,124 @@ test("a moderator reads reported messages and warns who wrote them for one", asy
   await expect(page.getByText(warned)).toBeVisible();
   for (const hidden of reported.hidden) await expect(page.getByText(hidden)).toHaveCount(0);
   expect(await reported.warnedFor()).toEqual([["I am at your door."]]);
+});
+
+test("a curator opens a collection once, also when the hub's answer is lost, changes nothing another changed meanwhile, and ends it", async ({
+  page,
+  admin,
+  shoot,
+}) => {
+  const alt = "A lake under fog.";
+  const picture = { bytes: scene(800, 1000, 3), width: 800, height: 1000, altText: alt };
+  const chosen = [
+    await admin.publish("The lake at six.", [picture]),
+    await admin.publish("Nobody on the pier."),
+    await admin.publish("Ducks, still asleep."),
+  ];
+  const keptOut = await admin.publish("Not for a collection.", [], true);
+  const { violations, unsigned } = await watch(page, admin);
+  const staff = await signInMember(page, admin, ["curator"]);
+  await expect(link(page, en["moderation.title"])).toHaveCount(0);
+  await link(page, en["collections.title"]).click();
+  await expect(page.getByText(en["collections.none"])).toBeVisible();
+  const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await press(en["collections.new"]);
+  // An empty form says at each part what is missing, and the first takes focus.
+  await press(en["collections.open"]);
+  await expect(page.getByText(en["collections.error.blank"])).toHaveCount(4);
+  await expect(page.getByText(en["collections.error.count"])).toBeVisible();
+  await expect(page.getByTestId("collection-titleEn")).toBeFocused();
+  const end = new Date((systemClock() + 7 * 86_400) * 1000).toISOString();
+  for (const [field, words] of [
+    ["titleEn", "Quiet water"],
+    ["titleDe", "Stilles Wasser"],
+    ["sentenceEn", "Lakes before the day begins."],
+    ["sentenceDe", "Seen, bevor der Tag beginnt."],
+    ["end", end.slice(0, 16).replace("T", " ")],
+  ] as const) {
+    await page.getByTestId(`collection-${field}`).fill(words);
+  }
+
+  const candidate = page.getByTestId("collection-candidate");
+  const add = page.getByRole("button", { name: en["collections.add"] });
+  const read = async (postId: string) => {
+    const address = page.getByTestId("collection-link");
+    await address.fill(`https://example.org/post-comments/${postId}`);
+    await address.press("Enter");
+  };
+  await read(keptOut.postId);
+  await expect(candidate).toContainText("Not for a collection.");
+  await expect(candidate).toContainText("The author keeps this post out of collections.");
+  await expect(add).toHaveCount(0);
+  for (const [place, { author, postId }] of chosen.entries()) {
+    await read(postId);
+    await expect(candidate).toContainText(author);
+    if (place === 0) {
+      await expect(candidate).toContainText(alt);
+      await checkStep(page, "collection candidate", shoot);
+    }
+    await add.click();
+  }
+  const rows = page.getByTestId("collection-posts").getByRole("listitem");
+  await expect(rows).toHaveCount(3);
+  await page
+    .getByRole("button", { name: `${en["collections.up"]}: 3. “Ducks, still asleep.”` })
+    .click();
+  await expect(rows.nth(1)).toContainText("Ducks, still asleep.");
+
+  // The first answer is lost after the hub took the collection, so the retry sends the same.
+  const sent: string[] = [];
+  await page.route("**/posts/staff/collections/*", async (route) => {
+    sent.push(`${route.request().method()} ${route.request().postData()}`);
+    if (sent.length > 1) return route.continue();
+    await route.fetch();
+    return route.abort();
+  });
+  await press(en["collections.open"]);
+  await expect(page.getByRole("alert")).toContainText("Open “Quiet water” with 3 posts until");
+  await checkStep(page, "collection question", shoot);
+  await press(en["collections.confirm"]);
+  await expect(page.getByText(en["collections.lost"])).toBeVisible();
+  await press(en["decide.retry"]);
+  await expectAnnounced(page, "announcement", en["collections.saved"]);
+  expect(sent[1]).toBe(sent[0]);
+  const listed = page.getByTestId("collections").getByRole("listitem");
+  await expect(listed).toHaveCount(1);
+  await expect(listed).toContainText("Readers find 3 of 3 posts in it.");
+  await expect(listed).toContainText(`Changed last by member ${staff}.`);
+  await checkStep(page, "collections", shoot);
+  const readers = async () => {
+    const answer = await fetch(`${admin.stack.hubUrl}/posts/collections`);
+    const { collections } = await answer.json();
+    return collections.map(({ title }: { title: { en: string } }) => title.en);
+  };
+  expect(await readers()).toEqual(["Quiet water"]);
+
+  // An owner changes the title while the curator has the form open, so the curator's words stay out.
+  await press(`${en["collections.change"]}: Quiet water`);
+  const mine = await admin.owner.collections();
+  const open = mine.ok ? mine.data.collections[0] : undefined;
+  if (open === undefined) throw new Error("The hub keeps no collection.");
+  const { id, version, sentence, ends_at } = open;
+  const title = { en: "Still water", de: "Stilles Wasser" };
+  const posts = open.posts.map(({ post_id }) => post_id);
+  const changed = await admin.owner.putCollection(id, { version, title, sentence, ends_at, posts });
+  expect(changed.ok).toBe(true);
+  await page.getByTestId("collection-titleEn").fill("Dark water");
+  await press(en["collections.save"]);
+  await press(en["collections.confirm"]);
+  await expect(page.getByText(en["collections.error.changed"])).toBeVisible();
+  await press(en["collections.leave"]);
+  expect(await readers()).toEqual(["Still water"]);
+
+  await press(`${en["collections.end"]}: Still water`);
+  await expect(page.getByRole("alert")).toContainText("End “Still water” now?");
+  await press(`${en["collections.end_confirm"]}: Still water`);
+  await expectAnnounced(page, "announcement", en["collections.closed"]);
+  await expect(listed).toContainText("Ran from");
+  expect(await readers()).toEqual([]);
+
+  const authors = [keptOut, ...chosen].map(({ author }) => author);
+  expect(unsigned()).toEqual(authors.map((author) => `GET /directory/accounts/${author}/root-key`));
+  expect(violations).toEqual([]);
 });

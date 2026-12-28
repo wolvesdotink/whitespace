@@ -60,6 +60,7 @@ import {
   type AccountsPage,
   type AppealReceived,
   type BlocksApi,
+  type Collection,
   type CommentsFrom,
   type CommentsPage,
   type ComplaintAbout,
@@ -72,6 +73,7 @@ import {
   type MediaStoryOutcome,
   type Notification,
   type Outcome,
+  type OwnCollection,
   type OwnComment,
   type OwnComments,
   type OwnNode,
@@ -308,6 +310,12 @@ export type World = {
   parts: Map<string, PartsStand>;
   /** What their drafts show, by the id of the draft. */
   drafts: Map<string, DraftRead>;
+  /** The running collections in Explore with the ids of their posts, those that opened last first. */
+  collections: readonly (Collection & { readonly posts: readonly string[] })[];
+  /** The running collections in Explore that show a post, by the account or organisation that wrote it. */
+  ownCollections: Map<string, readonly OwnCollection[]>;
+  /** The posts, accounts and organisations that keep out of collections. */
+  keptOut: Set<string>;
 };
 
 export function profileOf(
@@ -475,6 +483,9 @@ export function memoryApi(
     terms: world.terms ?? new Map(),
     parts: world.parts ?? new Map(),
     drafts: world.drafts ?? new Map(),
+    collections: world.collections ?? [],
+    ownCollections: world.ownCollections ?? new Map(),
+    keptOut: world.keptOut ?? new Set(),
   };
   /** The id of every comment the hub received, retries included, in order. */
   const sentComments: string[] = [];
@@ -541,6 +552,9 @@ export function memoryApi(
       nextCursor: end < items.length ? String(end) : null,
     };
   };
+
+  const keep = (what: string, keptOut: boolean) =>
+    keptOut ? state.keptOut.add(what) : state.keptOut.delete(what);
 
   const isHighlight = (post: Post) => post.kind === "text" && post.highlight === true;
   /** The posts of a list, which holds no highlight. */
@@ -986,6 +1000,19 @@ export function memoryApi(
       const about = everybodys().filter((post) => post.kind === "text" && post.topic === topic);
       const { items, nextCursor } = page(about, cursor);
       return { ok: true, value: { posts: items, nextCursor } };
+    },
+    readCollections: async () => {
+      requests.push("GET /posts/collections");
+      const answer = queued<readonly Collection[]>("readCollections");
+      return answer ?? { ok: true, value: state.collections.map(({ posts: _, ...head }) => head) };
+    },
+    readCollection: async (id) => {
+      requests.push(`GET /posts/collections/${id}`);
+      const found = state.collections.find((collection) => collection.id === id);
+      if (found === undefined) return { ok: false, problem: { kind: "collection_gone" } };
+      const { posts: ids, ...meta } = found;
+      const posts = ids.flatMap((id) => everybodys().filter((post) => post.id === id));
+      return { ok: true, value: { posts, nextCursor: null, meta } };
     },
     readFeed: async (cursor) => {
       requests.push(`GET /posts/feed${cursor === null ? "" : `?cursor=${cursor}`}`);
@@ -1763,6 +1790,38 @@ export function memoryApi(
           post.id === postId && post.kind === "text" ? { ...post, topic } : post,
         ),
       );
+      return { ok: true, value: null };
+    },
+    readOwnCollections: async (organisation) => {
+      requests.push(`GET /posts/collections/mine${ofOrganisation(organisation)}`);
+      const answer = queued<{ keptOut: boolean; collections: readonly OwnCollection[] }>(
+        "readOwnCollections",
+      );
+      if (answer !== undefined) return answer;
+      const author = organisation ?? OWN;
+      const keptOut = state.keptOut.has(author);
+      const collections = (state.ownCollections.get(author) ?? []).filter(
+        ({ post_id }) => !keptOut && !state.keptOut.has(post_id),
+      );
+      return { ok: true, value: { keptOut, collections } };
+    },
+    keepAllOut: async (keptOut, organisation) => {
+      requests.push(`PUT /posts/collections/mine${ofOrganisation(organisation)} ${keptOut}`);
+      const answer = queued<null>("keepAllOut");
+      if (answer !== undefined) return answer;
+      keep(organisation ?? OWN, keptOut);
+      return { ok: true, value: null };
+    },
+    readKeptOut: async (postId) => {
+      requests.push(`GET /posts/${postId}/collections`);
+      const answer = queued<boolean>("readKeptOut");
+      return answer ?? { ok: true, value: state.keptOut.has(postId) };
+    },
+    keepOut: async (postId, keptOut, organisation) => {
+      requests.push(`PUT /posts/${postId}/collections${ofOrganisation(organisation)} ${keptOut}`);
+      const answer = queued<null>("keepOut");
+      if (answer !== undefined) return answer;
+      keep(postId, keptOut);
       return { ok: true, value: null };
     },
     takeOffPage: async (postId, page) => {

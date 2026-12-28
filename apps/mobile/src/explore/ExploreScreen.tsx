@@ -3,6 +3,7 @@ import { useIsFocused } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { ExploreCollections, useCollections } from "../collections/ExploreCollections";
 import type { FocusTarget } from "../components/focus";
 import { OrderButtons } from "../components/OrderButtons";
 import { useEntryItems } from "../feed/useEntryItems";
@@ -36,8 +37,8 @@ const ORDERS = [
 ] as const;
 
 /**
- * The Explore tab: the search at the top, under it the topics, and then a
- * sample of recent posts. While a search shows, the posts it found stand in place of the
+ * The Explore tab: the search at the top, under it the running collections and
+ * the topics, and then a sample of recent posts. While a search shows, the posts it found stand in place of the
  * sample, so the screen does not jump under a person who is reading results.
  * One tree: the search form stays mounted when a search starts or ends.
  *
@@ -60,9 +61,12 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
   const found = useFoundPosts(api, search);
   const foundSnapshot = useSnapshot(found.list);
 
+  const { collections, read: readCollections } = useCollections(api);
+  // After the sample, which waits for the signed read of the blocked accounts:
+  // no unsigned list is read beside that one, see accountStores.
   useEffect(() => {
-    void list.load();
-  }, [list]);
+    void list.load().then(readCollections);
+  }, [list, readCollections]);
 
   // The focused control left with its post only where the sample shows.
   useDropGone(likes, list, focused && !searching, start);
@@ -71,8 +75,10 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
   const items = useEntryItems(api, snapshot.items);
   const foundItems = useEntryItems(api, foundSnapshot.items, undefined, undefined, true);
 
+  const refreshSample = () => list.refresh().then(readCollections);
   const sampleHeading = (
     <View style={{ gap: theme.space.lg }}>
+      <ExploreCollections collections={collections} />
       <Text variant="title" role="heading">
         {intl.formatMessage({ id: "explore.topics" })}
       </Text>
@@ -97,7 +103,7 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
         <IconButton
           icon="refresh"
           label={intl.formatMessage({ id: "explore.refresh" })}
-          onPress={() => void list.refresh()}
+          onPress={() => void refreshSample()}
         />
       </View>
     </View>
@@ -118,7 +124,6 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
   const shown = searching
     ? {
         testID: "found-posts",
-        list: found.list,
         items: foundItems,
         rule: intl.formatMessage({ id: rule }),
         label: intl.formatMessage({ id: "postSearch.label" }),
@@ -126,10 +131,10 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
         status: listStatus(foundSnapshot, found.list, intl, SEARCH_LABELS),
         more: listMore(foundSnapshot, found.list, intl, SEARCH_LABELS),
         refreshing: foundSnapshot.refreshing,
+        refresh: () => found.list.refresh(),
       }
     : {
         testID: "explore-sample",
-        list,
         items,
         rule: intl.formatMessage({ id: "explore.rule" }),
         label: intl.formatMessage({ id: "explore.label" }),
@@ -137,9 +142,10 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
         status: listStatus(snapshot, list, intl, EXPLORE_LABELS),
         more: listMore(snapshot, list, intl, EXPLORE_LABELS),
         refreshing: snapshot.refreshing,
+        refresh: refreshSample,
         onSeen: (id: string) => seen.saw("posts", id),
       };
-  const { list: current, refreshing, ...props } = shown;
+  const { refresh, refreshing, ...props } = shown;
 
   return (
     <Timeline
@@ -155,7 +161,7 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
       }
       readMore={intl.formatMessage({ id: "feed.readMore" })}
       showLess={intl.formatMessage({ id: "feed.showLess" })}
-      refresh={{ refreshing, onRefresh: () => void current.refresh() }}
+      refresh={{ refreshing, onRefresh: () => void refresh() }}
     />
   );
 }

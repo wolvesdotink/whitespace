@@ -427,6 +427,8 @@ export type Problem =
    * `post_not_found`): its author deleted it, or the author's account.
    */
   | { readonly kind: "post_gone" }
+  /** The collection in Explore ended, or too few of its posts are left (404 `collection_not_found`). */
+  | { readonly kind: "collection_gone" }
   /** A moderator took this topic off the post, and the decision stands (409 `topic_removed`). */
   | { readonly kind: "topic_removed" }
   /**
@@ -466,6 +468,7 @@ export type Problem =
         | "delete"
         | "comments"
         | "topic"
+        | "collections"
         | "blocks"
         | "decisions"
         | "reports"
@@ -1074,6 +1077,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.postDeleted" };
     case "post_gone":
       return { id: "problem.postGone" };
+    case "collection_gone":
+      return { id: "problem.collectionGone" };
     case "topic_removed":
       return { id: "problem.topicRemoved" };
     case "comment_gone":

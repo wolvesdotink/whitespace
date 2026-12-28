@@ -12,6 +12,7 @@ import StoriesScreen from "../app/account-stories/[account]";
 import AskScreen from "../app/ask/[handle]";
 import AskOrganisationScreen from "../app/ask-organisation/[organisation]";
 import BlockedAccountsScreen from "../app/blocked-accounts";
+import CollectionRoute from "../app/collection/[id]";
 import ConversationScreen from "../app/conversation/[account]";
 import DecisionsScreen from "../app/decisions";
 import DeleteAccountScreen from "../app/delete-account";
@@ -24,6 +25,7 @@ import FreeSoftwareScreen from "../app/free-software";
 import GroupScreen from "../app/group/[group]";
 import GroupMembersScreen from "../app/group-members/[group]";
 import HiddenCommentsScreen from "../app/hidden-comments/[post]";
+import InCollectionsRoute from "../app/in-collections";
 import NotificationsScreen from "../app/inbox";
 import InvitationScreen from "../app/invitation";
 import KeptStoriesRoute from "../app/kept-stories";
@@ -42,6 +44,7 @@ import DirectoryRoute from "../app/open-to-work";
 import DirectoryEntryRoute from "../app/open-to-work-entry";
 import OrganisationScreen from "../app/organisation/[organisation]";
 import OrganisationBlocksScreen from "../app/organisation-blocks/[organisation]";
+import OrganisationCollectionsRoute from "../app/organisation-collections/[organisation]";
 import OrganisationComputerScreen from "../app/organisation-computer/[organisation]";
 import OrganisationDecisionsScreen from "../app/organisation-decisions/[organisation]";
 import OrganisationDevicesScreen from "../app/organisation-devices/[organisation]";
@@ -110,6 +113,7 @@ export const ROUTES = {
   "post-comments/[post]": CommentsScreen,
   "post-pages/[post]": PostPagesScreen,
   "topic/[topic]": TopicRoute,
+  "collection/[id]": CollectionRoute,
   "published-by/[content]": PublishedByScreen,
   "hidden-comments/[post]": HiddenCommentsScreen,
   "report/[post]": ReportScreen,
@@ -166,6 +170,8 @@ export const ROUTES = {
   news: NewsRoute,
   "kept-stories": KeptStoriesRoute,
   "who-can-see": WhoCanSeeScreen,
+  "in-collections": InCollectionsRoute,
+  "organisation-collections/[organisation]": OrganisationCollectionsRoute,
   decisions: DecisionsScreen,
   reports: ReportsScreen,
   inbox: NotificationsScreen,
