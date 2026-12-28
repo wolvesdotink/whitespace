@@ -883,6 +883,7 @@ async fn an_operator_reads_which_program_runs_in_which_version(pool: PgPool) {
             host: "example-hub-1".to_owned(),
             version: Some(version),
             started: time::OffsetDateTime::UNIX_EPOCH + time::Duration::days(20_000),
+            open_parts: Vec::new(),
         };
         program.report(&pool).await.unwrap();
     }

@@ -185,7 +185,7 @@ pub fn state(pool: PgPool, audience: Audience, hetzner: Hetzner, actions: Action
         .with_extension(Rebooter::new(&hetzner))
         .with_extension(RebootReader::new(&hetzner))
         .with_extension(actions)
-        .with_extension(ws_app::this_program("ws-ops"))
+        .with_extension(ws_app::this_program("ws-ops", Vec::new()))
 }
 
 /// The router over `state`, which serves eight requests at once and refuses

@@ -107,6 +107,11 @@ pack)
   else
     echo "off: payments. $dir/secrets/stripe.key is missing or empty"
   fi
+  # The hub and the worker refuse the same, but only on the server.
+  if [ "${WS_OPEN_PAID_WORK:-off}" = on ]; then
+    [ "${WS_OPEN_VOICES:-off}${WS_OPEN_PROJECTS:-off}" = onon ] || stop "WS_OPEN_PAID_WORK=on in the site file needs WS_OPEN_VOICES=on and WS_OPEN_PROJECTS=on too"
+    [ -n "$pay" ] || stop "the site file has WS_OPEN_PAID_WORK=on, and $dir/secrets/stripe.key is missing or empty"
+  fi
   reviewer=
   if [ -n "${WS_REVIEWER_URL:-}" ]; then
     : "${WS_REVIEWER_MODEL:?is not in the site file}"
@@ -184,7 +189,7 @@ EOF
   cat >"$dir/hub/worker.env" <<EOF
 $database_url
 WS_API_LEGAL_TEXTS_DIR=/etc/whitespace/legal-texts
-$(settings '^WS_(APPLE_PUSH|DATABASE|LOG|PAYMENTS|REPORTER|STRIPE)_')
+$(settings '^WS_(APPLE_PUSH|DATABASE|LOG|OPEN|PAYMENTS|REPORTER|STRIPE)_')
 $reviewer
 $push
 $pay

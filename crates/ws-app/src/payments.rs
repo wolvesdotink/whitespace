@@ -127,6 +127,11 @@ impl Payments {
         })))
     }
 
+    /// Whether there is a provider, so that the hub takes payments.
+    pub fn is_on(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// Adds the [`PaymentService`] to `state`, if there is a provider.
     pub fn install(self, state: AppState) -> AppState {
         let Some(On {

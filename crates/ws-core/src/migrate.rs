@@ -358,6 +358,11 @@ pub(crate) const CORE_MIGRATIONS: &[Migration] = &[
         "programs",
         include_str!("../migrations/0003_programs.sql"),
     ),
+    Migration::new(
+        4,
+        "open_parts",
+        include_str!("../migrations/0004_open_parts.sql"),
+    ),
 ];
 
 /// ws-core's own migrations, for tests that keep a migrated database and

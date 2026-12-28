@@ -347,6 +347,59 @@ async fn sigterm_with_a_task_that_never_returns_still_exits(pool: PgPool) {
     assert_stopped_at_the_deadline(&mut worker);
 }
 
+/// A worker that thinks a part is closed ends partnerships and sends the wrong
+/// pushes, and nobody would notice.
+#[sqlx::test(migrations = false)]
+async fn the_worker_runs_only_beside_a_hub_that_opened_the_same_parts(pool: PgPool) {
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    registry
+        .migrate(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let hub = async |host: &str, open_parts| {
+        let hub = ws_core::Program {
+            host: host.to_owned(),
+            ..ws_app::this_program("ws-api", open_parts)
+        };
+        let reported = hub.report(&pool).await;
+        reported.unwrap_or_else(|err| panic!("{err}"));
+    };
+    let refusal =
+        |reason: &str| format!("{reason}: give both the same settings and start both again");
+    // One that stopped, and one whose release did not know these settings.
+    hub("gone", vec!["WS_OPEN_PROJECTS"]).await;
+    hub("old", Vec::new()).await;
+    sqlx::raw_sql(
+        "UPDATE ws_core.programs SET last_seen = now() - interval '4 minutes' WHERE host = 'gone';
+         UPDATE ws_core.programs SET open_parts = NULL WHERE host = 'old'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    hub("hub-1", vec!["WS_OPEN_VOICES"]).await;
+
+    let url = database_url(&pool);
+    let reason = "the hub on hub-1 opened WS_OPEN_VOICES and this worker nothing";
+    let mut worker = Worker::start(&url);
+    assert_eq!(worker.wait_for_exit().code(), Some(1));
+    let begun = |line: &serde_json::Value| line["fields"]["message"] == "starting a module task";
+    let (work, failed): (Vec<_>, Vec<_>) = worker.logs.iter().partition(begun);
+    assert!(work.is_empty(), "{work:?}");
+    let failed = failed.last().map(|line| line["fields"]["error"].clone());
+    assert_eq!(failed, Some(refusal(reason).into()));
+
+    let mut worker = Worker::start_with(&url, &[("WS_OPEN_VOICES", "on")]);
+    let open = worker.wait_for_log("which parts are open");
+    assert_eq!(open["fields"]["voices"], true, "{open}");
+    wait_until_reported(&pool).await;
+    // The hub alone starts again with another setting.
+    hub("hub-1", Vec::new()).await;
+    let reason = "the hub on hub-1 opened nothing and this worker WS_OPEN_VOICES";
+    let failed = worker.wait_for_log("ws-worker failed");
+    assert_eq!(failed["fields"]["error"], refusal(reason));
+    assert_eq!(worker.wait_for_exit().code(), Some(1));
+}
+
 #[test]
 fn a_setting_it_cannot_use_fails_with_a_clear_message() {
     let texts = "WS_API_LEGAL_TEXTS_DIR";
@@ -358,6 +411,13 @@ fn a_setting_it_cannot_use_fails_with_a_clear_message() {
                 (texts, "/no/such/folder"),
             ],
             "WS_API_LEGAL_TEXTS_DIR: /no/such/folder: ",
+        ),
+        (
+            vec![
+                ("DATABASE_URL", "postgres://127.0.0.1/none"),
+                ("WS_OPEN_PAID_WORK", "on"),
+            ],
+            "WS_OPEN_PAID_WORK: is `on` and needs WS_OPEN_VOICES=on too",
         ),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_ws-worker"))

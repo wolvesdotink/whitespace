@@ -13,6 +13,7 @@ serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 time.workspace = true
+tokio = { workspace = true, features = ["time"] }
 ws-core.workspace = true
 ws-process.workspace = true
 ws-identity.workspace = true
