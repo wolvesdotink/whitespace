@@ -292,6 +292,7 @@ it("lets an editor manage the topic and the comments of a post in its voice, on 
   await fireEvent.press(await screen.findByRole("link", { name: en["comments.open"] }));
   const named = (id: "comments.hideName" | "comments.pinName" | "comments.showAgainName") =>
     en[id].replace("{name}", inSentence("Mira"));
+  expect(await screen.findByText(en["comments.asYourself"])).toBeOnTheScreen();
   await press(en["topic.change"]);
   await press(en["topic.music"]);
   await press(named("comments.pinName"));
@@ -333,6 +334,7 @@ it("offers nothing on the comments when the address names an organisation that d
   );
   await screen.findByText("Is there a ramp?");
   expect(screen.queryByTestId("comments-from")).toBeNull();
+  expect(screen.queryByText(en["comments.asYourself"])).toBeNull();
 });
 
 it("offers a member below editor nothing on the comments", async () => {

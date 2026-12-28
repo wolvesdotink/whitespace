@@ -44,7 +44,14 @@ export function PublicPart(props: PartProps) {
     <Section title={intl.formatMessage({ id: "organisation.publicPage" })} start={start}>
       {page.pageRemoved ? (
         <Text testID="organisation-removed">
-          {intl.formatMessage({ id: "organisation.pageRemoved" })}
+          {(
+            [
+              "organisation.pageRemoved",
+              VOICES_OFFERED ? "organisation.pageRemovedVoice" : "organisation.pageRemovedWhy",
+            ] as const
+          )
+            .map((id) => intl.formatMessage({ id }))
+            .join(" ")}
         </Text>
       ) : page.pageDown ? (
         <Text testID="organisation-down">

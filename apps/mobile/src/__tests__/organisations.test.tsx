@@ -399,7 +399,9 @@ describe("making the page public", () => {
     // What naming a website reads also says that a moderator removed the page since.
     Object.assign(stored(memory), { pageRemoved: true });
     await nameWebsite("https://third.example", en["organisation.changeWebsite"]);
-    expect(await screen.findByText(en["organisation.pageRemoved"])).toBeOnTheScreen();
+    expect(
+      await screen.findByText(new RegExp(en["organisation.pageRemovedWhy"])),
+    ).toBeOnTheScreen();
   });
 
   it("takes down no page that another owner made public since it was read", async () => {
@@ -436,7 +438,7 @@ describe("making the page public", () => {
     async (role, state) => {
       const page = { legalNotice: NOTICE, website: SITE, verifiedAt: 1, [state]: true };
       await openOrganisation(hubWith(role, "owner", page));
-      expect(screen.getByText(en[`organisation.${state}`])).toBeOnTheScreen();
+      expect(screen.getByText(en[`organisation.${state}`], { exact: false })).toBeOnTheScreen();
       expect(screen.getByTestId("organisation-note")).toHaveTextContent(
         en["organisation.private"],
         {

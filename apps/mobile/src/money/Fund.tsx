@@ -228,7 +228,7 @@ export function FundForms({
         </View>
         <TextField
           testID="purpose"
-          label={intl.formatMessage({ id: "money.goal.words" })}
+          label={intl.formatMessage({ id: "money.fund.purpose" })}
           value={purpose}
           onChangeText={(text) => setTyped({ text, began })}
           multiline
@@ -267,7 +267,7 @@ export function FundForms({
         />
         <TextField
           testID="spent-amount"
-          label={intl.formatMessage({ id: "money.give.amount" })}
+          label={intl.formatMessage({ id: "money.fund.amount" })}
           value={draft.amount}
           onChangeText={(amount) => change({ amount })}
           inputMode="decimal"

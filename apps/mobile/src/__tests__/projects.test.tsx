@@ -197,6 +197,7 @@ describe("going public", () => {
     await renderScreens(hub.memory.api, { index: () => <ProjectsScreen api={hub.memory.api} /> });
     const invitation = await screen.findByTestId("invitation");
     expect(invitation).toHaveTextContent(/first paid part.*a post you place there/);
+    expect(invitation).toHaveTextContent(en["projects.roleDoes.contributor"], { exact: false });
   });
 
   it("waits for a day after the price, which nobody calls off once a part is live", async () => {
