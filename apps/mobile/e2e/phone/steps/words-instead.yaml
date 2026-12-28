@@ -1,0 +1,24 @@
+# The page of the passkey, whose sheet opened by itself. This phone has nobody
+# who keeps a passkey: either Android says so in a window of its own, which the
+# way back closes, or the sheet never shows. The button is on after that.
+appId: ink.wolves.whitespace
+---
+- extendedWaitUntil:
+    visible:
+      text: ${INSTEAD}
+      enabled: true
+    timeout: 20000
+    optional: true
+- runFlow:
+    when:
+      notVisible:
+        text: ${INSTEAD}
+        enabled: true
+    commands:
+      - back
+- extendedWaitUntil:
+    visible:
+      text: ${INSTEAD}
+      enabled: true
+    timeout: 30000
+- tapOn: ${INSTEAD}

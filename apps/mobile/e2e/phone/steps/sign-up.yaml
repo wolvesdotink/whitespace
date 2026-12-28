@@ -15,7 +15,11 @@ appId: ink.wolves.whitespace
 - tapOn:
     id: profile-name
 - inputText: ${NAME}
-- tapOn: ${profileSetup_save}
+- tapOn: ${profileSetup_savePasskey}
+- runFlow:
+    file: words-instead.yaml
+    env:
+      INSTEAD: ${passkey_words}
 - extendedWaitUntil:
     visible:
       id: recovery

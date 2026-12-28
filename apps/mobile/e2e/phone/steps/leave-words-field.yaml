@@ -1,7 +1,13 @@
-# An open keyboard brings a "Back" of the system, so it goes first.
+# An open keyboard brings a "Back" of the system, so it goes first. The page of
+# the passkey lies between the words and the first screen.
 appId: ink.wolves.whitespace
 ---
 - hideKeyboard
+- tapOn: ${common_back}
+- extendedWaitUntil:
+    visible:
+      id: sign-in-passkey
+    timeout: 20000
 - tapOn: ${common_back}
 - extendedWaitUntil:
     visible:
