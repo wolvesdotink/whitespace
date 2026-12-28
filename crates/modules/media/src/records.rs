@@ -7,11 +7,11 @@
 
 use sqlx::PgConnection;
 use ws_core::{
-    AppState, ConnectedNodes, DerivationView, HeldPicture, LookupError, LookupFuture,
+    AppState, ConnectedNodes, DerivationView, HeldImage, HeldPicture, LookupError, LookupFuture,
     ManifestReceipt, ManifestRecords, ManifestUsers, MatchedImage, MediaDelisting,
     MessageAttachments, NodeAddress, ObjectHints, PagePictures, Recording,
 };
-use ws_protocol::{AccountId, ContentId, ProviderId};
+use ws_protocol::{AccountId, ContentId, MediaType, ObjectRole, ProviderId};
 
 use crate::error::Failure;
 use crate::hosted::HostedMedia;
@@ -135,6 +135,44 @@ impl ManifestRecords for MediaRecords {
             let provider = served.iter().find_map(|derivation| derivation.provider_id);
             let location = location(state, provider).await.map_err(lookup)?;
             Ok(derivation_views(&served, location.as_ref()))
+        })
+    }
+
+    fn images<'a>(
+        &'a self,
+        state: &'a AppState,
+        manifest_id: ContentId,
+        account: AccountId,
+    ) -> LookupFuture<'a, Vec<HeldImage>> {
+        Box::pin(async move {
+            if state.extension::<HostedMedia>().is_none() {
+                return Ok(Vec::new());
+            }
+            let directory = directory(state).map_err(lookup)?;
+            let served = store::read(state.pool(), directory, &manifest_id, &account).await;
+            let Some(served) = served.map_err(lookup)? else {
+                return Ok(Vec::new());
+            };
+            // A manifest has one lease, so its objects have one provider.
+            let provider = served.objects.first().map(|object| object.provider_id);
+            let location = location(state, provider).await.map_err(lookup)?;
+            let image = |object: store::ServedObject| {
+                let media_type = MediaType::from_code(object.media_type).ok();
+                let media_type = media_type.filter(|kind| kind.is_image())?.mime()?;
+                let original = object.role == ObjectRole::Original.code();
+                original.then(|| HeldImage {
+                    content_id: object.content_id,
+                    size: object.size,
+                    media_type,
+                    locations: location
+                        .iter()
+                        .filter(|_| object.available())
+                        .cloned()
+                        .collect(),
+                    delisted: object.delisted,
+                })
+            };
+            Ok(served.objects.into_iter().filter_map(image).collect())
         })
     }
 

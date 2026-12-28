@@ -11,7 +11,7 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::activity::{CollaborationRequests, OpenInvitations, ProjectPlaces};
 use crate::auth::RequestVerifier;
 use crate::dispatch::Subscription;
-use crate::drafts::{CollaborationDrafts, PostDrafts, StoryDrafts};
+use crate::drafts::{CollaborationDrafts, PostDrafts, SharedDrafts, StoryDrafts};
 use crate::export::{AccountExport, ExportHeaderSigner};
 use crate::message_tagger::{MessageChecker, MessageTagger};
 use crate::migrate::{self, Migration};
@@ -61,6 +61,7 @@ pub struct AppState {
     post_drafts: Option<Arc<dyn PostDrafts>>,
     story_drafts: Option<Arc<dyn StoryDrafts>>,
     collaboration_drafts: Option<Arc<dyn CollaborationDrafts>>,
+    shared_drafts: Option<Arc<dyn SharedDrafts>>,
     collaboration_requests: Option<Arc<dyn CollaborationRequests>>,
     account_standing: Option<Arc<dyn AccountStanding>>,
     reading_access: Option<Arc<dyn ReadingAccess>>,
@@ -118,6 +119,7 @@ impl AppState {
             post_drafts: None,
             story_drafts: None,
             collaboration_drafts: None,
+            shared_drafts: None,
             collaboration_requests: None,
             account_standing: None,
             reading_access: None,
@@ -238,6 +240,12 @@ impl AppState {
     /// Sets the source of the drafts that two sides look at.
     pub fn with_collaboration_drafts(mut self, drafts: impl CollaborationDrafts) -> Self {
         self.collaboration_drafts = Some(Arc::new(drafts));
+        self
+    }
+
+    /// Sets the source of the drafts that the members of an organisation share.
+    pub fn with_shared_drafts(mut self, drafts: impl SharedDrafts) -> Self {
+        self.shared_drafts = Some(Arc::new(drafts));
         self
     }
 
@@ -523,6 +531,12 @@ impl AppState {
         self.collaboration_drafts.as_deref()
     }
 
+    /// The source of the drafts that the members of an organisation share, if one
+    /// is set.
+    pub fn shared_drafts(&self) -> Option<&dyn SharedDrafts> {
+        self.shared_drafts.as_deref()
+    }
+
     /// The source of account standings, if one is set.
     pub fn account_standing(&self) -> Option<&dyn AccountStanding> {
         self.account_standing.as_deref()
@@ -734,6 +748,7 @@ impl fmt::Debug for AppState {
             .field("post_drafts", &self.post_drafts.is_some())
             .field("story_drafts", &self.story_drafts.is_some())
             .field("collaboration_drafts", &self.collaboration_drafts.is_some())
+            .field("shared_drafts", &self.shared_drafts.is_some())
             .field(
                 "collaboration_requests",
                 &self.collaboration_requests.is_some(),

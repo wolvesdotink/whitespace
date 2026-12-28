@@ -40,6 +40,7 @@ mod readers;
 mod relay;
 mod request_reports;
 mod router;
+mod shared_drafts;
 mod signed;
 mod silence;
 mod social;

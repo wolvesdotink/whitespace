@@ -933,6 +933,10 @@ const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.free
   project_public: "not_published",
   missing_partnership_label: "not_published",
   partnership_not_running: "not_published",
+  // Also after step 6. The version of a shared draft only goes up, and one that
+  // ended does not come back.
+  shared_draft_changed: "not_published",
+  shared_draft_gone: "not_published",
   aspect_mismatch: "not_published",
   media_not_scanned: "not_published",
   media_refused: "not_published",

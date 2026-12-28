@@ -283,7 +283,7 @@ async fn is_served(
     .await?;
     for manifest in &manifests {
         let manifest = text::content_id_from_db(manifest)?;
-        if users.manifest_use(conn, &manifest).await? == ManifestUse::Served {
+        if users.manifest_use(conn, &manifest).await?.is_served() {
             return Ok(true);
         }
     }

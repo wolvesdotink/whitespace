@@ -2276,7 +2276,7 @@ pub(crate) async fn delete(
     // here every such post has committed, and none comes after.
     let needed = users.manifest_use(&mut tx, manifest_id).await?;
     let id = &manifest_id.to_bytes()[..];
-    if needed >= ManifestUse::Withheld {
+    if needed.is_served() || needed == ManifestUse::Withheld {
         // A kept lease promises nothing any more, so the next renewal
         // delivers one, however soon it comes.
         sqlx::query(
@@ -3029,7 +3029,7 @@ async fn renew_one(
         return Ok(Renewal::NotDue);
     };
     if let Due::ByReversal(users) = due
-        && users.manifest_use(&mut tx, manifest_id).await? != ManifestUse::Served
+        && !users.manifest_use(&mut tx, manifest_id).await?.is_served()
     {
         return Ok(Renewal::NotDue);
     }

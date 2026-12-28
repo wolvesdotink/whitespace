@@ -320,8 +320,8 @@ use ws_core::{
     AccountStanding, ActingRole, AppState, CommentLimit, ContentCases, DeviceKeyRecord,
     DraftStanding, FollowGraph, ForPartnership, GoesLive, HeldManifest, HeldPost, HubDirectory,
     ImageHints, KeyDirectory, ManifestReceipt, ManifestRecords, ManifestReleased, ManifestUse,
-    PageKind, PageStanding, Pages, PostStanding, ShowsImage, SignedRequest, Standing,
-    acting_account, acts_in, may_act, publish as publish_event,
+    PageKind, PageStanding, Pages, PostStanding, SharedDraft, SharedDraftStanding, ShowsImage,
+    SignedRequest, Standing, acting_account, acts_in, may_act, publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
@@ -691,6 +691,7 @@ pub(crate) async fn publish(
     limit: Option<CommentLimit>,
     topic: Option<Topic>,
     partnership: Option<[u8; 16]>,
+    shared_draft: Option<([u8; 16], u32)>,
     env: &Env,
 ) -> Result<Outcome, Failure> {
     let post_id = signed.content_id();
@@ -750,6 +751,41 @@ pub(crate) async fn publish(
             return Err(places::page_not_found());
         }
     }
+    // After the pages: whoever waits here for another publication of the same draft
+    // holds nothing that one still needs.
+    let shared_draft = match (&shared_draft, &earlier) {
+        (Some((id, version)), None) => {
+            if voice.is_none() {
+                return Err(Failure::refuse(
+                    Code::Malformed,
+                    "A shared draft is an organisation's, and the post is not.",
+                ));
+            }
+            let drafts = state.shared_drafts();
+            let drafts = drafts.ok_or(Failure::Internal("the app has no shared drafts"))?;
+            let draft = SharedDraft {
+                organisation: &account,
+                id,
+                version: *version,
+            };
+            match drafts.lock_shared(&mut tx, draft).await? {
+                SharedDraftStanding::Current => Some((drafts, draft)),
+                SharedDraftStanding::Changed => {
+                    return Err(Failure::refuse(
+                        Code::SharedDraftChanged,
+                        "Somebody saved another version of this draft since the caller read it.",
+                    ));
+                }
+                SharedDraftStanding::Gone => {
+                    return Err(Failure::refuse(
+                        Code::SharedDraftGone,
+                        "Somebody published or deleted this draft, or it ended.",
+                    ));
+                }
+            }
+        }
+        _ => None,
+    };
     // Read after the pages, since who leaves a project locks it before the
     // collaboration.
     let drafts = state.collaboration_drafts();
@@ -1010,6 +1046,9 @@ pub(crate) async fn publish(
                 paid_by: Some(payer),
             } => paid::note(state, &mut tx, &post_id, &payer).await?,
         }
+    }
+    if let Some((drafts, draft)) = shared_draft {
+        drafts.end_shared(&mut tx, draft).await?;
     }
     if let Some(request) = &partnership {
         let drafts = state.collaboration_drafts();

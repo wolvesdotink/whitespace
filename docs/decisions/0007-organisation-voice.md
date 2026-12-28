@@ -501,7 +501,7 @@ An owner's device that is new (identity section 9.7) approves and revokes no voi
 
 Step 15 also depends on the app's flow for a second device and on accounts in native builds. Both exist now **[text]**. The plan asks for a short legal check of the legal notice and the website check before phase 4.
 
-The plan also lets members draft posts together before verification. Drafts shared through the hub are not part of this design.
+The plan also lets members draft posts together before verification. Drafts shared through the hub are not part of this design. The [organisations module](../../crates/modules/organisations/README.md#shared-drafts) has them.
 
 ## 6. Questions for the owner
 

@@ -9,7 +9,7 @@ use ws_core::{
 };
 use ws_protocol::AccountId;
 
-use crate::{invitations, members, store};
+use crate::{drafts, invitations, members, store};
 
 /// Writes the account's memberships and the open invitations it received,
 /// those that its own list shows. For an organisation, first its page, its
@@ -65,6 +65,21 @@ async fn write_organisation(
         });
         sink.record("sent_invitation", &data).await?;
     }
+    let drafts = drafts::export_of(conn, &org.id).await?;
+    let savers = drafts.iter().filter_map(|draft| draft.saved_by);
+    let savers: Vec<_> = savers.map(AccountId::from_bytes).collect();
+    let gone = standing.deleted(conn, &savers).await?;
+    for draft in drafts {
+        let saved_by = draft.saved_by;
+        let saved_by = saved_by.filter(|by| !gone.contains(&AccountId::from_bytes(*by)));
+        let data = json!({
+            "id": hex(&draft.id),
+            "content": draft.content,
+            "saved_by": saved_by.map(|by| hex(&by)),
+            "saved_at": draft.saved_at.unix_timestamp(),
+        });
+        sink.record("draft", &data).await?;
+    }
     Ok(())
 }
 
@@ -101,6 +116,14 @@ async fn write(
             });
             sink.record("membership", &data).await?;
         }
+    }
+    for (organisation, draft, saved_at) in drafts::export_saved_by(conn, account).await? {
+        let data = json!({
+            "organisation": hex(&organisation),
+            "draft": hex(&draft),
+            "saved_at": saved_at.unix_timestamp(),
+        });
+        sink.record("saved_draft", &data).await?;
     }
     let mut after = None;
     loop {

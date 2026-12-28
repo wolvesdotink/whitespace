@@ -22,7 +22,7 @@ use crate::verification::WebsiteReader;
 use crate::voice::{self, Approval};
 
 /// Refuses everybody while no organisation of the hub has a voice.
-fn open(state: &AppState) -> Result<(), Failure> {
+pub(super) fn open(state: &AppState) -> Result<(), Failure> {
     match state.extension::<VoicesOpen>() {
         Some(VoicesOpen) => Ok(()),
         None => Err(Failure::refuse(
