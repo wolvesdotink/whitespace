@@ -114,7 +114,7 @@ jobs:
           name="cargo-nextest-${NEXTEST_VERSION}-x86_64-unknown-linux-gnu"
           mkdir -p "$RUNNER_TEMP/nextest"
           cd "$RUNNER_TEMP/nextest"
-          curl --proto '=https' --tlsv1.2 -sSfLO \
+          curl --proto '=https' --tlsv1.2 --retry 4 --retry-all-errors -sSfLO \
             "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/${name}.tar.gz"
           echo "${NEXTEST_SHA256}  ${name}.tar.gz" | sha256sum --check --strict
           tar -xzf "${name}.tar.gz"
@@ -205,7 +205,7 @@ jobs:
             name="cargo-nextest-${NEXTEST_VERSION}-x86_64-unknown-linux-gnu"
             mkdir -p "$RUNNER_TEMP/nextest"
             cd "$RUNNER_TEMP/nextest"
-            curl --proto '=https' --tlsv1.2 -sSfLO \
+            curl --proto '=https' --tlsv1.2 --retry 4 --retry-all-errors -sSfLO \
               "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/${name}.tar.gz"
             echo "${NEXTEST_SHA256}  ${name}.tar.gz" | sha256sum --check --strict
             tar -xzf "${name}.tar.gz"
@@ -281,7 +281,7 @@ jobs:
           (
             set -euo pipefail
             cd "$RUNNER_TEMP"
-            curl --proto '=https' --tlsv1.2 -sSfLO \
+            curl --proto '=https' --tlsv1.2 --retry 4 --retry-all-errors -sSfLO \
               "https://github.com/bytecodealliance/wasmtime/releases/download/v${WASMTIME_VERSION}/${name}.tar.xz"
             echo "${WASMTIME_SHA256}  ${name}.tar.xz" | sha256sum --check --strict
             tar -xJf "${name}.tar.xz"
@@ -330,7 +330,7 @@ jobs:
         if: ${{ !cancelled() && steps.wasm-bindgen.outputs.cache-hit != 'true' }}
         run: |
           name="wasm-bindgen-cli-${WASM_BINDGEN_VERSION}"
-          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/${name}.crate" \
+          curl --proto '=https' --tlsv1.2 --retry 4 --retry-all-errors -sSfL -o "$RUNNER_TEMP/${name}.crate" \
             "https://static.crates.io/crates/wasm-bindgen-cli/${name}.crate"
           echo "${WASM_BINDGEN_CLI_SHA256}  $RUNNER_TEMP/${name}.crate" | sha256sum --check --strict
           tar -xzf "$RUNNER_TEMP/${name}.crate" -C "$RUNNER_TEMP"
@@ -913,7 +913,7 @@ jobs:
           name="tofu_${TOFU_VERSION}_linux_amd64"
           mkdir -p "$RUNNER_TEMP/tofu"
           cd "$RUNNER_TEMP/tofu"
-          curl --proto '=https' --tlsv1.2 -sSfLO \
+          curl --proto '=https' --tlsv1.2 --retry 4 --retry-all-errors -sSfLO \
             "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/${name}.tar.gz"
           echo "${TOFU_SHA256}  ${name}.tar.gz" | sha256sum --check --strict
           tar -xzf "${name}.tar.gz" tofu
