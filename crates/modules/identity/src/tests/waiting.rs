@@ -336,6 +336,8 @@ async fn a_device_paused_meanwhile_changes_no_opener_and_no_receiving_key(pool: 
         ("/identity/openers", ended),
         ("/identity/opener-request", ended),
         ("/identity/opener-requests/", ended),
+        ("/identity/earlier-backups/", paused),
+        ("/identity/earlier-backups/", ended),
         ("/identity/receiving-key", unpaused),
     ] {
         let (account, phone, laptop) = phone_and_laptop(&hub).await;
@@ -344,7 +346,8 @@ async fn a_device_paused_meanwhile_changes_no_opener_and_no_receiving_key(pool: 
             "/identity/opener-request" => hub.asks(&account, &phone, &hub.key_file(&account, 8)),
             _ => json!({"receiving_key": b64(b"nobody reads it")}),
         };
-        let request = if path == "/identity/opener-requests/" {
+        let request = if path.ends_with('/') {
+            // No row needs to be there, nor a root key of this name.
             let own = format!("{path}{}", hex(key_id(&phone).as_bytes()));
             hub.signed_request("DELETE", &own, String::new(), &phone, account.id)
         } else {

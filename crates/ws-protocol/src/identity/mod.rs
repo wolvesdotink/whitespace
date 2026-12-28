@@ -29,6 +29,8 @@
 //!   sends to which device, for which request.
 //! - [`KeyShare`]: the voice key or the root key of an organisation, sealed
 //!   to one receiving key. It is not signed.
+//! - [`EarlierBackups`]: the backup keys of the account's earlier root keys,
+//!   sealed for the current one.
 //! - [`OpenerShare`]: the root secret of a person, sealed to one opener in the
 //!   same format. It is not signed.
 //! - [`ApprovalCode`]: what a QR code holds with which a device that is signed
@@ -131,6 +133,7 @@ mod approval;
 mod backup_key;
 mod certificate;
 mod deletion;
+mod earlier_backups;
 mod export;
 mod key_sharing;
 mod messaging_key;
@@ -155,6 +158,7 @@ pub use certificate::{
 pub use deletion::{
     ACCOUNT_DELETION_VERSION, AccountDeletion, SignedAccountDeletion, VerifiedAccountDeletion,
 };
+pub use earlier_backups::{EARLIER_BACKUPS_CONTEXT, EARLIER_BACKUPS_VERSION, EarlierBackups};
 pub use export::{
     EXPORT_HEADER_VERSION, EXPORT_KEM_ALGORITHM, EXPORT_KEY_CONTEXT, ExpectedExport, ExportHeader,
     ExportOpenError, ExportOpener, ExportSealer, MAX_EXPORT_CERTIFICATES, MAX_EXPORT_CHUNK_LEN,

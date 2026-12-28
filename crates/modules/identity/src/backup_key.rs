@@ -1,17 +1,18 @@
 //! The routes for the key that an account's devices seal their backups to,
 //! section 11.2 of `docs/protocol/messaging.md`.
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::Response;
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use ws_core::{AppState, Problem, SignedRequest};
-use ws_protocol::identity::SignedBackupKey;
+use ws_protocol::identity::{EarlierBackups, SignedBackupKey};
 
 use crate::error::{Failure, Place};
 use crate::hooks::hook;
-use crate::routes::{Shared, envelope, root_key_of};
+use crate::routes::{Shared, envelope, malformed, refused, root_key_of};
 use crate::{store, text};
 
 const REFUSED: &str = "The request is not signed, or the signature was refused.";
@@ -39,6 +40,13 @@ pub struct NewBackupKey {
 pub(crate) fn read(statement: &str) -> Result<SignedBackupKey, Failure> {
     SignedBackupKey::from_bytes(&envelope(statement, "backup key")?)
         .map_err(|err| Failure::protocol(err, Place::Content, "backup key"))
+}
+
+/// The sealed backup keys of earlier root keys as a body carries them.
+pub(crate) fn read_earlier(sealed: &str) -> Result<EarlierBackups, Failure> {
+    let what = "earlier backup keys";
+    EarlierBackups::from_bytes(&envelope(sealed, what)?)
+        .map_err(|err| Failure::protocol(err, Place::Content, what))
 }
 
 /// Read the key that your devices seal backups to.
@@ -126,5 +134,39 @@ pub(crate) async fn put_backup_key(
         .map_err(|err| Failure::protocol(err, Place::Content, "backup key"))?;
     hook!(shared.env, BackupKeyVerified);
     store::record_backup_key(state.pool(), &account, root_key.as_bytes(), &statement).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Delete the backup keys of your earlier root keys.
+///
+/// For a device that found no backup of the account sealed to one of them any
+/// more. The path names the root key for which they are sealed, so that a
+/// device that comes late deletes none that a later change brought. Without
+/// any the answer is the same.
+#[utoipa::path(
+    delete, path = "/earlier-backups/{root_key}", tag = "identity",
+    params(("root_key" = String, Path, description = "The key id of the root key they are sealed for, 64 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The hub keeps none for this root key."),
+        (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = REFUSED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`device_too_new`.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = DELETED, body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn drop_earlier_backups(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    Path(root_key): Path<String>,
+    signed: SignedRequest,
+) -> Result<StatusCode, Response> {
+    let drops = async || {
+        let root_key = text::parse_key_id(&root_key)
+            .ok_or_else(|| malformed("A root key is named by 64 lowercase hex digits."))?;
+        let caller = signed.caller();
+        store::earlier_backups::delete(state.pool(), &caller, &root_key, &shared.env).await
+    };
+    drops().await.map_err(refused)?;
     Ok(StatusCode::NO_CONTENT)
 }

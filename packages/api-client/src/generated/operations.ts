@@ -608,6 +608,14 @@ export const operationTable = {
       }
     }
   },
+  "/identity/earlier-backups/{root_key}": {
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/identity/key-shares": {
     "get": {
       "signed": true,

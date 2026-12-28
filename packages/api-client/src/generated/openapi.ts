@@ -1702,6 +1702,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity/earlier-backups/{root_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete the backup keys of your earlier root keys.
+         * @description For a device that found no backup of the account sealed to one of them any
+         *     more. The path names the root key for which they are sealed, so that a
+         *     device that comes late deletes none that a later change brought. Without
+         *     any the answer is the same.
+         */
+        delete: operations["drop_earlier_backups"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/identity/key-shares": {
         parameters: {
             query?: never;
@@ -12473,6 +12496,12 @@ export interface components {
              *     padding.
              */
             change: string;
+            /**
+             * @description The backup keys of the earlier root keys, sealed for the new one, in
+             *     base64url without padding (section 21.8 of the identity protocol). An
+             *     account whose hub keeps some has to bring them with each change.
+             */
+            earlier_backups?: string | null;
             openers?: components["schemas"]["NewOpeners"] | null;
         };
         /** @description A sign-out. */
@@ -12775,6 +12804,12 @@ export interface components {
         };
         /** @description The openers of the caller's account. */
         OpenersView: {
+            /**
+             * @description The backup keys of the account's earlier root keys, sealed for the
+             *     current one, in base64url without padding. Null if there are none. A
+             *     device takes them along when it changes the root key.
+             */
+            earlier_backups?: string | null;
             /** @description One note for each opener of the list, in its order. */
             notes: components["schemas"]["OpenerNote"][];
             /**
@@ -20902,7 +20937,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `broken_chain`: the change does not name the account's last change. `root_key_in_use`: the new root key is the root key of another account or one that a change replaced. `revoked`: a device key that the change keeps was revoked. `openers_missing`: the account has openers, and the request brings no list of the new root key. `opener_in_use`: an opener of that list is one of another account. `broken_chain` also if the number of that list is not 1. */
+            /** @description `broken_chain`: the change does not name the account's last change. `root_key_in_use`: the new root key is the root key of another account or one that a change replaced. `revoked`: a device key that the change keeps was revoked. `openers_missing`: the account has openers, and the request brings no list of the new root key. `earlier_backups_missing`: the hub keeps backup keys of earlier root keys, and the request brings none. `opener_in_use`: an opener of that list is one of another account. `broken_chain` also if the number of that list is not 1. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21192,6 +21227,54 @@ export interface operations {
             };
             /** @description `not_yet_valid`: the statement is dated more than 300 seconds ahead. */
             422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    drop_earlier_backups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The key id of the root key they are sealed for, 64 lowercase hex digits. */
+                root_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hub keeps none for this root key. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `device_too_new`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

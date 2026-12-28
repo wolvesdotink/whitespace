@@ -126,11 +126,14 @@ pub enum Code {
     /// `approval_not_found`: no open box has this name, or the message before
     /// this one is missing.
     ApprovalNotFound,
+    /// `earlier_backups_missing`: the hub keeps the backup keys of earlier root
+    /// keys, and the change of the root key brings none.
+    EarlierBackupsMissing,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -174,6 +177,7 @@ impl Code {
         Self::OpenersMissing,
         Self::ApprovalUsed,
         Self::ApprovalNotFound,
+        Self::EarlierBackupsMissing,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -222,6 +226,7 @@ impl Code {
             Self::OpenersMissing => "openers_missing",
             Self::ApprovalUsed => "approval_used",
             Self::ApprovalNotFound => "approval_not_found",
+            Self::EarlierBackupsMissing => "earlier_backups_missing",
         }
     }
 
@@ -318,7 +323,8 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             | Code::NotARecipient
             | Code::OpenerInUse
             | Code::OpenersMissing
-            | Code::ApprovalUsed,
+            | Code::ApprovalUsed
+            | Code::EarlierBackupsMissing,
             _,
         ) => StatusCode::CONFLICT,
         (

@@ -131,6 +131,10 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::OwnKeys, routes!(openers::ask)))
         .routes(limited(LimitClass::OwnKeys, routes!(openers::drop_request)))
         .routes(limited(
+            LimitClass::OwnKeys,
+            routes!(backup_key::drop_earlier_backups),
+        ))
+        .routes(limited(
             LimitClass::KeyDirectory,
             routes!(openers::find_opener),
         ))
@@ -260,6 +264,11 @@ pub struct NewRootKeyChange {
     /// make no backup until one of them brings it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_key: Option<String>,
+    /// The backup keys of the earlier root keys, sealed for the new one, in
+    /// base64url without padding (section 21.8 of the identity protocol). An
+    /// account whose hub keeps some has to bring them with each change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier_backups: Option<String>,
 }
 
 /// The answer to a root key change.
@@ -1458,7 +1467,9 @@ async fn sign_out(
                            `root_key_in_use`: the new root key is the root key of another account \
                            or one that a change replaced. `revoked`: a device key that the change \
                            keeps was revoked. `openers_missing`: the account has openers, and the \
-                           request brings no list of the new root key. `opener_in_use`: an opener \
+                           request brings no list of the new root key. `earlier_backups_missing`: \
+                           the hub keeps backup keys of earlier root keys, and the request brings \
+                           none. `opener_in_use`: an opener \
                            of that list is one of another account. `broken_chain` also if the \
                            number of that list is not 1.",
             body = Problem,
@@ -1519,6 +1530,9 @@ async fn replace_root_key(
                 openers: request.openers.as_ref().map(NewOpeners::read).transpose()?,
                 backup_key: (request.backup_key.as_deref())
                     .map(backup_key::read)
+                    .transpose()?,
+                earlier_backups: (request.earlier_backups.as_deref())
+                    .map(backup_key::read_earlier)
                     .transpose()?,
             };
             let with = (&audience, &along);

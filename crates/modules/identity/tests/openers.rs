@@ -8,7 +8,10 @@ use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_crypto::SigningKey;
-use ws_protocol::identity::{Audience, Opener, OpenerEntry, OpenerKind, OpenerShare, Openers};
+use ws_protocol::identity::{
+    Audience, EarlierBackups, Opener, OpenerEntry, OpenerKind, OpenerShare, Openers,
+    backup_key_pair,
+};
 use ws_protocol::limits::{MAX_OPENER_REQUEST_AGE_SECS, NEW_DEVICE_SECS};
 use ws_protocol::{AccountId, UnixTime};
 
@@ -159,7 +162,7 @@ async fn an_opener_finds_its_copy_until_somebody_removes_it(pool: PgPool) {
     let (account, other) = (hub.create_account().await, hub.create_account().await);
     assert_eq!(
         read(&hub, &account).await,
-        json!({"openers": null, "notes": [], "requests": []})
+        json!({"openers": null, "notes": [], "requests": [], "earlier_backups": null})
     );
     let one = entry(&hub, &account, 1);
     let first = list(&hub, &account, &[&one], 1);
@@ -182,7 +185,8 @@ async fn an_opener_finds_its_copy_until_somebody_removes_it(pool: PgPool) {
     hub.clock.advance(86_400);
     opened(&hub, &account, &one).await.assert_status(NO_CONTENT);
     let notes = [note(&one, &account.device, TODAY, Some(TODAY))];
-    let kept = json!({"openers": b64(&first), "notes": notes, "requests": []});
+    let kept = json!({"openers": b64(&first), "notes": notes, "requests": [],
+                      "earlier_backups": null});
     assert_eq!(read(&hub, &account).await, kept);
 
     // The same key file for a second account would open only one of the two.
@@ -472,8 +476,90 @@ async fn a_new_root_key_can_end_every_opener(pool: PgPool) {
     let path = format!("/identity/accounts/{}/root-key-changes", account.hex());
     let reply = hub.send(hub.signed_post(&path, &along, &account.device, account.id));
     reply.await.assert_status(StatusCode::CREATED);
-    let kept = json!({"openers": b64(&none), "notes": [], "requests": []});
+    let kept = json!({"openers": b64(&none), "notes": [], "requests": [],
+                      "earlier_backups": null});
     assert_eq!(read(&hub, &account).await, kept);
+}
+
+/// The backup keys of the earlier root keys go from one root key to the next,
+/// until a device that is not new says that it is done with them.
+#[sqlx::test(migrations = false)]
+async fn earlier_backup_keys_follow_the_root_key_until_a_device_is_done(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let (account, other) = (hub.create_account().await, hub.create_account().await);
+    let (second, third) = (root_key(), root_key());
+    let earlier = |of: AccountId, root: &SigningKey, of_roots: &[&SigningKey]| {
+        let pairs: Vec<_> = (of_roots.iter())
+            .map(|root| backup_key_pair(root).unwrap())
+            .collect();
+        b64(EarlierBackups::seal(of, root, &pairs).unwrap().as_bytes())
+    };
+    let send = async |change: &[u8], earlier: Option<&str>| {
+        let mut body = json!({"change": b64(change)});
+        if let Some(earlier) = earlier {
+            body["earlier_backups"] = json!(earlier);
+        }
+        let path = format!("/identity/accounts/{}/root-key-changes", account.hex());
+        hub.send(hub.signed_post(&path, &body, &account.device, account.id))
+            .await
+    };
+    let kept = async || read(&hub, &account).await["earlier_backups"].clone();
+
+    // An account without any may change its root key with and without.
+    let to_second = hub.root_key_change(&account, &second, None, &[&account.device], &[]);
+    // Nor may it bring more keys than it had root keys: whoever holds the root
+    // key could fill the copy, and the owner could not replace theirs any more.
+    let too_many = earlier(account.id, &second, &[&account.root, &third]);
+    let reply = send(&to_second, Some(&too_many)).await;
+    reply.assert_refused(StatusCode::BAD_REQUEST, "over_limit");
+    let for_second = earlier(account.id, &second, &[&account.root]);
+    let reply = send(&to_second, Some(&for_second)).await;
+    reply.assert_status(StatusCode::CREATED);
+    assert_eq!(kept().await, for_second);
+
+    let now = Account {
+        id: account.id,
+        root: second,
+        device: device_key(),
+    };
+    let previous = Some(&to_second[..]);
+    let to_third = hub.root_key_change(&now, &third, previous, &[&account.device], &[]);
+    let of_other = earlier(other.id, &third, &[&account.root]);
+    for (earlier, status, code) in [
+        (None, CONFLICT, "earlier_backups_missing"),
+        (Some(&*for_second), FORBIDDEN, "wrong_signer"),
+        (Some(&*of_other), FORBIDDEN, "wrong_account"),
+        (Some("AQ"), StatusCode::BAD_REQUEST, "malformed"),
+    ] {
+        let reply = send(&to_third, earlier).await;
+        reply.assert_refused(status, code);
+    }
+    let for_third = earlier(account.id, &third, &[&now.root, &account.root]);
+    let reply = send(&to_third, Some(&for_third)).await;
+    reply.assert_status(StatusCode::CREATED);
+
+    let new = Account { root: third, ..now };
+    let laptop = device_key();
+    hub.add_device(&new, &laptop).await;
+    let done = async |by: &SigningKey, of: AccountId, root: &SigningKey| {
+        let path = format!("/identity/earlier-backups/{}", named(root));
+        hub.send(hub.signed_request("DELETE", &path, String::new(), by, of))
+            .await
+    };
+    let reply = done(&laptop, account.id, &new.root).await;
+    reply.assert_refused(FORBIDDEN, "device_too_new");
+    // One device is done with the keys of the change before, and the other
+    // account has none.
+    for (by, of, root) in [
+        (&account.device, account.id, &now.root),
+        (&other.device, other.id, &new.root),
+    ] {
+        done(by, of, root).await.assert_status(NO_CONTENT);
+    }
+    assert_eq!(kept().await, for_third);
+    let reply = done(&account.device, account.id, &new.root).await;
+    reply.assert_status(NO_CONTENT);
+    assert_eq!(kept().await, Value::Null);
 }
 
 #[sqlx::test(migrations = false)]
