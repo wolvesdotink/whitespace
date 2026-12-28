@@ -4541,7 +4541,7 @@ export class SessionController {
           return opened.ok ? null : opened.problem;
         },
         fresh: () => phraseOf(crypto.generateRootKey()),
-        replace: async ({ from, fresh, keep, keepPasskeys }) => {
+        replace: async ({ from, fresh, keep, keepPasskeys, loseBackups }) => {
           const answer = await replacing(true, async () => {
             const held = from === null ? await env.core.loadRootKey(crypto, env.store) : null;
             const replaced = await env.core.replaceRootKey(crypto, {
@@ -4550,6 +4550,7 @@ export class SessionController {
               newPhrase: fresh,
               keep: keep.map(({ id, signedInAt }) => ({ key_id: id, recorded_at: signedInAt })),
               keepOpeners: keepPasskeys.map(({ id }) => id),
+              loseEarlierBackups: loseBackups === true,
             });
             return answerOf(replaced);
           });

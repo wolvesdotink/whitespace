@@ -440,6 +440,8 @@
   "replace.waitingPasskey": "Der neue Schlüssel ist noch nicht bestätigt",
   "replace.waitingPasskeyHelp": "Die App weiß noch nicht, ob Whitespace ihn genommen hat. Die Passkeys, die du gewählt hast, öffnen dein Konto in beiden Fällen, also behalte sie. Die App fragt bei jedem Start noch einmal und sagt es dir hier.",
   "replace.refusedPasskeyHelp": "Whitespace hat die Änderung so nicht angenommen, zum Beispiel weil ein Gerät, das du gewählt hast, abgemeldet wurde. Wähle noch einmal, und nimm einen der Passkeys, die du vorher gewählt hast.",
+  "replace.backupsLost": "Was deine älteren Sicherungen der Nachrichten öffnet, lässt sich nicht lesen. Wenn du den neuen Schlüssel jetzt anlegst, können Nachrichten verloren gehen, die nur in diesen Sicherungen stehen. Die Nachrichten auf deinen Geräten bleiben.",
+  "replace.loseBackups": "Neuen Schlüssel trotzdem anlegen",
   "news.title": "Neues, während die App geschlossen ist",
   "news.link": "Wählen, wann du von Neuem erfährst",
   "news.body": "Deine Geräte können eine Benachrichtigung zeigen, wenn unter „Benachrichtigungen“ etwas Neues steht: Kommentare zu deinen Beiträgen, neue Follower, Einladungen, Anfragen und Entscheidungen über deine Inhalte.",

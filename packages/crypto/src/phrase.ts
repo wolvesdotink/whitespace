@@ -14,7 +14,7 @@ import {
   type StoredReplacement,
   sameBytes,
 } from "./account.ts";
-import { type BackupsLeft, backupsLeft, sealBackupsAnew } from "./backupPhrase.ts";
+import { type BackupsLeft, backupKeysOf, backupsLeft, sealBackupsAnew } from "./backupPhrase.ts";
 import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 import {
   type Opener,
@@ -97,6 +97,11 @@ export interface ReplaceRootKeyOptions extends CreateAccountOptions {
   readonly keep: readonly ListedDevice[];
   /** The ids in hex of the openers that stay, as the person saw them. Every other one ends. */
   readonly keepOpeners: readonly string[];
+  /**
+   * Goes on after `earlier_backups_closed`. The person knows by then that
+   * backups from before the last root key change may be lost.
+   */
+  readonly loseEarlierBackups?: boolean;
 }
 
 /** What became of the stored change after it was sent. */
@@ -155,7 +160,13 @@ export type ReplaceRootKeyResult =
   /** The hub says that the new phrase opens an account already. The person needs another one. */
   | { readonly ok: false; readonly step: "new_phrase_used" }
   /** The devices or the openers are not those that the person saw. */
-  | { readonly ok: false; readonly step: "list_mismatch" };
+  | { readonly ok: false; readonly step: "list_mismatch" }
+  /**
+   * What the hub keeps of the backup keys of earlier root keys does not open.
+   * Backups that are not sealed anew yet may be lost with this change, and
+   * only `loseEarlierBackups` goes on.
+   */
+  | { readonly ok: false; readonly step: "earlier_backups_closed" };
 
 /** The phrase that opened the account before, and the one that does now. */
 interface BothPhrases {
@@ -349,7 +360,7 @@ async function reseal(
   try {
     const hub = signing(options, session);
     const now = (options.clock ?? systemClock)();
-    return await sealBackupsAnew(crypto, hub, viewer, session.accountText, keys, now);
+    return await sealBackupsAnew(crypto, hub, viewer, session, keys, now);
   } finally {
     viewer.dispose();
   }
@@ -725,7 +736,14 @@ async function sign(
     end: listedAsEnded([...ended], maxListed - kept.size).map(fromHex),
     signedAt,
   });
-  const { statement } = newRootKey.signBackupKey(own.session.account, 1, signedAt).body;
+  const { account } = own.session;
+  const { statement } = newRootKey.signBackupKey(account, 1, signedAt).body;
+  // The device that wrote a backup may be gone, and after this nobody has the old root key.
+  const earlier = options.loseEarlierBackups === true ? null : ready.openers.earlierBackups;
+  const backupKeys = backupKeysOf(rootKey, account, earlier);
+  if (backupKeys === null) return { ok: false, step: "earlier_backups_closed" };
+  const earlierBackups = backupKeys.sealFor(newRootKey);
+  backupKeys.dispose();
   const { list } = ready.openers;
   const openers = list && sealedTo(crypto, options, own, list, newRootKey, signedAt);
   if (openers && "ok" in openers) return openers;
@@ -740,6 +758,7 @@ async function sign(
     root_key_id: toHex(newRootKey.keyId),
     signed_at: signedAt,
     backup: { statement, recipient: keyHash(crypto, newRootKey.backupKey) },
+    earlier_backups: toBase64Url(earlierBackups),
     ...(openers && { openers }),
     ...(options.newPhrase === null && { only_openers: true }),
   };
@@ -805,7 +824,7 @@ async function submit(
   own: Own,
   replacement: StoredReplacement,
 ): Promise<ReplacementResult> {
-  const { change, openers, backup } = replacement;
+  const { change, openers, backup, earlier_backups } = replacement;
   const only_openers = replacement.only_openers === true;
   const sent = await signing(options, own.session).post(
     "/identity/accounts/{account}/root-key-changes",
@@ -816,6 +835,7 @@ async function submit(
         ...(openers && { openers: { openers: openers.list, shares: [...openers.shares] } }),
         // With the change, so that the other devices back up again at once.
         backup_key: backup.statement,
+        earlier_backups,
       },
     },
   );

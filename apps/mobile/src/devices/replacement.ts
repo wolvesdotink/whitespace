@@ -40,6 +40,8 @@ export type Settled = { readonly byPasskey?: true } /**
 export type NotSent =
   | { readonly kind: "too_new"; readonly until: number }
   | { readonly kind: "too_many" | "list_changed" | "words_used" }
+  /** Backups of the messages from before the last new key may be lost with this one. */
+  | { readonly kind: "backups_lost" }
   | { readonly kind: "words"; readonly which: "old" | "new"; readonly problem: Problem }
   | { readonly kind: "problem"; readonly problem: Problem };
 
@@ -72,6 +74,8 @@ export type Change = {
   /** The other devices that stay, and the passkeys. */
   readonly keep: readonly Device[];
   readonly keepPasskeys: readonly Passkey[];
+  /** The person read `backups_lost` and goes on. */
+  readonly loseBackups?: boolean;
 };
 
 export type BothWords = { readonly old: string; readonly fresh: string };
@@ -123,6 +127,8 @@ function meaningOf(
       return { kind: "too_many" };
     case "list_mismatch":
       return { kind: "list_changed" };
+    case "earlier_backups_closed":
+      return { kind: "backups_lost" };
     case "new_phrase_used":
       return { kind: "words_used" };
     case "phrase":

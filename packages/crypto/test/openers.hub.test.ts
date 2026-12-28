@@ -119,7 +119,7 @@ test("a passkey takes the place of the root key on the device and signs another 
   const { store, account, passkeys } = made;
   expect(await readOpeners(crypto, settings(store))).toEqual({
     ...{ ok: true, openers: [], list: null },
-    holdsRootKey: true,
+    ...{ holdsRootKey: true, earlierBackups: null },
   });
 
   // The answer is lost, and the same list goes again.

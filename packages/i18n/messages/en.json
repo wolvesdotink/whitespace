@@ -440,6 +440,8 @@
   "replace.waitingPasskey": "The new key is not confirmed yet",
   "replace.waitingPasskeyHelp": "The app does not know yet whether Whitespace took it. The passkeys you chose open your account either way, so keep them. The app asks again at every start and tells you here.",
   "replace.refusedPasskeyHelp": "Whitespace did not take the change as it was, for example because a device you chose was signed out. Choose once more, and use one of the passkeys you chose before.",
+  "replace.backupsLost": "What opens your older backups of your messages cannot be read. If you make the new key now, messages that are only in those backups may be lost. The messages on your devices stay.",
+  "replace.loseBackups": "Make the new key anyway",
   "news.title": "News while the app is closed",
   "news.link": "Choose when you are told of news",
   "news.body": "Your devices can show a notification when something new stands under “Notifications”: comments on your posts, new followers, invitations, requests and decisions about your content.",

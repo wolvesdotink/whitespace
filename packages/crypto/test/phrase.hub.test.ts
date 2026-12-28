@@ -664,6 +664,50 @@ test("after a stop in between each device seals its own backup anew, and the two
   expect(await restored(next, chat)).toEqual([["whole", "whole"], 1]);
 });
 
+describe("a change after one that left the backups behind", () => {
+  async function leftBehind() {
+    const { first, phrase, next, chat } = await backedUp();
+    const none = { keep: [], keepOpeners: [] };
+    const cut = { ...settings(first, cutAtChange(fetch)), from: phrase, newPhrase: next, ...none };
+    expect(await replaceRootKey(crypto, cut)).toMatchObject({ step: "waiting" });
+    expect(await resumeReplacement(crypto, settings(first))).toMatchObject({
+      backups: { behind: 2 },
+    });
+    return {
+      first,
+      chat,
+      change: { from: next, newPhrase: crypto.generateRootKey().phrase(), ...none },
+    };
+  }
+
+  test("takes along the keys of both, and seals them all", async () => {
+    const { first, chat, change } = await leftBehind();
+    expect(await replaceRootKey(crypto, { ...settings(first), ...change })).toEqual(done);
+    expect(await restored(change.newPhrase, chat)).toEqual([["whole", "whole"], 1]);
+    // Nothing is sealed to an earlier key any more, so the hub keeps none.
+    const read = await (await clientOf(first)).get("/identity/openers");
+    expect(read.ok && read.data.earlier_backups).toBeNull();
+  });
+
+  test("says that they may be lost if the hub's copy does not open, and goes on if told to", async () => {
+    const { first, change } = await leftBehind();
+    const garbled: FetchFunction = async (url, init) => {
+      const response = await fetch(url, init);
+      if (!url.endsWith("/identity/openers")) return response;
+      return Response.json({ ...(await response.json()), earlier_backups: "AAAA" });
+    };
+    const options = { ...settings(first, garbled), ...change };
+    expect(await replaceRootKey(crypto, options)).toEqual({
+      ok: false,
+      step: "earlier_backups_closed",
+    });
+    expect(await replaceRootKey(crypto, { ...options, loseEarlierBackups: true })).toEqual({
+      ...done,
+      backups: { behind: 0, unverified: 2 },
+    });
+  });
+});
+
 test("a backup that its device did not write is left as it is, and counted apart", async () => {
   const { first, tablet, phrase, next, chat } = await backedUp();
   const [phone, other] = [await clientOf(first), await clientOf(tablet)];
@@ -681,4 +725,7 @@ test("a backup that its device did not write is left as it is, and counted apart
   const backups = { behind: 0, unverified: 1 };
   expect(await replaceRootKey(crypto, options)).toEqual({ ...done, backups });
   expect(await restored(next, chat)).toEqual([["other_phrase", "whole"], 1]);
+  // It is still sealed to the earlier key, so the hub keeps that one.
+  const read = await phone.get("/identity/openers");
+  expect(read.ok && read.data.earlier_backups).not.toBeNull();
 });

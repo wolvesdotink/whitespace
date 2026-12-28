@@ -117,6 +117,11 @@ export interface OwnOpeners {
   readonly list: string | null;
   /** Whether this device holds the root key, with which it can sign another list. */
   readonly holdsRootKey: boolean;
+  /**
+   * The keys of the backups from before the last root key change, sealed for
+   * the root key, or `null` once every backup is sealed anew (section 21.8).
+   */
+  readonly earlierBackups: string | null;
 }
 
 /**
@@ -141,7 +146,7 @@ export async function listOpeners(
     const newest = await options.store.get("openers");
     const answer = await signing(options, own.session).get("/identity/openers");
     if (!answer.ok) return notRead(answer.error);
-    const { openers: list = null, notes } = answer.data;
+    const { openers: list = null, notes, earlier_backups: earlierBackups = null } = answer.data;
     const verified = await keepNewest(crypto, options, own, list, newest);
     // Another tab saw a list meanwhile, which this answer may be older than.
     if (verified === null) continue;
@@ -151,7 +156,8 @@ export async function listOpeners(
     );
     const openers = verified.openers.map((one) => ({ ...one, opened: opened.has(toHex(one.id)) }));
     verified.dispose();
-    return { ok: true, openers, list, holdsRootKey: own.info.rootKey === "held" };
+    const holdsRootKey = own.info.rootKey === "held";
+    return { ok: true, openers, list, holdsRootKey, earlierBackups };
   }
 }
 

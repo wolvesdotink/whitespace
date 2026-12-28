@@ -585,6 +585,18 @@ describe("by a passkey", () => {
     },
   );
 
+  it("says that older backups may be lost, and goes on only if the person says so", async () => {
+    const closed = { ...no, step: "earlier_backups_closed" } as const;
+    const { api, changes } = account([closed], {}, passkeys);
+    await open(api);
+    await byPasskey();
+    expect(await outcome("replace.backupsLost")).toBeOnTheScreen();
+    expect(screen.getByText(en["replace.nothingChangedPasskey"])).toBeOnTheScreen();
+    await press("replace.loseBackups");
+    await outcome("replace.replacedPasskey");
+    expect(changes.map(({ loseBackups }) => loseBackups)).toEqual([false, true]);
+  });
+
   it("lets the devices go that somebody else signed in on, and names them", async () => {
     const { api, changes } = account([], {}, passkeys);
     await renderScreens(api, {

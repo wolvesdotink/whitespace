@@ -1460,6 +1460,8 @@ export interface StoredReplacement {
   readonly signed_at: number;
   /** The new root key's statement of the key for backups, base64url, and the hash of that key. */
   readonly backup: { readonly statement: string; readonly recipient: string };
+  /** The keys of the backups so far, sealed for the new root key, base64url (section 21.8). */
+  readonly earlier_backups: string;
   /** What the account's openers get, if it has any. The copies are sealed to them. */
   readonly openers?: {
     readonly list: string;

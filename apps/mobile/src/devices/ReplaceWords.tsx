@@ -115,13 +115,14 @@ export function ReplaceWords({
   };
   const asking = useQuestion(api.passkeys.question);
   const isOff = busy && !asking.isAsked;
-  const send = async () => {
+  const send = async (loseBackups = false) => {
     if (ready === null || busy) return;
     setBusy(true);
     const isKept = ({ id }: Device | Passkey) => keep.includes(id);
     const kept = {
       keep: ready.devices.filter(isKept),
       keepPasskeys: passkeys.filter(isKept),
+      loseBackups,
     };
     let answer: NotSent | null;
     if (byPasskey) {
@@ -196,6 +197,7 @@ export function ReplaceWords({
         ...(byPasskey ? [] : (["replace.listChangedWords"] as const)),
       ],
       words_used: ["replace.wordsUsed"],
+      backups_lost: ["replace.backupsLost"],
       problem: [],
     };
     const problem = notSent.kind === "problem" ? messageOf(notSent.problem) : null;
@@ -253,6 +255,12 @@ export function ReplaceWords({
               change({ step: "new", fresh: api.replacement.fresh() });
               setNotSent(null);
             }}
+          />
+        )}
+        {notSent.kind === "backups_lost" && (
+          <PillButton
+            label={say(busy ? "replace.sending" : "replace.loseBackups")}
+            onPress={() => void send(true)}
           />
         )}
         {notSent.kind === "problem" && (
