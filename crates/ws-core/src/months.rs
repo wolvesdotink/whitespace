@@ -21,8 +21,9 @@ pub struct PaidMonth {
     pub confirm_by: Option<i64>,
     /// Where its money is. [`Waits`](PartStage::Waits) while it runs.
     pub stage: PartStage,
-    /// Whether the bank of the payer asks for the money.
-    pub is_disputed: bool,
+    /// Since when the bank of the payer asks for the money, in Unix seconds, while it
+    /// does.
+    pub asks_since: Option<i64>,
 }
 
 /// What follows the newest month that was paid.

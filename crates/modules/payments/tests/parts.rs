@@ -63,11 +63,14 @@ async fn read(site: &Site, payment: &Paid) -> Vec<PartStage> {
     paid.unwrap().into_iter().map(|part| part.stage).collect()
 }
 
-/// Whether both sides read that the payer's bank asks for the money.
-async fn is_disputed(site: &Site, payment: &Paid) -> bool {
+/// Since how many seconds after the start the payer's bank asks for the money,
+/// and how many days began while it asked before.
+async fn asked(site: &Site, payment: &Paid) -> (Option<u64>, u32) {
     let mut conn = site.pool.acquire().await.unwrap();
     let paid = PartPayments.paid(&mut conn, payment.id.as_bytes()).await;
-    paid.unwrap().iter().any(|part| part.is_disputed)
+    let part = paid.unwrap()[0];
+    let since = part.asks_since.map(|at| at.unsigned_abs());
+    (since.map(|at| at - site.at(0).as_secs()), part.asked_days)
 }
 
 /// Whether the provider gave the money back.
@@ -102,11 +105,18 @@ async fn a_part_waits_through_a_dispute_that_is_won_and_ends_with_one_that_is_lo
         let payment = part(&site).await;
         let id = site.provider.open_dispute(&payment.charge, 1000, 1500);
         let id = id.unwrap();
-        dispute(&site, &id, DAY).await;
-        assert!(is_disputed(&site, &payment).await);
+        for day in 1..=2 {
+            dispute(&site, &id, day * DAY).await;
+            assert_eq!(asked(&site, &payment).await, (Some(DAY), 0));
+        }
+        assert!(!to(&site, &payment, Waits, 2 * DAY).await, "not there");
         site.provider.end_dispute(&id, end.clone()).unwrap();
-        dispute(&site, &id, 2 * DAY).await;
-        assert!(!is_disputed(&site, &payment).await);
+        for day in 4..=5 {
+            dispute(&site, &id, day * DAY).await;
+            assert_eq!(asked(&site, &payment).await, (None, 3));
+        }
+        let is_there = to(&site, &payment, Waits, 5 * DAY).await;
+        assert_eq!(is_there, end == DisputeStatus::Won);
         let now = if end == DisputeStatus::Won {
             Waits
         } else {
@@ -339,14 +349,15 @@ async fn what_is_decided_about_a_part_holds_after_a_dispute(pool: PgPool) {
         dispute(&site, &id, 7 * DAY).await;
         assert!(!to(&site, &payment, Live, 7 * DAY).await, "it is disputed");
         assert!(!objects || to(&site, &payment, Objected, 7 * DAY).await);
-        assert!(is_disputed(&site, &payment).await);
+        assert_eq!(asked(&site, &payment).await.0, Some(7 * DAY));
         assert!(to(&site, &payment, stage, 8 * DAY).await);
-        assert!(!is_disputed(&site, &payment).await, "{stage:?}");
+        assert_eq!(asked(&site, &payment).await.0, None, "{stage:?}");
         site.work(9 * DAY).await;
         assert!(!is_back(&site, &payment).await);
         assert_eq!(site.transfers(payment.id).await, []);
         site.provider.end_dispute(&id, DisputeStatus::Won).unwrap();
         dispute(&site, &id, 10 * DAY).await;
+        assert_eq!(asked(&site, &payment).await.1, 0, "no day waits any more");
         site.work(10 * DAY + HOUR).await;
         assert_eq!(
             site.transfers(payment.id).await.len(),

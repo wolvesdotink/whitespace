@@ -16,16 +16,16 @@ use uuid::Uuid;
 use ws_core::{
     AccountStanding, ActingRole, AgreedParts, Agreements, AppState, CheckoutId, CheckoutState,
     CollaborationChange, CollaborationChanged, Currency, LimitClass, LookupError, LookupFuture,
-    Money, MonthMoney, NextMonth, Page, PaidMonth, PaidMonths, PaidPart, PaidWorkOpen, PartMoney,
-    PartName, PartStage, PartToPay, Position, Problem, SignedRequest, Standing, begin_acting_on,
-    begin_read_as, hex, limited, one_more, organisation_page_query, organisation_query, parse_hex,
-    publish,
+    Money, MonthMoney, NextMonth, OBJECT_FOR, Page, PaidMonth, PaidMonths, PaidPart, PaidWorkOpen,
+    PartMoney, PartName, PartStage, PartToPay, Position, Problem, SignedRequest, Standing,
+    begin_acting_on, begin_read_as, hex, limited, one_more, organisation_page_query,
+    organisation_query, parse_hex, publish,
 };
 use ws_protocol::limits::{MAX_TERMS_PRICE, MIN_TERMS_PRICE};
 use ws_protocol::{AccountId, UnixTime};
 
 use crate::PaymentService;
-use crate::book::{Book, OBJECT_FOR};
+use crate::book::Book;
 use crate::closing::expire;
 use crate::error::{Code, Failure};
 use crate::onboarding::{NotItsOwner, Refusals, service, standing};
@@ -661,7 +661,8 @@ impl PartPaymentView {
 
 /// Moves the money of the part `part` of a request to where the part is now.
 /// Answers `false` if it cannot go there, and then nothing changed: `Live`
-/// needs money that is paid and that nobody asks back, `Objected` comes within
+/// needs money that is paid and that nobody asks back, `Waits` asks only whether
+/// it is so of a part that waits, `Objected` comes within
 /// seven days after `Live`, `Done` comes after one of the two, and what is `Done`
 /// does not go `Back`. A repeat answers the same.
 ///
@@ -708,12 +709,14 @@ impl PartMoney for PartPayments {
             let mut parts = Vec::new();
             for (key, payment, payer) in paid {
                 let book = store::book(&mut *conn, payment).await?;
-                parts.extend(book.part_stage().map(|(stage, is_disputed)| PaidPart {
+                let asked = book.part.as_ref().map_or(0, |part| part.asked_days);
+                parts.extend(book.part_stage().map(|(stage, asks_since)| PaidPart {
                     key,
                     payer: payer.map(AccountId::from_bytes),
                     stage,
                     until: book.part_until(),
-                    is_disputed,
+                    asks_since,
+                    asked_days: asked.unsigned_abs(),
                 }));
             }
             Ok(parts)
@@ -775,7 +778,7 @@ impl MonthMoney for PartPayments {
             let mut months = Vec::new();
             for (payment, key, begins_at, ends_at, live_at, ..) in rows {
                 let stage = store::book(&mut *conn, payment).await?.part_stage();
-                months.extend(stage.map(|(stage, is_disputed)| {
+                months.extend(stage.map(|(stage, asks_since)| {
                     PaidMonth {
                         key,
                         begins_at,
@@ -784,7 +787,7 @@ impl MonthMoney for PartPayments {
                             .filter(|_| stage == PartStage::Live)
                             .map(|at| at.saturating_add(OBJECT_FOR)),
                         stage,
-                        is_disputed,
+                        asks_since,
                     }
                 }));
             }

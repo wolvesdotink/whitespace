@@ -2,6 +2,8 @@
 //! how the payer confirms a month, what counts for one, and which pages show it.
 //! Section 9 of `docs/decisions/0011-collaborations.md`.
 
+use std::collections::HashMap;
+
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
     ActingRole, AppState, CollaborationChange, ForPartnership, MonthMoney, MonthsMoney, NextMonth,
@@ -12,6 +14,7 @@ use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use crate::drafts::{DAY, read_id, stamp};
 use crate::error::{Code, Failure};
+use crate::objections::{self, Objection};
 use crate::prices;
 use crate::store::{Others, not_found, reading, tell};
 use crate::terms::{held, other_side, read_side, side_of, sides};
@@ -43,6 +46,9 @@ pub(crate) struct Partnership {
     pub(crate) paid: PaidMonths,
     /// What counts for each month of `paid`, the newest first.
     pub(crate) posts: Vec<Vec<Counted>>,
+    /// What the payer has against a month, by its key, with the time when its
+    /// money goes back without a decision of staff.
+    pub(crate) objections: HashMap<[u8; 32], (Objection, Option<i64>)>,
     /// Whether the page of the side that reads shows the partnership.
     pub(crate) is_shown: bool,
 }
@@ -312,8 +318,23 @@ pub(crate) async fn partners(
     Ok(partners)
 }
 
+/// The month `key` of `request` with what counts for it. `None` if it is none of
+/// the newest, which [`MonthMoney`] answers.
+pub(crate) async fn month(
+    state: &AppState,
+    conn: &mut PgConnection,
+    request: &[u8; 16],
+    key: &[u8; 32],
+) -> Result<Option<(PaidMonth, Vec<Counted>)>, Failure> {
+    let months = months(state)?.months(conn, request).await?.months;
+    let posts = counted(conn, request, &months).await?;
+    let mut months = months.into_iter().zip(posts);
+    Ok(months.find(|(month, _)| month.key == *key))
+}
+
 /// The partnership of `request` for the side that `signed` acts for. Both read
-/// the same, except for whether their own page shows it.
+/// the same, except for whether their own page shows it, and for what the other
+/// side wrote once the request is removed or that side is deleted.
 pub(crate) async fn read(
     state: &AppState,
     signed: &SignedRequest,
@@ -321,7 +342,7 @@ pub(crate) async fn read(
 ) -> Result<Partnership, Failure> {
     let (mut tx, account) = reading(state, signed).await?;
     let (sides, _, is_removed, _) = sides(&mut tx, request).await?.ok_or_else(not_found)?;
-    side_of(&sides, &account).ok_or_else(not_found)?;
+    let side = side_of(&sides, &account).ok_or_else(not_found)?;
     let (number, monthly) = agreed(&mut tx, request).await?;
     let ended_by = ended_by(&mut tx, request, number).await?;
     let paid = months(state)?.months(&mut tx, request).await?;
@@ -341,6 +362,19 @@ pub(crate) async fn read(
     // The payments module begins no other partnership before both hold.
     let is_free = !runs && !matches!(paid.next, Some(NextMonth::Asked | NextMonth::Failed));
     let posts = counted(&mut tx, request, &paid.months).await?;
+    let standing = Others::of(state)?.standing;
+    let other = [other_side(&sides, side)];
+    let hides = is_removed || !standing.deleted(&mut tx, &other).await?.is_empty();
+    let mut objections = HashMap::new();
+    for (key, objection) in objections::of(&mut tx, request).await? {
+        let decide_by = objections::waits(state, &mut tx, &objection).await?;
+        let objection = if hides {
+            objection.without_other(side)
+        } else {
+            objection
+        };
+        objections.insert(key, (objection, decide_by));
+    }
     Ok(Partnership {
         number,
         stand,
@@ -348,6 +382,7 @@ pub(crate) async fn read(
         ended_by,
         paid,
         posts,
+        objections,
         is_shown: is_shown(&mut tx, request, &account).await?,
     })
 }
@@ -454,7 +489,10 @@ pub(crate) async fn confirm(
     if month.stage == PartStage::Back {
         return refuse(Code::PartNotPaid, "The money of this month went back.");
     }
-    if month.is_disputed {
+    if month.stage == PartStage::Objected {
+        return Err(prices::objected());
+    }
+    if month.asks_since.is_some() {
         return refuse(
             Code::PartDisputed,
             "The bank of whoever paid asks for the money.",

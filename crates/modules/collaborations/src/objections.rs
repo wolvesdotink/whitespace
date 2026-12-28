@@ -10,8 +10,8 @@ use std::collections::HashMap;
 
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
-    AppState, CollaborationChange, PartStage, SignedRequest, StaffAction, StaffCaller, StaffLog,
-    StaffLogEntry, StaffResource, begin_write,
+    AppState, CollaborationChange, PaidMonth, PartStage, SignedRequest, StaffAction, StaffCaller,
+    StaffLog, StaffLogEntry, StaffResource, begin_write,
 };
 use ws_protocol::terms::Side;
 use ws_protocol::{AccountId, ContentId};
@@ -19,6 +19,7 @@ use ws_protocol::{AccountId, ContentId};
 use crate::answers::Answer;
 use crate::drafts::{DAY, Draft, PartKey, drafts_of, keys, stamp};
 use crate::error::{Code, Failure};
+use crate::partnership::{self, Counted};
 use crate::prices;
 use crate::store::{Others, tell};
 use crate::submitted::Submitted;
@@ -28,7 +29,7 @@ use crate::terms::{Version, account_of, acting_side, held, read_side, sides, sto
 /// decide without its answer.
 const ANSWER_FOR: i64 = 7 * 86_400;
 /// How long ago the charge of a part is at most whose money still waits.
-const WAITS_FOR: u64 = 90 * DAY;
+pub(crate) const WAITS_FOR: u64 = 90 * DAY;
 /// How many objections staff read at once.
 const LISTED: usize = 100;
 
@@ -127,7 +128,7 @@ impl Objection {
     }
 }
 
-/// The objections to parts of `request`, by the key of the part.
+/// The objections to parts and months of `request`, by the key of the part.
 pub(crate) async fn of(
     conn: &mut PgConnection,
     request: &[u8; 16],
@@ -194,12 +195,17 @@ pub(crate) async fn object(
         .key_directory()
         .ok_or(Failure::Internal("the app has no key directory"))?;
     let now = directory.peek_hub_clock(&mut tx).await?;
-    if paid.stage == PartStage::Waits {
-        refuse_draft(&mut tx, request, part, stamp(now)?).await?;
+    let at = stamp(now)?;
+    let live = prices::live_parts(&mut tx, request).await?;
+    let live = live.get(part).copied();
+    if paid.stage == PartStage::Waits && live.is_none() {
+        refuse_draft(&mut tx, request, part, at).await?;
     }
+    let until = prices::object_until(paid, live);
+    let is_late = until.is_some_and(|until| at >= until);
     let money = prices::money(state)?;
     let to = PartStage::Objected;
-    if !money.move_to(&mut tx, request, part, to).await? {
+    if is_late || !money.move_to(&mut tx, request, part, to).await? {
         return Err(cannot("The time to object is over, or the money is gone."));
     }
     let mut id = [0u8; 16];
@@ -268,7 +274,7 @@ async fn refuse_draft(
 }
 
 /// Whether the money of `objection` still waits for a decision, and until when.
-async fn waits(
+pub(crate) async fn waits(
     state: &AppState,
     conn: &mut PgConnection,
     objection: &Objection,
@@ -368,6 +374,10 @@ pub(crate) struct Case {
     pub(crate) terms: Option<Version>,
     /// The place of the part in them.
     pub(crate) index: Option<usize>,
+    /// The month of the partnership that it is, with what counts for it.
+    pub(crate) month: Option<(PaidMonth, Vec<Counted>)>,
+    /// Its last day if the bank of whoever paid moved it, also once it is over.
+    pub(crate) last_day: Option<u32>,
     /// The drafts of the part, the newest first, each with what was signed if the
     /// hub holds it.
     pub(crate) drafts: Vec<(Draft, Option<Submitted>)>,
@@ -400,9 +410,19 @@ pub(crate) async fn read(
     let mut signed = signed.versions.into_iter();
     let terms = signed.find(|version| holds == Some(version.number));
     let of_part = |key: &PartKey| key.of_money() == objection.part;
-    let index = match &terms {
-        Some(version) => keys(&stored(&version.terms)?).iter().position(of_part),
-        None => None,
+    let now = directory.peek_hub_clock(&mut tx).await?;
+    let (mut index, mut last_day) = (None, None);
+    if let Some(version) = &terms {
+        let terms = stored(&version.terms)?;
+        index = keys(&terms).iter().position(of_part);
+        let part = index.and_then(|index| terms.fields().parts.get(index));
+        let paid = prices::paid(state, &mut tx, request).await?;
+        let paid = paid.get(&objection.part);
+        last_day = part.and_then(|part| prices::moved_day(part, paid, now));
+    }
+    let month = match index {
+        Some(_) => None,
+        None => partnership::month(state, &mut tx, request, &objection.part).await?,
     };
     let envelopes: Vec<(i16, Vec<u8>)> = sqlx::query_as(
         "SELECT kind, envelope FROM collaborations.drafts
@@ -429,7 +449,6 @@ pub(crate) async fn read(
         Some(_) => None,
         None => waits(state, &mut tx, &objection).await?,
     };
-    let now = stamp(directory.peek_hub_clock(&mut tx).await?)?;
     let entry = StaffLogEntry {
         action: StaffAction::ObjectionRead,
         resource: StaffResource::Objection(*id),
@@ -438,10 +457,12 @@ pub(crate) async fn read(
     tx.commit().await?;
     Ok(Case {
         decide_by,
-        is_ready: decide_by.is_some() && objection.is_ready(now),
+        is_ready: decide_by.is_some() && objection.is_ready(stamp(now)?),
         sides: accounts.map(|account| Some(account).filter(|account| !gone.contains(account))),
         terms,
         index,
+        last_day,
+        month,
         drafts,
         objection,
     })

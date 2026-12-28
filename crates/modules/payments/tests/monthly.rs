@@ -83,7 +83,7 @@ impl Hub {
             let add = add.bind(connected.as_str()).execute(&site.pool);
             add.await.unwrap();
         }
-        let now = "SELECT extract(epoch FROM now())::bigint";
+        let now = "SELECT floor(extract(epoch FROM now()))::bigint";
         let now = site.count(now).await;
         provider.set_time(now);
         provider.move_balance(BalanceTransactionKind::TopUp, TOP_UP, Currency::Eur);

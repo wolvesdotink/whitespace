@@ -21,6 +21,7 @@ export const LIMITS = {
   title: 60,
   agreed: 2000,
   note: 500,
+  objection: 2000,
   part: 500,
   parts: 10,
   /** In euro cents. */

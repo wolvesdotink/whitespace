@@ -47,7 +47,7 @@ async fn both_sides_read_a_draft_and_nobody_else(pool: PgPool) {
     let body = submitted.assert_status(StatusCode::CREATED);
     let expected = json!({ "id": ContentId::of(&draft).to_text(),
         "submitted_at": START, "answer_by": START + 7 * DAY,
-        "answer": null, "answered_at": null, "note": null, "live_at": null });
+        "answer": null, "answered_at": null, "note": null, "live_at": null, "gone_at": null });
     assert_eq!(body["holds"], 1);
     let drafts = [0, 1].map(|part: usize| &body["parts"][part]["drafts"]);
     assert_eq!(drafts, [&json!([]), &json!([expected])]);

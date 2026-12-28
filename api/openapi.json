@@ -2600,7 +2600,7 @@
           "collaborations"
         ],
         "summary": "Object to a part.",
-        "description": "The side that paid for it does it within seven days after the part went live,\nor to a draft that waits for it once it can ask for no more changes. The money\nwaits until staff decide. An objection cannot be taken back. A repeat with the\nsame text changes nothing.",
+        "description": "The side that paid for it does it within seven days after the part went live,\nor to a draft that waits for it once it can ask for no more changes. For a month\nof a partnership the seven days begin when it is over. The money waits until\nstaff decide. An objection cannot be taken back. A repeat with the\nsame text changes nothing.",
         "operationId": "object_to_collaboration_part",
         "parameters": [
           {
@@ -3038,7 +3038,7 @@
             }
           },
           "409": {
-            "description": "`month_open`: it is not over. `part_not_paid`: its money went back. `part_disputed`: the payer's bank asks for it.",
+            "description": "`month_open`: it is not over. `part_not_paid`: its money went back. `part_objected`: the caller objected to it. `part_disputed`: the payer's bank asks for it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15892,7 +15892,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `project_part_expected`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `partnership_ended` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `project_part_expected`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_gone` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -33969,6 +33969,26 @@
           },
           {
             "type": "object",
+            "description": "A part that the caller paid for is not public any more. While its seven days\nrun the caller can object. One notification for the request. When it went\nstands in `GET /collaborations/requests/{id}/parts`.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "part_gone"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "An organisation added the caller to the message thread of a request, and\nthe caller hides being its member. So they belong to the thread only once\nthey say so at\n`PUT /collaborations/requests/{id}/thread/people/{account}`. Nobody else\nis told.",
             "required": [
               "request",
@@ -35566,6 +35586,14 @@
             ],
             "description": "Both numbers, as an envelope of structure type 81 (section 11 of\ndocs/protocol/collaborations.md) in base64url without padding. Absent\nuntil the hub took them, and while its key may not sign."
           },
+          "gone_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Since when nobody but its author can read it, in seconds since the Unix\nepoch. Null while everybody can, for a story that ran to its end and for a\npart without a price. One that the hub withholds since its publication names\nthat time to its author and to staff, and is null for the other side. Once\nits money is out or back, the hub looks no more."
+          },
           "id": {
             "type": "string",
             "description": "The id of the post or story, 66 lowercase hex digits."
@@ -35772,6 +35800,17 @@
             "$ref": "#/components/schemas/CollaborationMoney",
             "description": "Where its money is. It waits until the month is over."
           },
+          "objection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CollaborationObjection",
+                "description": "What the side that pays has against it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "posts": {
             "type": "array",
             "items": {
@@ -35945,6 +35984,26 @@
             "description": "Which of their parts it is, from 0. Null if it stands in none.",
             "minimum": 0
           },
+          "last_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The last day of the part, in days since the Unix epoch, if the bank of\nwhoever paid moved it, also once it is over. Null if the day in the terms\ncounts.",
+            "minimum": 0
+          },
+          "month": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CollaborationObjectionMonth",
+                "description": "The month of the partnership that it is. Null for a part."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "objection": {
             "$ref": "#/components/schemas/CollaborationObjection",
             "description": "What both sides say."
@@ -36005,6 +36064,13 @@
               "null"
             ],
             "description": "The story envelope, in base64url without padding, while the hub keeps it."
+          },
+          "words": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the envelope says, and what it says about its photos, videos and\nrecordings. Null without one. The hub vouches for it: the answer lacks what\na viewer needs to verify a draft."
           }
         }
       },
@@ -36018,7 +36084,7 @@
         "properties": {
           "part": {
             "type": "string",
-            "description": "The key of the part, 64 lowercase hex digits, as\n`GET /collaborations/requests/{id}/parts` has it."
+            "description": "The key of the part, 64 lowercase hex digits, as\n`GET /collaborations/requests/{id}/parts` has it, or the `id` of a month in\n`GET /collaborations/requests/{id}/partnership`."
           },
           "text": {
             "type": "string",
@@ -36039,6 +36105,36 @@
               "$ref": "#/components/schemas/CollaborationObjectionSummary"
             },
             "description": "At most 100, the oldest first."
+          }
+        }
+      },
+      "CollaborationObjectionMonth": {
+        "type": "object",
+        "description": "The month of a partnership that an objection is about.",
+        "required": [
+          "begins_at",
+          "posts"
+        ],
+        "properties": {
+          "begins_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it began, in seconds since the Unix epoch."
+          },
+          "ends_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it ended."
+          },
+          "posts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationMonthPost"
+            },
+            "description": "What counts for it, the newest first. The terms say what it owes. The hub\nkeeps no copy of a story after its day."
           }
         }
       },
@@ -36107,6 +36203,15 @@
             ],
             "description": "The key of a part with a price, 64 lowercase hex digits, the same in each\nversion of the terms. An objection names the part by it. Null without a\nprice."
           },
+          "last_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Its last day, in days since the Unix epoch, if the bank of whoever paid\nmoved it by the days for which it asked for the money. While it asks the\nday moves on. Null if the day in the terms counts, and once the last day is\nover, also if it was before the bank asked. The day does not move the\nreturn of the money 62 days after the payment.",
+            "minimum": 0
+          },
           "money": {
             "oneOf": [
               {
@@ -36124,7 +36229,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Until when the reader, who paid for it, can object to the live part, in\nseconds since the Unix epoch. Null otherwise. They can object to a draft\nthat waits for them too, once they can ask for no more changes."
+            "description": "Until when the reader, who paid for it, can object to the live part, in\nseconds since the Unix epoch: 7 days after its publication, or later if not\neverybody could read it from then on. Null otherwise. They can object to a draft\nthat waits for them too, once they can ask for no more changes."
           },
           "objection": {
             "oneOf": [

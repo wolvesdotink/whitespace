@@ -259,17 +259,26 @@ The entry and the list live in the section's state and go with the screen; nothi
 
 ## Payments
 
-The section, for a member with `enter_costs`, lists the payments the hub cannot decide alone, and opens any payment by its id. The page of a payment says why it needs somebody, where its money is and what staff did, in plain words, and offers what the hub's `possible` allows now. The payments [README](../../crates/modules/payments/README.md), "What staff do", says what each reason and action means. Until payments open, the list is empty and says so.
+The section, for a member with `enter_costs`, lists the objections to paid parts of collaborations, then the payments the hub cannot decide alone, and opens any payment by its id. The page of a payment says why it needs somebody, where its money is and what staff did, in plain words, and offers what the hub's `possible` allows now. The payments [README](../../crates/modules/payments/README.md), "What staff do", says what each reason and action means. Until payments open, the list is empty and says so.
 
 | What | When | What it tells the hub |
 | --- | --- | --- |
 | The list, `GET /payments/cases`, signed | the section opens, "Read the list again", and after an action | that this member looks at the list |
+| The objections, `GET /collaborations/objections`, signed | the same | the same |
+| One objection, `GET /collaborations/objections/{id}`, signed | its page opens, "Read the objection again", and after a decision | which objection this member reads, for the staff log |
+| The live post of the part, unsigned with the reading pass, and its pictures, as for the post a reported comment stands under | with each read of an objection to a live post; a picture with its "Show" | as there |
+| A decision, `POST /collaborations/objections/{id}/decision`, signed | each confirmed question | who gets the money and why, for the staff log and both sides |
 | One payment, `GET /payments/cases/{id}`, signed | its page opens, "Read the payment again", and after `action_not_possible` | which payment this member looks at |
 | An action, `POST /payments/cases/{id}/actions`, signed | each confirmed question | what this member did, with their reason |
 
 An action sends as the form of a case's decision does. Its question names the amount: what the platform owes for `settle_refund`, otherwise the whole payment. "Try again" after a lost answer sends the same body, whose `id` lets the hub do it only once. After `action_not_possible` the page reads the payment again and says that nothing was done. Neither person is named, since the hub does not name them.
 
+The page of an objection shows both texts, the terms from their exact bytes with the one part that it is about, and every draft with its times and answers. A live post stands below as everybody reads it. It names the two sides by their account ids and says when the case closes by itself. The hub shows staff no photo, video or recording of a draft that nobody published or of a story, and the page says so. Somebody can decide once the other side answered or its days are over: the money goes out or back as a whole, with a reason that both sides read. The [collaborations module](../../crates/modules/collaborations/README.md#objections) holds the rules.
+
 ### Decisions
+
+- **Objections stand in this section, above the payments.** The same people decide both, and an objection has a day on which it closes by itself. Rejected: a section of its own, which somebody has to remember to open.
+- **By the hub's word both sides signed the terms.** Rejected: verifying the signatures here, which needs keys that go with a deleted account, to check what the hub checked when it took them.
 
 - **The payment's id in the address,** as a moderation case has it, so a member can reload the page. It names nobody. Rejected: keeping it in the state alone, which loses the place.
 - **An unknown reason shows its code, and an unknown action no button.** Rejected: a button with the code as its label, since a member would confirm something this version cannot explain.
@@ -351,7 +360,7 @@ The browser test fails on any violation the page reports.
 - **A key made on request, not on opening.** The app makes a key when the member asks, so opening the page leaves nothing behind. Rejected: a key made on the first visit, which every visitor would leave in the browser.
 - **The staff id kept after a refusal at opening.** A refusal can be a passing one (no answer, the clock), so the id stays and fills the field again. Rejected: dropping it, which would make the member ask the owner again.
 - **The sentence about the staff log once, above the queue.** It stands where every way to a case passes. Rejected: a question before each case opens, which a moderator would learn to click through, and the sentence on every row, which would be read past.
-- **Public answers read unsigned.** The post a reported comment stands under, the root key statement of an author, also of a post a curator reads, the provider's entry and the bytes of an image of that post are public, so the app sends their requests unsigned, as anyone would, and no others; the staff log already records which case the member read. Rejected: signing them with the staff key, which tells the hub nothing it needs.
+- **Public answers read unsigned.** The post a reported comment stands under, the live post of a part after an objection, the root key statement of an author, also of a post a curator reads, the provider's entry and the bytes of an image of the first two are public, so the app sends their requests unsigned, as anyone would, and no others; the staff log already records which case the member read. Rejected: signing them with the staff key, which tells the hub nothing it needs.
 - **The reported post read through the hub's staff read.** It shows a post a removal withheld and tells it from a deleted one. Rejected: the public read, which answers both alike, so a moderator decided a complaint without the post; and the staff read only once the public one finds nothing, two ways to one post.
 - **A comment's removal may be sent unread.** When the comment is gone, does not verify or could not be read, the form still offers its removal, with a sentence that says why the moderator decides without having read it, as for a post the page could not show. The reports may suffice, and a removal of a comment already gone withholds nothing. Rejected: offering no action alone until the comment shows, which would leave a case open, or decided against what its reports show, whenever the hub's answer does not verify.
 - **The reported comment read through the hub's staff read.** One signed request tells whether the comment exists and in what state, and shows a hidden or withheld one. Rejected: paging the post's public list, unsigned, which cannot show a hidden or withheld comment, so a moderator decided the writer's complaint about a removal without reading it, and which costs a request for every 50 comments before the one reported; and reading the comment only once per visit, which would show it as it stood before a complaint's reversal served it again or removed it.

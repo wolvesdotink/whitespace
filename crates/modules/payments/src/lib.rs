@@ -254,6 +254,11 @@ impl Module for Payments {
                 "partnerships",
                 include_str!("../migrations/0024_partnerships.sql"),
             ),
+            Migration::new(
+                25,
+                "bank_days",
+                include_str!("../migrations/0025_bank_days.sql"),
+            ),
         ]
     }
 

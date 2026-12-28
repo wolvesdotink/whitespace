@@ -46,10 +46,11 @@ pub type Moved = ([u8; 32], PartStage);
 impl Money {
     /// The organisation paid for the part `key`, whose money is at `stage`.
     pub fn at(&self, key: [u8; 32], stage: PartStage) {
-        self.put(key, stage, false);
+        self.put(key, stage, None, 0);
     }
 
-    pub fn put(&self, key: [u8; 32], stage: PartStage, is_disputed: bool) {
+    /// The same, and the bank asks since `asks_since`, or asked for `asked_days`.
+    pub fn put(&self, key: [u8; 32], stage: PartStage, asks_since: Option<u64>, asked_days: u32) {
         let mut paid = self.paid.lock().unwrap();
         paid.retain(|part| part.key != key);
         paid.push(PaidPart {
@@ -57,7 +58,8 @@ impl Money {
             payer: Some(account(ORGANISATION)),
             stage,
             until: matches!(stage, PartStage::Live | PartStage::Objected).then_some(UNTIL),
-            is_disputed,
+            asks_since: asks_since.map(|since| i64::try_from(since).unwrap()),
+            asked_days,
         });
     }
 }

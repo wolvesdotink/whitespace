@@ -2,7 +2,7 @@
 // a new device set up and other members enrolled, changed and revoked; a
 // reported post decided, its complaints, the staff log, and the device
 // forgotten; a reported comment and a reported story; a reported profile;
-// the servers and the costs; payment cases; suspensions and closings; an
+// the servers and the costs; payment cases; an objection to a paid part; suspensions and closings; an
 // organisation's page; reported messages; the collections in Explore. The tests share one hub, and each signs in with a new key. The
 // steps are walked with the keyboard and checked by axe in light and dark,
 // and at 360 wide.
@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type { Page, Route } from "@playwright/test";
 import { systemClock } from "@whitespace/crypto";
 import { scene } from "@whitespace/crypto/test-png";
+import viewer from "@whitespace/crypto/test-viewer-fixture";
 import { createIntl } from "react-intl";
 import en from "../../../packages/i18n/messages/admin/en.json";
 import { expectAccessible, expectNoHorizontalOverflow } from "../../mobile/e2e/support/checks";
@@ -21,6 +22,7 @@ import { expectAnnounced } from "../../mobile/e2e/support/live";
 import { showScheme } from "../../mobile/e2e/support/scheme";
 import { stored } from "../../mobile/e2e/support/storage";
 import type { Kind } from "../src/moderation/words";
+import type { ObjectionCase } from "../src/objections/words";
 import type { PaymentActionInput, PaymentView } from "../src/payments/words";
 import { type Admin, expect, STORY_WORDS, test } from "./fixtures";
 import { heading, link, signInAnother, signInMember } from "./support";
@@ -1865,6 +1867,78 @@ test("a finance member finds nothing to do, then refunds a payment once, also wh
   reads = true;
   await page.getByRole("button", { name: en["payments.read_one"] }).click();
   await expect(page.getByText(toPerson("payments.suspended"))).toBeVisible();
+  await page.getByRole("link", { name: en["payments.back"] }).click();
+  await expect(row).toBeFocused();
+  expect(unsigned()).toEqual([]);
+  expect(violations).toEqual([]);
+});
+
+test("a finance member decides once about an objection to a draft, and the page reads the case again", async ({
+  page,
+  admin,
+  shoot,
+}) => {
+  const { violations, unsigned } = await watch(page, admin);
+  await signInMember(page, admin, ["finance"]);
+  // The test hub takes no money for parts, so the page answers for it.
+  const id = "0e".repeat(16);
+  const at = 1_790_000_000;
+  const until = { objected_at: at, answer_by: at + 7 * 86_400, decide_by: at + 30 * 86_400 };
+  const open = { ...until, text: "It shows no harbour.", statement: "The fog hides it." };
+  const draft = { id: "d1", submitted_at: at, answer_by: at + 86_400, answer: "objected" } as const;
+  let view: ObjectionCase = {
+    ...{ request: "07".repeat(16), part: "0d".repeat(32), payer: "second", index: 0 },
+    ...{ first: "0c".repeat(16), second: "0b".repeat(16), can_decide: true },
+    terms: {
+      ...{ number: 2, written_by: "first", written_at: at, note: "", signatures: [] },
+      terms: Buffer.from(viewer.terms, "hex").toString("base64url"),
+    },
+    drafts: [{ draft, words: "Fog over the pier." }],
+    objection: { ...open, stated_at: at + 60 },
+  };
+  let reads = 0;
+  const sent: unknown[] = [];
+  await page.route("**/collaborations/objections", (route) =>
+    route.fulfill({ json: { objections: [{ ...until, id, answered: true }] } }),
+  );
+  await page.route(`**/collaborations/objections/${id}`, (route) => {
+    reads += 1;
+    return route.fulfill({ json: view });
+  });
+  await page.route(`**/collaborations/objections/${id}/decision`, (route) => {
+    sent.push(route.request().postDataJSON());
+    const decision = { ...route.request().postDataJSON(), decided_at: at + 120 };
+    view = { ...view, can_decide: false, objection: { ...view.objection, decision } };
+    return route.fulfill({ status: 204 });
+  });
+  await link(page, en["payments.title"]).click();
+  const row = page.getByTestId("objections").getByRole("link");
+  await expect(row).toHaveCount(1);
+  await checkStep(page, "objections", shoot);
+  await row.click();
+  await expect(heading(page, en["objections.one_title"]).locator("..")).toBeFocused();
+  await expect(page.getByTestId("objection-agreed")).not.toContainText(en["objections.no_terms"]);
+  await expect(page.getByTestId("objection-drafts")).toContainText("Fog over the pier.");
+  await page.getByRole("button", { name: en["objections.do.returned"] }).click();
+  const submit = page.getByRole("button", { name: en["payments.submit"] });
+  const reason = page.getByRole("textbox", { name: en["objections.reason"] });
+  await submit.click();
+  await expect(reason).toBeFocused();
+  await reason.fill("The part names the harbour.");
+  await checkStep(page, "objection", shoot);
+  await submit.click();
+  await expect(page.getByText(/^Give the money back/).locator("..")).toBeFocused();
+  await checkStep(page, "objection question", shoot);
+  await page.getByRole("button", { name: en["objections.do.returned"] }).last().click();
+  const note = page.getByTestId("objection-note");
+  await expect(note).toHaveText(en["objections.done"]);
+  await expect(note).toBeFocused();
+  await expect(page.getByTestId("objection-now")).toContainText("The part names the harbour.");
+  await expect(submit).toBeHidden();
+  expect([reads, sent]).toEqual([
+    2,
+    [{ outcome: "returned", reason: "The part names the harbour." }],
+  ]);
   await page.getByRole("link", { name: en["payments.back"] }).click();
   await expect(row).toBeFocused();
   expect(unsigned()).toEqual([]);

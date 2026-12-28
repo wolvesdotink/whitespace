@@ -134,7 +134,7 @@ impl Provider {
     async fn pass(&self, seconds: i64) -> Result<UnixTime, Error> {
         let ahead = "UPDATE test_clock.ahead SET seconds = seconds + $1";
         sqlx::query(ahead).bind(seconds).execute(&self.pool).await?;
-        let now = "SELECT extract(epoch FROM now())::bigint";
+        let now = "SELECT floor(extract(epoch FROM now()))::bigint";
         let now: i64 = sqlx::query_scalar(now).fetch_one(&self.pool).await?;
         self.double.set_time(now);
         Ok(UnixTime::from_secs(now.try_into()?))

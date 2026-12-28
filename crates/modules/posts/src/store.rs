@@ -994,8 +994,13 @@ pub(crate) async fn publish(
         .bind(&post_id.to_bytes()[..])
         .execute(&mut *tx)
         .await?;
+    let matched = match &manifest_id {
+        Some(id) => records.matched_images(&mut tx, id).await?,
+        None => Vec::new(),
+    };
     if let Some((drafts, _)) = approved {
-        let live = drafts.draft_goes_live(state, &mut tx, &post_id, None, now);
+        let is_withheld = !matched.is_empty();
+        let live = drafts.draft_goes_live(state, &mut tx, &post_id, None, now, is_withheld);
         match live.await? {
             GoesLive::NotPaid => return Err(draft_not_approved()),
             GoesLive::Live { paid_by: None } => {}
@@ -1028,16 +1033,13 @@ pub(crate) async fn publish(
             .limit_comments(&mut tx, &post_id, &account, limit)
             .await?;
     }
-    if let Some(id) = &manifest_id {
-        let matched = records.matched_images(&mut tx, id).await?;
-        if !matched.is_empty() {
-            let post = ShowsImage::Post(post_id);
-            state
-                .content_cases()
-                .ok_or(Failure::Internal("the app has no moderation cases"))?
-                .hold(state, &mut tx, post, &account, &matched)
-                .await?;
-        }
+    if !matched.is_empty() {
+        let post = ShowsImage::Post(post_id);
+        state
+            .content_cases()
+            .ok_or(Failure::Internal("the app has no moderation cases"))?
+            .hold(state, &mut tx, post, &account, &matched)
+            .await?;
     }
     hook!(env, PublishRecorded);
     tx.commit().await?;

@@ -4,6 +4,7 @@
 
 use crate::common;
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
 
 use axum::http::StatusCode;
@@ -13,8 +14,11 @@ use common::{Reply, TestBlockCheck, TestStanding, account};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_collaborations::{DraftRecords, RequestRecords};
-use ws_core::{CollaborationDrafts, CollaborationRequests, DraftStanding, PartStage, parse_hex};
-use ws_protocol::ContentId;
+use ws_core::{
+    CollaborationDrafts, CollaborationRequests, DraftStanding, GoesLive, PartStage, PartsMoney,
+    parse_hex,
+};
+use ws_protocol::{ContentId, UnixTime};
 
 const CONFLICT: StatusCode = StatusCode::CONFLICT;
 
@@ -130,6 +134,68 @@ async fn whoever_paid_objects_once_to_a_part_that_is_live(pool: PgPool) {
     assert_eq!(told.map(|(who, _)| *who).collect::<Vec<_>>(), [account(1)]);
 }
 
+/// The hub withholds the first of two parts as it publishes them.
+#[sqlx::test(migrations = false)]
+async fn whoever_paid_does_not_read_that_the_hub_withholds_a_part(pool: PgPool) {
+    let work = Work::start(pool.clone()).await;
+    let keys = work.paid_parts(&["A", "B"], 2).await;
+    let (id, query) = (&work.table.id, &work.organisation);
+    let moves = PartsMoney(Arc::new(work.money.clone()));
+    let state = work.table.state().with_extension(moves);
+    let state = state.with_project_founding(work.table.projects.clone());
+    for (part, key) in (0..).zip(&keys) {
+        work.at(key, PartStage::Waits);
+        let post = labelled_post(1, &format!("Door {part}."), true);
+        let submitted = work.table.submit(1, (1, part), &post).await;
+        submitted.assert_status(StatusCode::CREATED);
+        let draft = ContentId::of(&post);
+        let approval = format!("/requests/{id}/drafts/{}/approval{query}", draft.to_text());
+        let approved = work.table.site.ask("POST", account(3), &approval).await;
+        approved.assert_status(StatusCode::OK);
+        let (at, is_withheld) = (UnixTime::from_secs(START), part == 0);
+        let mut tx = pool.begin().await.unwrap();
+        let live = DraftRecords.draft_goes_live(&state, &mut tx, &draft, None, at, is_withheld);
+        assert!(matches!(live.await.unwrap(), GoesLive::Live { .. }));
+        tx.commit().await.unwrap();
+    }
+    let parts = async |of: &str, who: u8| {
+        let path = format!("/requests/{id}/parts{of}");
+        let read = work.table.site.ask("GET", account(who), &path).await;
+        read.body["parts"].clone()
+    };
+    let mut paid = parts(query, 3).await;
+    for (part, key) in paid.as_array_mut().unwrap().iter_mut().zip(&keys) {
+        assert_eq!(part["key"], *key);
+        part["key"] = Value::Null;
+        part["drafts"][0]["id"] = Value::Null;
+    }
+    assert_eq!(paid[0], paid[1]);
+    assert_eq!(paid[0]["object_until"], START + 7 * DAY);
+    let gone = |parts: &Value| [0, 1].map(|at| parts[at]["drafts"][0]["gone_at"].clone());
+    assert_eq!(gone(&parts("", 1).await), [json!(START), Value::Null]);
+
+    let exported = work.table.site.export(account(ORGANISATION)).await;
+    let drafts = exported.iter().filter(|record| record["kind"] == "draft");
+    let drafts: Vec<_> = drafts.map(|record| &record["data"]["gone_at"]).collect();
+    assert_eq!(drafts, [&Value::Null, &Value::Null]);
+    let mut conn = pool.acquire().await.unwrap();
+    let open = DraftRecords.has_open_part(&state, &mut conn, &[0x11; 16], None);
+    assert!(!open.await.unwrap());
+
+    // As for any other live part.
+    work.day(7);
+    let late = work.object(&keys[0], "It names no studio.").await;
+    late.assert_refused(CONFLICT, "cannot_object");
+    let back = json!({ "number": 1, "part": 0 });
+    let path = format!("/requests/{id}/parts/return{query}");
+    let back = work.table.site.tell("POST", account(3), &path, back).await;
+    back.assert_refused(CONFLICT, "part_live");
+    work.day(6);
+    let objected = work.object(&keys[0], "It names no studio.").await;
+    objected.assert_status(StatusCode::OK);
+    assert_eq!(gone(&objected.body["parts"]), [Value::Null, Value::Null]);
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_draft_is_objected_to_once_no_changes_can_be_asked_for(pool: PgPool) {
     let work = Work::start(pool.clone()).await;
@@ -164,6 +230,45 @@ async fn a_draft_is_objected_to_once_no_changes_can_be_asked_for(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let standing = DraftRecords.lock_draft(&mut conn, &second).await.unwrap();
     assert!(matches!(standing, DraftStanding::NotApproved));
+}
+
+/// The organisation objected to the only draft on the first day.
+async fn objected_draft(pool: PgPool) -> Work {
+    let work = Work::start(pool).await;
+    let keys = work.paid_parts(&["A"], 0).await;
+    work.at(&keys[0], PartStage::Waits);
+    let (submitted, _) = work.submit("A door.").await;
+    submitted.assert_status(StatusCode::CREATED);
+    let objected = work.object(&keys[0], "It is a window.").await;
+    objected.assert_status(StatusCode::OK);
+    work
+}
+
+/// How many drafts staff can read on the day `day`.
+async fn kept(work: &Work, day: u64) -> i64 {
+    work.day(day);
+    let state = work.table.state();
+    ws_collaborations::forget_old_drafts(&state).await.unwrap();
+    let kept = "SELECT count(*) FROM collaborations.drafts WHERE envelope IS NOT NULL";
+    work.table.site.count(kept).await
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_hub_keeps_an_objected_draft_until_staff_decide(pool: PgPool) {
+    let work = objected_draft(pool.clone()).await;
+    assert_eq!(kept(&work, 62).await, 1);
+    let decide = "UPDATE collaborations.objections
+                  SET decided_at = 1, returned = true, reason = 'It is a window.', staff = $1";
+    let decide = sqlx::query(decide).bind(vec![1u8; 16]);
+    decide.execute(&pool).await.unwrap();
+    assert_eq!(kept(&work, 62).await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_draft_about_which_nobody_decided_goes_after_the_money(pool: PgPool) {
+    let work = objected_draft(pool).await;
+    assert_eq!(kept(&work, 89).await, 1);
+    assert_eq!(kept(&work, 91).await, 0);
 }
 
 #[sqlx::test(migrations = false)]

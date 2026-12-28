@@ -425,8 +425,9 @@ export interface paths {
         /**
          * Object to a part.
          * @description The side that paid for it does it within seven days after the part went live,
-         *     or to a draft that waits for it once it can ask for no more changes. The money
-         *     waits until staff decide. An objection cannot be taken back. A repeat with the
+         *     or to a draft that waits for it once it can ask for no more changes. For a month
+         *     of a partnership the seven days begin when it is over. The money waits until
+         *     staff decide. An objection cannot be taken back. A repeat with the
          *     same text changes nothing.
          */
         post: operations["object_to_collaboration_part"];
@@ -3480,10 +3481,11 @@ export interface paths {
          *     `collaboration_requested`, `collaboration_accepted`, `terms_written`,
          *     `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
          *     `draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,
-         *     `objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`, `support_received`, `support_given_back`,
+         *     `objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,
+         *     `part_gone`, `support_received`, `support_given_back`,
          *     `support_taken_back`, `monthly_charge_failed`, `monthly_ended`,
          *     `monthly_terms_changed` and `monthly_commission_changed`.
-         *     Those from `comment_not_published` to `partnership_ended` are left out while the
+         *     Those from `comment_not_published` to `part_gone` are left out while the
          *     comments, the mention, the follow, the invitation, the ownership, the announcement, the
          *     role or the request do not stand, a mention, a follow, an invitation and a request that
          *     waits for an answer also while a block stands between the caller and the
@@ -6937,6 +6939,11 @@ export interface components {
             request: string;
         } | {
             /** @enum {string} */
+            kind: "part_gone";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
             kind: "thread_offered";
             /**
              * @description The organisation's id, 32 lowercase hex digits. Absent in the account
@@ -7798,6 +7805,15 @@ export interface components {
              *     until the hub took them, and while its key may not sign.
              */
             figures_record?: string | null;
+            /**
+             * Format: int64
+             * @description Since when nobody but its author can read it, in seconds since the Unix
+             *     epoch. Null while everybody can, for a story that ran to its end and for a
+             *     part without a price. One that the hub withholds since its publication names
+             *     that time to its author and to staff, and is null for the other side. Once
+             *     its money is out or back, the hub looks no more.
+             */
+            gone_at?: number | null;
             /** @description The id of the post or story, 66 lowercase hex digits. */
             id: string;
             /**
@@ -7929,6 +7945,7 @@ export interface components {
             id: string;
             /** @description Where its money is. It waits until the month is over. */
             money: components["schemas"]["CollaborationMoney"];
+            objection?: components["schemas"]["CollaborationObjection"] | null;
             /**
              * @description What counts for it, the newest first. The terms say what it owes, and
              *     more than that is no fault.
@@ -8023,6 +8040,14 @@ export interface components {
             first?: string | null;
             /** @description Which of their parts it is, from 0. Null if it stands in none. */
             index?: number | null;
+            /**
+             * Format: int32
+             * @description The last day of the part, in days since the Unix epoch, if the bank of
+             *     whoever paid moved it, also once it is over. Null if the day in the terms
+             *     counts.
+             */
+            last_day?: number | null;
+            month?: components["schemas"]["CollaborationObjectionMonth"] | null;
             /** @description What both sides say. */
             objection: components["schemas"]["CollaborationObjection"];
             /** @description The key of the part, 64 lowercase hex digits. */
@@ -8046,6 +8071,12 @@ export interface components {
             post?: string | null;
             /** @description The story envelope, in base64url without padding, while the hub keeps it. */
             story?: string | null;
+            /**
+             * @description What the envelope says, and what it says about its photos, videos and
+             *     recordings. Null without one. The hub vouches for it: the answer lacks what
+             *     a viewer needs to verify a draft.
+             */
+            words?: string | null;
         };
         /**
          * @description The body of `POST /collaborations/requests/{id}/objections`, and of the answer
@@ -8054,7 +8085,8 @@ export interface components {
         CollaborationObjectionInput: {
             /**
              * @description The key of the part, 64 lowercase hex digits, as
-             *     `GET /collaborations/requests/{id}/parts` has it.
+             *     `GET /collaborations/requests/{id}/parts` has it, or the `id` of a month in
+             *     `GET /collaborations/requests/{id}/partnership`.
              */
             part: string;
             /** @description What the side says, 1 to 2000 grapheme clusters. It cannot be changed. */
@@ -8064,6 +8096,24 @@ export interface components {
         CollaborationObjectionList: {
             /** @description At most 100, the oldest first. */
             objections: components["schemas"]["CollaborationObjectionSummary"][];
+        };
+        /** @description The month of a partnership that an objection is about. */
+        CollaborationObjectionMonth: {
+            /**
+             * Format: int64
+             * @description When it began, in seconds since the Unix epoch.
+             */
+            begins_at: number;
+            /**
+             * Format: int64
+             * @description When it ended.
+             */
+            ends_at?: number | null;
+            /**
+             * @description What counts for it, the newest first. The terms say what it owes. The hub
+             *     keeps no copy of a story after its day.
+             */
+            posts: components["schemas"]["CollaborationMonthPost"][];
         };
         /** @description An objection in the list of staff. */
         CollaborationObjectionSummary: {
@@ -8102,11 +8152,21 @@ export interface components {
              *     price.
              */
             key?: string | null;
+            /**
+             * Format: int32
+             * @description Its last day, in days since the Unix epoch, if the bank of whoever paid
+             *     moved it by the days for which it asked for the money. While it asks the
+             *     day moves on. Null if the day in the terms counts, and once the last day is
+             *     over, also if it was before the bank asked. The day does not move the
+             *     return of the money 62 days after the payment.
+             */
+            last_day?: number | null;
             money?: components["schemas"]["CollaborationMoney"] | null;
             /**
              * Format: int64
              * @description Until when the reader, who paid for it, can object to the live part, in
-             *     seconds since the Unix epoch. Null otherwise. They can object to a draft
+             *     seconds since the Unix epoch: 7 days after its publication, or later if not
+             *     everybody could read it from then on. Null otherwise. They can object to a draft
              *     that waits for them too, once they can ask for no more changes.
              */
             object_until?: number | null;
@@ -16309,7 +16369,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `month_open`: it is not over. `part_not_paid`: its money went back. `part_disputed`: the payer's bank asks for it. */
+            /** @description `month_open`: it is not over. `part_not_paid`: its money went back. `part_objected`: the caller objected to it. `part_disputed`: the payer's bank asks for it. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

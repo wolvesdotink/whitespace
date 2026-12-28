@@ -127,6 +127,12 @@ pub struct CollaborationDraft {
     /// until the hub took them, and while its key may not sign.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub figures_record: Option<String>,
+    /// Since when nobody but its author can read it, in seconds since the Unix
+    /// epoch. Null while everybody can, for a story that ran to its end and for a
+    /// part without a price. One that the hub withholds since its publication names
+    /// that time to its author and to staff, and is null for the other side. Once
+    /// its money is out or back, the hub looks no more.
+    pub gone_at: Option<i64>,
 }
 
 /// The answer to a draft.
@@ -196,7 +202,7 @@ impl From<Option<PaidPart>> for CollaborationMoney {
         let Some(paid) = paid else {
             return Self::NotPaid;
         };
-        Self::of(paid.stage, paid.is_disputed)
+        Self::of(paid.stage, paid.asks_since.is_some())
     }
 }
 
@@ -225,8 +231,15 @@ pub struct CollaborationPart {
     pub key: Option<String>,
     /// Where its money is. Null for a part without a price.
     pub money: Option<CollaborationMoney>,
+    /// Its last day, in days since the Unix epoch, if the bank of whoever paid
+    /// moved it by the days for which it asked for the money. While it asks the
+    /// day moves on. Null if the day in the terms counts, and once the last day is
+    /// over, also if it was before the bank asked. The day does not move the
+    /// return of the money 62 days after the payment.
+    pub last_day: Option<u32>,
     /// Until when the reader, who paid for it, can object to the live part, in
-    /// seconds since the Unix epoch. Null otherwise. They can object to a draft
+    /// seconds since the Unix epoch: 7 days after its publication, or later if not
+    /// everybody could read it from then on. Null otherwise. They can object to a draft
     /// that waits for them too, once they can ask for no more changes.
     pub object_until: Option<i64>,
     /// What the side that paid has against it.
@@ -333,6 +346,7 @@ pub(crate) fn draft_view(draft: Draft) -> CollaborationDraft {
         figures_due: draft.figures_due,
         figures_at: draft.figures.map(|figures| figures.taken_at),
         figures_record: draft.record.map(|bytes| URL_SAFE_NO_PAD.encode(bytes)),
+        gone_at: draft.gone_at,
     }
 }
 
@@ -352,6 +366,7 @@ pub(crate) async fn read(
             drafts: part.drafts.into_iter().map(draft_view).collect(),
             key: part.money.map(|(key, _)| hex(&key)),
             money: part.money.map(|(_, paid)| paid.into()),
+            last_day: part.last_day,
             object_until: part.object_until,
             objection: objection.map(|objection| objection_view(objection, decide_by)),
         }

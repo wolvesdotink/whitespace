@@ -32,8 +32,9 @@ function refusalOf({ shown, parts }: PartsShown, at: number): Problem | null {
   if (part === undefined || !part.isOwn) return { kind: "collaboration", code: "part_not_found" };
   if (part.money === "not_paid") return { kind: "collaboration", code: "part_not_paid" };
   if (part.money === "disputed") return { kind: "collaboration", code: "part_disputed" };
+  if (part.money === "objected") return { kind: "collaboration", code: "part_objected" };
   if (part.money === "returned") return { kind: "collaboration", code: "part_over" };
-  if (part.money === "released") return { kind: "collaboration", code: "part_live" };
+  if (part.money === "released") return { kind: "collaboration", code: "part_done" };
   if (part.money === "paid" && isLate(part))
     return { kind: "collaboration", code: "last_day_passed" };
   const [newest] = part.drafts;

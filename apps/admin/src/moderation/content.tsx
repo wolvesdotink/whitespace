@@ -240,8 +240,8 @@ export function ReportedPost({
   frames: ImageFrames;
   /** What plays its videos and recordings. Without it they count as parts not shown. */
   playing?: Playing;
-  /** The reported post, or the post a reported comment stands under. */
-  heading: "case.post" | "case.comment_post";
+  /** The reported post, the post a reported comment stands under, or the one of a paid part. */
+  heading: "case.post" | "case.comment_post" | "objections.live_post";
   /** The author's account as `accountOf` gives it, or `null` while the post has not verified. */
   author: string | null;
   retry?: () => void;
