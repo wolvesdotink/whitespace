@@ -535,6 +535,22 @@ it.each([
   expect(await screen.findByText(en[there])).toBeOnTheScreen();
 });
 
+it("says before an organisation is deleted that its posts, stories and projects go too", async () => {
+  await open("owner", holding(VOICE));
+  await press(en["organisation.delete"]);
+  const question = screen.getByTestId("confirm-question");
+  expect(question).toHaveTextContent(/posts and stories go at once.*project it owns/);
+});
+
+it("leads owners and admins to the reasons for a removed page where the organisation has them", async () => {
+  await open("admin", holding(VOICE), [], undefined, { page: { pageRemoved: true } });
+  expect(await screen.findByTestId("organisation-removed")).toHaveTextContent(
+    en["organisation.pageRemovedVoice"],
+    { exact: false },
+  );
+  expect(screen.getByRole("link", { name: en["statements.voice.title"] })).toBeOnTheScreen();
+});
+
 it("takes the page off the public once the owner read what stops, and has it back by a check", async () => {
   const legalNotice = { entity: "Mira North", address: "1 Quay Street", contact: "+49 421 555" };
   const page = { legalNotice, website: "https://north.example", verifiedAt: 1 };

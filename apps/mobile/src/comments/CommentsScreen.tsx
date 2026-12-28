@@ -625,7 +625,16 @@ export function CommentsScreen({
                 </Text>
               </View>
             )}
-            {settled && !gone && !closed && above !== null && <CommentWriter mode={mode} />}
+            {settled && !gone && !closed && above !== null && (
+              <>
+                {voice !== undefined && (
+                  <Text variant="caption" tone="muted">
+                    {intl.formatMessage({ id: "comments.asYourself" })}
+                  </Text>
+                )}
+                <CommentWriter mode={mode} />
+              </>
+            )}
             {!gone &&
               // On a list read to its end one that is not there is gone again.
               !(snapshot.first.kind === "ready" && snapshot.more.kind === "end") &&

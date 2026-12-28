@@ -319,6 +319,7 @@ function InvitationPanel<R extends string>({
       <Text>
         {intl.formatMessage({ id: "organisations.invitedAs" }, { role: words.name(role, intl) })}
       </Text>
+      <Text>{words.means(role, intl)}</Text>
       {invitedFor !== null && <Text>{invitedFor}</Text>}
       {joining !== undefined && <Text>{intl.formatMessage({ id: joining })}</Text>}
       {publicAt && (
