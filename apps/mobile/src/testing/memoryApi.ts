@@ -758,7 +758,7 @@ export function memoryApi(
     requests.push(part === null ? `PUT /stories/${id}${into(project)}` : submitted(part));
     if (part !== null && step === undefined) {
       storeDraft(part, id);
-      return { kind: "submitted", storyId: id };
+      return { kind: "submitted", storyId: id, resumable: held };
     }
     if (step === undefined || step.stored === true) storeStory(id, project?.id ?? null);
     return step === undefined

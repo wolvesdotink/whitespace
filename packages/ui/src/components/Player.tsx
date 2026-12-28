@@ -361,8 +361,10 @@ export function Player({
                 position: "absolute",
                 top: 0,
                 bottom: 0,
-                alignSelf: "center",
-                width: "100%",
+                left: 0,
+                right: 0,
+                // `alignSelf` centres such a box from top to bottom, without a height.
+                marginHorizontal: "auto",
                 ...(!full && { maxWidth: maxHeight * ratio }),
                 pointerEvents: "box-none",
               }}

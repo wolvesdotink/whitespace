@@ -26,7 +26,7 @@ import { mayHaveArrived, type PageKind, type Problem, problemOf } from "../sessi
 import type { Topic } from "../topics/topics";
 import { KeptWords, type PageIds } from "./keptWords";
 import { type DraftRecording, RecordingFiles, recordingReady, takeBack } from "./recording";
-import { type Upload, UploadReport } from "./uploadReport";
+import { isStep, type Upload, UploadReport } from "./uploadReport";
 
 /**
  * The most photos a post holds: the posts protocol allows 32 blocks
@@ -117,10 +117,11 @@ export type Publishing =
    */
   | {
       readonly kind: "sending";
+      /** As the last step of the run told it. `upload` tells of the bytes since. */
       readonly progress: PublishProgress | null;
       readonly checking: boolean;
-      /** The upload of a video or a sound, while it lasts. */
-      readonly upload: Upload | null;
+      /** Tells of the upload of a video or a sound, while it lasts. */
+      readonly upload: UploadReport | null;
     }
   /**
    * A run stopped and can go on unchanged. The store starts the next one
@@ -332,6 +333,12 @@ export class DraftStore {
   readonly #clock: DraftClock;
   readonly #pending: PendingStore;
   readonly #kept: KeptWords;
+  /**
+   * What the last draft of the part uploaded, for the next one. The hub keeps
+   * those files with that draft until the next takes its place, and a run
+   * uploads what is gone by then.
+   */
+  #sent: PendingPost | null = null;
   #part: PartToDeliver | null;
   /** The picked file of each photo, for a copy in another frame. Never uploaded. */
   readonly #sources = new Map<string, FileBytes>();
@@ -799,7 +806,7 @@ export class DraftStore {
         if (photos.some((photo) => photo.copy.kind === "making")) return false;
         if (recording !== null && !(recordingReady(recording) && recording.rights)) return false;
         const held = this.#pending.value;
-        const from = held !== null && !held.abandoned ? held : null;
+        const goesOn = held !== null && !held.abandoned;
         const { text, paidPartnership, commentsFrom, topic, partnership } = this.#draft;
         const prepared = this.#api.preparePost(
           {
@@ -815,14 +822,14 @@ export class DraftStore {
             part: this.#part,
             partnership: partnership?.id ?? null,
           },
-          from,
+          goesOn ? held : this.#sent,
         );
         if (!prepared.ok) {
           const { code, block } = prepared.fault;
           this.#publishing({ kind: "open", problem: placeOf(code, block, [], this.#named()) });
           return false;
         }
-        if (from === null) this.#pending.put(prepared.pending);
+        if (!goesOn) this.#pending.put(prepared.pending);
         else if (!(await this.#pending.save(prepared.pending))) {
           this.#publishing({
             kind: "open",
@@ -875,7 +882,12 @@ export class DraftStore {
     const controller = new AbortController();
     this.#abort = controller;
     const report = this.#report;
-    this.#publishing({ kind: "sending", progress: null, checking, upload: report.upload });
+    let step: PublishProgress | null = null;
+    const show = () => {
+      const upload = report.upload && report;
+      this.#publishing({ kind: "sending", progress: step, checking, upload });
+    };
+    show();
     const run = this.#api.publishPost({
       pending,
       save: this.#pending.save,
@@ -884,7 +896,10 @@ export class DraftStore {
       onProgress: (progress) => {
         if (this.#abort === controller && !this.#ended) {
           if (report.told(progress)) this.#streak = 0;
-          this.#publishing({ kind: "sending", progress, checking, upload: report.upload });
+          if (isStep(step, progress)) {
+            step = progress;
+            show();
+          }
         }
       },
     });
@@ -917,6 +932,8 @@ export class DraftStore {
       case "published":
         return this.#published(result.postId);
       case "submitted":
+        // The hub deletes the manifest with the draft that names it.
+        this.#sent = { ...result.pending, manifest: null, post: null };
         return this.#published(null);
       case "retry": {
         if (result.reason === "scan_pending") {

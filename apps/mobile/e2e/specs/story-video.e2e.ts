@@ -89,6 +89,8 @@ test("a video story plays without sound, stops for a person, goes on to the next
   await open();
   await expect(story.getByRole("img", { name: FILM.altText })).toBeVisible();
   await expect.poll(() => first.asked).toHaveLength(1);
+  const sign = page.getByTestId("story-video-picture-press").locator("svg");
+  await expect(sign).toHaveCount(1);
   await shoot(page, "a video story before it plays");
   await walkScreen(page, "a video story before it plays");
   await expectAccessible(page, "a video story before it plays");
@@ -240,14 +242,19 @@ test("a person publishes a video as a story, and somebody else sees it", async (
   await openAccountPage(reader.page, profile.handle);
   await reader.page.getByRole("link", { name: text("stories.open") }).click();
   await expect(shown(reader.page)).toBeVisible();
+  // The words stay readable: no sign lies under them.
+  await expect(reader.page.getByTestId("story-video-picture-press")).toBeVisible();
+  await expect(reader.page.getByTestId("story-video-picture-press").locator("svg")).toHaveCount(0);
   await reader.page.getByRole("button", { name: text("stories.play") }).click();
   const film = reader.page.getByTestId("story").locator("video");
   await expect(film).toBeVisible();
-  // The words lie on the video and not on the controls below it.
+  // The words have the whole video to lie on, at its foot here, and not the controls below it.
   const over = await reader.page.getByTestId("story-words").boundingBox();
+  const line = await reader.page.getByText(OVER, { exact: true }).boundingBox();
   const under = await film.boundingBox();
-  if (over === null || under === null) throw new Error("the video is not laid out");
-  expect(over.y + over.height).toBeLessThanOrEqual(under.y + under.height + 1);
+  if (over === null || line === null || under === null) throw new Error("nothing is laid out");
+  expect(Math.abs(over.height - under.height)).toBeLessThanOrEqual(1);
+  expect(under.y + under.height - line.y - line.height).toBeLessThan(40);
   await expect(reader.page.getByTestId("story-words")).toHaveText(OVER);
 
   // The author keeps it. The hub makes the new post from the video it has, and the story goes.

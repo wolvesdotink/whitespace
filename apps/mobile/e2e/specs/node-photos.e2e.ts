@@ -4,7 +4,8 @@
 // goes there before the person says yes, also not from a list that scrolls by;
 // a yes for good outlives a load of the page until they take it back; and a
 // computer that keeps failing is left alone, which the photos say. A video
-// story asks too, and a no stops it.
+// story asks too, and a no stops it. So does a draft for the other side of a
+// collaboration, which nobody approves before its picture shows.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,13 +23,15 @@ import {
   openApp,
   openProfile,
   openStoryWriter,
+  secondAccount,
   signedInAccount,
 } from "../support/app";
 import { expectAccessible, expectDrawn, expectNoHorizontalOverflow } from "../support/checks";
+import { agreedParts } from "../support/collaboration";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 
-test.use({ hubOrigin: "named" });
+test.use({ hubOrigin: "named", collaborations: true, recordings: true });
 
 /** Answers no on a phone at 200 % zoom. A click alone would also scroll what a person cannot. */
 async function answersInLowWindow(page: Page, below: string) {
@@ -203,4 +206,44 @@ test("a no to the question of a video story stops the story until play is presse
 
   await story.getByRole("button", { name: text("node.yes") }).click();
   await expect(story.locator("video")).toBeVisible();
+});
+
+test("a draft of a part asks before its video comes from another computer, and is approved after that", async ({
+  page: vera,
+  newContext,
+  stack,
+  requests,
+}) => {
+  await signedInAccount(vera);
+  const { page: ada } = await secondAccount(newContext, newProfile("Ada Hills"));
+  const request = await agreedParts(stack, { owner: vera, person: ada }, "The harbour", [
+    { kind: "post", shows: "The harbour in the evening." },
+  ]);
+  const press = (on: Page, name: string) => on.getByRole("button", { name, exact: true }).click();
+  await openApp(ada, `/new-draft/${request}?part=0`);
+  const chooser = ada.waitForEvent("filechooser");
+  await ada.getByTestId("compose-add-recording").press("Enter");
+  await (await chooser).setFiles(
+    join(appDir, "../../crates/ws-video/tests/fixtures/with_udta.mp4"),
+  );
+  await ada.getByTestId("compose-recording-words").fill("A test pattern moves.");
+  await ada.getByRole("checkbox", { name: text("compose.recording.rights") }).click();
+  await press(ada, text("collaborations.draft.submit"));
+  await expect(ada.getByTestId("part-state")).toContainText("No answer by then", {
+    timeout: 60_000,
+  });
+
+  await openApp(vera, `/request-parts/${request}`);
+  await vera.getByRole("link", { name: text("collaborations.parts.read") }).click();
+  const approve = vera.getByRole("button", { name: text("collaborations.draft.approve") });
+  await expect(vera.getByText(text("collaborations.draft.notLoaded"))).toBeVisible();
+  await expect(approve).toHaveCount(0);
+  const objects = new URL("/hosted-storage/v1/objects", stack.storageUrl).href;
+  expect(requests.filter((url) => url.startsWith(objects))).toEqual([]);
+  await press(vera, text("recording.play"));
+  await press(vera, text("node.yes"));
+  await expect(approve).toBeVisible();
+  await expect
+    .poll(() => vera.locator("video").evaluate((video: HTMLVideoElement) => video.currentTime))
+    .toBeGreaterThan(0);
 });
