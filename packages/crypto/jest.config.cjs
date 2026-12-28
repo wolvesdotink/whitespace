@@ -34,7 +34,7 @@ module.exports = {
   testPathIgnorePatterns: [
     "/node_modules/",
     "\\.(hub|node)\\.test\\.ts$",
-    "/(native|phone-feed)\\.test\\.ts$",
+    "/(native|phone-copy|phone-feed)\\.test\\.ts$",
   ],
   transform,
 };

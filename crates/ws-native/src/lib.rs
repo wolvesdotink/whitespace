@@ -19,7 +19,8 @@
 //! key is damaged.
 //!
 //! [`PieceServer`] hands the pieces of a video or a sound to the platform's
-//! player, and only pieces that match their content id.
+//! player, and only pieces that match their content id. [`CleanCopy`] writes
+//! the clean copy of a picked video, which the app sends.
 //!
 //! # Unsafe code
 //!
@@ -50,6 +51,7 @@
     )
 )]
 
+mod copy;
 mod entry;
 mod player;
 mod rows;
@@ -66,6 +68,7 @@ use ws_ffi::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
+pub use copy::{CleanCopy, CopyState, remove_left_copies};
 pub use player::PieceServer;
 
 uniffi::setup_scaffolding!();

@@ -205,6 +205,7 @@ export {
   type AbandonOptions,
   abandonPost,
   dropUpload,
+  type FileInParts,
   type GrantProvider,
   type Halt,
   type LocalCode,

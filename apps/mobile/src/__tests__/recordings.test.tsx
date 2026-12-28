@@ -390,6 +390,10 @@ it("places a refusal at the recording, or at its words, which come before the ph
     at: "recording",
     refusal: "shape",
   });
+  expect(placeOf("upload_without_parts", null, ["a"], blocks)).toEqual({
+    at: "recording",
+    refusal: "no_parts",
+  });
   expect(placeOf("too_long", 0, [], blocks)).toMatchObject({ at: "alt", photo: "recording-1" });
   expect(placeOf("too_long", 1, [], blocks)).toMatchObject({ at: "alt", photo: "photo-1" });
 });

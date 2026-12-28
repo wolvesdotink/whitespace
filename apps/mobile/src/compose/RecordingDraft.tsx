@@ -31,6 +31,7 @@ const REFUSALS: Record<RecordingRefusal, MessageId> = {
   no_room: "compose.recording.refused.noRoom",
   no_picture: "compose.recording.refused.noPicture",
   too_slow: "compose.recording.refused.tooSlow",
+  no_parts: "compose.recording.refused.noParts",
   gone: "compose.recording.notHere",
 };
 

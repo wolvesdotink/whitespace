@@ -1,6 +1,6 @@
 [package]
 name = "ws-native"
-description = "The native library of the phone app: the UniFFI interface of ws-ffi, the device's sealed storage, and the server that its player reads from."
+description = "The native library of the phone app: the UniFFI interface of ws-ffi, the device's sealed storage, the clean copy of a video on its disk, and the server that its player reads from."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

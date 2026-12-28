@@ -6,12 +6,12 @@
 import nativeModule from "./ws_native-ffi";
 import { type UniffiRustFutureContinuationCallback, type UniffiForeignFutureDroppedCallback, type UniffiForeignFutureDroppedCallbackStruct, uniffiFinalizationRegistry,
 } from "./ws_native-ffi";
-import { type ExportRequestLike, type PostDraft, type RootKeyLike, type SessionLike, type SignedPost, PhraseFault,
+import { type CleanFile, type CleanVideo, type ExportRequestLike, type PostDraft, type RootKeyLike, type SessionLike, type SignedPost, PhraseFault,
 } from "./ws_ffi";
-import { type Cursor as UniffiCursor, type FfiConverter, type UniffiByteArray, type UniffiGcObject, type UniffiHandle, type UniffiObjectFactory, AbstractFfiConverterByteArray, FfiConverterArray, FfiConverterBool, FfiConverterObject, FfiConverterObjectAsError, FfiConverterOptional, FfiConverterUInt16, FfiConverterUInt64, FfiConverterUint8Array, RustBuffer, UniffiAbstractObject, UniffiInternalError, UniffiRustCaller, UniffiThrownObject, destructorGuardSymbol, pointerLiteralSymbol, uniffiCreateFfiConverterString, uniffiCreateRecord, uniffiTypeNameSymbol,
+import { type Cursor as UniffiCursor, type FfiConverter, type UniffiByteArray, type UniffiGcObject, type UniffiHandle, type UniffiObjectFactory, AbstractFfiConverterByteArray, FfiConverterArray, FfiConverterBool, FfiConverterFloat64, FfiConverterObject, FfiConverterObjectAsError, FfiConverterOptional, FfiConverterUInt16, FfiConverterUInt32, FfiConverterUInt64, FfiConverterUint8Array, RustBuffer, UniffiAbstractObject, UniffiInternalError, UniffiRustCaller, UniffiThrownObject, destructorGuardSymbol, pointerLiteralSymbol, uniffiCreateFfiConverterString, uniffiCreateRecord, uniffiTypeNameSymbol,
 } from "@ubjs/core";
 import uniffiWsFfiModule from "./ws_ffi";
-const { FfiConverterTypeExportRequest, FfiConverterTypePhraseFault, FfiConverterTypePostDraft, FfiConverterTypeRootKey, FfiConverterTypeSession, FfiConverterTypeSignedPost } = uniffiWsFfiModule.converters;
+const { FfiConverterTypeCleanFile, FfiConverterTypeCleanVideo, FfiConverterTypeExportRequest, FfiConverterTypePhraseFault, FfiConverterTypePostDraft, FfiConverterTypeRootKey, FfiConverterTypeSession, FfiConverterTypeSignedPost } = uniffiWsFfiModule.converters;
 const uniffiCaller = new UniffiRustCaller(() => ({ code: 0 }));
 
 const uniffiIsDebug =
@@ -233,6 +233,21 @@ export function readRow(device: string, name: string): Uint8Array | undefined /*
     }
 
 /**
+ * Deletes the copies in `folder` that an earlier run of the app left there,
+ * and nothing else: neither a copy that this run holds nor another file. One
+ * that cannot be deleted keeps no other, and is the error at the end.
+ */
+export function removeLeftCopies(folder: string): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeFailure__as_error.lift.bind(FfiConverterTypeFailure__as_error),
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_native_fn_func_remove_left_copies(
+        FfiConverterString.lower(folder, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+
+/**
  * The names of all rows of `device`.
  */
 export function rowNames(device: string): Array<string> /*throws*/ {
@@ -371,6 +386,124 @@ export function writeRows(device: string, expected: Uint8Array | undefined, name
     ));
     }
 
+// Hermes (React Native ≥ 0.74) ships TextEncoder and encodeInto, but not
+// TextDecoder. For single-string decode (bytesToString), we polyfill via the
+// C++ string_from_buffer helper using a duck-typed object matching the
+// standard TextDecoder.decode signature. Once Hermes ships a real
+// TextDecoder, the `typeof` check will pick it up automatically.
+//
+// For array-of-strings decode (readStringFromBuffer), we keep a dedicated C++
+// helper: the polyfill path (new Uint8Array view + decode) measured ~40%
+// slower on getStringArray benchmarks than a direct (buf, offset, length)
+// call, due to the per-read view allocation and extra property lookups in
+// string_from_buffer.
+const stringConverter = (() => {
+    const encoder = new TextEncoder();
+    const decoder: { decode(input: UniffiByteArray): string } =
+        typeof TextDecoder !== "undefined"
+            ? new TextDecoder()
+            : {
+                  decode: (bytes: UniffiByteArray) =>
+                      nativeModule().ubrn_uniffi_internal_fn_func_ffi__string_from_buffer(
+                          bytes,
+                          undefined as any,
+                      ) as string,
+              };
+    return {
+        // Single-string lower() uses the C++ helper — TextEncoder.encode
+        // measured ~43% slower on takeString benchmarks.
+        stringToBytes: (s: string) =>
+            nativeModule().ubrn_uniffi_internal_fn_func_ffi__string_to_buffer(s, undefined as any),
+        bytesToString: (ab: UniffiByteArray) => decoder.decode(ab),
+        // Direct C++ call — bypasses uniffiCaller.rustCall() overhead.
+        // Matters for N-element arrays.
+        stringByteLength: (s: string) =>
+            nativeModule().ubrn_uniffi_internal_fn_func_ffi__string_to_byte_length(s, undefined as any) as number,
+        // Encode directly into the RustBuffer backing store via
+        // TextEncoder.encodeInto — zero intermediate allocation. Replaces
+        // the old C++ write_string_into_buffer helper.
+        writeStringIntoBuffer: (s: string, buf: any, offset: number): number => {
+            const view = new Uint8Array(
+                buf.arrayBuffer,
+                offset,
+                buf.arrayBuffer.byteLength - offset,
+            );
+            return encoder.encodeInto(s, view).written;
+        },
+        // Dedicated C++ helper — avoids per-read Uint8Array allocation and
+        // the double property-lookup in string_from_buffer.
+        readStringFromBuffer: (buf: any, offset: number, length: number): string =>
+            nativeModule().ubrn_uniffi_internal_fn_func_ffi__read_string_from_buffer(buf, offset, length) as string,
+    };
+})();
+const FfiConverterString = uniffiCreateFfiConverterString(stringConverter);
+
+/**
+ * How far a copy is.
+ */
+export type CopyState = {
+    /**
+     * The share of the work that is done, from 0 to 1.
+     */
+    share: number,
+    /**
+     * The finished copy of a video.
+     */
+    video?: CleanVideo,
+    /**
+     * The finished copy of a file of sound.
+     */
+    sound?: CleanFile,
+    /**
+     * The code of a [`CopyRefusal`], if there is no copy.
+     */
+    refused?: string
+}
+
+/**
+ * Generated factory for {@link CopyState} record objects.
+ */
+export const CopyState = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<CopyState, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<CopyState>,
+    });
+})();
+
+const FfiConverterTypeCopyState = (() => {
+    type TypeName = CopyState;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                share: FfiConverterFloat64.readFromCursor(c), 
+                video: FfiConverterOptionalTypeCleanVideo.readFromCursor(c), 
+                sound: FfiConverterOptionalTypeCleanFile.readFromCursor(c), 
+                refused: FfiConverterOptionalString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterFloat64.writeIntoCursor(value.share, c);
+            FfiConverterOptionalTypeCleanVideo.writeIntoCursor(value.video, c);
+            FfiConverterOptionalTypeCleanFile.writeIntoCursor(value.sound, c);
+            FfiConverterOptionalString.writeIntoCursor(value.refused, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterFloat64.allocationSize(value.share) +
+             FfiConverterOptionalTypeCleanVideo.allocationSize(value.video) +
+             FfiConverterOptionalTypeCleanFile.allocationSize(value.sound) +
+             FfiConverterOptionalString.allocationSize(value.refused);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
 /**
  * What a text is as a recovery phrase: exactly one of the two is set. Not a
  * `Result`, for the reason [`Failure`] gives.
@@ -423,6 +556,200 @@ const FfiConverterTypePhraseReading = (() => {
     };
     return new FFIConverter();
 })();
+
+export type CleanCopyLike = CleanCopy;
+
+
+/**
+ * A clean copy, which lies on the disk from [`Self::start`] until
+ * [`Self::remove`] or until this object goes. One that is refused goes at
+ * once.
+ */
+export class CleanCopy extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "CleanCopy";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeCleanCopyObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * Begins the copy of the file `source` in `folder`, which exists and
+ * holds nothing else. `max_duration_secs` is the longest a video may
+ * last, or `None` for the sound of the file alone.
+ */
+    static start(source: string, folder: string, maxDurationSecs: number | undefined): CleanCopyLike /*throws*/ {
+    return FfiConverterTypeCleanCopy.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeFailure__as_error.lift.bind(FfiConverterTypeFailure__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_constructor_cleancopy_start(
+        FfiConverterString.lower(source, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(folder, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalUInt32.lower(maxDurationSecs, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * Where it lies, for a player on this phone.
+ */
+    path(): string {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_method_cleancopy_path(
+                uniffiTypeCleanCopyObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The `length` bytes of the finished copy from `offset`. `None` if it is
+ * removed, ends before that, or is not what was written any more.
+ */
+    read(offset: bigint, length: number): Uint8Array | undefined {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_method_cleancopy_read(
+                uniffiTypeCleanCopyObjectFactory.clonePointer(this),
+        FfiConverterUInt64.lower(offset, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt32.lower(length, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalBytes.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Stops the work and deletes the copy.
+ */
+    remove(): void {uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_native_fn_method_cleancopy_remove(
+                uniffiTypeCleanCopyObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * How far it is.
+ */
+    state(): CopyState {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_method_cleancopy_state(
+                uniffiTypeCleanCopyObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeCopyState.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeCleanCopyObjectFactory.pointer(this);
+            uniffiTypeCleanCopyObjectFactory.freePointer(pointer);
+            uniffiTypeCleanCopyObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is CleanCopy {
+        return uniffiTypeCleanCopyObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeCleanCopyObjectFactory: UniffiObjectFactory<CleanCopyLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeCleanCopyObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): CleanCopyLike {
+        const instance = Object.create(CleanCopy.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "CleanCopy";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: CleanCopyLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: CleanCopyLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_native_fn_clone_cleancopy(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_native_fn_free_cleancopy(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is CleanCopyLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "CleanCopy";
+    },
+}})();
+const FfiConverterTypeCleanCopy = new FfiConverterObject(uniffiTypeCleanCopyObjectFactory);
 
 export type FailureLike = Failure;
 
@@ -551,58 +878,6 @@ const uniffiTypeFailureObjectFactory: UniffiObjectFactory<FailureLike> = (() => 
 }})();
 const FfiConverterTypeFailure = new FfiConverterObject(uniffiTypeFailureObjectFactory);
 const FfiConverterTypeFailure__as_error = new FfiConverterObjectAsError("Failure", FfiConverterTypeFailure);
-
-// Hermes (React Native ≥ 0.74) ships TextEncoder and encodeInto, but not
-// TextDecoder. For single-string decode (bytesToString), we polyfill via the
-// C++ string_from_buffer helper using a duck-typed object matching the
-// standard TextDecoder.decode signature. Once Hermes ships a real
-// TextDecoder, the `typeof` check will pick it up automatically.
-//
-// For array-of-strings decode (readStringFromBuffer), we keep a dedicated C++
-// helper: the polyfill path (new Uint8Array view + decode) measured ~40%
-// slower on getStringArray benchmarks than a direct (buf, offset, length)
-// call, due to the per-read view allocation and extra property lookups in
-// string_from_buffer.
-const stringConverter = (() => {
-    const encoder = new TextEncoder();
-    const decoder: { decode(input: UniffiByteArray): string } =
-        typeof TextDecoder !== "undefined"
-            ? new TextDecoder()
-            : {
-                  decode: (bytes: UniffiByteArray) =>
-                      nativeModule().ubrn_uniffi_internal_fn_func_ffi__string_from_buffer(
-                          bytes,
-                          undefined as any,
-                      ) as string,
-              };
-    return {
-        // Single-string lower() uses the C++ helper — TextEncoder.encode
-        // measured ~43% slower on takeString benchmarks.
-        stringToBytes: (s: string) =>
-            nativeModule().ubrn_uniffi_internal_fn_func_ffi__string_to_buffer(s, undefined as any),
-        bytesToString: (ab: UniffiByteArray) => decoder.decode(ab),
-        // Direct C++ call — bypasses uniffiCaller.rustCall() overhead.
-        // Matters for N-element arrays.
-        stringByteLength: (s: string) =>
-            nativeModule().ubrn_uniffi_internal_fn_func_ffi__string_to_byte_length(s, undefined as any) as number,
-        // Encode directly into the RustBuffer backing store via
-        // TextEncoder.encodeInto — zero intermediate allocation. Replaces
-        // the old C++ write_string_into_buffer helper.
-        writeStringIntoBuffer: (s: string, buf: any, offset: number): number => {
-            const view = new Uint8Array(
-                buf.arrayBuffer,
-                offset,
-                buf.arrayBuffer.byteLength - offset,
-            );
-            return encoder.encodeInto(s, view).written;
-        },
-        // Dedicated C++ helper — avoids per-read Uint8Array allocation and
-        // the double property-lookup in string_from_buffer.
-        readStringFromBuffer: (buf: any, offset: number, length: number): string =>
-            nativeModule().ubrn_uniffi_internal_fn_func_ffi__read_string_from_buffer(buf, offset, length) as string,
-    };
-})();
-const FfiConverterString = uniffiCreateFfiConverterString(stringConverter);
 
 export type PieceServerLike = PieceServer;
 
@@ -808,11 +1083,23 @@ const uniffiTypePieceServerObjectFactory: UniffiObjectFactory<PieceServerLike> =
 }})();
 const FfiConverterTypePieceServer = new FfiConverterObject(uniffiTypePieceServerObjectFactory);
 
+// FfiConverter for CleanVideo | undefined
+const FfiConverterOptionalTypeCleanVideo = new FfiConverterOptional(FfiConverterTypeCleanVideo);
+
+// FfiConverter for CleanFile | undefined
+const FfiConverterOptionalTypeCleanFile = new FfiConverterOptional(FfiConverterTypeCleanFile);
+
+// FfiConverter for string | undefined
+const FfiConverterOptionalString = new FfiConverterOptional(FfiConverterString);
+
 // FfiConverter for RootKeyLike | undefined
 const FfiConverterOptionalTypeRootKey = new FfiConverterOptional(FfiConverterTypeRootKey);
 
 // FfiConverter for PhraseFault | undefined
 const FfiConverterOptionalTypePhraseFault = new FfiConverterOptional(FfiConverterTypePhraseFault);
+
+// FfiConverter for Uint8Array | undefined
+const FfiConverterOptionalBytes = new FfiConverterOptional(FfiConverterUint8Array);
 
 // FfiConverter for Array<string>
 const FfiConverterSequenceString = new FfiConverterArray(FfiConverterString);
@@ -823,11 +1110,11 @@ const FfiConverterOptionalSequenceString = new FfiConverterOptional(FfiConverter
 // FfiConverter for Array<number>
 const FfiConverterSequenceUInt16 = new FfiConverterArray(FfiConverterUInt16);
 
-// FfiConverter for Uint8Array | undefined
-const FfiConverterOptionalBytes = new FfiConverterOptional(FfiConverterUint8Array);
-
 // FfiConverter for Array<Uint8Array | undefined>
 const FfiConverterSequenceOptionalBytes = new FfiConverterArray(FfiConverterOptionalBytes);
+
+// FfiConverter for number | undefined
+const FfiConverterOptionalUInt32 = new FfiConverterOptional(FfiConverterUInt32);
 
 
 /**
@@ -884,6 +1171,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_native_checksum_func_read_row() !== 29916) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_read_row");
     }
+    if (nativeModule().uniffi_ws_native_checksum_func_remove_left_copies() !== 33535) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_remove_left_copies");
+    }
     if (nativeModule().uniffi_ws_native_checksum_func_row_names() !== 36175) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_row_names");
     }
@@ -904,6 +1194,21 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_native_checksum_func_write_rows() !== 48860) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_write_rows");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_constructor_cleancopy_start() !== 2576) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_constructor_cleancopy_start");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_method_cleancopy_path() !== 26892) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_method_cleancopy_path");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_method_cleancopy_read() !== 19971) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_method_cleancopy_read");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_method_cleancopy_remove() !== 1802) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_method_cleancopy_remove");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_method_cleancopy_state() !== 45482) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_method_cleancopy_state");
     }
     if (nativeModule().uniffi_ws_native_checksum_constructor_pieceserver_open() !== 11775) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_constructor_pieceserver_open");
@@ -929,6 +1234,8 @@ function uniffiEnsureInitialized() {
 export default Object.freeze({
   initialize: uniffiEnsureInitialized,
   converters: {
+    FfiConverterTypeCleanCopy,
+    FfiConverterTypeCopyState,
     FfiConverterTypeFailure,
     FfiConverterTypeFailure__as_error,
     FfiConverterTypePhraseReading,

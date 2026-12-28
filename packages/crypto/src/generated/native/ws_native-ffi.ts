@@ -262,6 +262,16 @@ const DEFINITIONS = {
       ret: FfiType.Void,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_native_fn_clone_cleancopy": {
+      args: [FfiType.Handle],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_free_cleancopy": {
+      args: [FfiType.Handle],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_native_fn_clone_failure": {
       args: [FfiType.Handle],
       ret: FfiType.Handle,
@@ -342,6 +352,11 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_native_fn_func_remove_left_copies": {
+      args: [FfiType.RustBuffer],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_native_fn_func_row_names": {
       args: [FfiType.RustBuffer],
       ret: FfiType.RustBuffer,
@@ -375,6 +390,31 @@ const DEFINITIONS = {
     "uniffi_ws_native_fn_func_write_rows": {
       args: [FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer],
       ret: FfiType.Int8,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_constructor_cleancopy_start": {
+      args: [FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_method_cleancopy_path": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_method_cleancopy_read": {
+      args: [FfiType.Handle, FfiType.UInt64, FfiType.UInt32],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_method_cleancopy_remove": {
+      args: [FfiType.Handle],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_method_cleancopy_state": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
     "uniffi_ws_native_fn_method_failure_uniffi_trait_display": {
@@ -477,6 +517,11 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_native_checksum_func_remove_left_copies": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_native_checksum_func_row_names": {
       args: [],
       ret: FfiType.UInt16,
@@ -508,6 +553,31 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_native_checksum_func_write_rows": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_constructor_cleancopy_start": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_method_cleancopy_path": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_method_cleancopy_read": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_method_cleancopy_remove": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_method_cleancopy_state": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -616,6 +686,8 @@ interface NativeModuleInterface {
     ffi_ws_native_rust_future_cancel_void(handle: bigint): void;
     ffi_ws_native_rust_future_complete_void(handle: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     ffi_ws_native_rust_future_free_void(handle: bigint): void;
+    uniffi_ws_native_fn_clone_cleancopy(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_native_fn_free_cleancopy(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_clone_failure(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_native_fn_free_failure(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_clone_pieceserver(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
@@ -632,6 +704,7 @@ interface NativeModuleInterface {
     uniffi_ws_native_fn_func_read_file(name: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_read_phrase(phrase: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_read_row(device: Uint8Array, name: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_native_fn_func_remove_left_copies(folder: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_func_row_names(device: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_seal_root_key(key: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_seal_session(session: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -639,6 +712,11 @@ interface NativeModuleInterface {
     uniffi_ws_native_fn_func_write_file(name: Uint8Array, content: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_func_write_phrase(key: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_write_rows(device: Uint8Array, expected: Uint8Array, names: Uint8Array, values: Uint8Array, uniffi_out_err: UniffiRustCallStatus): number;
+    uniffi_ws_native_fn_constructor_cleancopy_start(source: Uint8Array, folder: Uint8Array, maxDurationSecs: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_native_fn_method_cleancopy_path(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_native_fn_method_cleancopy_read(uniffiSelf: bigint, offset: bigint, length: number, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_native_fn_method_cleancopy_remove(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_native_fn_method_cleancopy_state(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_method_failure_uniffi_trait_display(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_constructor_pieceserver_open(uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_native_fn_method_pieceserver_address(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -659,6 +737,7 @@ interface NativeModuleInterface {
     uniffi_ws_native_checksum_func_read_file(): number;
     uniffi_ws_native_checksum_func_read_phrase(): number;
     uniffi_ws_native_checksum_func_read_row(): number;
+    uniffi_ws_native_checksum_func_remove_left_copies(): number;
     uniffi_ws_native_checksum_func_row_names(): number;
     uniffi_ws_native_checksum_func_seal_root_key(): number;
     uniffi_ws_native_checksum_func_seal_session(): number;
@@ -666,6 +745,11 @@ interface NativeModuleInterface {
     uniffi_ws_native_checksum_func_write_file(): number;
     uniffi_ws_native_checksum_func_write_phrase(): number;
     uniffi_ws_native_checksum_func_write_rows(): number;
+    uniffi_ws_native_checksum_constructor_cleancopy_start(): number;
+    uniffi_ws_native_checksum_method_cleancopy_path(): number;
+    uniffi_ws_native_checksum_method_cleancopy_read(): number;
+    uniffi_ws_native_checksum_method_cleancopy_remove(): number;
+    uniffi_ws_native_checksum_method_cleancopy_state(): number;
     uniffi_ws_native_checksum_constructor_pieceserver_open(): number;
     uniffi_ws_native_checksum_method_pieceserver_address(): number;
     uniffi_ws_native_checksum_method_pieceserver_close(): number;
