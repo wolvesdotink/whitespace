@@ -40,7 +40,7 @@ An app belongs to the hub it was built for. `release.sh ios-unsigned` needs only
 
 ## Links that open the app
 
-`https://<web app>/u/…`, `https://<web app>/post-comments/…`, `https://<web app>/organisation-page/…` and `https://<web app>/project-page/…` open the app where it is installed. These are the pages people send each other: a person's page, a post with its comments, and the public page of an organisation or a project.
+`https://<web app>/u/…`, `https://<web app>/post-comments/…`, `https://<web app>/organisation-page/…`, `https://<web app>/project-page/…` and `https://<web app>/account-stories/…` open the app where it is installed. These are the pages people send each other: a person's page, a post with its comments, the public page of an organisation or a project, and a story.
 
 The phone compares only the start of an address. The app then looks at all of it (`src/app/+native-intent.tsx`) and opens nothing but these four pages of its own web app; with any other address it opens the feed. An address scheme of its own, which any other app could use, only the development build has. On an iPhone Expo registers two more, the bundle id and `exp+whitespace`; an address with them opens the feed too.
 
@@ -112,7 +112,7 @@ For `guidelines.en.md`:
 Sexual abuse and exploitation of children have no place on Whitespace: no such pictures, texts or drawings, no sexual remarks about children, and no contact with them for that purpose.
 
 - Report it with "Report" at a post, a comment, a story, a profile or the public page of an organisation, in the category "Child sexual abuse". We ask for no name and no email address for it.
-- Without an account you can report a post, a comment or a profile on the page "Report content without an account".
+- Without an account you can report a post, a comment, a story, a profile or the page of an organisation or project on the page "Report content without an account".
 - A person looks at each report. What breaks this rule is taken down, and its author can be suspended.
 - Our contact for child safety: [name and email address]
 ```

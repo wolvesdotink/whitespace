@@ -7,7 +7,8 @@ import { palettes, space, typeScale } from "@whitespace/ui";
 import { router, Stack } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import type { ComponentType } from "react";
-import { AccessibilityInfo, AppState, StyleSheet, Text } from "react-native";
+import { AccessibilityInfo, AppState, Share, StyleSheet, Text } from "react-native";
+import StoriesRoute from "../app/account-stories/[account]";
 import ReportStoryRoute from "../app/report/story/[story]";
 import { isolate } from "../i18n/isolate";
 import type { PostImage } from "../images/read";
@@ -187,6 +188,48 @@ it("steps by a swipe to the side, and closes by one down and by one past the las
   await over(-60);
   await over(-60);
   expect(await screen.findByText("home screen")).toBeOnTheScreen();
+});
+
+it("shares the address of the story on screen, which begins with it, and writes none into the history", async () => {
+  Object.assign(process.env, { EXPO_PUBLIC_WEB_APP_URL: "https://app.example" });
+  const shared = jest
+    .spyOn(Share, "share")
+    .mockResolvedValue({ action: "sharedAction", activityType: undefined });
+  const [one = "", two = ""] = ["ab", "cd"].map((byte) => `01${byte.repeat(32)}`);
+  const { api } = memoryApi(world([story(one, "Fog.", 600), story(two, "Sun.", 60)]));
+  mockApi = api;
+  const routes = { "account-stories/[account]": StoriesRoute };
+  const first = await renderScreens(api, routes, `/account-stories/${B}`);
+  await screen.findByText("Fog.");
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
+  expect(screen.getByText("Sun.")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["share.story"] }));
+  expect(await screen.findByText(en["share.closed"])).toBeOnTheScreen();
+  // It stands still, so the second press shares the same story.
+  expect(screen.getByRole("button", { name: en["stories.play"] })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["share.story"] }));
+  const address = `/account-stories/${B}?story=${two}`;
+  await waitFor(() =>
+    expect(shared).toHaveBeenCalledWith({ message: `https://app.example${address}` }),
+  );
+  expect(screen).toHavePathnameWithParams(`/account-stories/${B}`);
+  await first.unmount();
+  const second = await renderScreens(api, routes, address);
+  expect(await screen.findByText("Sun.")).toBeOnTheScreen();
+  expect(screen.queryByTestId("stories-sent-gone")).toBeNull();
+  await second.unmount();
+
+  // Ended since, it says so above the one that takes its place, or alone.
+  const gone = `/account-stories/${B}?story=01${"ef".repeat(32)}`;
+  const third = await renderScreens(api, routes, gone);
+  expect(await screen.findByText("Fog.")).toBeOnTheScreen();
+  expect(screen.getByTestId("stories-sent-gone")).toHaveTextContent(/^The story you were sent is/);
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
+  expect(screen.queryByTestId("stories-sent-gone")).toBeNull();
+  await third.unmount();
+  mockApi = memoryApi(world([])).api;
+  await renderScreens(mockApi, routes, gone);
+  expect(await screen.findByTestId("stories-none")).toHaveTextContent(/^This story has ended\./);
 });
 
 it("scrolls a text longer than the frame by a swipe down, and closes only one that fits", async () => {

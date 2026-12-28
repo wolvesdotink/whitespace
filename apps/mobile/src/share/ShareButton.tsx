@@ -5,7 +5,7 @@ import { useIntl } from "react-intl";
 import { Platform, View } from "react-native";
 import { handOver } from "../organisations/CopyButton";
 import { organisationPageHref } from "../organisations/routes";
-import { commentsHref, pageHref } from "../people/routes";
+import { commentsHref, pageHref, sharedStoryHref } from "../people/routes";
 import { projectPageHref } from "../projects/routes";
 import { isClosedToVisitors } from "../report/openReport";
 import { webAddress } from "./webAddress";
@@ -26,6 +26,7 @@ async function share(address: string): Promise<MessageId | null> {
 
 type Content =
   | { post: string }
+  | { story: string; account: string }
   | { handle: string }
   | { organisation: string }
   | { project: string };
@@ -33,27 +34,41 @@ type Content =
 const pageOf = (content: Content) =>
   "post" in content
     ? commentsHref(content.post)
-    : "handle" in content
-      ? pageHref(content.handle)
-      : "organisation" in content
-        ? organisationPageHref(content.organisation)
-        : projectPageHref(content.project);
+    : "story" in content
+      ? sharedStoryHref(content.account, content.story)
+      : "handle" in content
+        ? pageHref(content.handle)
+        : "organisation" in content
+          ? organisationPageHref(content.organisation)
+          : projectPageHref(content.project);
+
+const labelOf = (content: Content): MessageId =>
+  "post" in content ? "share.post" : "story" in content ? "share.story" : "share.page";
 
 /**
- * Shares the web address of a post, of an account's page, or of a verified
+ * Shares the web address of a post, of a story, of an account's page, or of a verified
  * organisation's or public project's. The first press asks the hub whether everybody can open it;
- * a page of those two is always for signed-in people. If not, or without
+ * a story and a page of those two are always for signed-in people. If not, or without
  * an answer, the button says so and only the next press shares. Nothing is
  * shared once the button left the screen or stands for another address.
+ * `onAsk` hears of each press.
  */
-export function ShareButton(content: Content) {
+export function ShareButton({ onAsk, ...content }: Content & { onAsk?: () => void }) {
   const address = webAddress(pageOf(content));
   return address === null ? null : (
-    <AddressButton key={address} address={address} content={content} />
+    <AddressButton key={address} address={address} content={content} onAsk={onAsk} />
   );
 }
 
-function AddressButton({ address, content }: { address: string; content: Content }) {
+function AddressButton({
+  address,
+  content,
+  onAsk,
+}: {
+  address: string;
+  content: Content;
+  onAsk: (() => void) | undefined;
+}) {
   const intl = useIntl();
   const [said, setSaid] = useState<MessageId | null>(null);
   const [stop] = useState(() => new AbortController());
@@ -63,6 +78,7 @@ function AddressButton({ address, content }: { address: string; content: Content
   const run = async (): Promise<MessageId | null> => {
     if (!checked.current) {
       const closed =
+        "story" in content ||
         "organisation" in content ||
         "project" in content ||
         (await isClosedToVisitors(content, stop.signal));
@@ -73,6 +89,7 @@ function AddressButton({ address, content }: { address: string; content: Content
     return share(address);
   };
   const press = async () => {
+    onAsk?.();
     if (busy.current) return;
     busy.current = true;
     // Emptied first, or a second copy would change nothing to announce.
@@ -85,7 +102,7 @@ function AddressButton({ address, content }: { address: string; content: Content
       <IconButton
         testID="share"
         icon="share"
-        label={intl.formatMessage({ id: "post" in content ? "share.post" : "share.page" })}
+        label={intl.formatMessage({ id: labelOf(content) })}
         onPress={() => void press()}
       />
       <View aria-live="polite" style={said === null ? { position: "absolute" } : { width: "100%" }}>

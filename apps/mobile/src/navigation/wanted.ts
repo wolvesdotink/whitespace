@@ -1,8 +1,9 @@
 import type { MessageId } from "@whitespace/i18n";
 import { type Href, useGlobalSearchParams, usePathname, useRouter, useSegments } from "expo-router";
-import { createContext, useEffect, useRef } from "react";
+import { type ContextType, createContext, useEffect, useMemo, useRef } from "react";
 import { Linking, Platform } from "react-native";
 import { redirectSystemPath } from "../app/+native-intent";
+import { openReportHref } from "../report/openReport";
 
 /** The routes a person without an account reads: an account's page, who supports it, and a post with its comments. */
 const VISITOR_PAGES = ["u", "supporters", "post-comments"];
@@ -21,8 +22,17 @@ const PASSED_BY = [
   "recovery-phrase",
 ];
 
-/** What the welcome screen says about the page a person came for, or `null` for nothing. */
-export const PageNeedsAccount = createContext<MessageId | null>(null);
+/** The routes a stranger cannot read, and whose content they can report by its address. */
+const REPORTED_PAGES = ["account-stories", "organisation-page", "project-page"];
+
+/**
+ * What the welcome screen says about the page a person came for, and the way
+ * to report it without an account where there is one, or `null` for nothing.
+ */
+export const PageNeedsAccount = createContext<{
+  readonly say: MessageId;
+  readonly report: Href | null;
+} | null>(null);
 
 /**
  * Leads a person to the page they came for before they had an account, once
@@ -36,14 +46,16 @@ export function useWantedPage(
   status: "loading" | "visitor" | "other",
   account: string | null,
   signedIn: boolean,
-): MessageId | null {
+): ContextType<typeof PageNeedsAccount> {
   const router = useRouter();
   const segments: readonly string[] = useSegments();
   const pathname = usePathname();
   const params = useGlobalSearchParams();
-  const wanted = useRef<{ readonly href: Href | null; readonly needsAccount: boolean } | null>(
-    null,
-  );
+  const wanted = useRef<{
+    readonly href: Href | null;
+    readonly needsAccount: boolean;
+    readonly report?: Href;
+  } | null>(null);
   // The page stays in the stack until a guard closes on it, so a start with
   // an account, and a sign-in in one step, find it there.
   const inStack = useRef(false);
@@ -58,7 +70,11 @@ export function useWantedPage(
   if (comes) {
     // Relative, since the routes' types take no other address that is not in the code.
     const href = { pathname: `./${segments.join("/")}` as const, params };
-    wanted.current = { href, needsAccount: !VISITOR_PAGES.includes(group) };
+    wanted.current = {
+      href,
+      needsAccount: !VISITOR_PAGES.includes(group),
+      ...(REPORTED_PAGES.includes(group) && { report: openReportHref(href) }),
+    };
   } else if (status === "loading" && wanted.current !== null) {
     // Its guard is open to an account alone, as that of the deletion of the
     // account, where no link may land somebody.
@@ -93,6 +109,8 @@ export function useWantedPage(
     wanted.current = null;
     if (href && !inStack.current) router.navigate(href);
   }, [signedIn, router]);
-  if (!needsAccount) return null;
-  return wanted.current?.href ? "welcome.pageNeedsAccount" : "welcome.formNeedsAccount";
+  const { href = null, report = null } = wanted.current ?? {};
+  const say = href === null ? "welcome.formNeedsAccount" : "welcome.pageNeedsAccount";
+  // The same while it says the same, so the screens that read it do not draw again.
+  return useMemo(() => (needsAccount ? { say, report } : null), [needsAccount, say, report]);
 }
