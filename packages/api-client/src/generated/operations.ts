@@ -638,6 +638,22 @@ export const operationTable = {
       }
     }
   },
+  "/identity/opener-request": {
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/identity/opener-requests/{device}": {
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/identity/openers": {
     "get": {
       "signed": true,

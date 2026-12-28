@@ -111,8 +111,12 @@ pub enum Code {
     NotARecipient,
     /// `opener_not_found`: no account has this opener.
     OpenerNotFound,
-    /// `opener_in_use`: an opener of the list is one of another account.
+    /// `opener_in_use`: an opener of the list is one of another account, or the
+    /// one of an opener request is in a list already.
     OpenerInUse,
+    /// `opener_mismatch`: the entry in an opener request names another root
+    /// key than the account's.
+    OpenerMismatch,
     /// `openers_missing`: the account has openers, and the change of its root
     /// key names none that stay.
     OpenersMissing,
@@ -126,7 +130,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 43] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -166,6 +170,7 @@ impl Code {
         Self::NotARecipient,
         Self::OpenerNotFound,
         Self::OpenerInUse,
+        Self::OpenerMismatch,
         Self::OpenersMissing,
         Self::ApprovalUsed,
         Self::ApprovalNotFound,
@@ -213,6 +218,7 @@ impl Code {
             Self::NotARecipient => "not_a_recipient",
             Self::OpenerNotFound => "opener_not_found",
             Self::OpenerInUse => "opener_in_use",
+            Self::OpenerMismatch => "opener_mismatch",
             Self::OpenersMissing => "openers_missing",
             Self::ApprovalUsed => "approval_used",
             Self::ApprovalNotFound => "approval_not_found",
@@ -238,6 +244,7 @@ impl Code {
             E::WrongAudience => Self::WrongAudience,
             E::MissingSignature => Self::MissingSignature,
             E::Replayed => Self::Replayed,
+            E::OpenerMismatch => Self::OpenerMismatch,
             _ => return None,
         })
     }
@@ -289,7 +296,9 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             Code::WrongSigner | Code::BadSignature | Code::WrongAccount | Code::WrongAudience,
             Place::Content,
         )
-        | (Code::DeviceTooNew | Code::DevicePaused, _) => StatusCode::FORBIDDEN,
+        | (Code::DeviceTooNew | Code::DevicePaused | Code::OpenerMismatch, _) => {
+            StatusCode::FORBIDDEN
+        }
         (
             Code::SignUpClosed | Code::InvitationUnknown | Code::InvitationOver | Code::NotApproved,
             _,

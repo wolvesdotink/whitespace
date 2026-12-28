@@ -904,7 +904,7 @@ Verifying, with the account's current root key as the verifier pinned it (direct
 
 **What a device does with an older one.** It keeps the statement it holds, as received. Before a backup it reads the account's root key and changes from the directory, as before any check with the root key, and then the hub's statement:
 
-- The statement was signed by a replaced root key (`wrong_signer`). The device seals nothing to it, and drops the one it holds if the same root key signed that. It makes no backup until a statement of the new root key is there. The device that replaces the phrase signs it together with the root key change, while it has the new root key in memory, and brings it once the hub recorded the change.
+- The statement was signed by a replaced root key (`wrong_signer`). The device seals nothing to it, and drops the one it holds if the same root key signed that. It makes no backup until a statement of the new root key is there. The device that replaces the phrase signs it together with the root key change, while it has the new root key in memory, and brings it in the same request (identity section 9.6) or once the hub recorded the change.
 - The number is lower than the held one's, or the same with another key. The device goes on sealing to the key it holds, and sends the hub the held statement again.
 - There is none. If the device holds one of the current root key, it sends that.
 

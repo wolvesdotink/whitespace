@@ -35,6 +35,12 @@ pub struct NewBackupKey {
     pub statement: String,
 }
 
+/// A statement as a body carries it.
+pub(crate) fn read(statement: &str) -> Result<SignedBackupKey, Failure> {
+    SignedBackupKey::from_bytes(&envelope(statement, "backup key")?)
+        .map_err(|err| Failure::protocol(err, Place::Content, "backup key"))
+}
+
 /// Read the key that your devices seal backups to.
 ///
 /// Only for the account's own devices.
@@ -111,12 +117,12 @@ pub(crate) async fn put_backup_key(
     signed: SignedRequest,
 ) -> Result<StatusCode, Problem> {
     let new: NewBackupKey = signed.json()?;
-    let bytes = envelope(&new.statement, "backup key")?;
+    let statement = read(&new.statement)?;
     let account = signed.caller().account();
     let root_key = root_key_of(&state, &account).await?;
     // The store compares it with the one the hub has, under its lock.
-    let statement = SignedBackupKey::from_bytes(&bytes)
-        .and_then(|s| s.verify(&root_key, &account, None, shared.env.now()))
+    let statement = statement
+        .verify(&root_key, &account, None, shared.env.now())
         .map_err(|err| Failure::protocol(err, Place::Content, "backup key"))?;
     hook!(shared.env, BackupKeyVerified);
     store::record_backup_key(state.pool(), &account, root_key.as_bytes(), &statement).await?;

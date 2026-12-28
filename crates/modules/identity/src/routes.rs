@@ -128,6 +128,8 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         ))))
         .routes(limited(LimitClass::OwnKeys, routes!(openers::put_openers)))
         .routes(limited(LimitClass::OwnKeys, routes!(openers::opened)))
+        .routes(limited(LimitClass::OwnKeys, routes!(openers::ask)))
+        .routes(limited(LimitClass::OwnKeys, routes!(openers::drop_request)))
         .routes(limited(
             LimitClass::KeyDirectory,
             routes!(openers::find_opener),
@@ -253,6 +255,11 @@ pub struct NewRootKeyChange {
     /// also if none of its openers stays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub openers: Option<NewOpeners>,
+    /// The first backup key statement that the new root key signs, a signed
+    /// envelope in base64url without padding. Without it the account's devices
+    /// make no backup until one of them brings it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_key: Option<String>,
 }
 
 /// The answer to a root key change.
@@ -1508,8 +1515,13 @@ async fn replace_root_key(
                 .and_then(|c| c.verify(&root_key, &account, &audience, shared.env.now()))
                 .map_err(|err| Failure::protocol(err, Place::Content, "root key change"))?;
             let change = RootKeyStep::Change(change);
-            let openers = request.openers.as_ref().map(NewOpeners::read).transpose()?;
-            let with = (&audience, openers.as_ref());
+            let along = store::TakenAlong {
+                openers: request.openers.as_ref().map(NewOpeners::read).transpose()?,
+                backup_key: (request.backup_key.as_deref())
+                    .map(backup_key::read)
+                    .transpose()?,
+            };
+            let with = (&audience, &along);
             store::record_root_key_change(
                 state.pool(),
                 &account,
