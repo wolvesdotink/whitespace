@@ -76,7 +76,7 @@ In your DNS, give `hub.example.org`, `app.example.org` and `admin.example.org` a
 dig +short hub.example.org app.example.org admin.example.org
 ```
 
-**Choose the app's name for good.** Passkeys will belong to it ([decision 0016](decisions/0016-sign-in.md)), and each of them opens nothing under another name. For Whitespace it is `app.whitespace.ink`, and it never changes. **Put no other host below it**, the admin app least of all: a page on `admin.app.example.org` could ask for the passkeys of `app.example.org`. Beside it, as above, is right.
+**Choose the app's name for good.** Passkeys will belong to it ([decision 0016](decisions/0016-sign-in.md)), and each of them opens nothing under another name. For Whitespace it is `app.whitespace.ink`, and it never changes. **Put no other host below it**, the admin app least of all: a page on `admin.app.example.org` could ask for the passkeys of `app.example.org`. `setup.sh` refuses such a name. Beside it, as above, is right.
 
 ## 4. Pack the release
 

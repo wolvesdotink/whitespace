@@ -1,0 +1,19 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'ink.wolves.whitespace'
+version = '0.0.0'
+
+android {
+  namespace "ink.wolves.whitespace.passkey"
+}
+
+dependencies {
+  implementation "androidx.credentials:credentials:1.6.0"
+  // Google's password manager below Android 14, where the system has no part for passkeys.
+  implementation "androidx.credentials:credentials-play-services-auth:1.6.0"
+  // Its switch for figures about use, see `reportNothing` in PasskeyModule.kt.
+  implementation "com.google.android.gms:play-services-basement:18.9.0"
+}

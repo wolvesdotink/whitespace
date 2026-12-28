@@ -44,6 +44,11 @@ if [ -n "$android" ]; then
   whole ANDROID_CERTS "$print(,$print)*" "SHA-256 fingerprints like AB:CD:..., with commas between them"
 fi
 
+# Browsers let a page ask for the passkeys of each host that its own lies below.
+for host in "$HUB_HOST" "$ADMIN_HOST" "${OPS_HOST:-}"; do
+  [[ $host != *."$APP_HOST" ]] || { echo "setup.sh: $host lies below APP_HOST, and its pages could ask for the passkeys of $APP_HOST: give it a name of its own" >&2; exit 1; }
+done
+
 (cd "$release" && sha256sum --quiet --check SHA256SUMS)
 if has hub && ! grep -rqF "\"https://$APP_HOST\"" "$release/app/_expo"; then
   echo "setup.sh: the web app in this release was not built for https://$APP_HOST: pack it with this address, see \"Pack the release\" in docs/deploy.md" >&2
@@ -243,11 +248,12 @@ if has hub; then
   links=/opt/whitespace/links/.well-known
   rm -rf "$links"
   install -d "$links"
-  # The same pages as in apps/mobile/app.config.js.
+  # The same pages as in apps/mobile/app.config.js. The second entry of each
+  # lets the app use the web app's passkeys.
   [ -z "$apple" ] || jq -nc --arg app "${WS_APPLE_PUSH_TEAM_ID:-}.${WS_APPLE_PUSH_TOPIC:-}" \
-    '{applinks: {details: [{appIDs: [$app], components: [{"/":"/u/*"}, {"/":"/post-comments/*"}, {"/":"/organisation-page/*"}, {"/":"/project-page/*"}, {"/":"/account-stories/*"}]}]}}' >"$links/apple-app-site-association"
+    '{applinks: {details: [{appIDs: [$app], components: [{"/":"/u/*"}, {"/":"/post-comments/*"}, {"/":"/organisation-page/*"}, {"/":"/project-page/*"}, {"/":"/account-stories/*"}]}]}, webcredentials: {apps: [$app]}}' >"$links/apple-app-site-association"
   [ -z "$android" ] || jq -nc --arg package "${ANDROID_PACKAGE:-}" --arg certs "${ANDROID_CERTS:-}" \
-    '[{relation: ["delegate_permission/common.handle_all_urls"], target: {namespace: "android_app", package_name: $package, sha256_cert_fingerprints: ($certs / ",")}}]' >"$links/assetlinks.json"
+    '[{relation: ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"], target: {namespace: "android_app", package_name: $package, sha256_cert_fingerprints: ($certs / ",")}}]' >"$links/assetlinks.json"
   chmod -R a+rX "$links"
   install -m 644 "$here"/files/whitespace-files-backup.* /etc/systemd/system/
   cat >/etc/ssh/ssh_config.d/whitespace.conf <<EOF

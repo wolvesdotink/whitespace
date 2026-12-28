@@ -127,7 +127,7 @@ module.exports = ({ config }) => {
       ...(WS_APP_BUILD && { buildNumber: WS_APP_BUILD }),
       // `development` or `production`, by the build (modules/push/ios).
       entitlements: { "aps-environment": "$(APS_ENVIRONMENT)" },
-      ...(host && { associatedDomains: [`applinks:${host}`] }),
+      ...(host && { associatedDomains: [`applinks:${host}`, `webcredentials:${host}`] }),
     },
     android: {
       ...config.android,
