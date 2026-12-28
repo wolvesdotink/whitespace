@@ -1,6 +1,11 @@
 appId: ink.wolves.whitespace
 ---
-- inputText: ${WORDS}
+# The phone still types when the shell has ended.
+- extendedWaitUntil:
+    visible:
+      id: phrase
+      text: .* ${LAST}
+    timeout: 120000
 - tapOn: ${signIn_submit}
 - extendedWaitUntil:
     visible:

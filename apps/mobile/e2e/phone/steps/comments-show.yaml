@@ -1,0 +1,7 @@
+appId: ink.wolves.whitespace
+---
+- extendedWaitUntil:
+    visible:
+      id: comment-writer
+    timeout: 60000
+- assertVisible: ${POST}

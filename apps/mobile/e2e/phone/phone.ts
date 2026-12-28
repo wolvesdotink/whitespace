@@ -8,7 +8,7 @@ import { test as base, expect, type TestInfo } from "@playwright/test";
 import { startHub, type TestHub } from "@whitespace/crypto/test-hub";
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { text } from "../support/messages";
-import { port, seed } from "./hub.json";
+import { port, seed, web } from "./hub.json";
 
 const APP = "ink.wolves.whitespace";
 /** `TYPE_MASK_CLASS` with `TYPE_MASK_VARIATION` of an `inputType`. */
@@ -16,6 +16,16 @@ const CLASS_AND_VARIATION = 0xfff;
 /** `IME_FLAG_NO_PERSONALIZED_LEARNING` of `imeOptions`. */
 const NO_PERSONALIZED_LEARNING = 0x1000000;
 const run = promisify(execFile);
+
+/**
+ * Maestro starts anew for each step. Its own helper stays on the phone, and
+ * the short run is not worth Java's slow compiler.
+ */
+const maestro = (command: string, ...args: string[]) =>
+  run("maestro", [command, "--no-reinstall-driver", ...args], {
+    maxBuffer: 64 << 20,
+    env: { ...process.env, JAVA_OPTS: "-XX:TieredStopAtLevel=1 -XX:+UseSerialGC" },
+  });
 
 /** What `adb` answers. */
 async function adb(...args: string[]): Promise<string> {
@@ -41,16 +51,22 @@ const exactly = (words: string) => words.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 
 export class Phone {
   private steps = 0;
+  /** What the person gave the app so far. */
+  private readonly given: string[] = [];
 
   constructor(private readonly info: TestInfo) {}
 
   /**
    * Runs `steps/<name>.yaml`. A name in capitals there stands for one of
    * `values`; any other, such as `welcome_create`, for the app's own sentence
-   * `welcome.create`. Then nothing may have a permission of the system that
-   * the flow did not see a person give.
+   * `welcome.create`. Then the app has the permissions that a person gave it,
+   * in this step (`gives`) or before, and no other.
    */
-  async run(name: string, values: Readonly<Record<string, string>> = {}): Promise<void> {
+  async run(
+    name: string,
+    values: Readonly<Record<string, string>> = {},
+    gives: readonly string[] = [],
+  ): Promise<void> {
     const file = join(__dirname, "steps", `${name}.yaml`);
     const names = readFileSync(file, "utf8").matchAll(/\$\{(\w+)\}/g);
     const args = [...new Set([...names].map(([, found = ""]) => found))].flatMap((found) => {
@@ -65,7 +81,7 @@ export class Phone {
     const film = spawn("adb", ["shell", "screenrecord", "--bit-rate", "2M", "/sdcard/film.mp4"]);
     const filmed = new Promise((resolve) => film.once("close", resolve));
     try {
-      await run("maestro", ["test", "--no-ansi", "--test-output-dir", out, ...args, file]);
+      await maestro("test", "--no-ansi", "--test-output-dir", out, ...args, file);
     } catch (error) {
       const said = error instanceof Error && "stdout" in error ? error.stdout : error;
       throw new Error(`The step ${name} failed.\n${said}`);
@@ -75,7 +91,8 @@ export class Phone {
       await filmed;
       await adb("pull", "/sdcard/film.mp4", join(out, "film.mp4")).catch(() => "");
     }
-    expect(await this.permissions(), `${name} gave the app a permission by itself`).toEqual([]);
+    this.given.push(...gives);
+    expect(await this.permissions(), `the permissions after ${name}`).toEqual(this.given);
   }
 
   /** Puts `file` among the videos of the phone's camera, as `name`. */
@@ -93,7 +110,7 @@ export class Phone {
 
   /** What the screen shows, from the top. */
   private async screen(): Promise<View[]> {
-    const { stdout } = await run("maestro", ["hierarchy"], { maxBuffer: 64 << 20 });
+    const { stdout } = await maestro("hierarchy");
     await this.info.attach("the screen", { body: stdout, contentType: "text/plain" });
     const screen: View = JSON.parse(stdout.slice(stdout.indexOf("{")));
     return [...views(screen)];
@@ -131,6 +148,17 @@ export class Phone {
     };
   }
 
+  /**
+   * Types into the field in use, word by word. Maestro takes half a second for
+   * each letter, and a slow phone a whole one for each letter that still waits
+   * once Maestro looks at the screen.
+   */
+  async type(words: string): Promise<void> {
+    if (!/^[a-z ]+$/.test(words)) throw new Error("The phone's shell would read more into it.");
+    const typed = words.split(/(?= )/).map((word) => `input text ${word.replace(" ", "%s")}`);
+    await adb("shell", typed.join("; "));
+  }
+
   /** Sets the size of the system's text, as a person does in the settings. */
   async textSize(scale: number): Promise<void> {
     await adb("shell", "settings", "put", "system", "font_scale", `${scale}`);
@@ -144,11 +172,42 @@ export class Phone {
   /** Android ends the app behind others, as it does to free memory. */
   async endedBehindOthers(): Promise<void> {
     await adb("shell", "input", "keyevent", "KEYCODE_HOME");
+    await this.ended();
+  }
+
+  /** Android ends the app while another one shows. */
+  async ended(): Promise<void> {
     // It ends no app that is still on its way to the back.
     await expect(async () => {
       await adb("shell", "am", "kill", APP);
       expect(await adb("shell", "ps", "-A", "-o", "NAME")).not.toMatch(`${APP}\n`);
     }).toPass({ timeout: 20_000 });
+  }
+
+  /** Ends the app wherever it is, as "Force stop" in the settings does. */
+  async stop(): Promise<void> {
+    await adb("shell", "am", "force-stop", APP);
+  }
+
+  /**
+   * Opens `path` of the web app as another app does with a link. Android asks
+   * the web's server once whether our app may have its links. No server answers
+   * for this address, so the flow says the yes.
+   */
+  async openLink(path: string): Promise<void> {
+    const { host } = new URL(web);
+    await adb("shell", "pm", "set-app-links", "--package", APP, "2", host);
+    const link = ["-a", "android.intent.action.VIEW", "-c", "android.intent.category.BROWSABLE"];
+    await adb("shell", "am", "start", ...link, "-d", `${web}${path}`);
+  }
+
+  /** The files in the app's own folder. */
+  async files(): Promise<string[]> {
+    const all = await adb("shell", "su", "0", "find", `/data/data/${APP}`, "-type", "f");
+    return all
+      .split("\n")
+      .filter((file) => file !== "")
+      .sort();
   }
 
   /** Puts what helps to understand a failure into the report. */
@@ -185,6 +244,7 @@ export const test = base.extend<{ phone: Phone }, { hub: TestHub }>({
     const phone = new Phone(info);
     await phone.textSize(1);
     await use(phone);
+    await phone.stop();
     if (info.status !== info.expectedStatus) await phone.explain();
   },
 });

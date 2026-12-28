@@ -1,0 +1,30 @@
+# Android's button and its gesture both ask before typed words go.
+appId: ink.wolves.whitespace
+---
+- tapOn:
+    id: tab-profile
+- extendedWaitUntil:
+    visible: ${ownProfile_edit}
+    timeout: 30000
+- tapOn: ${ownProfile_edit}
+- tapOn:
+    id: profile-name
+- inputText: ${MORE}
+- hideKeyboard
+- back
+- assertVisible: ${form_leave_title}
+- tapOn: ${form_leave_stay}
+- assertVisible:
+    id: profile-name
+    text: ${TYPED}
+- swipe:
+    start: 0%, 40%
+    end: 60%, 40%
+    duration: 300
+- assertVisible: ${form_leave_title}
+- tapOn: ${form_leave_confirm}
+- extendedWaitUntil:
+    visible:
+      id: profile-header
+    timeout: 20000
+- assertVisible: ${NAME}

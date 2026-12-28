@@ -1,0 +1,5 @@
+appId: ink.wolves.whitespace
+---
+- extendedWaitUntil:
+    visible: ${WORDS}
+    timeout: 45000

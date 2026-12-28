@@ -14,7 +14,9 @@ key=$(WS_TEST_HUB_ROOT_SEED=$(setting seed) "$WS_TEST_HUB_BIN" </dev/null |
   node -p 'JSON.parse(fs.readFileSync(0, "utf8")).hub_root_key')
 export EXPO_PUBLIC_HUB_ROOT_KEY=$key
 EXPO_PUBLIC_HUB_URL="http://127.0.0.1:$(setting port)"
-export EXPO_PUBLIC_WEB_APP_URL=http://localhost EXPO_PUBLIC_HUB_URL EXPO_PUBLIC_MESSAGES=on EXPO_PUBLIC_RECORDINGS=on EXPO_NO_TELEMETRY=1
+EXPO_PUBLIC_WEB_APP_URL=$(setting web)
+export EXPO_PUBLIC_WEB_APP_URL WS_WEB_APP_URL=$EXPO_PUBLIC_WEB_APP_URL
+export EXPO_PUBLIC_HUB_URL EXPO_PUBLIC_MESSAGES=on EXPO_PUBLIC_RECORDINGS=on EXPO_NO_TELEMETRY=1
 
 ANDROID_TARGETS=x86_64-linux-android scripts/build-native.sh android
 # Prebuild writes into package.json.
