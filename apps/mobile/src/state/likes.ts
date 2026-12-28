@@ -6,6 +6,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import { type AccountApi, MAX_LIKES_READ, type Outcome } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
+import { blockedKeys, isBlocked, onceUnblocked } from "./afterBlock";
 import type { Announcer } from "./announcer";
 
 export type LikeState =
@@ -189,6 +190,15 @@ export class LikeStore {
     return this.#read(unread, true);
   }
 
+  /** Reads again what a block of this device refused, and says nothing more of a like it refused. */
+  readonly #afterBlock = (): void => {
+    for (const id of blockedKeys(this.#entries)) {
+      const current = this.get(id);
+      if (current.kind === "ready") this.#set(id, { ...current, problem: null });
+    }
+    void this.retry();
+  };
+
   async #read(postIds: readonly string[], again = false): Promise<void> {
     if (postIds.length === 0) return;
     // A fresh object per read, so an answer only lands on the entry it was
@@ -207,6 +217,7 @@ export class LikeStore {
     await Promise.all(
       batches.map(async (batch) => {
         const answer = await this.#source.read(batch, again);
+        if (isBlocked(answer)) onceUnblocked(this.#afterBlock);
         let changed = false;
         for (const id of batch) {
           if (this.#entries.get(id) !== marks.get(id)) continue;
@@ -295,6 +306,7 @@ export class LikeStore {
       for (const listener of this.#goneListeners) listener(postId);
     } else {
       const { problem } = answer;
+      if (isBlocked(answer)) onceUnblocked(this.#afterBlock);
       // A refusal leaves the hub as it was, and the control shows that. A
       // lost answer leaves it unknown: the control then offers to send the
       // choice again, and shows no heart that claims either.

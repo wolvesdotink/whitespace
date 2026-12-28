@@ -383,6 +383,15 @@ async fn a_code_counts_for_one_organisation_and_one_website(pool: PgPool) {
 
     web.serve("example.org", Ok((200, &code_of_new)));
     check(&site, 2, &new).await.assert_status(StatusCode::OK);
+    // Its owner hears that the website went, and not to whom.
+    let told: Vec<Value> = sqlx::query_scalar(
+        "SELECT payload FROM ws_core.events WHERE topic = 'organisations.website_taken'",
+    )
+    .fetch_all(&site.pool)
+    .await
+    .unwrap();
+    let lost = json!({"organisation": old, "account": hex(&[1; 16])});
+    assert_eq!(told, [lost]);
     get(&site, 1, &new).await.assert_status(StatusCode::OK);
     get(&site, 2, &old)
         .await

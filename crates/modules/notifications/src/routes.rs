@@ -507,6 +507,39 @@ pub enum About {
         /// The organisation's id, 32 lowercase hex digits.
         organisation: String,
     },
+    /// Another organisation showed that it controls the website of an organisation
+    /// that the caller owns. Its page is not public until an owner has the
+    /// website checked again, or another one.
+    WebsiteTaken {
+        /// The id of the caller's organisation, 32 lowercase hex digits.
+        organisation: String,
+    },
+    /// An owner or admin of an organisation took a post of the caller off its
+    /// page. Nothing says who. The caller says where it shows at
+    /// `PUT /posts/{post_id}/pages`.
+    PostOffOrganisation {
+        /// The post's id, 66 lowercase hex digits.
+        post_id: String,
+        /// The organisation's id, 32 lowercase hex digits.
+        organisation: String,
+    },
+    /// An owner or admin of a project took a post of the caller off it. Nothing
+    /// says who. Off a project that is not public it shows nowhere until the
+    /// caller says where.
+    PostOffProject {
+        /// The post's id, 66 lowercase hex digits.
+        post_id: String,
+        /// The project's id, 32 lowercase hex digits.
+        project: String,
+    },
+    /// An owner or admin of a project took a story of the caller off it. Nothing
+    /// says who. The caller alone reads it until it ends.
+    StoryOffProject {
+        /// The story's id, 66 lowercase hex digits.
+        story_id: String,
+        /// The project's id, 32 lowercase hex digits.
+        project: String,
+    },
 }
 
 /// One notification of the caller.
@@ -530,6 +563,13 @@ pub struct NotificationList {
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
+}
+
+/// The two ids that a post or story taken off a page is stored under.
+fn content_and_page(both: &[u8; 49]) -> (String, String) {
+    // 49 bytes always hold 33.
+    let (content, page) = both.split_at_checked(33).unwrap_or_default();
+    (hex(content), hex(page))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -754,6 +794,24 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::VerificationEnded(organisation) => About::VerificationEnded {
             organisation: hex(&organisation),
         },
+        Subject::WebsiteTaken(organisation) => About::WebsiteTaken {
+            organisation: hex(&organisation),
+        },
+        Subject::PostOffOrganisation(both) => {
+            let (post_id, organisation) = content_and_page(&both);
+            About::PostOffOrganisation {
+                post_id,
+                organisation,
+            }
+        }
+        Subject::PostOffProject(both) => {
+            let (post_id, project) = content_and_page(&both);
+            About::PostOffProject { post_id, project }
+        }
+        Subject::StoryOffProject(both) => {
+            let (story_id, project) = content_and_page(&both);
+            About::StoryOffProject { story_id, project }
+        }
     };
     Notification {
         id: stored.seq,
@@ -801,7 +859,8 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `project_removed`, `request_removed`,
 /// `picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
-/// `suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`,
+/// `suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`,
+/// `post_off_organisation`, `post_off_project`, `story_off_project`,
 /// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
 /// `project_owned`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,

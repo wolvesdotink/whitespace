@@ -195,6 +195,20 @@ pub struct EndedCollaborationRequest {
     pub sent_at: i64,
 }
 
+impl EndedCollaborationRequest {
+    /// `request` of the list of the ended ones.
+    pub(crate) fn of(request: Request) -> Self {
+        Self {
+            id: hex(&request.id),
+            account: hex(request.sender.as_bytes()),
+            is_organisation: List::Ended.other_is_organisation(&request),
+            title: request.title,
+            brief: request.brief,
+            sent_at: request.sent_at.unix_timestamp(),
+        }
+    }
+}
+
 /// One page of requests that ended, the last one sent first.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct EndedCollaborationRequestPage {
@@ -492,14 +506,7 @@ async fn list_ended_requests(
     signed: SignedRequest,
 ) -> Result<Json<EndedCollaborationRequestPage>, Failure> {
     let page = page(&state, &signed, List::Ended).await?;
-    let requests = page.items.into_iter().map(|r| EndedCollaborationRequest {
-        id: hex(&r.id),
-        account: hex(r.sender.as_bytes()),
-        is_organisation: List::Ended.other_is_organisation(&r),
-        title: r.title,
-        brief: r.brief,
-        sent_at: r.sent_at.unix_timestamp(),
-    });
+    let requests = page.items.into_iter().map(EndedCollaborationRequest::of);
     Ok(Json(EndedCollaborationRequestPage {
         requests: requests.collect(),
         next_cursor: page.next,

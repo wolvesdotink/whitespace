@@ -80,7 +80,8 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, ContentCases, Event, KeyDirectory, LookupError,
     ManifestReleased, ManifestUse, PageKind, Pages, ProjectPlaces, ProjectsOpen, SignedRequest,
-    Standing, StoryEnded, StoryMentionChanged, acting_account, acts_for_none, acts_in,
+    Standing, StoryEnded, StoryMentionChanged, TakenOffPage, acting_account, acts_for_none,
+    acts_in, hex,
 };
 use ws_protocol::limits::STORY_LIFETIME_SECS;
 use ws_protocol::post::SignedPublication;
@@ -211,7 +212,8 @@ fn projects(state: &AppState) -> Result<(&dyn Pages, &dyn ProjectPlaces), Failur
 /// Takes the story `story_id` off `project`, of which the account that `signed`
 /// acts for, the caller's or an organisation's they act for there
 /// ([`acts_in`]), is the owner or an admin. Then its author alone reads it. Changes nothing if
-/// it is not there.
+/// it is not there. The author hears of it, unless they did it. That
+/// a decision withholds the story changes nothing: they may not know of it.
 ///
 /// # Errors
 ///
@@ -248,14 +250,30 @@ pub(crate) async fn take_off(
     {
         return Err(page_not_found());
     }
-    sqlx::query(
+    let taken: Option<(Vec<u8>, bool)> = sqlx::query_as(
         "UPDATE stories.stories SET taken_off = true
-         WHERE story_id = $1 AND project = $2 AND NOT deleted",
+         WHERE story_id = $1 AND project = $2 AND NOT deleted AND NOT taken_off
+         RETURNING account, author_deleted OR kept",
     )
     .bind(&story_id.to_bytes()[..])
     .bind(&project.as_bytes()[..])
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
+    // One that only a case keeps, after its end or its deletion, is gone to them.
+    if let Some((author, false)) = taken
+        && ![&caller, &account]
+            .iter()
+            .any(|by| by.as_bytes()[..] == author[..])
+    {
+        let event = TakenOffPage {
+            content_id: story_id.to_text(),
+            is_story: true,
+            account: hex(&author),
+            page: hex(project.as_bytes()),
+            of: PageKind::Project,
+        };
+        publish_event(&mut tx, &event).await?;
+    }
     tx.commit().await?;
     Ok(())
 }

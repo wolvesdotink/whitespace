@@ -7,8 +7,8 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, Area, BlockCheck, PageKind, PageStanding, Pages,
-    PlaceToPublish, ProjectsOpen, Reader, SignedRequest, Standing, Topic, acting_account,
-    acts_for_none, acts_in, lock_projects_to_publish, read_as_member,
+    PlaceToPublish, ProjectsOpen, Reader, SignedRequest, Standing, TakenOffPage, Topic,
+    acting_account, acts_for_none, acts_in, hex, lock_projects_to_publish, publish, read_as_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -740,7 +740,9 @@ pub(super) async fn lock_new(
 /// is an admin of, and changes nothing if it is not there. So does the caller
 /// off a project of the organisation that they act for there ([`acts_in`]).
 /// Off a private project, or one its author left while it was private, it shows
-/// nowhere: only its author makes it public.
+/// nowhere: only its author makes it public. Its author hears of it, unless they
+/// did it. That a decision withholds the post changes nothing: they may not know
+/// of it.
 ///
 /// Locks as [`place`], but the post's row last, and with the caller's standing
 /// that of the organisation they act for.
@@ -769,6 +771,11 @@ pub(crate) async fn detach(
         manages = roles.holds_role(&mut tx, &caller, page, role).await?
             && roles.acts_for(&mut tx, &caller, page, role).await?;
     }
+    let of = if manages {
+        PageKind::Organisation
+    } else {
+        PageKind::Project
+    };
     let mut private = false;
     if let (false, Some(pages), Some(projects)) = (
         manages,
@@ -785,19 +792,36 @@ pub(crate) async fn detach(
     if !manages {
         return Err(page_not_found());
     }
-    sqlx::query(
+    let taken: Option<(Vec<u8>, bool)> = sqlx::query_as(
         "UPDATE posts.posts
          SET organisation = CASE WHEN organisation = $2 OR $3 OR author_left AND project = $2
                                  THEN NULL ELSE organisation END,
              project = CASE WHEN project = $2 THEN NULL ELSE project END,
              on_timeline = on_timeline AND NOT ($3 OR author_left AND project IS NOT DISTINCT FROM $2)
-         WHERE post_id = $1 AND (organisation = $2 OR project = $2)",
+         WHERE post_id = $1 AND (organisation = $2 OR project = $2)
+         RETURNING account, delete_on_lift",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&page.as_bytes()[..])
     .bind(private)
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
+    // One that its author deleted and a case keeps is gone to them.
+    if let Some((author, false)) = taken
+        && ![&caller, &member]
+            .iter()
+            .any(|by| by.as_bytes()[..] == author[..])
+    {
+        let event = TakenOffPage {
+            content_id: post_id.to_text(),
+            is_story: false,
+            account: hex(&author),
+            page: hex(page.as_bytes()),
+            of,
+        };
+        let published = publish(&mut tx, &event).await;
+        published.map_err(|_| Failure::Internal("publishing an event failed"))?;
+    }
     tx.commit().await?;
     Ok(())
 }

@@ -3503,6 +3503,108 @@ async fn a_page_takes_a_post_off_and_only_its_author_makes_it_public(pool: PgPoo
     assert_eq!(setup.send(get(&read)).await.status, StatusCode::OK);
 }
 
+/// The page, and not who did it. An organisation hears of its own in its list,
+/// which shows an editor no project.
+#[sqlx::test(migrations = false)]
+async fn an_author_hears_that_somebody_else_took_what_they_published_off_a_page(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let (author, editor) = (setup.device().await, setup.device().await);
+    let (org, project) = (with_account(&site).await, project(&site, "02").await);
+    let (org_id, project_path) = (id(&org), format!("/projects/{project}"));
+    for (who, role) in [(&author, "member"), (&editor, "editor")] {
+        join(setup, owner, who, &path(&org), role).await;
+        join(setup, owner, who, &project_path, "contributor").await;
+    }
+    let database = site.setup.state.pool();
+    run(database, PUBLIC).await;
+    // The newest first, without what else happened.
+    let hear = async |by: &Device, list: &str| {
+        site.run_outbox().await;
+        let told = site.own(by, list).await["notifications"].clone();
+        let told = told.as_array().cloned().unwrap_or_default().into_iter();
+        let told = told.map(|entry| entry["about"].clone());
+        let off = told.filter(|about| about["kind"].to_string().contains("_off_"));
+        off.collect::<Vec<_>>()
+    };
+    let take_off = async |by: &Device, content: &str, page: &str| {
+        let off = format!("{content}/pages/{page}");
+        worked(&setup.call(by, "DELETE", &off).await);
+    };
+    let post = post_of(setup, &author, &author).await;
+    let at_post = format!("/posts/{post}");
+    let both = [Some(&*org_id), Some(&*project)];
+    place(setup, &author, &post, both, true).await;
+    take_off(owner, &at_post, &org_id).await;
+    let off_org = json!({"kind": "post_off_organisation", "post_id": post,
+                         "organisation": org_id});
+    let off_project = json!({"kind": "post_off_project", "post_id": post, "project": project});
+    let one = std::slice::from_ref(&off_org);
+    assert_eq!(hear(&author, NOTIFICATIONS).await, one);
+    take_off(owner, &at_post, &project).await;
+    let two = [off_project.clone(), off_org.clone()];
+    assert_eq!(hear(&author, NOTIFICATIONS).await, two);
+
+    // Once more moves it up, and one that is not there says nothing.
+    run(
+        database,
+        "UPDATE notifications.notifications SET made_at = 0",
+    )
+    .await;
+    take_off(owner, &at_post, &project).await;
+    assert_eq!(hear(&author, NOTIFICATIONS).await, two);
+    place(setup, &author, &post, both, true).await;
+    take_off(owner, &at_post, &org_id).await;
+    let told = [off_org, off_project];
+    assert_eq!(hear(&author, NOTIFICATIONS).await, told);
+
+    // So does one that a decision withholds, of which they may not know, but not
+    // one they deleted, which a case keeps.
+    for (kept, heard) in [
+        ("UPDATE posts.posts SET withheld_by = account", 1),
+        (
+            "UPDATE posts.posts SET delete_on_lift = true,
+             project = (SELECT id FROM projects.projects)",
+            0,
+        ),
+    ] {
+        run(database, "DELETE FROM notifications.notifications").await;
+        run(database, kept).await;
+        take_off(owner, &at_post, &project).await;
+        assert_eq!(hear(&author, NOTIFICATIONS).await, told[1..][..heard]);
+    }
+    // Nor does anybody hear of what they did themselves.
+    let own = post_of(setup, owner, owner).await;
+    place(setup, owner, &own, both, true).await;
+    take_off(owner, &format!("/posts/{own}"), &org_id).await;
+    let (sent, story) = story_in(setup, (owner, owner), &project, "Moss.").await;
+    worked(&sent);
+    take_off(owner, &format!("/stories/{story}"), &project).await;
+    assert_eq!(hear(&author, NOTIFICATIONS).await, [""; 0]);
+    assert_eq!(hear(owner, NOTIFICATIONS).await, [""; 0]);
+
+    let (sent, story) = story_in(setup, (&author, &author), &project, "Fern.").await;
+    worked(&sent);
+    take_off(owner, &format!("/stories/{story}"), &project).await;
+    let off = json!({"kind": "story_off_project", "story_id": story, "project": project});
+    assert_eq!(hear(&author, NOTIFICATIONS).await, [off]);
+    run(database, "DELETE FROM notifications.notifications").await;
+    take_off(owner, &format!("/stories/{story}"), &project).await;
+    assert_eq!(hear(&author, NOTIFICATIONS).await, [""; 0]);
+
+    let to_org = invited(setup, owner, &org, &project_path, "contributor").await;
+    let accept = as_org(&format!("{to_org}/accept"), &org);
+    worked(&setup.call(owner, "POST", &accept).await);
+    let voiced = post_by(setup, &org, &org, "Moss of ours.");
+    worked(&put(setup, owner, &at(&voiced, [None, Some(&project)])).await);
+    take_off(owner, &voiced.0, &project).await;
+    let list = as_org(NOTIFICATIONS, &org);
+    let post_id = voiced.0.replace("/posts/", "");
+    let off = json!({"kind": "post_off_project", "post_id": post_id, "project": project});
+    assert_eq!(hear(owner, &list).await, [off]);
+    assert_eq!(hear(&editor, &list).await, [""; 0]);
+}
+
 /// Who reads each post of the list at `path`, as it tells `by`.
 async fn readers(site: &Site, by: &Device, path: &str) -> Vec<Value> {
     let list = site.own(by, path).await;

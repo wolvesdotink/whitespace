@@ -3,16 +3,17 @@
 //! [`PostDeleted`] lives here, like [`AccountDeleted`](crate::AccountDeleted),
 //! so that a module that keeps records about posts, such as the likes of
 //! the social module, can subscribe to it without depending on the posts
-//! module, [`StoryEnded`] for the same of a story, [`PostCollected`] and
-//! [`StoryMentionChanged`] so that the notifications module tells an author of a
-//! collection and follows whom a story mentions, and [`ManifestReleased`]
+//! module, [`StoryEnded`] for the same of a story, [`PostCollected`],
+//! [`TakenOffPage`] and [`StoryMentionChanged`] so that the notifications module
+//! tells an author of a collection and of a page that took something off, and
+//! follows whom a story mentions, and [`ManifestReleased`]
 //! so that the media module learns what the posts and the stories module gave
 //! up.
 
 use serde::{Deserialize, Serialize};
 use ws_protocol::{AccountId, ContentId};
 
-use crate::Event;
+use crate::{Event, PageKind};
 
 /// `posts.post_deleted`: `account` deleted its post `post_id`. The post id
 /// is never published again.
@@ -64,6 +65,36 @@ pub struct PostCollected {
 
 impl Event for PostCollected {
     const TOPIC: &'static str = "posts.post_collected";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
+/// `posts.taken_off_page`: an owner or admin of `page` took the post or story
+/// `content_id` of `account` off it.
+///
+/// The posts and the stories module publish it in the transaction that does so.
+/// They publish none if the author did it and none for the deletion of a page. It
+/// does not say who did it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakenOffPage {
+    /// The id of the post or story, as 66 lowercase hex digits.
+    pub content_id: String,
+    /// Whether it is a story.
+    pub is_story: bool,
+    /// The account of its author, as 32 lowercase hex digits.
+    pub account: String,
+    /// The page, as 32 lowercase hex digits.
+    pub page: String,
+    /// What the page is of.
+    pub of: PageKind,
+}
+
+impl Event for TakenOffPage {
+    const TOPIC: &'static str = "posts.taken_off_page";
 
     fn accounts(&self) -> Vec<AccountId> {
         crate::usage::parse_account(&self.account)

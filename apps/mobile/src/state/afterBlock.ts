@@ -1,4 +1,5 @@
 import type { Outcome } from "../session/controller";
+import type { Problem } from "../session/problems";
 
 /** What a block of this device refused, each as what asks for it again. */
 const refused = new Set<() => void>();
@@ -18,6 +19,15 @@ export function unblocked(): void {
   const all = [...refused];
   refused.clear();
   for (const again of all) again();
+}
+
+/** The keys of `entries` that say this device is blocked, in place of a state or under one. */
+export function blockedKeys(
+  entries: ReadonlyMap<string, { readonly kind: string; readonly problem?: Problem | null }>,
+): string[] {
+  return [...entries].flatMap(([key, { problem }]) =>
+    problem?.kind === "device_paused" ? [key] : [],
+  );
 }
 
 /** With the session its reads end. */

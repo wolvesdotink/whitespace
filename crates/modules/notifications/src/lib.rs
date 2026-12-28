@@ -71,7 +71,11 @@
 //! from [`ws_core::OrganisationKeyChanged`], which also wakes its devices.
 //! [`About::WebsiteUnproven`] and [`About::VerificationEnded`] say that the
 //! website of an organisation the account owns does not hold its code any
-//! more, from [`ws_core::WebsiteUnproven`].
+//! more, from [`ws_core::WebsiteUnproven`], and [`About::WebsiteTaken`] that
+//! another organisation has it now, from [`ws_core::WebsiteTaken`].
+//! [`About::PostOffOrganisation`], [`About::PostOffProject`] and
+//! [`About::StoryOffProject`] say that somebody else took a post or story of the
+//! account off a page, from [`ws_core::TakenOffPage`].
 //! [`About::CommentNotPublished`] and [`About::AppealDecided`] say what became
 //! of a comment of the account, from [`ws_core::CommentDecided`]. The list
 //! leaves out one whose comment, follow, invitation, ownership or
@@ -144,8 +148,8 @@ use ws_core::{
     PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved,
     ProjectAnnounced, ProjectNamed, ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved,
     RemovalFell, ReportDecided, RequestRemoved, ShareOffered, StoryEnded, StoryMentionChanged,
-    StoryRemoved, Subscription, SupportReceived, SupportWentBack, SuspensionEnded, Task,
-    WebsiteUnproven,
+    StoryRemoved, Subscription, SupportReceived, SupportWentBack, SuspensionEnded, TakenOffPage,
+    Task, WebsiteTaken, WebsiteUnproven,
 };
 
 pub use messages::{MessageChoice, MessageTargets};
@@ -398,6 +402,11 @@ impl Module for Notifications {
                 "a share that waits for a yes",
                 include_str!("../migrations/0048_share_offered.sql"),
             ),
+            Migration::new(
+                49,
+                "a website, a post or a story that was taken",
+                include_str!("../migrations/0049_taken.sql"),
+            ),
         ]
     }
 
@@ -444,6 +453,8 @@ impl Module for Notifications {
             events::notify::<FormerOwnerLogin>("notify_former_owner_login"),
             events::notify::<CollaborationChanged>("notify_collaboration"),
             events::notify::<WebsiteUnproven>("notify_website_unproven"),
+            events::notify::<WebsiteTaken>("notify_website_taken"),
+            events::notify::<TakenOffPage>("notify_taken_off_page"),
             events::follow_mention::<StoryMentionChanged>("follow_mention"),
             events::follow_mention::<StoryEnded>("end_mention"),
             events::wake_on_changed_keys(),

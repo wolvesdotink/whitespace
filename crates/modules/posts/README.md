@@ -207,11 +207,17 @@ A post starts where its publication says, or on its author's timeline and nowher
 | Who | Can |
 |---|---|
 | The author | Say where it shows, at any time: `PUT /posts/{post_id}/pages`. To add a page they must be a member then, whatever their role: of an organisation whose page everyone reads, or of a project that is not archived. A page the post is on already stays, also after they left it or while it is not public, unless it ends meanwhile |
-| An owner or admin of the page, also through an organisation | Take it off that page: `DELETE /posts/{post_id}/pages/{page}`. It stays where else it shows. Off a project that is not public it shows nowhere, until its author says so |
+| An owner or admin of the page, also through an organisation | Take it off that page: `DELETE /posts/{post_id}/pages/{page}`. It stays where else it shows. Off a project that is not public it shows nowhere, until its author says so. The author [hears of it](#hearing-of-a-post-taken-off) |
 | Any other member, an editor included | Neither |
 | A moderator | Remove the post or the page, which leaves the columns as they are |
 
 Both roles are asked again in the transaction that writes, under the lock of the page's row. The row keeps the author's latest request, which the export shows them.
+
+### Hearing of a post taken off
+
+Whoever takes a post off a page publishes `posts.taken_off_page` (`ws_core::TakenOffPage`) in the same transaction, and the notifications module tells the author. It names the page and not who did it. The author gets nothing for what they took off themselves, or an organisation for what somebody did for it, nor for a post they deleted that a case still keeps. The deletion of a page tells nobody. The stories module publishes the same for [a story in a project](../stories/README.md#a-story-in-a-project). Rejected: no notice for a withheld post, whose absence would tell of a removal that an authority keeps silent. Rejected: naming who did it, which sets members against each other over what the page decided. Rejected: a notice from the deletion of a page, one for each post in it.
+
+### The voice of an organisation
 
 A post in the voice of an organisation is attached to no organisation. It stands in a project that the organisation is a member of, and its owners and admins put it there and take it out, as they act for it in all of the project. So does an editor whom it named for this project; every other editor publishes on its page alone. The hub does not keep who placed it later, because they may delete their account while the post stays. Who published it is known to its owners and admins (`GET /posts/{post_id}/publisher`), also when the publication named the project. Rejected: every editor, who would learn that a private project exists.
 

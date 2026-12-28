@@ -100,9 +100,16 @@ const LOGIN_OPEN: &str = "organisation_login_open";
 /// its author can leave the collection, and no other account causes one.
 const COLLECTED: &str = "post_collected";
 
+/// The kinds of a post or story that was taken off a project. An organisation's
+/// list has them for its owners and admins alone.
+const POST_OFF_PROJECT: &str = "post_off_project";
+const STORY_OFF_PROJECT: &str = "story_off_project";
+
 /// The kinds under the bound for decisions that a list leaves out once what
-/// they say has ended.
-const ENDING: [&str; 23] = [
+/// they say has ended, or for whoever may not read of it.
+const ENDING: [&str; 25] = [
+    POST_OFF_PROJECT,
+    STORY_OFF_PROJECT,
     ANNOUNCED,
     PART_EXPECTED,
     PROJECT_NAMED,
@@ -296,6 +303,18 @@ pub(crate) enum Subject {
     /// The verification of the organisation with this id, which the account
     /// owned then, ended because the code was gone.
     VerificationEnded([u8; 16]),
+    /// Another organisation took over the website of the organisation with this
+    /// id, which the account owned then.
+    WebsiteTaken([u8; 16]),
+    /// The account's post with this id was taken off the organisation whose id
+    /// follows it.
+    PostOffOrganisation([u8; 49]),
+    /// The account's post with this id was taken off the project whose id
+    /// follows it.
+    PostOffProject([u8; 49]),
+    /// The account's story with this id was taken off the project whose id
+    /// follows it.
+    StoryOffProject([u8; 49]),
 }
 
 impl Subject {
@@ -364,6 +383,10 @@ impl Subject {
             Self::ThreadOffered(_) => "thread_offered",
             Self::WebsiteUnproven(_) => "website_unproven",
             Self::VerificationEnded(_) => "verification_ended",
+            Self::WebsiteTaken(_) => "website_taken",
+            Self::PostOffOrganisation(_) => "post_off_organisation",
+            Self::PostOffProject(_) => POST_OFF_PROJECT,
+            Self::StoryOffProject(_) => STORY_OFF_PROJECT,
         }
     }
 
@@ -427,11 +450,15 @@ impl Subject {
             | Self::PartGone(id)
             | Self::ThreadOffered(id)
             | Self::WebsiteUnproven(id)
-            | Self::VerificationEnded(id) => id,
+            | Self::VerificationEnded(id)
+            | Self::WebsiteTaken(id) => id,
             Self::PostCommented(id)
             | Self::PostCollected(id)
             | Self::CommentDecided(id)
             | Self::StoryMentioned(id) => id,
+            Self::PostOffOrganisation(id)
+            | Self::PostOffProject(id)
+            | Self::StoryOffProject(id) => id,
         }
     }
 
@@ -504,6 +531,17 @@ impl Subject {
             "thread_offered" => Self::ThreadOffered,
             "website_unproven" => Self::WebsiteUnproven,
             "verification_ended" => Self::VerificationEnded,
+            "website_taken" => Self::WebsiteTaken,
+            "post_off_organisation" | POST_OFF_PROJECT | STORY_OFF_PROJECT => {
+                let make = match kind {
+                    POST_OFF_PROJECT => Self::PostOffProject,
+                    STORY_OFF_PROJECT => Self::StoryOffProject,
+                    _ => Self::PostOffOrganisation,
+                };
+                return <[u8; 49]>::try_from(id)
+                    .map(make)
+                    .map_err(|_| Failure::Internal("a stored pair of ids is not 49 bytes"));
+            }
             "post_commented" | COLLECTED | "comment_decided" | MENTIONED => {
                 let make = match kind {
                     "post_commented" => Self::PostCommented,
@@ -549,7 +587,8 @@ fn stored(rows: Vec<Row>) -> Result<Vec<Stored>, Failure> {
 /// moves the one of a post up for a later comment or collection, the one of a comment for
 /// the decision of its appeal, the one of a project that is announced
 /// again after its owner called it off, the one of an organisation when
-/// another new device gets a key or its website lacks the code again, the one of
+/// another new device gets a key or its website lacks the code or is taken over
+/// again, the one of a post that is taken off the same page again, the one of
 /// a share that waits for a yes once more, and those
 /// of a request for later terms and signatures, or when the account is added to
 /// its thread again. Then removes what is beyond the bounds, [`ACTIVITY_KEPT`] and
@@ -634,7 +673,8 @@ async fn add_on(
                           'objection_decided',
                           'month_over', 'month_not_charged', 'partnership_ended',
                           'part_gone',
-                          'website_unproven', 'verification_ended',
+                          'website_unproven', 'verification_ended', 'website_taken',
+                          'post_off_organisation', 'post_off_project',
                           'organisation_key_changed', 'organisation_key_replaced')
              AND n.made_at < $5",
     )

@@ -3,7 +3,9 @@
 // in place of the hub.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen } from "expo-router/testing-library";
+import { type Href, router } from "expo-router";
+import { act, fireEvent, screen } from "expo-router/testing-library";
+import { Alert, Share } from "react-native";
 import OpenReportRoute from "../app/report-content";
 import { namedBy } from "../report/openReport";
 import { problem } from "../testing/fakeHub";
@@ -50,8 +52,9 @@ function hub(...answers: (Answer | Promise<Answer>)[]) {
 
 const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
 
-async function open(url = "/report-content") {
-  await renderScreens(memoryApi().api, { "report-content": OpenReportRoute }, url);
+async function open(url: Href = "/report-content") {
+  await renderScreens(memoryApi().api, { "report-content": OpenReportRoute }, "/explore");
+  await act(async () => router.push(url));
   // A real answer's body needs real timers to arrive.
   jest.useRealTimers();
 }
@@ -118,6 +121,27 @@ it("gives the code only from the hub's answer, and repeats a lost report as the 
   await press(en["common.tryAgain"]);
   expect(await screen.findByText("0123 4567 89ab cdef 0123 4567 89ab cdef")).toBeOnTheScreen();
   expect(screen.getByText(en["openReport.keep"])).toBeOnTheScreen();
+  // Until the code went somewhere else, "Back" asks first.
+  const share = jest.spyOn(Share, "share").mockResolvedValueOnce({
+    action: Share.dismissedAction,
+    activityType: undefined,
+  });
+  await press(en["openReport.shareCode"]);
+  await press(en["common.back"]);
+  expect(await screen.findByText(en["openReport.leave"])).toBeOnTheScreen();
+  await press(en["form.leave.stay"]);
+  // So does a phone's own way back, which leaves the page.
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  await act(async () => router.back());
+  expect(alert.mock.lastCall?.[1]).toBe(en["openReport.leave"]);
+  share.mockResolvedValueOnce({
+    action: Share.sharedAction,
+    activityType: undefined,
+  });
+  await press(en["openReport.shareCode"]);
+  expect(share).toHaveBeenCalledWith({ message: "0123 4567 89ab cdef 0123 4567 89ab cdef" });
+  await press(en["common.back"]);
+  expect(await screen.findByLabelText(en["openReport.address"])).toBeOnTheScreen();
   const [, first, ...repeats] = sent;
   expect(first?.url).toBe("https://hub.example/moderation/open-reports");
   const account = "5".repeat(32);
