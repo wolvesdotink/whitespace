@@ -611,6 +611,8 @@ Verifying, with the root key the verifier expects to be replaced, the account an
 5. The hub clock is more than 86400 seconds plus the skew after signed at: `expired`. So an envelope that a device kept and the person gave up cannot take effect later. It is more than 300 seconds before signed at: `not_yet_valid`. A change dated after C would verify for nobody.
 6. It records the envelope and the time C by the hub clock, makes the new root key the account's, writes down the revocations that are due, records the change as the revocation, at R = C, of every device key that does not go on and has none yet, and drops the other waiting ones.
 
+A person with openers sends their next list with the change, and the hub checks and records it in the same step (section 21.6).
+
 The change takes effect at C, with no delay. A key revoked before keeps its first revocation and its R (section 9.4). The hub MUST keep every change until it deletes the account.
 
 **What follows.**
@@ -643,7 +645,7 @@ A device key is new until the hub clock is 1209600 seconds (14 days) or more aft
   - It is new, and the target is new and was recorded before it: `device_too_new`. Of two keys recorded in the same second, the one with the smaller key id counts as recorded before.
   - It is new otherwise: the hub keeps the revocation as waiting. The target is **paused** from then on, and the revocation is due when the asking device stops being new. If one waits for the target already, nothing changes.
 - **Only a root key change lifts a pause.** Nothing that happens to the asking device ends the waiting revocation: no sign-out, no pause and no revocation. A device that is blocked while it is new therefore never acts again, unless a root key change keeps it. The hub let only a device that signed in before it ask, or one that is not new, so the block is final before the blocked device stops being new. A paused device MAY sign out.
-- **A paused device key.** The hub MUST refuse every request it signs with `device_paused`, except a root key change and the read of its own account's keys, and does so in the atomic step of section 11. It is not revoked: the directory goes on answering that it acts for the account, and the hub tells nobody else of the pause. An owner or admin of an organisation that the person publishes for can infer it, because the hub leaves a paused device out of the list of those that can receive a key (section 20.3). Content that the key signed and another device of the account sends counts until the revocation is due, and the hub MUST NOT take it from then on, as if the revocation were recorded at the due time. The hub does not refuse it before: the other device could sign the same content itself, so a refusal would stop nobody.
+- **A paused device key.** The hub MUST refuse every request it signs with `device_paused`, except a root key change and the reads of its own account's keys and openers (section 21), and does so in the atomic step of section 11. It is not revoked: the directory goes on answering that it acts for the account, and the hub tells nobody else of the pause. An owner or admin of an organisation that the person publishes for can infer it, because the hub leaves a paused device out of the list of those that can receive a key (section 20.3). Content that the key signed and another device of the account sends counts until the revocation is due, and the hub MUST NOT take it from then on, as if the revocation were recorded at the due time. The hub does not refuse it before: the other device could sign the same content itself, so a refusal would stop nobody.
 - **A due revocation holds at once.** From the time it is due, its target counts as revoked in every atomic step: that of a request, an enrolment, a revocation, a root key change and a deletion. The step compares the due time with its own reading of the hub clock and MUST NOT rely on a background task having run. The task only writes the revocation down, with R the time it does so. A step that would itself record something about the target does the same first.
 
 **The list of the account's device keys.** `GET /identity/accounts/{account}/keys` answers, for each device key that no root key change ended: the key id, when the hub recorded it, until when it is new, when it was revoked, and, if it is paused, when the revocation is due. Only a device key of the account can ask for it: the hub shows the whole of it, with when each device signed in and which one is paused, to nobody else. The key standings of the directory name an account's keys too, with certificates whose time the device set, and an owner or admin of an organisation that the person publishes for reads when those that can receive a key were recorded (section 20.3). The hub refuses every other device with `wrong_account`, whether or not the account exists. It is in the order of recording, then of key id, in pages of at most 1024 keys and 200 KB. A request for the next page names the last key id of the one before. A key recorded in the second in which a page ends can be missing from that read. So a device reads from the first page each time and finds the key at the next read, and a root key change ends a key it does not list. It holds no certificates and no revocations: whoever needs one reads the key standing answer of that one key from the directory. A thief can add 10 devices an hour, 3360 in 14 days. That makes 4 pages, where the certificates would take 30 MB or more. The hub needs no further limit at enrolment, because no device reads what a certificate holds unless the person keeps that device.
@@ -1235,7 +1237,7 @@ Decision: a type of its own, with the fields of a change. Rejected alternatives:
 
 ## 21. Openers
 
-[Decision 0016](../decisions/0016-sign-in.md) replaces the recovery phrase of section 6.1 with passkeys and key files. This section defines what a hub stores for them and what a device checks. Nothing uses it yet, and sections 6.1 to 6.5 hold until the app drops the phrase.
+[Decision 0016](../decisions/0016-sign-in.md) replaces the recovery phrase of section 6.1 with passkeys and key files. This section defines what a hub stores for them and what a device checks. No app uses it yet, and sections 6.1 to 6.5 hold until the app drops the phrase.
 
 The **root secret** is the 32-byte FIPS 204 seed of a person's root key. The hub keeps it sealed, once for each **opener** of the account, and can open none of the copies. An organisation has no openers: its root key is passed on by section 20.
 
@@ -1341,7 +1343,13 @@ A new device (section 9.7) may add openers and nothing else. The hub MUST refuse
 
 The hub MUST take shares from a new device only for the entries that are new. Without these rules a stolen passkey locks the owner out on the first day: by a removal, a false tag, a share that does not open, or a full list. Rejected alternative: a limit for each device. A thief passes it with more devices.
 
-**What a thief with a stolen passkey can still do on the first day:** hold the root secret and read the backups with it, enrol devices, pause older ones, and add openers up to that limit under names and days of their choice. So the hub MUST keep the day on which it took each entry and the device that sent it, and the app shows these beside the name and the day that the maker chose.
+From every device the hub takes a list only with a share for each entry that is new in it. Each share names the account, its root key and an opener of the list. Whether a share opens, the hub cannot see.
+
+The hub MUST take an opener into one account only. Otherwise a key file that somebody put into two accounts opens one of them, and nobody can say why it does not open the other.
+
+**A root key change takes the openers along.** The request with the change (section 9.6) carries the first list of the new root key and a share for every entry in it. The hub MUST record both in the same step, and MUST refuse a change without them for an account that has a list: nobody could sign in with an opener afterwards. If no opener stays, the list is empty.
+
+**What a thief with a stolen passkey can still do on the first day:** hold the root secret and read the backups with it, enrol devices, pause older ones, and add openers up to that limit under names and days of their choice. So the hub MUST keep the day on which it took each entry and the device that sent it, and the app shows these beside the name and the day that the maker chose. An entry that stays keeps both, also in the list of a new root key.
 
 A name can consist of spaces or of characters that nobody sees. Parsing takes it, because which characters those are changes with each version of Unicode. The app refuses such a name when it makes an entry, and shows "without a name" when it reads one.
 
@@ -1371,6 +1379,8 @@ A request ends after 7 days, for the hub and for the devices, because whoever ag
 - Keep copies that it should have deleted, of openers that were removed and of earlier root secrets. It can open none. But whoever gets such an opener later, a passkey from an old computer for example, gets with the hub's help the root secret of that time. With it they read the backups of that time, and together with the hub they can make the false change above.
 - Break the rules of section 21.6, which it alone enforces. A device still shows every entry before it signs.
 - Give out the state from before an account was deleted.
-- Choose the account, if a person put one key file into two accounts at the same hub. Both are theirs.
+- Take one key file into two accounts of a person, against the rule of section 21.6, and choose between them. Both are theirs.
+
+Anybody who knows the hash of an opener's public key gets the answer of section 21.5: the account, the copy, which they cannot open, and the whole list with the names, days and credential ids of its openers. The hash comes from the opener's secret, and the hub, whoever reads its database and the account's devices know it.
 
 What a hub sees: how many openers an account has, their kinds, names, days and credential ids, and when each is used to sign in.

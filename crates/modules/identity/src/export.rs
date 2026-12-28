@@ -8,12 +8,12 @@ use ws_protocol::{AccountId, KeyId};
 
 use crate::error::Failure;
 use crate::sharing::SharedKeyKind;
-use crate::store::{self, Device};
+use crate::store::{self, Device, openers};
 use crate::text;
 
 /// Writes what the hub records about the account's keys: the account with
 /// its root key, its suspensions, its root key changes, those it made for an
-/// organisation, its backup key, the terms the person accepted, each device key with its certificate, its
+/// organisation, its backup key, its openers, the terms the person accepted, each device key with its certificate, its
 /// revocation, the one that waits, its receiving key and what was shared with
 /// it, and the replay records of its keys. The format is in the crate README.
 pub(crate) struct IdentityExport;
@@ -108,6 +108,20 @@ async fn write(
     {
         let record = json!({"statement": text::base64(&statement)});
         sink.record("backup_key", &record).await?;
+    }
+
+    if let Some(list) = openers::list(conn, account).await.map_err(export_error)? {
+        let record = json!({"list": text::base64(&list)});
+        sink.record("openers", &record).await?;
+    }
+    for note in openers::taken(conn, account).await.map_err(export_error)? {
+        let record = json!({
+            "opener": text::hex(&note.opener),
+            "taken_on": note.taken_on,
+            "taken_by": text::hex(&note.taken_by),
+            "first_opened_on": note.first_opened_on,
+        });
+        sink.record("opener", &record).await?;
     }
 
     if let Some((version, body, minimum_age, accepted_at, request_body, signature)) =

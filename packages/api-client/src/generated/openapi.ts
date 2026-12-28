@@ -1569,6 +1569,10 @@ export interface paths {
          *     with its changes from the key directory, signed, whatever this route
          *     answered.
          *
+         *     An account with openers brings them along: the first list that the new root
+         *     key signs, and that key sealed to every opener in it (section 21 of the
+         *     identity protocol). An entry that stays keeps what the hub noted of it.
+         *
          *     Signed by a device key of the account that the change keeps and that is
          *     not new. After a lost answer the app sends the same change in a new
          *     request. If the hub recorded it, it answers 200 with the time it did, also
@@ -1684,6 +1688,84 @@ export interface paths {
          *     account ends, and a share of the voice key also until that key is replaced.
          */
         put: operations["put_key_share"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/opener-lookups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find the account of an opener.
+         * @description For a device that signs in with a passkey or a key file (section 21.5 of the
+         *     identity protocol). It gets the copy of the root key that only this opener
+         *     opens, and the whole list, which is not sealed: whoever knows the hash reads
+         *     the names, days and credential ids of all openers of the account. The hash
+         *     is in the body, so that no log of addresses holds it.
+         *
+         *     Not signed: the device has no key yet. An opener that no account has and one
+         *     that somebody removed get the same answer.
+         */
+        post: operations["find_opener"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/openers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the openers of your account.
+         * @description Only for the account's own devices, also a paused one: it chooses what a new
+         *     root key takes along. A device verifies the list with the account's root key,
+         *     and takes none that is older than one it has seen.
+         */
+        get: operations["get_openers"];
+        /**
+         * Change the openers of your account.
+         * @description The body holds the list that follows the last one, signed by the root key,
+         *     and the root key sealed to each opener that is new in it. A device that is
+         *     not new may also send another copy for an opener that stays. A repeat of the
+         *     list the hub has succeeds and changes nothing.
+         */
+        put: operations["put_openers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/openers/opened": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say that an opener of your account opened its copy.
+         * @description A device says so once the passkey, used anew, opened the copy that the hub
+         *     gave out. The hash is in the body, as in the lookup. The hub keeps the first day, so that the list can show which
+         *     openers never opened anything. It is a device's word, and no proof.
+         */
+        put: operations["opened"];
         post?: never;
         delete?: never;
         options?: never;
@@ -10592,6 +10674,24 @@ export interface components {
             account: string;
         };
         /**
+         * @description What a device needs, beside the root key statement and its changes, to sign
+         *     in with an opener.
+         */
+        FoundOpener: {
+            /**
+             * @description The account id, 32 lowercase hex digits, to read
+             *     `GET /directory/accounts/{account}/root-key` with. It proves nothing.
+             */
+            account: string;
+            /**
+             * @description The account's list of openers, a signed envelope in base64url without
+             *     padding.
+             */
+            openers: string;
+            /** @description The root key sealed to this opener, in base64url without padding. */
+            share: string;
+        };
+        /**
          * @description What names an organisation: a match of `GET /organisations/search`, and
          *     the response of `GET /organisations/{id}/page`.
          */
@@ -11990,6 +12090,19 @@ export interface components {
              */
             explanation: string;
         };
+        /** @description The next list of openers of an account. */
+        NewOpeners: {
+            /**
+             * @description The list, a signed envelope of structure type 27 in base64url without
+             *     padding.
+             */
+            openers: string;
+            /**
+             * @description The root key sealed to openers of the list, each a share of kind 3 in
+             *     base64url without padding, in any order.
+             */
+            shares: string[];
+        };
         /** @description An order to enter. */
         NewOrder: {
             /** @description The content it names, 1 to 50. */
@@ -12230,6 +12343,7 @@ export interface components {
              *     padding.
              */
             change: string;
+            openers?: components["schemas"]["NewOpeners"] | null;
         };
         /** @description A sign-out. */
         NewSignOut: {
@@ -12491,6 +12605,43 @@ export interface components {
              *     organisation can also set up only to pay for work.
              */
             takes_support: boolean;
+        };
+        /** @description The opener that a request is about. */
+        OpenerName: {
+            /** @description The hash of the opener's public key, 64 lowercase hex digits. */
+            opener: string;
+        };
+        /**
+         * @description What the hub itself saw of an opener. The name and the day in the list are
+         *     what the maker of the opener wrote.
+         */
+        OpenerNote: {
+            /**
+             * Format: int64
+             * @description The day on which a device first said that the opener opened its copy.
+             *     Null for one that never did.
+             */
+            first_opened_on?: number | null;
+            /** @description The hash of the opener's public key, 64 lowercase hex digits. */
+            opener: string;
+            /** @description The key id of the device that sent it, 64 lowercase hex digits. */
+            taken_by: string;
+            /**
+             * Format: int64
+             * @description The day on which the hub took the entry, in days since 1 January 1970,
+             *     UTC.
+             */
+            taken_on: number;
+        };
+        /** @description The openers of the caller's account. */
+        OpenersView: {
+            /** @description One note for each opener of the list, in its order. */
+            notes: components["schemas"]["OpenerNote"][];
+            /**
+             * @description The last list the hub took, a signed envelope in base64url without
+             *     padding. Null if the account has none.
+             */
+            openers?: string | null;
         };
         /** @description An order as the authority wrote it. */
         Order: {
@@ -20609,7 +20760,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `broken_chain`: the change does not name the account's last change. `root_key_in_use`: the new root key is the root key of another account or one that a change replaced. `revoked`: a device key that the change keeps was revoked. */
+            /** @description `broken_chain`: the change does not name the account's last change. `root_key_in_use`: the new root key is the root key of another account or one that a change replaced. `revoked`: a device key that the change keeps was revoked. `openers_missing`: the account has openers, and the request brings no list of the new root key. `opener_in_use`: an opener of that list is one of another account. `broken_chain` also if the number of that list is not 1. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -20946,6 +21097,178 @@ export interface operations {
             };
             /** @description `voice_key_replaced`: the share does not name the current voice key. `not_a_recipient`: the device may not receive this key now, or has another receiving key. Read the devices again. */
             409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    find_opener: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenerName"];
+            };
+        };
+        responses: {
+            /** @description The account and its sealed root key. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["FoundOpener"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `opener_not_found`: no account has this opener. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_openers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list and what the hub noted. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["OpenersView"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_openers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewOpeners"];
+            };
+        };
+        responses: {
+            /** @description The hub has the list and the copies. */
+            204: {
+                content?: never;
+            };
+            /** @description The body, the list, a share or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. `malformed` also if a new opener has no share, or a share is for an opener that is not in the list, and `over_limit` if there are more than 16 shares. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `wrong_signer`, `bad_signature`: the list is not signed by the account's root key. `wrong_account`: the list or a share names another account, or a share another root key. `wrong_audience`: the list names another hub. `device_too_new`: the device is new, and the list removes or changes an opener, adds none, has more than 12, or comes with a share for one that stays. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `broken_chain`: the number of the list is not the next one. The device reads the last list and shows it to the person again. `opener_in_use`: an opener of the list is one of another account. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_yet_valid`: the list is dated more than 300 seconds ahead. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    opened: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenerName"];
+            };
+        };
+        responses: {
+            /** @description The hub noted the day, or has an earlier one. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `opener_not_found`: the account has no such opener. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

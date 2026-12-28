@@ -14,6 +14,7 @@
 //! | `GET /identity/sign-up` | nobody | Who can create an account, for a person who has none. |
 //! | `POST /identity/reservations` | nobody | There is no account yet, and a reservation binds nothing to anyone. |
 //! | `POST /identity/account-lookups` | nobody | A person who signs in holds only the recovery phrase, and a root key is public. |
+//! | `POST /identity/opener-lookups` | nobody | A person who signs in with a passkey holds only that. The hash that names it comes from its secret. Whoever knows the hash reads the list of openers; the root key in the answer opens only with the secret. |
 //! | `POST /identity/accounts` | the device key that the certificate in the body certifies, for the reserved account | The certificate proves the caller holds the root key, the signature that it holds the device key (section 10.8). |
 //! | `POST /identity/accounts/{account}/certificates` | the device key that the certificate in the body certifies, for this account | As above. The root key never signs requests. The voice key of an organisation also needs the approval of an owner. |
 //! | `POST /identity/accounts/{account}/revocations` | another device key of this account, the revocation in the body is signed by the root key | A device that is new cannot end an older one at once. |
@@ -22,6 +23,8 @@
 //! | `POST /identity/accounts/{account}/root-key-changes` | a device key of this account that is not new, the change in the body is signed by the old and the new root key | Somebody who only has the recovery phrase cannot replace it at once. |
 //! | `POST /identity/accounts/{account}/deletion` | a device key of this account that is not new, the deletion in the body is signed by the root key | A stolen device must not end the account, and somebody who only has the recovery phrase not at once. |
 //! | `GET /identity/accounts/{account}/deletion` | nobody | It says only whether and when the account was deleted. |
+//! | `GET /identity/openers`, `PUT /identity/openers/opened` | a device key of this account | Which passkeys a person has is their own business. |
+//! | `PUT /identity/openers` | a device key of this account, the list in the body is signed by the root key | Somebody who has only the device cannot add a way in, and a device that is new can only add. |
 //! | `PUT /identity/receiving-key` | a device key | The device names the key to which others encrypt for it. |
 //! | `GET /identity/receiving-keys` | a device key of an owner or admin of the organisation | Whom they can share the voice key with is nobody else's business. |
 //! | `PUT /identity/key-shares/{device}` | a device key of an owner or admin of the organisation | A role lets somebody pass on the voice key, and only an owner the root key. |
@@ -67,8 +70,9 @@
 //! `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
 //! `export_busy`, `export_unavailable`, `terms_not_current`,
 //! `sign_up_closed`, `invitation_unknown`, `invitation_over`, `not_approved`,
-//! `voice_key_replaced`, `last_voice_key`, `organisation_not_found` and
-//! `not_a_recipient`. The status
+//! `voice_key_replaced`, `last_voice_key`, `organisation_not_found`,
+//! `not_a_recipient`, `opener_not_found`, `opener_in_use` and
+//! `openers_missing`. The status
 //! depends on the code and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
@@ -81,8 +85,8 @@
 //! | `device_paused` | 403 | |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
-//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient` | | 409 |
-//! | `unknown_account`, `not_deleted`, `organisation_not_found` | | 404 |
+//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient`, `opener_in_use`, `openers_missing` | | 409 |
+//! | `unknown_account`, `not_deleted`, `organisation_not_found`, `opener_not_found` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
 //! | `export_unavailable` | | 503 |
@@ -173,6 +177,7 @@ mod export;
 mod export_route;
 mod hooks;
 mod invitations;
+mod openers;
 mod readers;
 mod routes;
 mod sharing;
@@ -413,6 +418,11 @@ impl Module for Identity {
                 24,
                 "who changed the root key of an organisation",
                 include_str!("../migrations/0024_organisation_root_keys.sql"),
+            ),
+            Migration::new(
+                25,
+                "openers of an account",
+                include_str!("../migrations/0025_openers.sql"),
             ),
         ]
     }
