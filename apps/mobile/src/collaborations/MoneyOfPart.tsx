@@ -11,7 +11,7 @@ import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { useLatest } from "../page/LikeControl";
 import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
-import { isHeldByDraft, isLate, type PartShown, type PartsShown } from "./parts";
+import { canBePaid, isHeldByDraft, isLate, type PartShown, type PartsShown } from "./parts";
 import { dateOf } from "./TermsText";
 import { today } from "./termsDraft";
 
@@ -19,11 +19,12 @@ import { today } from "./termsDraft";
 const PAY_AHEAD = 45;
 
 /** Whether the side that reads can pay for the part today. An owner does it for the organisation. */
-export const isPayable = ({ shown, isOpen }: PartsShown, { part, money, isOwn }: PartShown) =>
+export const isPayable = (read: PartsShown, { part, money, isOwn }: PartShown) =>
   money === "not_paid" &&
   !isOwn &&
-  isOpen &&
-  !shown.removed &&
+  read.isOpen &&
+  !read.shown.removed &&
+  canBePaid(read) &&
   part.lastDay >= today() &&
   part.lastDay <= today() + PAY_AHEAD;
 
@@ -61,7 +62,8 @@ function wordsOf(
   if (money === "disputed")
     return [intl.formatMessage({ id: "collaborations.money.disputed" }, { by, who: other })];
   if (money === "paid") {
-    if (drafts[0]?.live_at != null) {
+    // The draft of a deleted account is gone, but the time to object is not.
+    if (drafts[0]?.live_at != null || shown.objectUntil !== null) {
       const date = (shown.objectUntil ?? 0) * 1000;
       return [intl.formatMessage({ id: "collaborations.money.waits" }, { by, who: other, date })];
     }
@@ -81,6 +83,9 @@ function wordsOf(
   if (isLate(shown)) return [intl.formatMessage({ id: "collaborations.money.over" })];
   const words = [intl.formatMessage({ id: "collaborations.money.notPaid" }, { by, who: other })];
   if (isOwn) return words;
+  // The page says why nobody pays for an organisation whose signature nobody can check.
+  if (read.isUnproven) return words;
+  if (!canBePaid(read)) return [intl.formatMessage({ id: "collaborations.money.nobodyThere" })];
   if (!read.isOpen) words.push(intl.formatMessage({ id: "collaborations.error.paidWorkClosed" }));
   else if (!isPayable(read, shown)) {
     const day = dateOf(intl, part.lastDay - PAY_AHEAD);

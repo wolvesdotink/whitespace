@@ -36,7 +36,7 @@ import { dateOf } from "../statements/sentences";
 import { PREVIEW_HEIGHT, StoryFrame, VIDEO_HEIGHT } from "../stories/StoryFrame";
 import { StoryMention } from "../stories/StoryMention";
 import { OpenMainKeys } from "../voice/OpenMainKeys";
-import { ActsFor } from "./ActsFor";
+import { ActsFor, SignersGone } from "./ActsFor";
 import type { ApprovedDraft, DraftRead, PartDraft } from "./api";
 import { DraftState } from "./PartsScreen";
 import { isApproved, mayObject, type PartShown, type PartsShown, readParts } from "./parts";
@@ -252,6 +252,7 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
   return page(
     <>
       {shown.own !== null && <ActsFor name={shown.own} />}
+      {now.isUnproven && <SignersGone {...{ request, organisation }} read={now} />}
       <Panel testID="draft-part">
         <PartWords {...{ part, payment, who }} />
       </Panel>
@@ -319,6 +320,7 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
         (isOwn
           ? read.kind !== "unverified" &&
             isApproved(draft) &&
+            !now.isUnproven &&
             !isNameGone &&
             !isDisputed && <Publish {...{ ...acts, opens }} draft={read} own={shown.own} />
           : draft.answer == null && (
@@ -329,7 +331,7 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
                     ? linkTo(objectionHref(request, of.key, organisation))
                     : null
                 }
-                mayApprove={isWhole && !isNameGone}
+                mayApprove={isWhole && !isNameGone && !now.isUnproven}
                 again={() => void again()}
                 draft={read.kind === "unverified" ? null : read}
               />

@@ -159,7 +159,7 @@ The second signature creates the project in the same transaction, with the owner
 |---|---|---|
 | A block | An approved draft can still go live. No other draft is submitted or answered | Runs on |
 | The account that delivers is closed or suspended | Nobody publishes, and the money goes back as when nothing came. If a draft waits that the payer cannot answer any more, that is on day 62 | Runs on |
-| That account is deleted | The money goes back at once | Runs on, and the money goes out |
+| That account is deleted | The money goes back at once | Runs on. The payer is told that the part is gone and can object. Otherwise the money goes out |
 | The payer's page is hidden, or its account closed or deleted | An approved draft can still go live. Otherwise the payer takes the money back after the last day, or the hub gives it back on day 62 | Runs on |
 | A moderator removes the request | Nothing goes live. The payer takes the money back after the last day, also while a draft waits | Runs on |
 
@@ -183,7 +183,7 @@ Whoever reads without an account sees the label without the name. The page of an
 
 **When a removal is final.** The money of a part that nobody could read from the start goes back at once when a moderator upholds the author's complaint against its removal, also after an objection of the payer. An author contests a removal once. After that only one thing in the hub brings the post back: the end of an order of an authority that the removal rested on ([0009](0009-orders-of-authorities.md), section 4). Money that went back before that stays back. If a court or a settlement body says later that the removal was wrong, the money stays back, since it is not there to be paid a second time, and the two agree on a new part. So the hub pays nobody twice and takes nothing from whoever delivered. Without a complaint, or while one is open, the money waits until day 62, because the author can complain at any time and the hub may tell them of the removal only after 28 days. Rejected: the removal itself. A complaint can reverse it, and money that went back would tell the author what the hub keeps from them for the police. Rejected: the end of a time to complain. There is none, and the law asks for at least six months, which is longer than the 62 days. Both sides read that the money went back, and no reason. A month of a partnership has no such rule, since no single post decides about it.
 
-**Gone early.** If the post goes within the 7 days, the payer is told within a few minutes and can object. It counts as gone when not everybody can read it: its author deleted it or took it off every page, the hub withholds it, or a moderator closed the account of its author. An author who shows their posts only to signed-in people still shows it to the payer, so that does not count. The hub gives no reason. The end of a story after its day is none. After the 7 days the money has left, and "stays up" is a promise between the two. Both sides and staff read since when it is gone, and nothing if it comes back.
+**Gone early.** If the post goes within the 7 days, the payer is told within a few minutes and can object. It counts as gone when not everybody can read it: its author deleted it, or the account with it, or took it off every page, the hub withholds it, or a moderator closed the account of its author. An author who shows their posts only to signed-in people still shows it to the payer, so that does not count. The hub gives no reason. The end of a story after its day is none. After the 7 days the money has left, and "stays up" is a promise between the two. Both sides and staff read since when it is gone, and nothing if it comes back. After a deletion of the account the hub has no draft left that says since when: the payer is told, and reads until when they can object.
 
 ## 7. What each side reads
 
@@ -258,7 +258,7 @@ It needs one trait of the social module that answers a band for an account, neve
 | An account is deleted before a part is paid | The part ends. The other side reads "deleted account" |
 | The delivering side is deleted, the part is not live | The money goes back at once |
 | The payer is deleted, the part is not live | An approved draft can still go live. Nobody answers one that waits, and its silence is no approval, so the money goes back on day 62 |
-| The part is live | It runs on, and 7 days after going live the money leaves |
+| The part is live | It runs on, and 7 days after going live the money leaves. If the delivering side is deleted, the payer is told and can object until then |
 | A moderator closes a side | It can do nothing, and a charge in a page that was open goes back. The days run on, so a part that is not live goes back |
 | A block between the two | No new request, no messages and no new payment, with the answer that every other reason gets. A charge in a page that was open goes back. A part that is paid runs on, because a block must not decide about money |
 | An organisation on either side loses its public page | No new payment, and a charge in a page that was open goes back. A part that is paid runs on |

@@ -26,6 +26,7 @@ import { dateOf } from "../statements/sentences";
 import { ActsFor } from "./ActsFor";
 import type { TermsInput } from "./api";
 import { PayerSetUp } from "./PayerSetUp";
+import { unprovenOf } from "./parts";
 import { sidesOf } from "./requests";
 import { partsPath, reportRequestHref, requestsPath, threadHref } from "./routes";
 import { TermsForm } from "./TermsForm";
@@ -188,6 +189,11 @@ export function TermsScreen({
   const payers = SIDES.filter((of) => shown.organisations[of]);
   const who = whoOf(shown, intl, "collaborations.terms.nobody");
   const newest = versions[0];
+  // Also what stands on the hub's word alone: its parts can have begun.
+  const unproven = unprovenOf(shown);
+  const stands = unproven ?? holds;
+  // The way back to terms that hold is to sign those words again, not newer ones.
+  const model = versions.find(({ number }) => number === unproven) ?? newest;
   const write = (input: TermsInput) =>
     void change.run(
       async () => {
@@ -214,7 +220,7 @@ export function TermsScreen({
           who={whoOf(shown, intl, "collaborations.write.otherSide")}
           named={who}
           number={(newest?.number ?? 0) + 1}
-          held={versions.find(({ number }) => number === holds)?.terms ?? null}
+          held={versions.find(({ number }) => number === stands)?.terms ?? null}
           enter={(entered) => {
             change.clear();
             setDraft(entered);
@@ -247,7 +253,7 @@ export function TermsScreen({
       )}
       {/* What this app cannot show, nobody replaces unseen, nor prices that the hub would not take again. */}
       {newest?.terms !== null &&
-        ((newest?.terms.payment ?? null) === null || commission !== null) &&
+        ((model?.terms?.payment ?? null) === null || commission !== null) &&
         !removed && (
           <PillButton
             label={intl.formatMessage({
@@ -255,13 +261,14 @@ export function TermsScreen({
             })}
             onPress={() => {
               change.clear();
-              setDraft(draft ?? draftOf(newest?.terms ?? null, title, side, payers, intl));
+              const words = draftOf(model?.terms ?? null, title, side, payers, intl);
+              setDraft(draft ?? { ...words, base: newest?.number ?? 0 });
               setWriting(true);
             }}
             disabled={change.busy}
           />
         )}
-      {holds !== null && (
+      {stands !== null && (
         <PillButton
           label={intl.formatMessage({
             id: newest?.terms?.monthly
@@ -359,7 +366,7 @@ type Signing = {
   readonly read: () => Promise<unknown>;
 };
 
-/** The newest version, or the one that holds, with the way to the other of the two. */
+/** The newest version, or the one whose parts run, with the way to the other of the two. */
 function Versions({
   api,
   request,
@@ -371,9 +378,10 @@ function Versions({
 }: Signing & { shown: Shown; who: Who }) {
   const intl = useIntl();
   const { side, versions, holds, project, own } = shown;
+  const stands = unprovenOf(shown) ?? holds;
   const [showsHolding, setShowsHolding] = useState(false);
   const start = useRef<FocusTarget>(null);
-  const holding = versions.find(({ number }) => number === holds);
+  const holding = versions.find(({ number }) => number === stands);
   const newest = versions[0];
   const version = (showsHolding && holding) || newest;
   if (version === undefined || newest === undefined) return null;
@@ -400,7 +408,7 @@ function Versions({
           </Text>
         </View>
         <Signatures {...{ version, who, shown }} reader={api.account} />
-        <Holds {...{ version, holds }} />
+        <Holds {...{ version, versions, holds }} />
         {holding !== undefined && holding !== newest && (
           <PillButton
             label={
@@ -408,7 +416,7 @@ function Versions({
                 ? intl.formatMessage({ id: "collaborations.terms.showNewest" })
                 : intl.formatMessage(
                     { id: "collaborations.terms.showHolding" },
-                    { number: holding.number },
+                    { number: holding.number, isSure: !hasGone(holding) },
                   )
             }
             onPress={() => {
@@ -433,7 +441,11 @@ function Versions({
       ) : (
         <>
           {before !== undefined && (
-            <Changes {...{ version, before, writer }} isHolding={before === holding} />
+            <Changes
+              {...{ version, before, writer }}
+              isHolding={before === holding}
+              isSure={!hasGone(before)}
+            />
           )}
           <TermsText {...{ terms, who }} before={before?.terms ?? null} />
           {/* Never under the version that holds: it has both signatures. */}
@@ -510,10 +522,28 @@ function Signatures({
   });
 }
 
-function Holds({ version, holds }: { version: TermsVersion; holds: number | null }) {
+/** Whether only the hub says that a side signed the version, because the account is deleted. */
+const hasGone = ({ signatures }: TermsVersion) => Object.values(signatures).includes("gone");
+
+/** Whether both sides signed the version, one of them by the word of the hub alone. */
+const standsUnsure = (version: TermsVersion) =>
+  hasGone(version) &&
+  Object.values(version.signatures).every((state) => state === "gone" || state === "verified");
+
+function Holds({
+  version,
+  versions,
+  holds,
+}: {
+  version: TermsVersion;
+  versions: readonly TermsVersion[];
+  holds: number | null;
+}) {
   const intl = useIntl();
-  // Of a deleted account only the hub says that it signed, so the app says neither.
-  if (Object.values(version.signatures).includes("gone")) return null;
+  // Of a deleted account only the hub says that it signed, so the app says neither
+  // that such a version holds nor, while it can, that none does.
+  const isUnsure = versions.some((of) => of.number >= (holds ?? 0) && standsUnsure(of));
+  if (isUnsure) return null;
   return (
     <Text>
       {holds === null
@@ -609,12 +639,15 @@ function Changes({
   before,
   writer,
   isHolding,
+  isSure,
 }: {
   version: TermsVersion;
   before: TermsVersion;
   /** Who wrote `version`, `null` for the reader. */
   writer: string | null;
   isHolding: boolean;
+  /** Whether this device verified both signatures of `before`, if it holds. */
+  isSure: boolean;
 }) {
   const intl = useIntl();
   const { number } = before;
@@ -623,7 +656,7 @@ function Changes({
       ? "collaborations.terms.notCompared"
       : saysTheSame(version.terms, before.terms, intl)
         ? "collaborations.terms.same"
-        : isHolding
+        : isHolding && isSure
           ? "collaborations.terms.changedHolding"
           : "collaborations.terms.changed";
   return (

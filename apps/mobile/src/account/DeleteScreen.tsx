@@ -20,8 +20,17 @@ import { readSuccession, SUCCESSION_RULES } from "./succession";
 
 type SignedIn = Extract<SessionState, { status: "signed_in" }>;
 
-/** What the hub keeps after a deletion, and for how long. */
+/** What becomes of money that is on its way. */
+const MONEY = [
+  "deleteAccount.moneyBack",
+  "deleteAccount.moneyOut",
+  "deleteAccount.moneyMonthly",
+] as const;
+
+/** What stays after a deletion, and for how long: with others first, then at the hub. */
 const STAYS = [
+  "deleteAccount.staysTerms",
+  "deleteAccount.staysMessages",
   "deleteAccount.staysAccount",
   "deleteAccount.staysKeys",
   "deleteAccount.staysHandle",
@@ -39,7 +48,7 @@ type Expected = { readonly kind: "handle"; readonly handle: string } | { readonl
 /**
  * Deletes the account, after a question that says it cannot be undone and
  * asks the person to type their handle. The screen says what goes, what
- * stays and for how long, which organisations and projects close or change
+ * becomes of their money, what stays and for how long, which organisations and projects close or change
  * hands, and offers the export first. A device that no
  * longer has the recovery phrase asks for it instead of the handle: only
  * the key it holds can sign the deletion. A device that signed in too
@@ -233,6 +242,10 @@ export function DeleteScreen({
             intl.formatMessage({ id: "deleteAccount.goesMedia" }),
           ]}
         />
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "deleteAccount.moneyTitle" })}
+        </Text>
+        <List testID="delete-money" items={MONEY.map((id) => intl.formatMessage({ id }))} />
         <Text variant="title" level={2}>
           {intl.formatMessage({ id: "deleteAccount.staysTitle" })}
         </Text>

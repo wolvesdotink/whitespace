@@ -50,7 +50,11 @@ export interface TermsRead {
   readonly side: TermsSide;
   /** The newest version, the one before it and the one the hub says holds, newest first. */
   readonly versions: readonly TermsVersion[];
-  /** The highest number under which both signatures verified. */
+  /**
+   * The highest number that both signed: the signature of the reader's own side
+   * verified, and that of the other side did too or its signer's account is
+   * deleted.
+   */
   readonly holds: number | null;
   /** The project the two have, by the hub's word, hex. */
   readonly project: string | null;
@@ -64,6 +68,17 @@ export interface TermsRead {
    * the other side it is the hub's word: show the name of who signed for it.
    */
   readonly organisations: Readonly<Record<TermsSide, boolean>>;
+}
+
+/**
+ * Whether both signed, as far as the device of `side` can tell. The hub's word
+ * is enough for a deleted account of the other side, or the deletion would take
+ * the terms from the side that stays. It is never enough for the reader's own
+ * side, or the hub could bind them to terms that only the other side signed.
+ */
+function isAgreed({ signatures }: TermsVersion, side: TermsSide): boolean {
+  const other = signatures[side === "first" ? "second" : "first"];
+  return signatures[side] === "verified" && (other === "verified" || other === "gone");
 }
 
 /**
@@ -139,7 +154,14 @@ export async function readTermsOf(options: {
         const given = served.signatures.find((one) => one.side === of);
         if (given === undefined) return "missing";
         const known = standings.get(given.account);
-        if (known === undefined) return "gone";
+        // The rule of protocol section 8 on who signs for a side also holds for
+        // a deleted account. The reader's own is not deleted, whatever the hub says.
+        if (known === undefined)
+          return terms !== null &&
+            given.account !== account &&
+            (given.account === terms.accounts[of]) !== organisations[of]
+            ? "gone"
+            : "failed";
         try {
           const { forItself } = viewer.verifyTerms({
             signature: fromBase64(given.signature),
@@ -167,9 +189,7 @@ export async function readTermsOf(options: {
       };
     }),
   );
-  const agreed = checked
-    .filter(({ signatures: s }) => s.first === "verified" && s.second === "verified")
-    .map(({ number }) => number);
+  const agreed = checked.filter((version) => isAgreed(version, side)).map(({ number }) => number);
   return {
     ok: true,
     read: {

@@ -364,7 +364,8 @@ pub(crate) async fn read(
     let posts = counted(&mut tx, request, &paid.months).await?;
     let standing = Others::of(state)?.standing;
     let other = [other_side(&sides, side)];
-    let hides = is_removed || !standing.deleted(&mut tx, &other).await?.is_empty();
+    let is_gone = !standing.deleted(&mut tx, &other).await?.is_empty();
+    let hides = is_removed || is_gone;
     let mut objections = HashMap::new();
     for (key, objection) in objections::of(&mut tx, request).await? {
         let decide_by = objections::waits(state, &mut tx, &objection).await?;
@@ -378,7 +379,7 @@ pub(crate) async fn read(
     Ok(Partnership {
         number,
         stand,
-        is_payable: is_free && can_begin && prices::open(state).is_ok(),
+        is_payable: is_free && can_begin && !is_gone && prices::open(state).is_ok(),
         ended_by,
         paid,
         posts,

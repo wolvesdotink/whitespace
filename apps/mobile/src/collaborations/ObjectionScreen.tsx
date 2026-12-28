@@ -18,6 +18,7 @@ import { ActsFor } from "./ActsFor";
 import { Said } from "./ObjectionOfPart";
 import { monthName } from "./PartnershipPage";
 import {
+  isOtherDeleted,
   type MonthShown,
   mayAnswer,
   mayObject,
@@ -132,14 +133,15 @@ export function ObjectionScreen({ api, request, part: key, organisation }: Props
     { id: "collaborations.write.tooLong" },
     { most: LIMITS.objection },
   );
+  const gone = isOtherDeleted(now);
   const question = [
-    intl.formatMessage({ id: "collaborations.objection.final" }, { who: other }),
+    intl.formatMessage({ id: "collaborations.objection.final" }, { who: other, gone }),
     isAnswer
       ? intl.formatMessage(
           { id: "collaborations.objection.meansAnswer" },
           { who: other, date: dateOf(objection?.decide_by ?? 0) },
         )
-      : intl.formatMessage({ id: "collaborations.objection.means" }, { who: other, payer }),
+      : intl.formatMessage({ id: "collaborations.objection.means" }, { who: other, payer, gone }),
     ...(isAnswer || !isDraft
       ? []
       : [intl.formatMessage({ id: "collaborations.objection.meansDraft" }, { who: other })]),

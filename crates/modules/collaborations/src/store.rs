@@ -21,7 +21,7 @@ use ws_protocol::AccountId;
 use crate::directory;
 use crate::error::{Code, Failure};
 use crate::figures::{self, Chosen, RequestFigures};
-use crate::thread;
+use crate::{shown, thread};
 
 /// How long a request waits for an answer.
 const OPEN_DAYS: i32 = 30;
@@ -945,11 +945,12 @@ pub(crate) async fn chosen(
 /// Removes what the tables hold of a deleted account, in batches. What both
 /// sides signed stays for the other one until its account goes too: the
 /// versions with both signatures, without the words of the account beside them.
-pub(crate) async fn erase(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    account: &AccountId,
-) -> Result<(), Failure> {
+/// Whoever paid for what the account had live hears that it is gone.
+pub(crate) async fn erase(state: &AppState, account: &AccountId) -> Result<(), Failure> {
+    let pool = state.pool();
+    let standing = state
+        .account_standing()
+        .ok_or(Failure::Internal("the app has no account standing"))?;
     let mut after = Vec::new();
     loop {
         let mut tx = begin_write(pool).await?;
@@ -1008,15 +1009,18 @@ pub(crate) async fn erase(
         .bind(&kept)
         .execute(&mut *tx)
         .await?;
-        sqlx::query(
+        let drafts: Vec<shown::Erased> = sqlx::query_as(
             "DELETE FROM collaborations.drafts d USING collaborations.requests r
              WHERE r.id = d.request AND r.id = ANY($1)
-               AND d.side = CASE WHEN r.sender = $2 THEN 1 ELSE 2 END",
+               AND d.side = CASE WHEN r.sender = $2 THEN 1 ELSE 2 END
+             RETURNING d.request, d.part, d.nth, d.kind,
+                 CASE WHEN d.is_watched AND d.gone_at IS NULL THEN d.live_at END",
         )
         .bind(&kept)
         .bind(id(account))
-        .execute(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
+        shown::tell_of_erased(state, &mut tx, drafts).await?;
         // Those that are left are of the other side, with the notes of this one.
         sqlx::query("UPDATE collaborations.drafts SET note = NULL WHERE request = ANY($1)")
             .bind(&kept)

@@ -232,6 +232,12 @@ The hub runs the same steps when it receives a signature, with the account of th
 
 Terms hold when a signature of each side under the same terms id verifies, and no version with a higher number is signed by both.
 
+Once the account of a person who signed is deleted, the hub keeps none of the key standings that step 1 needs. If the directory answers `unknown_account` for the person who signed for the other side, and the signature of the reader's own side verifies, the terms hold on the word of the hub that the other side signed. The rule on who signs for a side holds for that person too. Any other answer about them, or none, is no deletion. An app MUST say that it cannot check the signature, and MUST NOT offer a new payment to a side that is gone.
+
+The word of the hub is never enough for the reader's own side. A person who reads is not deleted, so an answer that says so fails. If somebody signed for an organisation and is deleted, the terms do not hold for a member of that organisation who reads them. The app MAY then show the version if the signature of the other side verifies, and MUST say that it cannot check its own side. It MUST NOT let the member pay, approve, publish or share figures under it. What only protects the organisation MAY go on: asking for changes, objecting, and taking money back. Both sides sign the same words as a new version to go on, and what was paid stays with its part. Rejected alternative: letting the terms hold for the organisation too. The hub could then name a person who never was, and an organisation would pay by terms that only the other side signed. Rejected alternative: showing nothing. The money of a live part would leave while the organisation looks for the other side.
+
+If both persons who signed are deleted, no verifier can tell whether the terms hold. Rejected alternative: both signatures, always. Whoever paid could then not object to a part after the author deleted their account.
+
 ## 9. Changing terms
 
 A version never changes. Either side writes a new one with the next number. The version with the highest number that both signed holds, until both sign a later one. The hub refuses a signature under a version that is not the newest.

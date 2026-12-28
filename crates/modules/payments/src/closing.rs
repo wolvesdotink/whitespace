@@ -4,6 +4,7 @@
 //! Section 9 of `docs/decisions/0006-money.md`, "Deletion". When a moderator
 //! closes an account or removes the page of an organisation or a project, the sessions in
 //! which it would receive end too, and a charge that lands all the same stays.
+//! What a closed account gives each month ends, because it cannot stop it itself.
 //!
 //! Both set `next_try` on each payment that is neither paid nor ended. A step
 //! claims one of them for [`LEASE`] seconds and calls the provider without a
@@ -22,15 +23,17 @@ use ws_protocol::UnixTime;
 
 use crate::PaymentService;
 use crate::error::Failure;
+use crate::monthly;
 use crate::recipients::owners_if_open;
-use crate::store::{Error, Seen, enter, seconds};
+use crate::store::{Error, Seen, clock, enter, seconds};
 use crate::transfers::{LEASE, ask};
 
 /// The tables that hold a session, with the same columns for it.
 const TABLES: [&str; 2] = ["payments.support", "payments.parts"];
 
 /// The handler `name` of a decision `E` about one account: hands the open
-/// payments to it to the worker if it takes no new money any more.
+/// payments to it to the worker if it takes no new money any more, and ends what
+/// it gives each month.
 pub(crate) fn end_on<E: Event>(name: &'static str) -> Subscription {
     let handler = |state: AppState, delivery: Delivery<E>| async move {
         let end = end_open(&state, &delivery.event).await;
@@ -55,6 +58,10 @@ async fn end_open(state: &AppState, event: &impl Event) -> Result<(), Failure> {
         return Ok(());
     }
     end_open_of(&mut tx, payee).await?;
+    if let Some(giver) = payee {
+        let now = seconds(clock(&mut *tx).await?);
+        monthly::end_given(&mut tx, giver, &account, now).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -95,10 +102,16 @@ async fn end_removed(state: &AppState) -> Result<(), Failure> {
 async fn end_open_of(conn: &mut PgConnection, of: Option<Uuid>) -> Result<(), sqlx::Error> {
     // Locked in the same order as by a deletion, so the two cannot deadlock.
     for table in TABLES {
+        // The first month of a support that the account gives is locked with the
+        // rest, and not after it: the same payments can wait in a deletion.
+        let given = match table {
+            "payments.support" => "OR giver = $1 AND monthly = payment",
+            _ => "",
+        };
         let end = AssertSqlSafe(format!(
             "WITH open AS (SELECT payment FROM {table} s \
                  JOIN payments.payments p ON p.id = payment \
-                 WHERE $1 IN (payee, project) AND charge_id IS NULL AND NOT ended \
+                 WHERE ($1 IN (payee, project) {given}) AND charge_id IS NULL AND NOT ended \
                  ORDER BY payment FOR UPDATE OF s) \
              UPDATE {table} s SET next_try = 0 FROM open WHERE s.payment = open.payment"
         ));

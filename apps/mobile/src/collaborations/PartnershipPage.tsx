@@ -15,11 +15,18 @@ import { useLatest } from "../page/LikeControl";
 import { commentsHref } from "../people/routes";
 import type { AccountApi, Outcome } from "../session/controller";
 import { dateOf } from "../statements/sentences";
-import { WithOther } from "./ActsFor";
+import { SignersGone, WithOther } from "./ActsFor";
 import type { PartnershipMonth } from "./api";
 import { ObjectionOfPart } from "./ObjectionOfPart";
 import { PayerSetUp } from "./PayerSetUp";
-import { isMonthOver, type MonthShown, type PartnershipShown, type PartsShown } from "./parts";
+import {
+  canBePaid,
+  isMonthOver,
+  isOtherDeleted,
+  type MonthShown,
+  type PartnershipShown,
+  type PartsShown,
+} from "./parts";
 import { objectionHref } from "./routes";
 import { whoOf } from "./TermsScreen";
 import { monthLines, PartWords } from "./TermsText";
@@ -85,13 +92,15 @@ function wordsOf(
         ),
       );
   }
-  if (payable && !(isPayer && read.shown.isOwner))
+  if (payable && canBePaid(read) && !(isPayer && read.shown.isOwner))
     words.push(
       isPayer
         ? intl.formatMessage({ id: "collaborations.partnership.byOwner" }, { organisation })
         : intl.formatMessage({ id: "collaborations.partnership.canPay" }, { who: other }),
     );
-  if (state === "not_paid" && !payable)
+  if (state === "not_paid" && !read.isUnproven && !canBePaid(read))
+    words.push(intl.formatMessage({ id: "collaborations.partnership.nobodyThere" }));
+  else if (state === "not_paid" && !read.isOpen)
     words.push(intl.formatMessage({ id: "collaborations.error.paidWorkClosed" }));
   // The hub calls it over once no first month can begin any more.
   const { lastStart } = terms.monthly;
@@ -146,7 +155,8 @@ export function PartnershipPage({
   const [here] = useState(() => new AbortController());
   useEffect(() => () => here.abort(), [here]);
   const top = useRef<FocusTarget>(null);
-  const mayPay = isPayer && payable && shown.isOwner && !shown.removed;
+  const isPayable = isPayer && payable && !shown.removed && canBePaid(read);
+  const mayPay = isPayable && shown.isOwner;
   const mayEnd =
     stand.ended_by == null &&
     (payable || state === "not_paid" || state === "running" || state === "waiting");
@@ -197,6 +207,7 @@ export function PartnershipPage({
         {intl.formatMessage({ id: "collaborations.partnership.title" })}
       </Text>
       <WithOther shown={shown} />
+      <SignersGone {...{ read, request, organisation }} />
       <View
         ref={top}
         tabIndex={-1}
@@ -208,7 +219,7 @@ export function PartnershipPage({
           <Text key={words}>{words}</Text>
         ))}
       </View>
-      {isPayer && payable && !shown.removed && organisation !== null && (
+      {isPayable && organisation !== null && (
         <PayerSetUp {...{ api, organisation }} own={shown.own} isOwner={shown.isOwner} />
       )}
       {mayPay && hasLeft && !paying.confirming && (
@@ -262,7 +273,9 @@ export function PartnershipPage({
               key={month.key}
               shown={month}
               other={other}
+              gone={isOtherDeleted(read)}
               own={shown.own}
+              isUnproven={read.isUnproven}
               busy={change.busy}
               confirm={() => run(() => side.confirmMonth(request, month.month.id))}
               object={linkTo(objectionHref(request, month.month.id, organisation))}
@@ -302,7 +315,7 @@ export function PartnershipPage({
           }
           checked={stand.shown}
           onChange={(next) => void run(() => side.showPartnership(request, next))}
-          disabled={change.busy}
+          disabled={change.busy || (read.isUnproven && !stand.shown)}
           hint={intl.formatMessage({ id: "collaborations.partnership.showMeans" }, { who: other })}
         />
       )}
@@ -372,7 +385,9 @@ function moneyWords(
 function Month({
   shown,
   other,
+  gone,
   own,
+  isUnproven,
   busy,
   confirm,
   object,
@@ -381,7 +396,11 @@ function Month({
   shown: MonthShown;
   /** What names the other side. */
   other: string;
+  /** Whether its account is deleted. */
+  gone: boolean;
   own: string | null;
+  /** Whether nobody can check that the own side signed. A yes would let the money go. */
+  isUnproven: boolean;
   busy: boolean;
   confirm: () => Promise<void>;
   /** Opens the form for an objection to it. */
@@ -392,7 +411,7 @@ function Month({
   const intl = useIntl();
   const { month, isOwn } = shown;
   const name = monthName(intl, month);
-  const mayConfirm = !isOwn && month.money === "paid" && month.confirm_by != null;
+  const mayConfirm = !isOwn && !isUnproven && month.money === "paid" && month.confirm_by != null;
   const confirming = useConfirmation(mayConfirm);
   const money = moneyWords(intl, shown, { other, own });
   // A month whose money went back gets nothing more, also before its last day.
@@ -450,7 +469,7 @@ function Month({
             disabled={busy}
           />
         ))}
-      <ObjectionOfPart {...{ shown, own, other }} number={null} write={object} />
+      <ObjectionOfPart {...{ shown, own, other, gone }} number={null} write={object} />
     </Panel>
   );
 }
