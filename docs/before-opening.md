@@ -15,7 +15,7 @@ The answers take weeks, and the later steps need them.
 
 ## 2. Accounts and contracts
 
-7. GitHub: switch on private vulnerability reporting, which [SECURITY.md](../SECURITY.md) sends people to.
+7. **Done:** private vulnerability reporting on GitHub, which [SECURITY.md](../SECURITY.md) sends people to.
 8. The hosting provider, a domain, a mail provider with IMAP, and an address that takes alerts: ["What you get"](deploy.md#what-you-get). Ask the lawyer which of them need a contract on processing personal data (article 28 of the GDPR).
 9. Apple and Google: steps 1 to 4 of [the owner's steps](app-stores.md#the-owners-steps-in-order). Opening them can take longer than building the apps.
 10. Shield, the list of known pictures: sign up and ask what [decision 0010](decisions/0010-known-images.md) lists.
