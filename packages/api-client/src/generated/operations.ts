@@ -855,7 +855,23 @@ export const operationTable = {
       }
     }
   },
+  "/messaging/groups/{group}/followed": {
+    "post": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/messaging/groups/{group}/leave": {
+    "post": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/messaging/groups/{group}/lost": {
     "post": {
       "signed": true,
       "success": {

@@ -469,7 +469,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `group_create` | `POST /messaging/groups` | 6000/60 | 10/3600 | Creating an encrypted group. The hub parses the group and verifies each added device. 10 per hour per account is the protocol's limit (messaging section 13.1) |
 | `group_commit` | `POST /messaging/groups/{group}/commits`, `POST /messaging/groups/{group}/leave` | 6000/60 | 10/60 | Changing an encrypted group, or leaving it. Each commit makes every member process it, and the hub parses up to 1.5 MB. 10 a minute for all groups of an account together, where the protocol asks for 10 per group (messaging section 13.1) |
 | `message_send` | `POST /messaging/groups/{group}/messages` | 6000/60 | 300/60 | Sending a message to an encrypted group, which the hub puts into up to 99 queues. An account spends at most a fifth of its budget on one group: 60 a minute to a group and 300 to all of them are the protocol's limits (messaging section 13.1) |
-| `message_queue` | `GET /messaging/queue`, `GET /messaging/queue/{number}/tree`, `DELETE /messaging/queue/{number}` | 6000/60 | 240/60 | A device reading its queue, with the tree of a welcome in it, and acknowledging what it read. 120 fetches a minute, each with an acknowledgement, for all devices of an account together |
+| `message_queue` | `GET /messaging/queue`, `GET /messaging/queue/{number}/tree`, `DELETE /messaging/queue/{number}`, `POST /messaging/groups/{group}/lost`, `POST /messaging/groups/{group}/followed` | 6000/60 | 240/60 | A device reading its queue, with the tree of a welcome in it, acknowledging what it read, asking to be added to a group again, and saying that it goes on in the group that replaced one. 120 fetches a minute, each with an acknowledgement, for all devices of an account together |
 | `payment_webhook` | `POST /payments/webhook` | 6000/60 | | What the payment provider tells the hub. It sends every event from a few addresses, a handful for each payment, and repeats one that was refused. An event with a wrong signature costs one hash |
 
 Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
@@ -952,7 +952,9 @@ The messaging module in `crates/modules/messaging` keeps MLS key packages, the e
 | `POST /messaging/groups/{group}/commits` | yes | A member device changes the group, with a welcome for each device it adds |
 | `POST /messaging/groups/{group}/messages` | yes | A member device sends an encrypted message to the other devices of the group |
 | `POST /messaging/groups/{group}/leave` | yes | The caller's account leaves the group with all its devices; another member's next commit removes them |
-| `GET /messaging/queue` | yes | The oldest entries of the calling device's queue, and the groups in which it fell behind |
+| `POST /messaging/groups/{group}/lost` | yes | The calling device cannot go on in the group and asks the members to add it again |
+| `POST /messaging/groups/{group}/followed` | yes | The calling device goes on in a group that replaces this one, and gets nothing of this one any more |
+| `GET /messaging/queue` | yes | The oldest entries of the calling device's queue, the groups in which it fell behind, and the devices that wait to be added to its groups again |
 | `GET /messaging/queue/{number}/tree` | yes | The ratchet tree with which the calling device joins the group of a welcome in its queue |
 | `DELETE /messaging/queue/{number}` | yes | The calling device acknowledges its entries up to this number, and the hub deletes them |
 

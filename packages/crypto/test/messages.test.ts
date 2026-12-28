@@ -45,6 +45,11 @@ test("an entry of the queue that this version cannot read is refused, not an err
   for (const text of ["", "{}", JSON.stringify(entry)]) {
     expect(messenger.process(text, undefined, BigInt(f.now))).toBe("null");
   }
+  // This version reads the notice, and knows no such conversation.
+  const data = Buffer.from(f.account).toString("base64url");
+  const notice = JSON.stringify({ ...entry, kind: "replaced", data });
+  const answer = JSON.parse(messenger.process(notice, undefined, BigInt(f.now)));
+  expect(answer).toEqual({ outcome: { kind: "refused" } });
 });
 
 test("a photo that no receiver would load or show is refused before it is sealed", async () => {

@@ -85,7 +85,7 @@ pub use identity::{DeviceSigner, MlsIdentity, new_mls_identity};
 pub use key_package::{KeyPackageCheckError, verify_key_package};
 pub use messenger::{
     Basis, Content, ConversationId, Creation, Device, DirectoryAnswer, MOST_PACKAGES, Messenger,
-    MessengerError, Outcome, Request, Unsaved,
+    MessengerError, Outcome, Replaces, Request, Unsaved,
 };
 pub use state::{Changes, DeviceState, RecordName, Records, StateError};
 pub use verify::{DeviceKeyAnswer, verify_all_leaves, verify_leaf, verify_staged_commit_leaves};

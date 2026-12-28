@@ -8,15 +8,19 @@ use std::slice::from_ref;
 
 use openmls::group::LeafNodeLifetimePolicy;
 use openmls::prelude::{
-    GroupId, KeyPackageIn, LeafNodeIndex, LeafNodeParameters, MlsGroup, OpenMlsProvider as _,
-    ProtocolVersion, tls_codec::Deserialize as _,
+    Extensions, GroupId, KeyPackageIn, LeafNodeIndex, LeafNodeParameters, MlsGroup,
+    OpenMlsProvider as _, ProtocolVersion,
+    tls_codec::{Deserialize as _, Serialize as _},
 };
+use openmls_traits::storage::{CURRENT_VERSION, Entity, StorageProvider as _, traits};
+use serde::{Deserialize, Serialize};
 use support::disk::Disk;
 use support::{NOW, account, serialize};
 use ws_crypto::{SignatureAlgorithm, SigningKey, SymmetricKey};
 use ws_mls::{
-    Basis, Content, Device, DeviceKeyAnswer, DeviceState, DirectoryAnswer, Error, HubError,
-    HubGroup, MOST_PACKAGES, Messenger, MessengerError, Outcome, Request, StateError, Unsaved,
+    Basis, Content, Device, DeviceKeyAnswer, DeviceSigner, DeviceState, DirectoryAnswer, Error,
+    HubError, HubGroup, MOST_PACKAGES, Messenger, MessengerError, Outcome, Replaces, Request,
+    StateError, Unsaved,
 };
 use ws_protocol::message::{Message, MessageContent, MessageId, frank};
 use ws_protocol::{Error as Invalid, KeyId, UnixTime, post::KeyStatus};
@@ -25,6 +29,13 @@ fn state(disk: &Disk) -> DeviceState<Disk> {
     let key = SymmetricKey::from_random_bytes(&[7; 32]);
     DeviceState::open(&key, disk.clone()).expect("open")
 }
+
+/// The secrets of an epoch, which OpenMLS shows to nobody but the store.
+#[derive(Serialize, Deserialize)]
+struct Secrets(serde_json::Value);
+
+impl Entity<CURRENT_VERSION> for Secrets {}
+impl traits::GroupEpochSecrets<CURRENT_VERSION> for Secrets {}
 
 struct Phone {
     me: Device,
@@ -41,8 +52,16 @@ struct Phone {
 }
 
 /// Phones and the last conversation that one of them started, the hub's state
-/// of it, the time, and whether the hub calls the conversation a group.
-struct World(Vec<Phone>, [u8; 32], Vec<u8>, UnixTime, bool);
+/// of it, the time, whether the hub calls the conversation a group, and what it
+/// says that this one replaces.
+struct World(
+    Vec<Phone>,
+    [u8; 32],
+    Vec<u8>,
+    UnixTime,
+    bool,
+    Option<Replaces>,
+);
 
 fn at(second: u64) -> UnixTime {
     UnixTime::from_secs(NOW.as_secs() + second)
@@ -64,7 +83,8 @@ impl World {
                 queue: VecDeque::new(),
             }
         };
-        Self(accounts.map(phone).into(), [0; 32], Vec::new(), NOW, false)
+        let phones = accounts.map(phone).into();
+        Self(phones, [0; 32], Vec::new(), NOW, false, None)
     }
 
     fn answer(&self, id: &KeyId) -> Option<DeviceKeyAnswer<'_>> {
@@ -131,20 +151,28 @@ impl World {
         self.1 = id.expect("create");
         let early = self.send(0, 1).err();
         assert_eq!(early, Some(MessengerError::UnknownConversation));
-        let Some(Request::Create(new)) = self.request(0) else {
+        let (confirmed, welcome) = self.found(0);
+        assert_eq!(confirmed, Outcome::Joined((!self.4).then(|| with[0])));
+        welcome
+    }
+
+    /// The hub takes the creation that a phone made, which hears so. Returns
+    /// the welcome too.
+    fn found(&mut self, n: usize) -> (Outcome, Content) {
+        let Some(Request::Create(new)) = self.request(n) else {
             panic!("no creation");
         };
         let lookup = |id: &KeyId| self.answer(id);
-        let sender = lookup(&self.0[0].me.key_id).expect("listed");
+        let sender = lookup(&self.0[n].me.key_id).expect("listed");
         let group = HubGroup::create(&sender, &new.group_info, &new.tree, NOW).expect("epoch 0");
         let checked = group.check_commit(&sender, &new.commit, Some(&new.welcome), NOW);
         let next = checked.and_then(|commit| commit.certify(&lookup));
         let next = next.expect("commit").next;
-        self.2 = next.to_bytes().expect("state");
+        (self.2, self.5) = (next.to_bytes().expect("state"), new.replaces);
         let tree = next.tree().expect("tree");
-        let confirmed = self.get(0, &Content::Commit(new.commit));
-        assert_eq!(confirmed, Outcome::Joined((!self.4).then(|| with[0])));
-        Content::Welcome(new.welcome, tree, self.4)
+        let confirmed = self.get(n, &Content::Commit(new.commit));
+        let welcome = Content::Welcome(new.welcome, tree, self.4, self.5);
+        (confirmed, welcome)
     }
 
     /// Accounts 1 and 2 in a conversation.
@@ -219,7 +247,7 @@ impl World {
                 let new = |device: &Device| new.iter().any(|n| n.key_id == device.key_id);
                 self.deliver(&Content::Commit(commit), |to| was(to) && !new(to));
                 if let Some(welcome) = welcome {
-                    self.deliver(&Content::Welcome(welcome, tree, self.4), new);
+                    self.deliver(&Content::Welcome(welcome, tree, self.4, self.5), new);
                 }
             }
             Request::Leave(proposals) => {
@@ -297,13 +325,64 @@ impl World {
         Ok(Content::Message(self.0[n].me, sent))
     }
 
-    /// What the first phone sends without checks: a message with `data`, or
-    /// else a commit, which it merges and which adds the device of `package`.
-    fn forge(&self, commitment: &[u8], data: Option<&[u8]>, package: Option<&[u8]>) -> Vec<u8> {
+    /// The state, the key and the conversation of the first phone, for what the
+    /// messenger does not do.
+    fn hostile(&self) -> (DeviceState<Disk>, DeviceSigner, MlsGroup) {
         let state = state(&self.0[0].disk);
         let signer = state.identity().expect("read").expect("identity").signer;
         let group = MlsGroup::load(&state, &GroupId::from_slice(&self.1)).expect("load");
-        let mut group = group.expect("a group");
+        (state, signer, group.expect("a group"))
+    }
+
+    /// A commit of the first phone that passes the hub and that nobody else can
+    /// go on with: it rests on wrong secrets.
+    fn broken(&self) -> Vec<u8> {
+        let (state, _, group) = self.hostile();
+        let id = group.group_id();
+        let secrets = state.group_epoch_secrets(id).expect("read");
+        let Some(Secrets(mut secrets)) = secrets else {
+            panic!("no secrets");
+        };
+        secrets["init_secret"] = secrets["exporter_secret"].clone();
+        let written = state.write_group_epoch_secrets(id, &Secrets(secrets));
+        written.expect("write");
+        self.0[0].disk.write(&state.changes());
+        let commit = self.forge(&[], None, None);
+        let sender = self.answer(&self.0[0].me.key_id).expect("listed");
+        let hub = HubGroup::from_bytes(&self.2).expect("state");
+        assert!(hub.check_commit(&sender, &commit, None, NOW).is_ok());
+        commit
+    }
+
+    /// A phone starts a conversation in place of `old`, `without` an account.
+    fn replace(
+        &mut self,
+        n: usize,
+        (old, without): ([u8; 32], Option<u8>),
+        (with, group): (&[u8], bool),
+        packages: &[Vec<u8>],
+    ) -> Result<(), MessengerError> {
+        let without = without.map(account);
+        let replaces = Replaces {
+            group: old,
+            without,
+        };
+        let with: Vec<_> = with.iter().map(|n| account(*n)).collect();
+        let id = self.save(n, |m, basis| {
+            m.replace(replaces, &with, group, packages, basis)
+        })?;
+        (self.1, self.4) = (id, group);
+        let Some(Request::Create(new)) = self.request(n) else {
+            panic!("no creation");
+        };
+        assert_eq!(new.replaces, Some(replaces));
+        Ok(())
+    }
+
+    /// What the first phone sends without checks: a message with `data`, or
+    /// else a commit, which it merges and which adds the device of `package`.
+    fn forge(&self, commitment: &[u8], data: Option<&[u8]>, package: Option<&[u8]>) -> Vec<u8> {
+        let (state, signer, mut group) = self.hostile();
         group.set_aad(commitment.to_vec());
         let sent = if let Some(data) = data {
             group.create_message(&state, &signer, data).expect("sent")
@@ -453,10 +532,10 @@ fn a_welcome_leads_only_into_the_conversation_it_should() {
     let packages = [world.package(1, true, NOW)];
     let (other, other_id) = (world.start(&packages), world.1);
     let (welcome, id) = (world.start(&packages), world.1);
-    let (Content::Welcome(bytes, ..), Content::Welcome(_, tree, _)) = (&welcome, &other) else {
+    let (Content::Welcome(bytes, ..), Content::Welcome(_, tree, ..)) = (&welcome, &other) else {
         panic!("not a welcome");
     };
-    let other_tree = Content::Welcome(bytes.clone(), tree.clone(), false);
+    let other_tree = Content::Welcome(bytes.clone(), tree.clone(), false, None);
     let mismatch = Outcome::Refused(MessengerError::TreeHashMismatch);
     assert_eq!(world.get(1, &other_tree), mismatch);
 
@@ -618,6 +697,62 @@ fn a_commit_that_no_member_may_make_stops_the_conversation() {
 }
 
 #[test]
+fn a_device_names_whose_commit_it_refused_unless_the_hub_can_be_the_cause() {
+    let mls = MessengerError::Mls;
+    let forbidden = MessengerError::Group(Error::ForbiddenProposal);
+    for (case, error, named) in [
+        ("wrong secrets", MessengerError::BadCommit, true),
+        ("forbidden proposal", forbidden, true),
+        ("another confirmation tag", mls.clone(), false),
+        ("a proposal held back", mls, false),
+        ("a revoked device", MessengerError::SenderGone, false),
+    ] {
+        let mut world = group_of([1, 2, 3, 1], 0);
+        let (state, signer, mut group) = world.hostile();
+        let commit = match case {
+            "wrong secrets" => world.broken(),
+            "forbidden proposal" => {
+                let none = Extensions::empty();
+                let sent = group.update_group_context_extensions(&state, none, &signer);
+                serialize(&sent.expect("sent").0)
+            }
+            "another confirmation tag" => {
+                // It stands before the membership tag, which is as long.
+                let tag = group.confirmation_tag().tls_serialize_detached();
+                let mut commit = world.forge(&[], None, None);
+                let last = commit.len() - tag.expect("tag").len() - 1;
+                commit[last] ^= 1;
+                commit
+            }
+            "a proposal held back" => {
+                let third = LeafNodeIndex::new(2);
+                let proposed = group.propose_remove_member(&state, &signer, third);
+                proposed.expect("propose");
+                let sent = group.commit_to_pending_proposals(&state, &signer);
+                serialize(&sent.expect("sent").0)
+            }
+            _ => {
+                let commit = world.forge(&[], None, None);
+                world.revoke(0, NOW);
+                world.3 = at(1);
+                commit
+            }
+        };
+        let blamed = |world: &World, n| world.run(n, |m, _| m.blamed(&world.1));
+        assert_eq!(blamed(&world, 1), Ok(None), "{case}");
+        let (commit, stuck) = (Content::Commit(commit), Outcome::Stuck(error));
+        assert_eq!(world.get(1, &commit), stuck, "{case}");
+        assert_eq!(blamed(&world, 1), Ok(named.then(|| account(1))), "{case}");
+        // Who was there can still be read, to start again with them.
+        let there = world.run(1, |m, _| m.accounts(&world.1));
+        assert_eq!(there, Ok([1, 3].map(account).into()), "{case}");
+        // Nobody is told that it was their own account.
+        assert_eq!(world.get(3, &commit), stuck, "{case}");
+        assert_eq!(blamed(&world, 3), Ok(None), "{case}");
+    }
+}
+
+#[test]
 fn of_two_commits_at_once_one_counts_and_both_go_on() {
     let mut world = World::of([1, 2, 2, 1], 1);
     // The message comes to the hub after the commit, which a hub could hide.
@@ -742,10 +877,7 @@ fn an_account_that_left_and_is_then_revoked_stays_away() {
 #[test]
 fn nobody_leaves_for_another_account() {
     let mut world = World::pair();
-    let state = state(&world.0[0].disk);
-    let signer = state.identity().expect("read").expect("identity").signer;
-    let group = MlsGroup::load(&state, &GroupId::from_slice(&world.1)).expect("load");
-    let mut group = group.expect("a group");
+    let (state, signer, mut group) = world.hostile();
     let bob = LeafNodeIndex::new(1);
     let proposal = group.propose_remove_member(&state, &signer, bob);
     let leave = Content::Leave(serialize(&proposal.expect("propose").0));
@@ -1088,6 +1220,232 @@ fn a_thread_of_two_takes_a_third_and_is_over_for_whom_the_hub_takes_out() {
     assert_eq!(world.read(1).last(), Some(&Outcome::Joined(None)));
     world.say(0, 1);
     assert_eq!(world.read(1), [hello(1)]);
+}
+
+#[test]
+fn who_is_left_out_hears_it_and_can_still_write_to_the_old_group() {
+    let mut world = group_of([1, 2, 3], 0);
+    let left_out = |n| Content::Replaced(account(n));
+    // Not that of somebody else, or the app would say it of this account.
+    let refused = Outcome::Refused(MessengerError::WrongDevices);
+    assert_eq!(world.get(1, &left_out(3)), refused);
+    assert_eq!(world.get(1, &left_out(2)), Outcome::LeftOut);
+    world.say(1, 1);
+    assert_eq!(world.read(2), [hello(1)]);
+
+    // Also on a device that cannot go on there.
+    let forged = Content::Commit(world.forge(&[], None, None));
+    world.revoke(0, NOW);
+    world.3 = at(1);
+    let stuck = Outcome::Stuck(MessengerError::SenderGone);
+    assert_eq!(world.get(2, &forged), stuck);
+    assert_eq!(world.get(2, &left_out(3)), Outcome::LeftOut);
+
+    world.1 = [9; 32];
+    let refused = Outcome::Refused(MessengerError::UnknownConversation);
+    assert_eq!(world.get(1, &left_out(2)), refused);
+}
+
+#[test]
+fn a_member_starts_again_without_whose_commit_it_refused() {
+    let mut world = group_of([1, 2, 3, 4], 0);
+    let old = world.1;
+    let broken = Content::Commit(world.broken());
+    let stuck = Outcome::Stuck(MessengerError::BadCommit);
+    assert_eq!(world.get(1, &broken), stuck);
+    let third = [world.package(2, false, NOW)];
+    let wrong = Err(MessengerError::WrongDevices);
+    for (without, with, packages) in [
+        // Whose commit was right.
+        (Some(4), &[3][..], &third[..]),
+        (Some(1), &[1, 3, 4], &third),
+        // The own account, or a device of an account that is not named.
+        (Some(1), &[2, 3, 4], &third),
+        (Some(1), &[4], &third),
+        // Nobody is reached.
+        (Some(1), &[3, 4], &[]),
+    ] {
+        let made = world.replace(1, (old, without), (with, true), packages);
+        assert_eq!(made, wrong, "{without:?} {with:?}");
+    }
+    // A group does not become a direct chat.
+    let two = world.replace(1, (old, None), (&[3], false), &third);
+    assert_eq!(two, wrong);
+
+    let replaced = world.replace(1, (old, Some(1)), (&[3, 4], true), &third);
+    assert_eq!(replaced, Ok(()));
+    let (confirmed, welcome) = world.found(1);
+    assert_eq!(confirmed, Outcome::Joined(None));
+    assert_eq!(world.get(2, &welcome), Outcome::Joined(None));
+    let there = world.run(1, |m, _| m.accounts(&world.1));
+    assert_eq!(there, Ok([3, 4].map(account).into()));
+    // Whom it did not reach it brings in later, and not the one left out.
+    let first = world.package(0, false, NOW);
+    assert_eq!(world.change(1, &[first]), wrong);
+    let fourth = world.package(3, false, NOW);
+    world.change(1, &[fourth]).expect("change");
+    assert_eq!(world.exchange(1), None);
+    assert_eq!(world.read(1), [world.changed(&[3], &[])]);
+    assert_eq!(world.read(3), [Outcome::Joined(None)]);
+    world.say(3, 1);
+    assert_eq!(world.read(1), [hello(1)]);
+
+    // Another member was faster.
+    let again = [world.package(2, false, NOW)];
+    let replaced = world.replace(1, (old, Some(1)), (&[3, 4], true), &again);
+    assert_eq!(replaced, Ok(()));
+    let code = Some("already_replaced");
+    let answered = world.save(1, |m, basis| m.answered(&world.1, code, basis.now));
+    answered.expect("answered");
+    assert!(world.request(1).is_none());
+    let gone = Some(MessengerError::UnknownConversation);
+    assert_eq!(world.send(1, 2).err(), gone);
+}
+
+#[test]
+fn who_joins_a_replacement_knows_who_is_missing_whatever_the_hub_says() {
+    let mut world = group_of([1, 2, 3, 4], 0);
+    let old = world.1;
+    let broken = Content::Commit(world.broken());
+    let stuck = Outcome::Stuck(MessengerError::BadCommit);
+    assert_eq!(world.get(1, &broken), stuck);
+    let third = [world.package(2, false, NOW)];
+    let replaced = world.replace(1, (old, Some(1)), (&[3, 4], true), &third);
+    assert_eq!(replaced, Ok(()));
+    let Content::Welcome(welcome, tree, ..) = world.found(1).1 else {
+        panic!("no welcome");
+    };
+    let id = world.1;
+    let meant = |without| {
+        let without = Some(without);
+        Some(Replaces {
+            group: old,
+            without,
+        })
+    };
+    let known = |world: &World, n| {
+        let replaces = world.run(n, |m, _| m.replaces(&id)).expect("read");
+        let missing = world.run(n, |m, _| m.missing(&id)).expect("read");
+        (replaces, missing.into_iter().collect::<Vec<_>>())
+    };
+    let truth = (meant(account(1)), vec![account(4)]);
+    assert_eq!(known(&world, 1), truth);
+    let (disk, last) = (world.0[2].disk.0.borrow().clone(), world.0[2].last);
+    let another = Replaces {
+        group: [9; 32],
+        without: Some(account(1)),
+    };
+    let nobody = Replaces {
+        group: old,
+        without: None,
+    };
+    // The right one comes last.
+    for (says, knows) in [
+        (None, (None, vec![])),
+        (Some(another), (None, vec![])),
+        (Some(nobody), truth.clone()),
+        (meant(account(4)), truth.clone()),
+        (meant(account(1)), truth.clone()),
+    ] {
+        world.0[2].disk.0.borrow_mut().clone_from(&disk);
+        world.0[2].last = last;
+        let welcome = Content::Welcome(welcome.clone(), tree.clone(), true, says);
+        assert_eq!(world.get(2, &welcome), Outcome::Joined(None));
+        assert_eq!(known(&world, 2), knows, "{says:?}");
+    }
+
+    // Any of them brings in who is missing. If the hub refuses that, a device
+    // does not try again.
+    let bring = |world: &World, n| {
+        let fourth = world.package(3, false, NOW);
+        world.change(n, &[fourth])
+    };
+    bring(&world, 1).expect("change");
+    let left = world.save(1, |m, basis| {
+        m.answered(&id, Some("account_left"), basis.now)
+    });
+    left.expect("answered");
+    assert_eq!(known(&world, 1), (truth.0, vec![]));
+    assert_eq!(bring(&world, 1), Err(MessengerError::WrongDevices));
+    bring(&world, 2).expect("change");
+    assert_eq!(world.exchange(2), None);
+    assert_eq!(world.read(2), [world.changed(&[3], &[])]);
+    assert_eq!(known(&world, 2), (truth.0, vec![]));
+    assert_eq!(world.read(3), [Outcome::Joined(None)]);
+    assert_eq!(known(&world, 3), (truth.0, vec![]));
+}
+
+#[test]
+fn a_group_that_nobody_meant_as_a_replacement_brings_nobody_in() {
+    let mut world = group_of([1, 2, 3], 0);
+    let old = world.1;
+    // The founder starts another one with fewer people, and the hub says that it
+    // goes on for the first.
+    let second = [world.package(1, false, NOW)];
+    let Content::Welcome(welcome, tree, ..) = world.start_with(&[2], true, &second) else {
+        panic!("no welcome");
+    };
+    let claim = Replaces {
+        group: old,
+        without: None,
+    };
+    let welcome = Content::Welcome(welcome, tree, true, Some(claim));
+    assert_eq!(world.get(1, &welcome), Outcome::Joined(None));
+    let replaces = world.run(1, |m, _| m.replaces(&world.1));
+    assert_eq!(replaces, Ok(None));
+    let third = world.package(2, false, NOW);
+    assert_eq!(world.change(1, &[third]), Err(MessengerError::WrongDevices));
+}
+
+#[test]
+fn who_comes_into_a_replacement_later_brings_nobody_in() {
+    let mut world = group_of([1, 2, 3, 4], 0);
+    let old = world.1;
+    let second = [world.package(1, false, NOW)];
+    let replaced = world.replace(0, (old, None), (&[2, 3, 4], true), &second);
+    assert_eq!(replaced, Ok(()));
+    world.found(0);
+    let meant = world.5;
+    world.5 = meant.map(|old| Replaces {
+        without: Some(account(4)),
+        ..old
+    });
+    let third = world.package(2, false, NOW);
+    world.change(0, &[third]).expect("change");
+    assert_eq!(world.exchange(0), None);
+    // The founder can have taken out the fourth before.
+    assert_eq!(world.read(2), [Outcome::Joined(None)]);
+    let replaces = world.run(2, |m, _| m.replaces(&world.1));
+    assert_eq!(replaces, Ok(meant));
+    let missing = world.run(2, |m, _| m.missing(&world.1));
+    assert_eq!(missing, Ok([].into()));
+}
+
+#[test]
+fn a_direct_chat_starts_again_with_the_same_account() {
+    let mut world = World::of([1, 2, 3], 1);
+    let old = world.1;
+    let broken = Content::Commit(world.broken());
+    let stuck = Outcome::Stuck(MessengerError::BadCommit);
+    assert_eq!(world.get(1, &broken), stuck);
+    let [first, third] = [0, 2].map(|n| [world.package(n, false, NOW)]);
+    let wrong = Err(MessengerError::WrongDevices);
+    for (without, with, package) in [
+        (Some(1), (&[1][..], false), &first),
+        (Some(1), (&[3], false), &third),
+        (None, (&[3], false), &third),
+        (None, (&[1], true), &first),
+    ] {
+        let made = world.replace(1, (old, without), with, package);
+        assert_eq!(made, wrong, "{without:?} {with:?}");
+    }
+    // After a restore the device does not know the old one.
+    for old in [old, [9; 32]] {
+        let replaced = world.replace(1, (old, None), (&[1], false), &first);
+        assert_eq!(replaced, Ok(()));
+        let joined = Outcome::Joined(Some(account(1)));
+        assert_eq!(world.found(1).0, joined);
+    }
 }
 
 #[test]

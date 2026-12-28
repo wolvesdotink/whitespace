@@ -133,6 +133,26 @@ export class Messenger {
         }
     }
     /**
+     * The account whose commit this device refused, as
+     * `ws_mls::Messenger::blamed` says it.
+     * @param {string} conversation
+     * @returns {string | undefined}
+     */
+    blamed(conversation) {
+        const ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.messenger_blamed(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        let v2;
+        if (ret[0] !== 0) {
+            v2 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v2;
+    }
+    /**
      * The new bytes of a row of [`changes`](Self::changes), or `None` to
      * delete it.
      * @param {string} name
@@ -588,6 +608,23 @@ export class Messenger {
         return v2;
     }
     /**
+     * The accounts of a conversation without a device in it, as
+     * `ws_mls::Messenger::missing` says it.
+     * @param {string} conversation
+     * @returns {string[]}
+     */
+    missing(conversation) {
+        const ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.messenger_missing(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v2;
+    }
+    /**
      * The lines in the sealed bytes of `part`, one of the parts of
      * [`read_index`](Self::read_index), in the form of
      * [`seal_lines`](Self::seal_lines). A message that this version cannot
@@ -707,8 +744,8 @@ export class Messenger {
     /**
      * Processes an entry of the queue as the hub served it, with the tree of
      * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
-     * `name`, `changed`, `devices_go`, `ended`, `repeated`, `refused` or
-     * `stuck`. The `evidence` of a message is what a report of it needs beside
+     * `name`, `changed`, `devices_go`, `ended`, `left_out`, `repeated`,
+     * `refused` or `stuck`. The `evidence` of a message is what a report of it needs beside
      * the text, the group, the sender and the time, or `null` for one that
      * nobody can report: one that this version cannot show, or that came
      * without a tag.
@@ -818,6 +855,56 @@ export class Messenger {
         }
     }
     /**
+     * Starts a conversation in place of `old`, as [`create`](Self::create)
+     * does, with everybody who belongs to it. `packages` can lack some of them.
+     * `without` is the account that it leaves out, which only
+     * [`blamed`](Self::blamed) names.
+     * @param {string} old
+     * @param {string | null | undefined} without
+     * @param {string[]} accounts
+     * @param {boolean} group
+     * @param {string[]} packages
+     * @param {bigint} now
+     * @returns {string}
+     */
+    replace(old, without, accounts, group, packages, now) {
+        let deferred8_0;
+        let deferred8_1;
+        try {
+            const val5 = +group;
+            const val6 = BigInt.asIntN(64, now);
+            let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+            try {
+                ptr0 = passStringToWasm0(old, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = isLikeNone(without) ? 0 : passStringToWasm0(without, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passArrayJsValueToWasm0(accounts, wasm.__wbindgen_malloc);
+                len2 = WASM_VECTOR_LEN;
+                ptr3 = passArrayJsValueToWasm0(packages, wasm.__wbindgen_malloc);
+                len3 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr3) { wasm.__externref_drop_slice(ptr3, len3); wasm.__wbindgen_free(ptr3, len3 * 4, 4); }
+                if (ptr2) { wasm.__externref_drop_slice(ptr2, len2); wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.messenger_replace(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val5, ptr3, len3, val6);
+            var ptr7 = ret[0];
+            var len7 = ret[1];
+            if (ret[3]) {
+                ptr7 = 0; len7 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred8_0 = ptr7;
+            deferred8_1 = len7;
+            return getStringFromWasm0(ptr7, len7);
+        } finally {
+            wasm.__wbindgen_free(deferred8_0, deferred8_1, 1);
+        }
+    }
+    /**
      * Says that the hub took the last package of last resort, so the keys of
      * those before it go in 31 days.
      * @param {bigint} now
@@ -839,6 +926,32 @@ export class Messenger {
             return getStringFromWasm0(ptr1, len1);
         } finally {
             wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
+    }
+    /**
+     * What a conversation takes the place of, as `ws_mls::Messenger::replaces`
+     * says it: `{"group_id": id, "without": account or null}`, or `null`.
+     * @param {string} conversation
+     * @returns {string}
+     */
+    replaces(conversation) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.messenger_replaces(this.__wbg_ptr, ptr0, len0);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
         }
     }
     /**

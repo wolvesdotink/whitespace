@@ -3807,6 +3807,28 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * The account whose commit this device refused, as
+ * `ws_mls::Messenger::blamed` says it.
+ */
+    blamed(conversation: string): string | undefined /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_blamed(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * The new bytes of a row of [`changes`](Self::changes), or `None` to
  * delete it.
  */
@@ -4156,6 +4178,28 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * The accounts of a conversation without a device in it, as
+ * `ws_mls::Messenger::missing` says it.
+ */
+    missing(conversation: string): Array<string> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_missing(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * The lines in the sealed bytes of `part`, one of the parts of
  * [`read_index`](Self::read_index), in the form of
  * [`seal_lines`](Self::seal_lines). A message that this version cannot
@@ -4241,8 +4285,8 @@ private constructor(pointer: UniffiHandle) {
 /**
  * Processes an entry of the queue as the hub served it, with the tree of
  * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
- * `name`, `changed`, `devices_go`, `ended`, `repeated`, `refused` or
- * `stuck`. The `evidence` of a message is what a report of it needs beside
+ * `name`, `changed`, `devices_go`, `ended`, `left_out`, `repeated`,
+ * `refused` or `stuck`. The `evidence` of a message is what a report of it needs beside
  * the text, the group, the sender and the time, or `null` for one that
  * nobody can report: one that this version cannot show, or that came
  * without a tag.
@@ -4320,6 +4364,35 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * Starts a conversation in place of `old`, as [`create`](Self::create)
+ * does, with everybody who belongs to it. `packages` can lack some of them.
+ * `without` is the account that it leaves out, which only
+ * [`blamed`](Self::blamed) names.
+ */
+    replace(old: string, without: string | undefined, accounts: Array<string>, group: boolean, packages: Array<string>, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_replace(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(old, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(without, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(accounts, nativeModule().rustbuffer_alloc),
+        FfiConverterBool.lower(group, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Says that the hub took the last package of last resort, so the keys of
  * those before it go in 31 days.
  */
@@ -4330,6 +4403,28 @@ private constructor(pointer: UniffiHandle) {
                 return nativeModule().uniffi_ws_ffi_fn_method_messenger_replaced(
                 uniffiTypeMessengerObjectFactory.clonePointer(this),
         FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * What a conversation takes the place of, as `ws_mls::Messenger::replaces`
+ * says it: `{"group_id": id, "without": account or null}`, or `null`.
+ */
+    replaces(conversation: string): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_replaces(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
@@ -7707,6 +7802,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_attach() !== 38064) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_attach");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_blamed() !== 20230) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_blamed");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_change() !== 35340) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_change");
     }
@@ -7755,6 +7853,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_listed() !== 1229) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_listed");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_missing() !== 65498) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_missing");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_open_lines() !== 12640) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_open_lines");
     }
@@ -7764,7 +7865,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_prepare() !== 31813) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_prepare");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_process() !== 27148) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_process() !== 12995) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_process");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_read_index() !== 25147) {
@@ -7773,8 +7874,14 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_refresh() !== 64433) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_refresh");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_replace() !== 3131) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_replace");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_replaced() !== 35720) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_replaced");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_replaces() !== 30611) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_replaces");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_request() !== 45149) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_request");

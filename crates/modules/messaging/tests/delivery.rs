@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Transaction};
 use ws_core::{
     AccountDeleted, Conversations, DeviceRevoked, MemberChanged, ThreadGroup, ThreadPeople,
+    ThreadPeopleChanged,
 };
 use ws_protocol::{TaggedFields, UnixTime};
 
@@ -219,7 +220,8 @@ async fn notices(site: &Site, device: &Device) -> Vec<(String, Option<String>)> 
 /// The rows that name account 2, apart from the states of its groups.
 const TRACES: &str = "SELECT (SELECT count(*) FROM messaging.members WHERE account = b)
         + (SELECT count(*) FROM messaging.queues WHERE account = b)
-        + (SELECT count(*) FROM messaging.groups WHERE direct @> ARRAY[b] OR founder = b)
+        + (SELECT count(*) FROM messaging.groups WHERE direct @> ARRAY[b] OR founder = b
+               OR left_out = b)
         + (SELECT count(*) FROM messaging.former WHERE account = b)
     FROM decode(repeat('02', 16), 'hex') b";
 /// The groups whose state names it.
@@ -803,8 +805,10 @@ async fn a_device_away_for_30_days_falls_behind_until_it_is_added_again(pool: Pg
     assert_eq!(waiting(&site, &bob).await, entries(&[(2, "commit")]));
     expire(START + RETENTION).await;
     assert_eq!(site.number(BODIES).await, 0);
-    let behind = json!({"entries": [], "fell_behind": [hex(&[7; 32])]});
+    let behind = json!({"entries": [], "fell_behind": [hex(&[7; 32])], "waiting": []});
     assert_eq!(queue(&site, &bob).await, behind);
+    // Nobody is asked to add a device that is not back.
+    assert_eq!(queue(&site, &alice).await["waiting"], json!([]));
 
     // Nothing more comes, until a commit that adds the device again brings a
     // welcome alone. A second one overtakes the first.
@@ -839,6 +843,572 @@ async fn a_device_away_for_30_days_falls_behind_until_it_is_added_again(pool: Pg
     expire(START + 2 * RETENTION).await;
     assert_eq!(queue(&site, &bob).await["fell_behind"], json!([]));
     assert_eq!(waiting(&site, &bob).await, entries(&[(6, "welcome")]));
+}
+
+async fn lost(site: &Site, device: &Device) -> Reply {
+    let path = format!("/groups/{}/lost", hex(&[7; 32]));
+    site.request("POST", &path, device.id, String::new()).await
+}
+
+/// The device keys that `device` reads as waiting in group 7, in order.
+async fn lost_ones(site: &Site, device: &Device) -> Vec<String> {
+    let page = queue(site, device).await;
+    let named = page["waiting"].as_array().expect("a list").iter();
+    let mut named: Vec<_> = named
+        .map(|one| {
+            assert_eq!(one["group_id"], json!(hex(&[7; 32])));
+            one["device_key_id"].as_str().expect("an id").to_owned()
+        })
+        .collect();
+    named.sort();
+    named
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_lost_device_waits_until_a_member_adds_it_again_and_once_a_day(pool: PgPool) {
+    let site = site(pool).await;
+    site.others.world().clock = START;
+    let [mut alice, mut bob, mut carol, dora] = [1, 2, 3, 4].map(|n| site.device(account(n)));
+    group(&site, &mut alice, 7, &mut [&mut bob, &mut carol]).await;
+    let sent = say(&site, &mut alice, 7).await;
+    sent.assert(StatusCode::NO_CONTENT);
+
+    lost(&site, &dora).await.assert_refused(403, "not_a_member");
+    for _ in 0..2 {
+        lost(&site, &bob).await.assert(StatusCode::NO_CONTENT);
+    }
+    let behind = json!({"entries": [], "fell_behind": [hex(&[7; 32])], "waiting": []});
+    assert_eq!(queue(&site, &bob).await, behind);
+    let waits = json!([{
+        "group_id": hex(&[7; 32]),
+        "account": hex(account(2).as_bytes()),
+        "device_key_id": hex(bob.id.as_bytes()),
+    }]);
+    assert_eq!(queue(&site, &alice).await["waiting"], waits);
+    assert_eq!(queue(&site, &dora).await["waiting"], json!([]));
+
+    let returning = change(&mut alice, &[&bob], &[&bob]);
+    let returned = commit(&site, &alice, 7, &returning).await;
+    returned.assert(StatusCode::OK);
+    merge(&mut alice);
+    assert_eq!(lost_ones(&site, &alice).await, [""; 0]);
+    // A repeat that arrives late does not cost the welcome.
+    lost(&site, &bob).await.assert(StatusCode::NO_CONTENT);
+    let storage = bob.client.provider.storage();
+    let mut broken = bob.client.group.take().expect("a group");
+    broken.delete(storage).expect("storage");
+    join(&site, &mut bob).await;
+
+    lost(&site, &bob).await.assert_refused(429, "rate_limited");
+    let sent = say(&site, &mut bob, 7).await;
+    sent.assert(StatusCode::NO_CONTENT);
+    site.others.world().clock = START + 24 * 3600;
+    lost(&site, &bob).await.assert(StatusCode::NO_CONTENT);
+    assert_eq!(lost_ones(&site, &alice).await, [hex(bob.id.as_bytes())]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_who_can_be_added_is_named_and_only_to_who_can_add(pool: PgPool) {
+    let site = site(pool).await;
+    let mut devices = [1, 2, 3, 4, 5].map(|n| site.device(account(n)));
+    let [alice, bob, carol, dora, emil] = &mut devices;
+    group(&site, alice, 7, &mut [bob, carol, dora, emil]).await;
+    let mut ids = [&*bob, &*carol, &*dora].map(|device| hex(device.id.as_bytes()));
+    for device in [&*bob, &*carol, &*dora] {
+        lost(&site, device).await.assert(StatusCode::NO_CONTENT);
+    }
+    ids.sort();
+    assert_eq!(lost_ones(&site, emil).await, ids);
+    assert_eq!(lost_ones(&site, bob).await, [""; 0]);
+
+    site.others.world().closed.insert(account(2));
+    revoke(&site, carol);
+    let event = DeviceRevoked::new(&account(3), &carol.id);
+    site.deliver(&event).await;
+    assert_eq!(lost_ones(&site, emil).await, [hex(dora.id.as_bytes())]);
+}
+
+/// The body that creates the group `id` in place of the group `old`.
+fn instead(creator: &mut Device, id: u8, others: &[&Device], old: u8, out: Option<u8>) -> Value {
+    let mut body = creation(creator, id, others);
+    let out = out.map(|n| hex(&[n; 16]));
+    body["replaces"] = json!({"group_id": hex(&[old; 32]), "without": out});
+    body
+}
+
+async fn create(site: &Site, by: &Device, body: &Value) -> Reply {
+    post(site, by, "/groups", body).await
+}
+
+/// The first welcome in the queue: what it says of its group, and of the one
+/// that this replaces.
+async fn origin(site: &Site, device: &Device) -> (Value, Value) {
+    let page = queue(site, device).await;
+    let entries = page["entries"].as_array().expect("a list");
+    let welcome = entries.iter().find(|entry| entry["kind"] == "welcome");
+    let welcome = welcome.expect("a welcome");
+    (welcome["group"].clone(), welcome["replaces"].clone())
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_replacement_keeps_the_founder_who_left_and_who_may_come_back(pool: PgPool) {
+    let site = site(pool).await;
+    let mut devices = [1, 2, 3, 4, 5].map(|n| site.device(account(n)));
+    let [alice, bob, carol, dave, erin] = &mut devices;
+    group(&site, alice, 7, &mut [bob, carol, dave, erin]).await;
+    let left = leaving(erin, &[4]);
+    let left = leave(&site, erin, 7, &left).await;
+    left.assert(StatusCode::NO_CONTENT);
+    for device in [&*alice, &*dave] {
+        acknowledge(&site, device, i64::MAX).await;
+    }
+
+    // Bob is not the founder, and does not become it.
+    let body = instead(bob, 8, &[alice], 7, Some(4));
+    create(&site, bob, &body).await.assert(StatusCode::CREATED);
+    merge(bob);
+    let replaces = json!({"group_id": hex(&[7; 32]), "without": hex(&[4; 16])});
+    let founded = json!({"founder": hex(&[1; 16]), "invited": false});
+    assert_eq!(origin(&site, alice).await, (founded, replaces.clone()));
+    join(&site, alice).await;
+    // Dave hears that it exists, and neither from whom nor its id.
+    let page = queue(&site, dave).await;
+    let notice = &page["entries"][0];
+    assert_eq!(notice["kind"], "replaced");
+    assert_eq!(notice["group_id"], json!(hex(&[7; 32])));
+    assert_eq!(bytes(&notice["data"]), [4; 16]);
+    assert_eq!(page["entries"].as_array().map(Vec::len), Some(1));
+    // It waits for him also if he cannot go on in the old group.
+    lost(&site, dave).await.assert(StatusCode::NO_CONTENT);
+    let notice = ("replaced".to_owned(), Some(hex(&[4; 16])));
+    assert_eq!(notices(&site, dave).await, [notice]);
+
+    // Any member brings in who is missing, also across a block. Only the
+    // founder brings in who was left out, and nobody who left.
+    let block = (account(3), account(1));
+    site.others.world().blocks.insert(block);
+    let missing = change(bob, &[carol], &[]);
+    let added = commit(&site, bob, 8, &missing).await;
+    added.assert(StatusCode::OK);
+    merge(bob);
+    let (_, told) = origin(&site, carol).await;
+    assert_eq!(told, replaces);
+    let refused = change(bob, &[dave], &[]);
+    let refused = commit(&site, bob, 8, &refused).await;
+    refused.assert_refused(403, "not_founder");
+    hub::drop_pending(&mut bob.client);
+    follow(&site, alice).await;
+    let refused = change(alice, &[erin], &[]);
+    let refused = commit(&site, alice, 8, &refused).await;
+    refused.assert_refused(409, "account_left");
+    hub::drop_pending(&mut alice.client);
+    let back = change(alice, &[dave], &[]);
+    let back = commit(&site, alice, 8, &back).await;
+    back.assert(StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_who_belongs_to_a_group_replaces_it_with_its_people_and_once(pool: PgPool) {
+    let site = site(pool).await;
+    let mut devices = [1, 2, 3, 4, 5].map(|n| site.device(account(n)));
+    let [alice, bob, carol, dave, erin] = &mut devices;
+    group(&site, alice, 7, &mut [bob, carol, dave]).await;
+    let left = leaving(dave, &[3]);
+    let left = leave(&site, dave, 7, &left).await;
+    left.assert(StatusCode::NO_CONTENT);
+    let phone = site.device(account(2));
+
+    let stranger = instead(erin, 8, &[bob], 7, None);
+    let stranger = create(&site, erin, &stranger).await;
+    stranger.assert_refused(403, "not_a_member");
+    let unknown = instead(bob, 9, &[alice], 6, None);
+    assert_eq!(create(&site, bob, &unknown).await, stranger);
+    let who_left = instead(dave, 8, &[bob], 7, None);
+    assert_eq!(create(&site, dave, &who_left).await, stranger);
+
+    let mut both = instead(bob, 10, &[alice], 7, None);
+    both["thread"] = hex(&REQUEST).into();
+    let malformed = [
+        both,
+        instead(bob, 11, &[&phone], 7, None),
+        instead(bob, 12, &[alice], 7, Some(2)),
+        instead(bob, 13, &[alice], 7, Some(1)),
+        instead(bob, 14, &[alice], 7, Some(5)),
+    ];
+    for body in &malformed {
+        let refused = create(&site, bob, body).await;
+        refused.assert_refused(400, "malformed");
+    }
+    let guest = instead(bob, 15, &[alice, erin], 7, None);
+    let guest = create(&site, bob, &guest).await;
+    guest.assert_refused(403, "not_reachable");
+    let back = instead(bob, 16, &[alice, dave], 7, None);
+    let back = create(&site, bob, &back).await;
+    back.assert_refused(409, "account_left");
+
+    // One for each account left out, and one for nobody. The founder is left
+    // out like everybody else, and nobody takes the place.
+    let first = instead(bob, 17, &[carol], 7, Some(1));
+    create(&site, bob, &first).await.assert(StatusCode::CREATED);
+    let again = create(&site, bob, &first).await;
+    again.assert_refused(409, "epoch_conflict");
+    assert_eq!(origin(&site, carol).await.0, json!({"invited": false}));
+    let second = instead(carol, 9, &[bob], 7, Some(1));
+    let second = create(&site, carol, &second).await;
+    second.assert_refused(409, "already_replaced");
+    let nobody = instead(carol, 10, &[bob], 7, None);
+    let nobody = create(&site, carol, &nobody).await;
+    nobody.assert(StatusCode::CREATED);
+    // Dave is left out though he had left. His export names no such group.
+    let without = instead(bob, 19, &[carol], 7, Some(4));
+    let without = create(&site, bob, &without).await;
+    without.assert(StatusCode::CREATED);
+    let exported = site.exported_groups(account(4)).await;
+    let named = exported.iter().any(|one| one["group_id"] == hex(&[19; 32]));
+    assert!(!named);
+
+    // A repeat beside the first try hears what one after it hears.
+    let twice = instead(alice, 18, &[bob], 7, Some(3));
+    let tried = || create(&site, alice, &twice);
+    let (first, second) = in_turn(&site, tried(), tried()).await;
+    first.assert(StatusCode::CREATED);
+    second.assert_refused(409, "epoch_conflict");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_direct_chat_is_replaced_by_one_of_the_same_two(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob, carol] = [1, 2, 3].map(|n| site.device(account(n)));
+    group(&site, &mut alice, 7, &mut [&mut bob]).await;
+    // No device is left that could add the other again.
+    for device in [&alice, &bob] {
+        lost(&site, device).await.assert(StatusCode::NO_CONTENT);
+    }
+
+    let third = instead(&mut alice, 10, &[&bob, &carol], 7, None);
+    let without = instead(&mut alice, 11, &[&bob], 7, Some(2));
+    for body in [&third, &without] {
+        let refused = create(&site, &alice, body).await;
+        refused.assert_refused(400, "malformed");
+    }
+    let block = (account(2), account(1));
+    site.others.world().blocks.insert(block);
+    let body = instead(&mut alice, 8, &[&bob], 7, None);
+    let refused = create(&site, &alice, &body).await;
+    refused.assert_refused(403, "not_reachable");
+    site.others.world().blocks.clear();
+    // As if a hundred groups came before.
+    sqlx::query(
+        "UPDATE messaging.groups \
+         SET replaces = array_fill(decode(repeat('ff', 32), 'hex'), ARRAY[100])",
+    )
+    .execute(&site.pool)
+    .await
+    .expect("a chain");
+    let created = create(&site, &alice, &body).await;
+    created.assert(StatusCode::CREATED);
+    let named = "SELECT count(*) FROM messaging.groups, unnest(replaces) \
+        WHERE group_id = decode(repeat('08', 32), 'hex')";
+    assert_eq!(site.number(named).await, 100);
+    merge(&mut alice);
+    let replaces = json!({"group_id": hex(&[7; 32]), "without": null});
+    assert_eq!(origin(&site, &bob).await, (Value::Null, replaces));
+    join(&site, &mut bob).await;
+    let third = change(&mut alice, &[&carol], &[]);
+    let refused = commit(&site, &alice, 8, &third).await;
+    refused.assert_refused(409, "direct_chat_full");
+
+    let left = leaving(&mut bob, &[1]);
+    let left = leave(&site, &bob, 8, &left).await;
+    left.assert(StatusCode::NO_CONTENT);
+    let body = instead(&mut alice, 9, &[&bob], 8, None);
+    let refused = create(&site, &alice, &body).await;
+    refused.assert_refused(409, "account_left");
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_replacement_of_a_thread_carries_it_on_for_who_belongs(pool: PgPool) {
+    let site = site(pool).await;
+    let mut devices = [1, 2, 3, 4].map(|n| site.device(account(n)));
+    let [alice, bob, carol, dave] = &mut devices;
+    belong(&site, &[1, 2], true);
+    threaded(&site, alice, &mut [bob]).await;
+
+    // Carol belongs to it by now, and was never in the group.
+    belong(&site, &[1, 2, 3], false);
+    let body = instead(carol, 8, &[bob], 7, None);
+    let closed = create(&site, carol, &body).await;
+    closed.assert_refused(403, "thread_closed");
+    belong(&site, &[1, 2, 3], true);
+    let refused = instead(bob, 10, &[alice, dave], 7, None);
+    let refused = create(&site, bob, &refused).await;
+    refused.assert_refused(403, "not_reachable");
+    let refused = instead(carol, 11, &[bob], 7, Some(1));
+    let refused = create(&site, carol, &refused).await;
+    refused.assert_refused(400, "malformed");
+    let created = create(&site, carol, &body).await;
+    created.assert(StatusCode::CREATED);
+    let carries = json!({"invited": false, "thread": hex(&REQUEST)});
+    assert_eq!(origin(&site, bob).await.0, carries);
+    let now = async || group_of_thread(&site).await.map(|there| there.group_id);
+    assert_eq!(now().await, Some([8; 32]));
+
+    // Once the second is gone, nobody starts again from the first.
+    let next = instead(bob, 12, &[carol], 8, None);
+    create(&site, bob, &next).await.assert(StatusCode::CREATED);
+    merge(bob);
+    let gone = followed(&site, carol, 8).await;
+    gone.assert(StatusCode::NO_CONTENT);
+    assert_eq!(site.number(GROUPS).await, 2);
+    let again = instead(alice, 13, &[bob], 7, None);
+    let again = create(&site, alice, &again).await;
+    again.assert_refused(409, "already_replaced");
+    assert_eq!(now().await, Some([12; 32]));
+
+    // Carol leaves the thread, and nobody brings her into the group in which she
+    // never was.
+    join(&site, carol).await;
+    let left = leaving(carol, &[1]);
+    let left = leave(&site, carol, 12, &left).await;
+    left.assert(StatusCode::NO_CONTENT);
+    open(alice, 7);
+    let back = change(alice, &[carol], &[]);
+    let back = commit(&site, alice, 7, &back).await;
+    back.assert_refused(409, "account_left");
+    hub::drop_pending(&mut alice.client);
+
+    // The first group goes, and the thread still has its one, in which Bob
+    // stays and into which nobody brings Alice.
+    for (device, leaf) in [(&mut *alice, 0), (&mut *bob, 1)] {
+        open(device, 7);
+        let mut left = leaving(device, &[leaf]);
+        left["only_this_group"] = (leaf == 1).into();
+        let left = leave(&site, device, 7, &left).await;
+        left.assert(StatusCode::NO_CONTENT);
+    }
+    assert_eq!(site.number(GROUPS).await, 1);
+    open(bob, 12);
+    let back = change(bob, &[alice], &[carol]);
+    let back = commit(&site, bob, 12, &back).await;
+    back.assert_refused(409, "account_left");
+    let another = thread(alice, 9, &[bob]);
+    let another = create(&site, alice, &another).await;
+    another.assert_refused(409, "thread_exists");
+    assert_eq!(now().await, Some([12; 32]));
+
+    belong(&site, &[1, 3], true);
+    let event = ThreadPeopleChanged {
+        request: hex(&REQUEST),
+    };
+    site.deliver(&event).await;
+    let there = conversation(&site, 12, &[bob, carol]).await;
+    assert_eq!(there, (vec![false, false], false));
+}
+
+async fn followed(site: &Site, device: &Device, id: u8) -> Reply {
+    let path = format!("/groups/{}/followed", hex(&[id; 32]));
+    site.request("POST", &path, device.id, String::new()).await
+}
+
+/// Which of the accounts `among` can report what was said in the group.
+async fn reporters(site: &Site, id: u8, among: &[u8]) -> Vec<u8> {
+    let mut conn = site.pool.acquire().await.expect("a connection");
+    let mut found = Vec::new();
+    for n in among {
+        let (group, account) = ([id; 32], account(*n));
+        let member = ws_messaging::ConversationRecords.is_member(&mut conn, &group, &account);
+        if member.await.expect("an answer") {
+            found.push(*n);
+        }
+    }
+    found
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_group_ends_for_who_goes_on_in_a_replacement_and_with_the_last_of_them(pool: PgPool) {
+    let site = site(pool).await;
+    let mut devices = [1, 2, 3, 4].map(|n| site.device(account(n)));
+    let [alice, bob, carol, dave] = &mut devices;
+    group(&site, alice, 7, &mut [bob, carol, dave]).await;
+    let refused = followed(&site, bob, 7).await;
+    refused.assert_refused(403, "not_a_member");
+    lost(&site, alice).await.assert(StatusCode::NO_CONTENT);
+
+    // Whoever starts it goes on there without a word. Dave stays, and what he
+    // says reaches who did not go on yet.
+    let body = instead(bob, 8, &[alice, carol], 7, Some(4));
+    create(&site, bob, &body).await.assert(StatusCode::CREATED);
+    let there = conversation(&site, 7, &[bob, carol, dave]).await;
+    assert_eq!(there, (vec![false, true, true], true));
+    let sent = say(&site, dave, 7).await;
+    sent.assert(StatusCode::NO_CONTENT);
+    assert_eq!(waiting(&site, bob).await, entries(&[(2, "commit")]));
+    let both = entries(&[(2, "welcome"), (3, "message")]);
+    assert_eq!(waiting(&site, carol).await, both);
+    let refused = followed(&site, dave, 7).await;
+    refused.assert_refused(403, "not_a_member");
+
+    let new_alone = entries(&[(2, "welcome")]);
+    for _ in 0..2 {
+        let gone = followed(&site, carol, 7).await;
+        gone.assert(StatusCode::NO_CONTENT);
+        assert_eq!(waiting(&site, carol).await, new_alone);
+    }
+    let refused = say(&site, carol, 7).await;
+    refused.assert_refused(403, "not_a_member");
+    let late = change(carol, &[], &[]);
+    let refused = commit(&site, carol, 7, &late).await;
+    refused.assert_refused(403, "not_a_member");
+    // She cannot add Alice there, and nobody has to once Alice goes on too.
+    assert_eq!(lost_ones(&site, carol).await, [""; 0]);
+    assert_eq!(lost_ones(&site, dave).await, [hex(alice.id.as_bytes())]);
+    let gone = followed(&site, alice, 7).await;
+    gone.assert(StatusCode::NO_CONTENT);
+    assert_eq!(lost_ones(&site, dave).await, [""; 0]);
+    assert_eq!(queue(&site, alice).await["fell_behind"], json!([]));
+    let refused = lost(&site, alice).await;
+    refused.assert_refused(403, "not_a_member");
+
+    // Unless a member does so anyway.
+    let back = change(dave, &[carol], &[carol]);
+    let back = commit(&site, dave, 7, &back).await;
+    back.assert(StatusCode::OK);
+    let there = conversation(&site, 7, &[carol]).await;
+    assert_eq!(there, (vec![true], true));
+    let gone = followed(&site, carol, 7).await;
+    gone.assert(StatusCode::NO_CONTENT);
+
+    // Dave reads that it was started again without him, and Carol not who comes
+    // into the old one.
+    let told = json!({"group_id": hex(&[7; 32]), "day": "2027-01-15"});
+    assert_eq!(site.exported_groups(account(4)).await.last(), Some(&told));
+    let exported = site.exported_groups(account(3)).await;
+    assert_eq!(exported[0]["other_accounts"], json!([]));
+
+    // Carol leaves the new one, and Dave cannot bring her back from the old.
+    join(&site, alice).await;
+    join(&site, carol).await;
+    let left = leaving(carol, &[2]);
+    let left = leave(&site, carol, 8, &left).await;
+    left.assert(StatusCode::NO_CONTENT);
+    let back = instead(dave, 10, &[carol], 7, None);
+    let back = create(&site, dave, &back).await;
+    back.assert_refused(409, "account_left");
+
+    revoke(&site, dave);
+    site.deliver(&DeviceRevoked::new(&account(4), &dave.id))
+        .await;
+    assert_eq!(site.number(GROUPS).await, 1);
+    let again = followed(&site, alice, 7).await;
+    again.assert(StatusCode::NO_CONTENT);
+
+    // What was said there goes on in every group that came after it.
+    let body = instead(alice, 9, &[bob], 8, None);
+    create(&site, alice, &body)
+        .await
+        .assert(StatusCode::CREATED);
+    merge(alice);
+    let gone = followed(&site, bob, 8).await;
+    gone.assert(StatusCode::NO_CONTENT);
+    assert_eq!(site.number(GROUPS).await, 1);
+    assert_eq!(reporters(&site, 7, &[1, 2, 3, 4]).await, [1, 2]);
+    assert_eq!(conversation(&site, 7, &[alice]).await, (vec![false], true));
+    let left = leaving(alice, &[0]);
+    let left = leave(&site, alice, 9, &left).await;
+    left.assert(StatusCode::NO_CONTENT);
+    revoke(&site, bob);
+    site.deliver(&DeviceRevoked::new(&account(2), &bob.id))
+        .await;
+    assert_eq!(conversation(&site, 7, &[]).await, (vec![], false));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_leave_is_for_the_whole_conversation_or_for_one_group_of_it(pool: PgPool) {
+    let site = site(pool).await;
+    let mut devices = [1, 2, 3, 4, 5].map(|n| site.device(account(n)));
+    let [alice, bob, carol, dave, erin] = &mut devices;
+    group(&site, alice, 7, &mut [bob, carol, dave, erin]).await;
+    // Erin comes into the first replacement with another phone, and Carol never
+    // goes on there. Alice is missing in it, and gets into the second.
+    revoke(&site, erin);
+    site.deliver(&DeviceRevoked::new(&account(5), &erin.id))
+        .await;
+    let mut phone = site.device(account(5));
+    let first = instead(bob, 8, &[carol, &phone], 7, Some(4));
+    create(&site, bob, &first).await.assert(StatusCode::CREATED);
+    merge(bob);
+    join(&site, carol).await;
+    join(&site, &mut phone).await;
+    let second = instead(dave, 10, &[alice], 7, None);
+    let second = create(&site, dave, &second).await;
+    second.assert(StatusCode::CREATED);
+    merge(dave);
+
+    // She declines the second, and still comes into the first.
+    join(&site, alice).await;
+    let mut only = leaving(alice, &[1]);
+    only["only_this_group"] = true.into();
+    let declined = leave(&site, alice, 10, &only).await;
+    declined.assert(StatusCode::NO_CONTENT);
+    let missing = change(bob, &[alice], &[]);
+    let missing = commit(&site, bob, 8, &missing).await;
+    missing.assert(StatusCode::OK);
+
+    // The others leave it all, and nobody brings them into any group of it.
+    for (device, leaf) in [(&mut *carol, 1), (&mut phone, 2)] {
+        follow(&site, device).await;
+        let left = leaving(device, &[leaf]);
+        let left = leave(&site, device, 8, &left).await;
+        left.assert(StatusCode::NO_CONTENT);
+    }
+    for (id, device) in [(11, &*carol), (12, &phone)] {
+        let back = instead(dave, id, &[device], 7, Some(1));
+        let back = create(&site, dave, &back).await;
+        back.assert_refused(409, "account_left");
+        open(dave, 10);
+        let back = change(dave, &[device], &[alice]);
+        let back = commit(&site, dave, 10, &back).await;
+        back.assert_refused(409, "account_left");
+        hub::drop_pending(&mut dave.client);
+    }
+    // Both, as a commit finds the leaf of who goes in the group that is open.
+    open(alice, 7);
+    open(carol, 7);
+    let back = change(alice, &[carol], &[carol]);
+    let back = commit(&site, alice, 7, &back).await;
+    back.assert_refused(409, "account_left");
+    let late = change(carol, &[], &[]);
+    let late = commit(&site, carol, 7, &late).await;
+    late.assert_refused(403, "not_a_member");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deletion_beside_a_replacement_leaves_nothing_of_the_account(pool: PgPool) {
+    let site = site(pool).await;
+    let mut devices = [1, 2, 3].map(|n| site.device(account(n)));
+    let [alice, bob, carol] = &mut devices;
+    group(&site, alice, 7, &mut [bob, carol]).await;
+
+    let left_out = instead(alice, 8, &[carol], 7, Some(2));
+    let created = create(&site, alice, &left_out).await;
+    created.assert(StatusCode::CREATED);
+
+    // The deletion looks for groups while the next one is under way.
+    let missing = instead(alice, 9, &[carol], 7, None);
+    let held = hold_groups(&site).await;
+    let deletion = async {
+        site.lock_waiters(1).await;
+        let tx = site.lock_for_deletion(account(2)).await;
+        site.delete(tx, account(2)).await;
+        site.deliver(&AccountDeleted::new(&account(2))).await;
+    };
+    let release = async {
+        site.lock_waiters(2).await;
+        held.rollback().await.expect("rollback");
+    };
+    let (created, (), ()) = tokio::join!(create(&site, alice, &missing), deletion, release);
+    created.assert(StatusCode::CREATED);
+    assert_eq!(site.number(TRACES).await, 0);
 }
 
 #[sqlx::test(migrations = false)]
@@ -1072,7 +1642,7 @@ async fn a_message_reaches_every_other_device_with_its_sender_and_the_hubs_tag(p
         "tag": hex(&tagged.tag(&franking_key(), &[5; 32])),
         "data": base64(&message),
     });
-    let page = json!({"entries": [entry], "fell_behind": []});
+    let page = json!({"entries": [entry], "fell_behind": [], "waiting": []});
     assert_eq!(queue(&site, &tablet).await, page);
     assert_eq!(queue(&site, &bob).await, page);
     assert_eq!(waiting(&site, &alice).await, []);
