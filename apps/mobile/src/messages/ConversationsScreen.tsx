@@ -1,6 +1,7 @@
 import { EmptyState, Panel, PillButton, Text } from "@whitespace/ui";
 import { useEffect, useMemo, useRef } from "react";
 import { useIntl } from "react-intl";
+import { Pressable } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -110,22 +111,25 @@ function PersonPanel({ chat, byline }: { chat: Chat; byline: Byline }) {
   return <ChatPanel chat={chat} byline={{ ...line, open: { label, ...link } }} />;
 }
 
+/** One chat. All of it opens the chat, and its name is the one link that a keyboard and a screen reader find. */
 function ChatPanel({ chat, byline }: { chat: Chat; byline: TimelineByline }) {
   const intl = useIntl();
   return (
-    <Panel gap="xs" testID="chat">
-      <BylineView byline={byline} />
-      {(chat.at !== null || chat.live) && (
-        <Text variant="caption" tone="muted">
-          {chat.at === null
-            ? intl.formatMessage({ id: "messages.group.empty" })
-            : intl.formatMessage({ id: "messages.last" }, { date: dateOf(chat.at) })}
-        </Text>
-      )}
-      {chat.unread && <Text variant="label">{intl.formatMessage({ id: "messages.new" })}</Text>}
-      {chat.asks && (
-        <Text variant="label">{intl.formatMessage({ id: "messages.asking.waits" })}</Text>
-      )}
-    </Panel>
+    <Pressable onPress={byline.open?.onPress} accessible={false} focusable={false} tabIndex={-1}>
+      <Panel gap="xs" testID="chat">
+        <BylineView byline={byline} />
+        {(chat.at !== null || chat.live) && (
+          <Text variant="caption" tone="muted">
+            {chat.at === null
+              ? intl.formatMessage({ id: "messages.group.empty" })
+              : intl.formatMessage({ id: "messages.last" }, { date: dateOf(chat.at) })}
+          </Text>
+        )}
+        {chat.unread && <Text variant="label">{intl.formatMessage({ id: "messages.new" })}</Text>}
+        {chat.asks && (
+          <Text variant="label">{intl.formatMessage({ id: "messages.asking.waits" })}</Text>
+        )}
+      </Panel>
+    </Pressable>
   );
 }

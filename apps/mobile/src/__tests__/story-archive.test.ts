@@ -158,6 +158,20 @@ it("keeps a video with its picture, counts both, and deletes both", async () => 
   expect([await archive.photo("a"), await archive.video("a")]).toEqual([null, null]);
 });
 
+it("shows an open page a story once its files are there, and says nothing of one that failed", async () => {
+  const archive = await turnedOn();
+  const pictures: unknown[] = [];
+  archive.subscribe(() => {
+    const read = archive.getSnapshot();
+    const [first] = read.kind === "ready" ? read.stories : [];
+    if (first !== undefined) pictures.push(archive.photo(first.id));
+  });
+  expect(await archive.keep(filmed("a"), none)).toBe("failed");
+  expect(pictures).toEqual([]);
+  expect(await archive.keep(filmed("b"), film)).toBe("kept");
+  expect(await Promise.all(pictures)).toEqual([PHOTO]);
+});
+
 it("names each file of a video in the record, so that an app from before videos erases both and shows neither", async () => {
   const store = new MemorySecretStore();
   await (await turnedOn(store)).keep(filmed("a"), film);

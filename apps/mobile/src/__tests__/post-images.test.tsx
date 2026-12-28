@@ -5,7 +5,7 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
-import { Dimensions, I18nManager, PixelRatio } from "react-native";
+import { Dimensions, I18nManager, PixelRatio, StyleSheet } from "react-native";
 import { swipeStep } from "../components/swipe";
 import { FeedScreen } from "../feed/FeedScreen";
 import type { ImageFailure, ImageRead } from "../images/read";
@@ -183,6 +183,9 @@ it("shows a set one image at a time, fetches the one shown and its neighbours, a
   expect(screen.getByRole("img", { name: "Step 1." })).toBeOnTheScreen();
   const set = fetched(memory).filter((request) => request.includes("/s"));
   expect(set.sort()).toEqual(["GET /v1/objects/s0", "GET /v1/objects/s1", "GET /v1/objects/s4"]);
+  // Both sides have a limit: a phone takes the height from the width before that has its own.
+  const frame = StyleSheet.flatten(screen.getByTestId(/^images-set-\d+-swipe$/).props["style"]);
+  expect(frame.maxWidth).toBeCloseTo(frame.maxHeight * frame.aspectRatio);
   // The frame is the first image's, whatever image shows.
   await fireEvent.press(screen.getByRole("button", { name: en["image.next"] }));
   expect(screen.getByText("Image 2 of 5")).toBeOnTheScreen();

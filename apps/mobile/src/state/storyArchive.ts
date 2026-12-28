@@ -164,6 +164,8 @@ export class StoryArchive {
   readonly #store: SecretStore;
   readonly #most: number;
   readonly #listeners = new Set<() => void>();
+  /** The stories in the record whose files are on their way. No page shows them yet. */
+  readonly #storing = new Set<string>();
   readonly #missed = new Set<string>();
   #shown: ShownArchive = { kind: "reading" };
 
@@ -187,7 +189,7 @@ export class StoryArchive {
         : {
             kind: "ready",
             on: archive.on,
-            stories: archive.stories,
+            stories: archive.stories.filter(({ id }) => !this.#storing.has(id)),
             bytes: fileBytes(archive) + encoded(archive).length,
           };
     for (const listener of this.#listeners) listener();
@@ -247,6 +249,7 @@ export class StoryArchive {
     story: KeptStory,
     read: (part: "photo" | "video") => Promise<Uint8Array>,
   ): Promise<Keeping> {
+    if (story.photo !== null) this.#storing.add(story.id);
     let keeping = await this.#enter(story).catch((): Keeping => "failed");
     if (keeping === "kept" && story.photo !== null) {
       // The record names the files before they are there, so nothing lies here unnamed.
@@ -259,7 +262,9 @@ export class StoryArchive {
         keeping = "failed";
       }
     }
+    this.#storing.delete(story.id);
     if (keeping === "failed") await this.remove(story.id);
+    else if (keeping === "kept" && story.photo !== null) await this.read();
     if (keeping === "full" || keeping === "failed") this.#missed.add(story.id);
     return keeping;
   }
