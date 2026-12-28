@@ -223,6 +223,8 @@ export type Post =
       readonly area?: Area | null;
       /** When the hub published it, in seconds since the Unix epoch. */
       readonly publishedAt: number;
+      /** The project whose page it shows on, by the hub's word, which says it to everybody who reads the post. */
+      readonly project?: string;
       /** Only of an own post, from the hub's list of those, which says it also of a page nobody reads now. */
       readonly places?: PostPlaces;
       /**
@@ -5721,6 +5723,7 @@ function verifyPage(
         publishedAt: post.publishedAt,
         ...(isTopic(view.topic) && { topic: view.topic }),
         ...(view.area != null && { area: view.area }),
+        ...(view.project != null && { project: view.project }),
         ...(typeof view.on_timeline === "boolean" && {
           places: {
             organisation: view.organisation ?? null,
