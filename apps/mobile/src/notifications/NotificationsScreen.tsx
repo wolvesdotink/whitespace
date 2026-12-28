@@ -102,7 +102,8 @@ function NotificationPanel({
     .map((part) => (part.kind === "text" ? part.text : ""))
     .join(" ")
     .trim();
-  const { sentence, since, links } = notificationSentence(notification, account, voice);
+  const { sentence, since, role, links } = notificationSentence(notification, account, voice);
+  const said = role?.(intl);
   return (
     <Panel gap="md" testID="notification">
       <Text variant="title" level={2}>
@@ -114,9 +115,10 @@ function NotificationPanel({
       <Text>
         {intl.formatMessage(
           { id: complaint ?? sentence },
-          since === undefined ? undefined : { date: dateOf(since) },
+          { ...(since !== undefined && { date: dateOf(since) }), ...(said && { role: said.name }) },
         )}
       </Text>
+      {said && <Text>{said.means}</Text>}
       {post !== undefined && (
         <Text tone="muted">
           {words

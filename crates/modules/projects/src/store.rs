@@ -18,9 +18,9 @@
 use sqlx::{Connection as _, PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
-    AppState, Event, LookupError, LookupFuture, Page, Position, ProjectAnnounced, ProjectDeleted,
-    ProjectFounder, ProjectFounding, ProjectPartExpected, ProjectPlaceOffered, begin_write, hex,
-    public_organisations,
+    AppState, Event, LookupError, LookupFuture, Page, Position, ProjectAnnounced, ProjectChange,
+    ProjectChanged, ProjectDeleted, ProjectFounder, ProjectFounding, ProjectPartExpected,
+    ProjectPlaceOffered, begin_write, hex, public_organisations,
 };
 use ws_protocol::AccountId;
 
@@ -167,6 +167,47 @@ pub(crate) async fn announce(
     let published = ws_core::publish_all(tx, &events).await;
     published.map_err(unpublished)?;
     Ok(())
+}
+
+/// Tells `account` that somebody else gave it another role.
+pub(crate) async fn tell_role(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &[u8],
+    account: &AccountId,
+) -> Result<(), Failure> {
+    let event = changed(project, id(account), ProjectChange::Role);
+    record(tx, &event).await
+}
+
+/// Tells every member but those of `knows` what happened to the project.
+pub(crate) async fn tell_others(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &[u8],
+    knows: &[&AccountId],
+    change: ProjectChange,
+) -> Result<(), Failure> {
+    let others: Vec<[u8; 16]> = sqlx::query_scalar(
+        "SELECT member FROM projects.members WHERE project = $1 AND member <> ALL($2)",
+    )
+    .bind(project)
+    .bind(knows.iter().map(|account| id(account)).collect::<Vec<_>>())
+    .fetch_all(&mut **tx)
+    .await?;
+    let events: Vec<_> = others
+        .iter()
+        .map(|member| changed(project, member, change))
+        .collect();
+    let published = ws_core::publish_all(tx, &events).await;
+    published.map_err(unpublished)?;
+    Ok(())
+}
+
+fn changed(project: &[u8], account: &[u8], change: ProjectChange) -> ProjectChanged {
+    ProjectChanged {
+        project: hex(project),
+        account: hex(account),
+        change,
+    }
 }
 
 async fn announce_to_all(
@@ -460,12 +501,15 @@ pub(crate) async fn call_off(acting: &Acting<'_>, project: &[u8; 16]) -> Result<
 /// The owner archives the project, from no device that is new. A repeat
 /// changes nothing.
 pub(crate) async fn archive(acting: &Acting<'_>, project: &[u8; 16]) -> Result<(), Failure> {
-    let (mut tx, _, is_archived) = begin_as_owner(acting, project).await?;
+    let (mut tx, ref caller, is_archived) = begin_as_owner(acting, project).await?;
     if !is_archived {
         acting.refuse_open_part(&mut tx, project, None).await?;
     }
     acting.refuse_new_device(&mut tx).await?;
     write_archived(&mut tx, project).await?;
+    if !is_archived {
+        tell_others(&mut tx, project, &[caller], ProjectChange::Archived).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -952,8 +996,10 @@ pub(crate) async fn erase(state: &AppState, account: &AccountId) -> Result<(), F
             if let Some(owner) = &acts.or(admins.first()).map(account) {
                 write_role(&mut tx, project_id, owner, ROLE_OWNER).await?;
                 tell(&mut tx, project_id, id(owner), true).await?;
+                tell_others(&mut tx, project_id, &[owner], ProjectChange::PassedOn).await?;
             } else {
                 write_archived(&mut tx, project_id).await?;
+                tell_others(&mut tx, project_id, &[], ProjectChange::Archived).await?;
             }
         }
         delete_without_members(&mut tx, &projects).await?;

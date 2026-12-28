@@ -14,12 +14,13 @@ use ws_core::{
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, DataGiven, Delivery,
     DeviceRevoked, Event, ExportError, ExportFuture, ExportSink, Followed, FormerOwnerLogin,
     HandlerError, KeyShared, MarkedAsAd, MessagesWarned, MonthlyChange, MonthlySupportChanged,
-    OrganisationDeleted, OrganisationKeyChanged, OrganisationRemoved, PageKind, PartLive,
-    PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved, PostTopicRemoved,
-    ProfileRemoved, ProjectAnnounced, ProjectNamed, ProjectPartExpected, ProjectPlaceOffered,
-    ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, ShareOffered, StoryEnded,
-    StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
-    SuspensionEnded, TakenOffPage, WebsiteTaken, WebsiteUnproven, parse_hex,
+    OrganisationDeleted, OrganisationKeyChanged, OrganisationRemoved, OrganisationRoleChanged,
+    PageKind, PartLive, PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved,
+    PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectChange, ProjectChanged,
+    ProjectNamed, ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved, RemovalFell,
+    ReportDecided, RequestRemoved, ShareOffered, StoryEnded, StoryMentionChanged, StoryRemoved,
+    Subscription, SupportReceived, SupportWentBack, SuspensionEnded, TakenOffPage, WebsiteTaken,
+    WebsiteUnproven, parse_hex,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -192,6 +193,26 @@ impl Notice for ProjectNamed {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let project = parse_hex(self.project.as_bytes())?;
         Some((account(&self.account)?, Subject::ProjectNamed(project)))
+    }
+}
+
+impl Notice for OrganisationRoleChanged {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let organisation = parse_hex(self.organisation.as_bytes())?;
+        let subject = Subject::OrganisationRoleChanged(organisation);
+        Some((account(&self.account)?, subject))
+    }
+}
+
+impl Notice for ProjectChanged {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let subject = match self.change {
+            ProjectChange::Role => Subject::ProjectRoleChanged,
+            ProjectChange::PassedOn => Subject::ProjectPassedOn,
+            ProjectChange::Archived => Subject::ProjectArchived,
+        };
+        let project = parse_hex(self.project.as_bytes())?;
+        Some((account(&self.account)?, subject(project)))
     }
 }
 

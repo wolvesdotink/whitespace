@@ -3815,7 +3815,8 @@ export interface paths {
          *     `post_off_organisation`, `post_off_project`, `story_off_project`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
-         *     `project_owned`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,
+         *     `project_owned`, `project_role_changed`, `project_passed_on`, `project_archived`,
+         *     `organisation_role_changed`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,
          *     `collaboration_requested`, `collaboration_accepted`, `terms_written`,
          *     `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
          *     `draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,
@@ -7367,6 +7368,36 @@ export interface components {
             kind: "project_named";
             /** @description The project's id, 32 lowercase hex digits. */
             project: string;
+        } | {
+            /** @enum {string} */
+            kind: "project_role_changed";
+            /** @description The project's id, 32 lowercase hex digits. */
+            project: string;
+            /**
+             * @description The role the caller has now, also after later changes: `contributor`
+             *     or `admin`. Absent in the account export.
+             */
+            role?: string | null;
+        } | {
+            /** @enum {string} */
+            kind: "project_passed_on";
+            /** @description The project's id, 32 lowercase hex digits. */
+            project: string;
+        } | {
+            /** @enum {string} */
+            kind: "project_archived";
+            /** @description The project's id, 32 lowercase hex digits. */
+            project: string;
+        } | {
+            /** @enum {string} */
+            kind: "organisation_role_changed";
+            /** @description The organisation's id, 32 lowercase hex digits. */
+            organisation: string;
+            /**
+             * @description The role the caller has now, also after later changes: `member`,
+             *     `editor`, `admin` or `owner`. Absent in the account export.
+             */
+            role?: string | null;
         } | {
             /** @enum {string} */
             kind: "project_announced";

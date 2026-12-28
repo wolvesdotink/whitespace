@@ -3,14 +3,14 @@
 //! [`crate::store`].
 
 use sqlx::{PgConnection, Postgres, Transaction};
-use ws_core::{Page, Position, one_more};
+use ws_core::{Page, Position, ProjectChange, one_more};
 use ws_protocol::AccountId;
 
 use crate::acting::{Acting, Actor};
 use crate::error::{Code, Failure};
 use crate::store::{
     Member, MemberRow, ORGANISATION, ROLE_ADMIN, ROLE_OWNER, below_admin, delete_without_members,
-    id, lock_for_member, membership, not_a_member, read, tell,
+    id, lock_for_member, membership, not_a_member, read, tell, tell_others, tell_role,
 };
 
 /// The cursor prefix of a project's members.
@@ -136,6 +136,9 @@ pub(crate) async fn set_role(
         // First, because the database allows no second owner.
         write_role(&mut tx, project, caller, ROLE_ADMIN).await?;
         tell(&mut tx, project, id(target), true).await?;
+        tell_others(&mut tx, project, &[caller, target], ProjectChange::PassedOn).await?;
+    } else if caller != target {
+        tell_role(&mut tx, project, target).await?;
     }
     write_role(&mut tx, project, target, role).await?;
     tx.commit().await?;

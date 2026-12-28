@@ -258,6 +258,41 @@ pub enum About {
         /// The project's id, 32 lowercase hex digits.
         project: String,
     },
+    /// Somebody else changed the caller's role in a project, whose page is at
+    /// `GET /projects/{project}`. Nothing says who. Whoever became the owner reads
+    /// `project_owned` instead.
+    ProjectRoleChanged {
+        /// The project's id, 32 lowercase hex digits.
+        project: String,
+        /// The role the caller has now, also after later changes: `contributor`
+        /// or `admin`. Absent in the account export.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+    },
+    /// A project of which the caller is a member has another owner, by a
+    /// hand-over or because the owner's account was deleted. Its members list
+    /// says who owns it.
+    ProjectPassedOn {
+        /// The project's id, 32 lowercase hex digits.
+        project: String,
+    },
+    /// A project of which the caller is a member is archived for good, by its
+    /// owner or because the owner's account was deleted. Nothing says which.
+    ProjectArchived {
+        /// The project's id, 32 lowercase hex digits.
+        project: String,
+    },
+    /// Somebody else changed the caller's role in an organisation, or the caller
+    /// became its owner because the last owner's account was deleted. Nothing
+    /// says who or which. The organisation is at `GET /organisations/{id}`.
+    OrganisationRoleChanged {
+        /// The organisation's id, 32 lowercase hex digits.
+        organisation: String,
+        /// The role the caller has now, also after later changes: `member`,
+        /// `editor`, `admin` or `owner`. Absent in the account export.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+    },
     /// A project of which the caller is a member is public, or goes public
     /// unless its owner calls it off, with the names and roles of all members.
     /// Once a paid part of it is live, the owner cannot.
@@ -594,6 +629,11 @@ fn hex(bytes: &[u8]) -> String {
 
 /// The answer for `stored`, with what is `known` of what it names.
 pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
+    let role = || {
+        let mut roles = known.roles.iter();
+        let found = roles.find(|(subject, _)| *subject == stored.subject);
+        found.map(|(_, role)| (*role).to_owned())
+    };
     let about = match stored.subject {
         Subject::PostRemoved(case) => About::PostRemoved {
             case_id: hex(&case),
@@ -695,6 +735,20 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         },
         Subject::ProjectNamed(project) => About::ProjectNamed {
             project: hex(&project),
+        },
+        Subject::ProjectRoleChanged(project) => About::ProjectRoleChanged {
+            project: hex(&project),
+            role: role(),
+        },
+        Subject::ProjectPassedOn(project) => About::ProjectPassedOn {
+            project: hex(&project),
+        },
+        Subject::ProjectArchived(project) => About::ProjectArchived {
+            project: hex(&project),
+        },
+        Subject::OrganisationRoleChanged(organisation) => About::OrganisationRoleChanged {
+            organisation: hex(&organisation),
+            role: role(),
         },
         Subject::ProjectAnnounced(project) => About::ProjectAnnounced {
             project: hex(&project),
@@ -891,7 +945,8 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `post_off_organisation`, `post_off_project`, `story_off_project`,
 /// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
-/// `project_owned`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,
+/// `project_owned`, `project_role_changed`, `project_passed_on`, `project_archived`,
+/// `organisation_role_changed`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,
 /// `collaboration_requested`, `collaboration_accepted`, `terms_written`,
 /// `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
 /// `draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,

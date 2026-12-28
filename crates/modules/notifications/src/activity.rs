@@ -25,6 +25,8 @@ pub(crate) struct Known {
     pub(crate) public_at: Vec<([u8; 16], i64)>,
     /// Before when no paid part takes a project of the account public.
     pub(crate) part_from: Vec<([u8; 16], i64)>,
+    /// The role that the account has where one changed.
+    pub(crate) roles: Vec<(Subject, &'static str)>,
     /// The stories that mention the account.
     pub(crate) mentions: Vec<StoryMention>,
     /// The requests whose thread waits for the word of the account, each with
@@ -53,7 +55,8 @@ pub(crate) async fn list(
 /// leaves out now, and what is [`Known`] of the others. It leaves out a comment of `account` that is gone, a post without a
 /// published comment of another account, a post in a collection that is deleted or
 /// removed, a follow that ended, an invitation
-/// that is no longer open, a project that `account` no longer owns, what
+/// that is no longer open, a project that `account` no longer owns, a role that
+/// `account` no longer has because it left, a project that it left or owns now, what
 /// concerns the money of an organisation that it no longer owns, a project
 /// that does not go public any more or that `account` left, a share of a
 /// project's money that does not wait for the yes of `account` any more, a key of an
@@ -82,6 +85,7 @@ async fn ended(
     let (mut projects, mut own, mut owned) = (Vec::new(), Vec::new(), Vec::new());
     let (mut requests, mut naming, mut threads) = (Vec::new(), Vec::new(), Vec::new());
     let (mut collected, mut shares, mut parts) = (Vec::new(), Vec::new(), Vec::new());
+    let mut member_of = Vec::new();
     // What stands, each with an account behind it.
     let mut stands: Vec<(Subject, Option<AccountId>)> = Vec::new();
     for row in rows {
@@ -96,7 +100,11 @@ async fn ended(
             | Subject::ProjectOwned(id)
             | Subject::ProjectNamed(id)
             | Subject::ProjectAnnounced(id)
-            | Subject::ProjectPartExpected(id) => projects.push(id),
+            | Subject::ProjectPartExpected(id)
+            | Subject::ProjectRoleChanged(id)
+            | Subject::ProjectPassedOn(id)
+            | Subject::ProjectArchived(id) => projects.push(id),
+            Subject::OrganisationRoleChanged(id) => member_of.push(id),
             Subject::ShareOffered(id) => shares.push(id),
             Subject::OrganisationPayoutFailed(_) | Subject::OrganisationLoginOpen(_) => {
                 owned.push(row.subject);
@@ -164,6 +172,24 @@ async fn ended(
         );
     }
     let mut known = Known::default();
+    for id in member_of {
+        let roles = state.acts_for().ok_or(UNWIRED)?;
+        let organisation = AccountId::from_bytes(id);
+        let from_the_top = [
+            (ActingRole::Owner, "owner"),
+            (ActingRole::Admin, "admin"),
+            (ActingRole::Editor, "editor"),
+            (ActingRole::Member, "member"),
+        ];
+        for (role, name) in from_the_top {
+            if (roles.holds_role(conn, account, &organisation, role)).await? {
+                let subject = Subject::OrganisationRoleChanged(id);
+                known.roles.push((subject, name));
+                stands.push((subject, None));
+                break;
+            }
+        }
+    }
     if !own.is_empty() {
         let comments = state.published_comments().ok_or(UNWIRED)?;
         known.comments = comments.decided_comments(conn, account, &own).await?;
@@ -258,8 +284,22 @@ async fn ended(
             }
         }
         places.retain(|(_, place)| !left.contains(place));
+        for (id, place) in &places {
+            let role = match place {
+                ProjectPlace::Admin => "admin",
+                ProjectPlace::Contributor => "contributor",
+                // Whoever owns it reads that instead.
+                _ => continue,
+            };
+            known.roles.push((Subject::ProjectRoleChanged(*id), role));
+            stands.push((Subject::ProjectPassedOn(*id), None));
+        }
         stands.extend(places.into_iter().map(|(id, place)| match place {
             ProjectPlace::Owner => (Subject::ProjectOwned(id), None),
+            ProjectPlace::Admin | ProjectPlace::Contributor => {
+                (Subject::ProjectRoleChanged(id), None)
+            }
+            ProjectPlace::Archived => (Subject::ProjectArchived(id), None),
             ProjectPlace::Invited(by) => (Subject::ProjectInvited(id), by),
             ProjectPlace::Named(_) => (Subject::ProjectNamed(id), None),
             ProjectPlace::Announced(at) => {

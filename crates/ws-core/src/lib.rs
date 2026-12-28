@@ -211,11 +211,11 @@ pub use activity::{
     AccountInvited, CollaborationChange, CollaborationChanged, CollaborationRequests,
     CommentDecided, CommentPublished, Followed, FormerOwnerLogin, HeldRequest, KeyShared,
     MemberChanged, MonthlyChange, MonthlySupportChanged, OfferedShares, OpenInvitations,
-    OrganisationDeleted, OrganisationKeyChanged, OwnerLeft, PartLive, PayoutFailed,
-    ProjectAnnounced, ProjectNamed, ProjectPartExpected, ProjectPlace, ProjectPlaceOffered,
-    ProjectPlaces, ReportedRequest, RequestPlace, RequestTermsWords, RequestWords, ShareOffered,
-    ShareOffers, SupportReceived, SupportWentBack, ThreadPeople, ThreadPeopleChanged, WebsiteTaken,
-    WebsiteUnproven,
+    OrganisationDeleted, OrganisationKeyChanged, OrganisationRoleChanged, OwnerLeft, PartLive,
+    PayoutFailed, ProjectAnnounced, ProjectChange, ProjectChanged, ProjectNamed,
+    ProjectPartExpected, ProjectPlace, ProjectPlaceOffered, ProjectPlaces, ReportedRequest,
+    RequestPlace, RequestTermsWords, RequestWords, ShareOffered, ShareOffers, SupportReceived,
+    SupportWentBack, ThreadPeople, ThreadPeopleChanged, WebsiteTaken, WebsiteUnproven,
 };
 pub use area::{Area, AreaView, InBothLanguages};
 pub use auth::{
