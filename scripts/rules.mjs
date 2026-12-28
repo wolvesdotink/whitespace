@@ -872,6 +872,7 @@ export const HOSTILE_CRATES = [
   "crates/ws-phone-push",
   "crates/ws-s3",
   "crates/ws-shield",
+  "crates/ws-native",
 ];
 
 /** The block every hostile crate's lib.rs carries, verbatim. */

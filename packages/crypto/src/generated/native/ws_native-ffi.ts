@@ -272,6 +272,16 @@ const DEFINITIONS = {
       ret: FfiType.Void,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_native_fn_clone_pieceserver": {
+      args: [FfiType.Handle],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_free_pieceserver": {
+      args: [FfiType.Handle],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_native_fn_func_erase_rows": {
       args: [],
       ret: FfiType.Void,
@@ -368,6 +378,36 @@ const DEFINITIONS = {
       hasRustCallStatus: true,
     },
     "uniffi_ws_native_fn_method_failure_uniffi_trait_display": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_constructor_pieceserver_open": {
+      args: [],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_method_pieceserver_address": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_method_pieceserver_close": {
+      args: [FfiType.Handle],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_method_pieceserver_fail": {
+      args: [FfiType.Handle, FfiType.RustBuffer],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_method_pieceserver_put": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_method_pieceserver_wanted": {
       args: [FfiType.Handle],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
@@ -472,6 +512,36 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_native_checksum_constructor_pieceserver_open": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_method_pieceserver_address": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_method_pieceserver_close": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_method_pieceserver_fail": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_method_pieceserver_put": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_method_pieceserver_wanted": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
   },
   callbacks: {
     "RustFutureContinuationCallback": {
@@ -548,6 +618,8 @@ interface NativeModuleInterface {
     ffi_ws_native_rust_future_free_void(handle: bigint): void;
     uniffi_ws_native_fn_clone_failure(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_native_fn_free_failure(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_native_fn_clone_pieceserver(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_native_fn_free_pieceserver(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_func_erase_rows(uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_func_error_codes(uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_hub_image_max_bytes(uniffi_out_err: UniffiRustCallStatus): bigint;
@@ -568,6 +640,12 @@ interface NativeModuleInterface {
     uniffi_ws_native_fn_func_write_phrase(key: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_write_rows(device: Uint8Array, expected: Uint8Array, names: Uint8Array, values: Uint8Array, uniffi_out_err: UniffiRustCallStatus): number;
     uniffi_ws_native_fn_method_failure_uniffi_trait_display(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_native_fn_constructor_pieceserver_open(uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_native_fn_method_pieceserver_address(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_native_fn_method_pieceserver_close(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_native_fn_method_pieceserver_fail(uniffiSelf: bigint, contentId: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_native_fn_method_pieceserver_put(uniffiSelf: bigint, contentId: Uint8Array, bytes: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_native_fn_method_pieceserver_wanted(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     ffi_ws_native_uniffi_contract_version(): number;
     uniffi_ws_native_checksum_func_erase_rows(): number;
     uniffi_ws_native_checksum_func_error_codes(): number;
@@ -588,6 +666,12 @@ interface NativeModuleInterface {
     uniffi_ws_native_checksum_func_write_file(): number;
     uniffi_ws_native_checksum_func_write_phrase(): number;
     uniffi_ws_native_checksum_func_write_rows(): number;
+    uniffi_ws_native_checksum_constructor_pieceserver_open(): number;
+    uniffi_ws_native_checksum_method_pieceserver_address(): number;
+    uniffi_ws_native_checksum_method_pieceserver_close(): number;
+    uniffi_ws_native_checksum_method_pieceserver_fail(): number;
+    uniffi_ws_native_checksum_method_pieceserver_put(): number;
+    uniffi_ws_native_checksum_method_pieceserver_wanted(): number;
     // Codegen call sites use these via `nativeModule().rustbuffer_alloc(...)`
     // and `nativeModule().rustbuffer_free(...)`. The runtime's registered
     // module exposes them as method properties.

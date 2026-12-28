@@ -604,6 +604,210 @@ const stringConverter = (() => {
 })();
 const FfiConverterString = uniffiCreateFfiConverterString(stringConverter);
 
+export type PieceServerLike = PieceServer;
+
+
+/**
+ * The pieces of one playback, on an address of this phone alone.
+ *
+ * The app asks [`Self::wanted`] again and again while it plays, brings each
+ * piece with [`Self::put`], and says with [`Self::fail`] that one does not
+ * come. A piece that made room for others is wanted again like a new one.
+ * The server ends with [`Self::close`] or with this object.
+ */
+export class PieceServer extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "PieceServer";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypePieceServerObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * Starts a server on a free port, with nothing to give out yet.
+ */
+    static open(): PieceServerLike /*throws*/ {
+    return FfiConverterTypePieceServer.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeFailure__as_error.lift.bind(FfiConverterTypeFailure__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_constructor_pieceserver_open(
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * The address of a piece is this and its content id in hexadecimal. So a
+ * playlist names its segments as they are. It opens every piece, so it
+ * belongs in no log.
+ */
+    address(): string {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_method_pieceserver_address(
+                uniffiTypePieceServerObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Ends the server and every answer it still gives, and frees the pieces.
+ */
+    close(): void {uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_native_fn_method_pieceserver_close(
+                uniffiTypePieceServerObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * Ends the requests that wait for `content_id` with an error. The next
+ * one waits again.
+ */
+    fail(contentId: string): void {uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_native_fn_method_pieceserver_fail(
+                uniffiTypePieceServerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(contentId, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * Gives `bytes` to whoever asks for `content_id`. Fails with
+ * `invalid_input`, and gives out nothing, if they are not its bytes.
+ */
+    put(contentId: string, bytes: Uint8Array): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeFailure__as_error.lift.bind(FfiConverterTypeFailure__as_error),
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_native_fn_method_pieceserver_put(
+                uniffiTypePieceServerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(contentId, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(bytes, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * The content ids of the pieces that the player waits for, the one it
+ * asked for first at the beginning. `None` once the server ended, also
+ * when the system ended it, as iOS may in the background.
+ */
+    wanted(): Array<string> | undefined {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_method_pieceserver_wanted(
+                uniffiTypePieceServerObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalSequenceString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypePieceServerObjectFactory.pointer(this);
+            uniffiTypePieceServerObjectFactory.freePointer(pointer);
+            uniffiTypePieceServerObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is PieceServer {
+        return uniffiTypePieceServerObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypePieceServerObjectFactory: UniffiObjectFactory<PieceServerLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypePieceServerObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): PieceServerLike {
+        const instance = Object.create(PieceServer.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "PieceServer";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: PieceServerLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: PieceServerLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_native_fn_clone_pieceserver(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_native_fn_free_pieceserver(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is PieceServerLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "PieceServer";
+    },
+}})();
+const FfiConverterTypePieceServer = new FfiConverterObject(uniffiTypePieceServerObjectFactory);
+
 // FfiConverter for RootKeyLike | undefined
 const FfiConverterOptionalTypeRootKey = new FfiConverterOptional(FfiConverterTypeRootKey);
 
@@ -612,6 +816,9 @@ const FfiConverterOptionalTypePhraseFault = new FfiConverterOptional(FfiConverte
 
 // FfiConverter for Array<string>
 const FfiConverterSequenceString = new FfiConverterArray(FfiConverterString);
+
+// FfiConverter for Array<string> | undefined
+const FfiConverterOptionalSequenceString = new FfiConverterOptional(FfiConverterSequenceString);
 
 // FfiConverter for Array<number>
 const FfiConverterSequenceUInt16 = new FfiConverterArray(FfiConverterUInt16);
@@ -698,6 +905,24 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_native_checksum_func_write_rows() !== 48860) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_write_rows");
     }
+    if (nativeModule().uniffi_ws_native_checksum_constructor_pieceserver_open() !== 11775) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_constructor_pieceserver_open");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_method_pieceserver_address() !== 56746) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_method_pieceserver_address");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_method_pieceserver_close() !== 10102) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_method_pieceserver_close");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_method_pieceserver_fail() !== 43409) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_method_pieceserver_fail");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_method_pieceserver_put() !== 43368) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_method_pieceserver_put");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_method_pieceserver_wanted() !== 47890) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_method_pieceserver_wanted");
+    }
 
     }
 
@@ -707,5 +932,6 @@ export default Object.freeze({
     FfiConverterTypeFailure,
     FfiConverterTypeFailure__as_error,
     FfiConverterTypePhraseReading,
+    FfiConverterTypePieceServer,
   }
 });

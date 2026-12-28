@@ -1,6 +1,6 @@
 [package]
 name = "ws-native"
-description = "The native library of the phone app: the UniFFI interface of ws-ffi, and the device's sealed storage."
+description = "The native library of the phone app: the UniFFI interface of ws-ffi, the device's sealed storage, and the server that its player reads from."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,7 @@ name = "node_library"
 crate-type = ["cdylib"]
 
 [dependencies]
+subtle.workspace = true
 uniffi.workspace = true
 ws-crypto.workspace = true
 ws-ffi = { workspace = true, features = ["messenger", "uniffi"] }
