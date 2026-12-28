@@ -41,7 +41,7 @@ pub async fn send(
     // the members from before it.
     let fell_behind: bool = sqlx::query_scalar(
         "SELECT fell_behind FROM messaging.members \
-         WHERE group_id = $1 AND device_key_id = $2 AND NOT leaving",
+         WHERE group_id = $1 AND device_key_id = $2 AND NOT leaving AND NOT followed",
     )
     .bind(&group[..])
     .bind(&caller.key_id().as_bytes()[..])
@@ -93,7 +93,7 @@ pub async fn send(
         }
     }
 
-    queues::lock_all(&mut tx, &group, &[]).await?;
+    queues::lock_all(&mut tx, &[&group[..]], &[]).await?;
     let own = [caller.key_id().as_bytes().to_vec()];
     let kind = EntryKind::Message;
     let to = queues::recipients(&mut tx, &group, kind, &own, people.as_deref()).await?;

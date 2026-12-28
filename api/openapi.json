@@ -11591,7 +11591,7 @@
           "messaging"
         ],
         "summary": "Create a group.",
-        "description": "Takes epoch 0 of a new MLS group with its first commit and welcome, all\nor nothing (messaging section 7.3). A group created with two accounts is\na direct chat, unless it names a `thread`. The commit goes into the queue of the calling device, the\nwelcome into that of each added one. A creation sent twice is refused\nwith `epoch_conflict`, and the commit in the queue shows that the first\none counted.",
+        "description": "Takes epoch 0 of a new MLS group with its first commit and welcome, all\nor nothing (messaging section 7.3). A group created with two accounts is\na direct chat, unless it names a `thread` or `replaces` a group that was\nnone. The commit goes into the queue of the calling device, the welcome\ninto that of each added one. A creation sent twice is refused with\n`epoch_conflict`, and the commit in the queue shows that the first one\ncounted.",
         "operationId": "create_group",
         "requestBody": {
           "content": {
@@ -11635,7 +11635,7 @@
             }
           },
           "403": {
-            "description": "`not_reachable`, naming an account, or `not_a_member` for a revoked device and for a caller who does not belong to the thread, or `thread_closed`.",
+            "description": "`not_reachable`, naming an account, or `not_a_member` for a revoked device, for a caller who does not belong to the thread, and for a replacement of a group that the hub does not have or that the caller may not replace, or `thread_closed`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11645,7 +11645,7 @@
             }
           },
           "409": {
-            "description": "`epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0. `thread_exists`: another group carries the thread.",
+            "description": "`epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0. `thread_exists`: another group carries the thread. `already_replaced`: another group replaces the same one and leaves out the same account, or nobody. `account_left`: the replacement brings in an account that left.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11832,13 +11832,105 @@
         "x-whitespace-limit-class": "group_commit"
       }
     },
+    "/messaging/groups/{group}/followed": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Go on in the group that replaces this one.",
+        "description": "The path names the old group. The calling device is in a group that was\nstarted in place of it (messaging section 8.10), and its person has one\nconversation there. From then on the hub delivers it nothing of the old\ngroup, and deletes that once every device in it did so, left or is\nrevoked. Asking again changes nothing, also after that. A device that\nstarts a replacement goes on there without this request. One on which the\nold conversation still works leaves it instead.",
+        "operationId": "followed_group",
+        "parameters": [
+          {
+            "name": "group",
+            "in": "path",
+            "description": "The group id, 64 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The device goes on in the replacement."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_a_member`: the device is in no group that replaces this one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `message_queue`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "message_queue"
+      }
+    },
     "/messaging/groups/{group}/leave": {
       "post": {
         "tags": [
           "messaging"
         ],
         "summary": "Leave a group.",
-        "description": "Takes one Remove proposal for each leaf of the caller's account (messaging\nsection 7.8). They go into the queue of every other device of the group.\nFrom then on the hub takes nothing from the account for this group, a\nsecond leave included, and the next commit has to remove its leaves. The\nhub deletes a group in which nobody else is left.",
+        "description": "Takes one Remove proposal for each leaf of the caller's account (messaging\nsection 7.8). They go into the queue of every other device of the group.\nFrom then on the hub takes nothing from the account for this group, a\nsecond leave included, and the next commit has to remove its leaves. The\nhub deletes a group in which nobody else is left. Unless the request says\nthat it is for this group alone, the account leaves the whole conversation\n(section 8.10). In its other groups the hub tells nobody.",
         "operationId": "leave_group",
         "parameters": [
           {
@@ -11952,6 +12044,98 @@
           }
         ],
         "x-whitespace-limit-class": "group_commit"
+      }
+    },
+    "/messaging/groups/{group}/lost": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Ask to be added again.",
+        "description": "The calling device cannot go on in the group: it refused a commit or a\nwelcome, or the hub dropped entries for it (messaging section 7.7). The hub\ndrops what waits for the device in this group and names it to the members\nuntil a commit adds it again or removes it. Asking again meanwhile changes\nnothing, and neither does asking while a welcome for the group lies in the\nqueue. A device can do this once a day in a group.",
+        "operationId": "lost_group",
+        "parameters": [
+          {
+            "name": "group",
+            "in": "path",
+            "description": "The group id, 64 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The device waits, or its welcome does."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_a_member`, also when the account left or there is no such group.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the device was added again today already. Or `rate_limited`: the client sent too many requests of the rate limit class `message_queue`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "message_queue"
       }
     },
     "/messaging/groups/{group}/messages": {
@@ -37928,6 +38112,17 @@
                 "type": "string",
                 "description": "The signed `GroupInfo` of epoch 0 as an `MLSMessage`, without the\n`external_pub` extension, in base64url without padding."
               },
+              "replaces": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Replacement",
+                    "description": "The group that this one takes the place of (messaging section 8.10). It\nis then of the same kind, with the same founder and thread. Not together\nwith `thread`, which the hub reads from the old group."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "thread": {
                 "type": [
                   "string",
@@ -39508,6 +39703,10 @@
           "proposals"
         ],
         "properties": {
+          "only_this_group": {
+            "type": "boolean",
+            "description": "Whether the account stays in the other groups of the conversation:\nthose that this one replaces, and every one that replaces it or one of\nthose (messaging section 8.10). Without it the account leaves them all,\nand nobody brings it back into one."
+          },
           "proposals": {
             "type": "array",
             "items": {
@@ -44651,7 +44850,7 @@
         "properties": {
           "data": {
             "type": "string",
-            "description": "The MLS message in base64url without padding. For `device_revoked` the\n32 bytes of the id of the device key, and for `account_deleted` the 16\nbytes of the account id, in the same encoding. In a thread the latter\nalso names an account that belongs to it no more, and that account gets\nit too."
+            "description": "The MLS message in base64url without padding. For `device_revoked` the\n32 bytes of the id of the device key, and for `account_deleted` the 16\nbytes of the account id, in the same encoding. In a thread the latter\nalso names an account that belongs to it no more, and that account gets\nit too. For `replaced` the 16 bytes of the id of the account itself."
           },
           "group": {
             "oneOf": [
@@ -44682,6 +44881,17 @@
             "format": "int64",
             "description": "When the hub received it, in seconds since the Unix epoch by the hub\nclock."
           },
+          "replaces": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Replacement",
+                "description": "For a `welcome` only: the group that this one replaces."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "sender": {
             "oneOf": [
               {
@@ -44711,7 +44921,8 @@
           "leave",
           "welcome",
           "device_revoked",
-          "account_deleted"
+          "account_deleted",
+          "replaced"
         ]
       },
       "QueuePage": {
@@ -44719,7 +44930,8 @@
         "description": "The response of `GET /messaging/queue`.",
         "required": [
           "entries",
-          "fell_behind"
+          "fell_behind",
+          "waiting"
         ],
         "properties": {
           "entries": {
@@ -44734,7 +44946,14 @@
             "items": {
               "type": "string"
             },
-            "description": "The groups for which the hub dropped entries of this device, 64 hex\ndigits each. The device has to be added to them again (messaging\nsection 7.7)."
+            "description": "The groups for which the hub dropped entries of this device, 64 hex\ndigits each. The device has to be added to them again (messaging\nsection 7.7), and says with `POST /messaging/groups/{group}/lost` that\nit waits."
+          },
+          "waiting": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitingDevice"
+            },
+            "description": "Devices that wait to be added again to a group in which this device can\ncommit, at most 100, in no order. The hub's word alone: a device adds\none only to a group in which, by its own state, the account belongs."
           }
         }
       },
@@ -45241,6 +45460,26 @@
           "name": {
             "type": "string",
             "description": "The name."
+          }
+        }
+      },
+      "Replacement": {
+        "type": "object",
+        "description": "A group that takes the place of one that cannot go on (messaging section\n8.10).",
+        "required": [
+          "group_id"
+        ],
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "The id of the old group, 64 hex digits."
+          },
+          "without": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account that is left out, 32 hex digits, or null for nobody: the one\nwhose commit the device refused. It is null too once that account is\ndeleted."
           }
         }
       },
@@ -47891,6 +48130,29 @@
             "format": "int64",
             "description": "When the hub recorded the first revocation of the key, by the hub\nclock, in seconds since the Unix epoch.",
             "minimum": 0
+          }
+        }
+      },
+      "WaitingDevice": {
+        "type": "object",
+        "description": "A device that cannot go on in a group and asks its members to add it again\n(messaging section 7.7).",
+        "required": [
+          "group_id",
+          "account",
+          "device_key_id"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account id, 32 hex digits."
+          },
+          "device_key_id": {
+            "type": "string",
+            "description": "The id of the device key, 64 hex digits."
+          },
+          "group_id": {
+            "type": "string",
+            "description": "The group id, 64 hex digits."
           }
         }
       },

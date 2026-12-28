@@ -188,7 +188,7 @@ Such a case is urgent in the queue, and `deploy/cases.sh` calls the people on ca
 
 The hub cannot read a conversation, so a member who reports messages of one hands them over, 1 to 20 of one other account, each with the evidence that their device kept. [Moderation requests](../../../docs/protocol/moderation.md), section 1.3, gives the body. The module believes nothing it cannot check:
 
-- `Conversations` of ws-core, which the messaging module implements, says whether the reporter is in the conversation. If not, the answer is 404 `conversation_not_found`, the same as for an unknown conversation.
+- `Conversations` of ws-core, which the messaging module implements, says whether the reporter is in the conversation or in one that replaces it. If not, the answer is 404 `conversation_not_found`, the same as for an unknown conversation.
 - `MessageChecker` of ws-core, which the hub binary implements with its franking keys, says whether the hub's tag proves who sent the message, what it says and when. One message that fails refuses the whole report with `invalid_report` and its place, and nothing is stored.
 
 The hub asks for the membership first, so that whoever got a message from a member does not learn from the answer whether it is genuine.
@@ -392,7 +392,7 @@ The owner may change any of them.
 - **Only a member of the conversation reports its messages.** Rejected: whoever holds the evidence, which a member can pass on, and with which anybody could report a conversation they were never in.
 - **An answer to somebody else's message shows no id.** The sender of a message chooses its id, so a reporter could give theirs the id of a reported one, and an answer to it would seem to answer that. Rejected: the id with the account that sent it, which would name in the case somebody whom nobody reported.
 - **The evidence is dropped once it is checked.** Rejected: keeping it for a second check, which would keep the conversation's id beside the case and need every old franking key for as long.
-- **Once everybody left, nobody can report, for the owner to confirm.** The hub then has deleted the conversation and cannot say who was in it. Rejected: keeping who wrote with whom for the case of a later report.
+- **Once everybody left, and no conversation replaces it, nobody can report, for the owner to confirm.** The hub then has deleted the conversation and cannot say who was in it. Rejected: keeping who wrote with whom for the case of a later report.
 - **Reported messages go when the account that sent them is deleted, for the owner to confirm,** as the words of a profile do. Rejected: keeping them for the open case, against the promise that a deletion takes everything.
 - **A warned person reads the messages at fault, with their times, for the owner to confirm.** Article 17 of the Digital Services Act asks for the facts, and without the text nobody can contest the decision. The person who reported is told beforehand that the other can guess it. Rejected: a statement that says only that some message broke a rule, which hides nothing between two people; and all reported messages, which would show what else the reporter handed over.
 - **A warning is an outcome of its own.** Rejected: `removed` for messages, with which a client would say that they are gone while everybody still has them.

@@ -27,9 +27,9 @@ use ws_crypto::{
     SignatureAlgorithm, SigningKey, SymmetricKey, VerifyingKey, derive_key, keyed_hash,
 };
 use ws_mls::{
-    Basis, Changes, Content, ConversationId, Creation, Device, DeviceKeyAnswer, DeviceState,
-    DirectoryAnswer, MessengerError, MlsIdentity, Outcome, RecordName, Records, Request,
-    StateError, Unsaved,
+    Basis, Changes, Content, ConversationId, Device, DeviceKeyAnswer, DeviceState, DirectoryAnswer,
+    MessengerError, MlsIdentity, Outcome, RecordName, Records, Replaces, Request, StateError,
+    Unsaved,
 };
 use ws_protocol::message::{
     ATTACHMENT_SEAL_BYTES, Attachment, Evidence, MessageContent, MessageId, MessageRef, ReplyTo,
@@ -273,18 +273,25 @@ impl Messenger {
         packages: Vec<String>,
         now: u64,
     ) -> Result<String> {
-        let with = all_accounts(&accounts)?;
-        let packages = decode_all(&packages)?;
-        self.operate(
-            None,
-            now,
-            |engine, basis| {
-                let unsaved = engine.create(&with, group, &packages, basis)?;
-                let id = hex(unsaved.id());
-                Ok((unsaved, Some(id.into())))
-            },
-            |_| Value::Null,
-        )
+        self.start(None, &accounts, group, &packages, now)
+    }
+
+    /// Starts a conversation in place of `old`, as [`create`](Self::create)
+    /// does, with everybody who belongs to it. `packages` can lack some of them.
+    /// `without` is the account that it leaves out, which only
+    /// [`blamed`](Self::blamed) names.
+    pub fn replace(
+        &self,
+        old: &str,
+        without: Option<String>,
+        accounts: Vec<String>,
+        group: bool,
+        packages: Vec<String>,
+        now: u64,
+    ) -> Result<String> {
+        let group_id = old.to_owned();
+        let replaces = Replacement { group_id, without }.read()?;
+        self.start(Some(replaces), &accounts, group, &packages, now)
     }
 
     /// The request that waits for the hub, `{"create": body}`,
@@ -295,17 +302,13 @@ impl Messenger {
         let request = request.map_err(|_| ErrorCode::StateCorrupt)?;
         let body = match request {
             None => Value::Null,
-            Some(Request::Create(Creation {
-                group_info,
-                tree,
-                commit,
-                welcome,
-            })) => {
+            Some(Request::Create(new)) => {
                 json!({ "create": {
-                    "group_info": base64url(&group_info),
-                    "tree": base64url(&tree),
-                    "commit": base64url(&commit),
-                    "welcome": base64url(&welcome),
+                    "group_info": base64url(&new.group_info),
+                    "tree": base64url(&new.tree),
+                    "commit": base64url(&new.commit),
+                    "welcome": base64url(&new.welcome),
+                    "replaces": new.replaces.map(replacement),
                 } })
             }
             Some(Request::Commit { commit, welcome }) => json!({ "commit": {
@@ -353,6 +356,30 @@ impl Messenger {
         let accounts = self.lock().engine.accounts(&id(conversation)?);
         let accounts = accounts.map_err(|_| ErrorCode::InvalidInput)?;
         Ok(accounts.iter().map(|one| hex(one.as_bytes())).collect())
+    }
+
+    /// The accounts of a conversation without a device in it, as
+    /// `ws_mls::Messenger::missing` says it.
+    pub fn missing(&self, conversation: &str) -> Result<Vec<String>> {
+        let missing = self.lock().engine.missing(&id(conversation)?);
+        let missing = missing.map_err(|_| ErrorCode::InvalidInput)?;
+        Ok(missing.iter().map(|one| hex(one.as_bytes())).collect())
+    }
+
+    /// What a conversation takes the place of, as `ws_mls::Messenger::replaces`
+    /// says it: `{"group_id": id, "without": account or null}`, or `null`.
+    pub fn replaces(&self, conversation: &str) -> Result<String> {
+        let replaces = self.lock().engine.replaces(&id(conversation)?);
+        let replaces = replaces.map_err(|_| ErrorCode::InvalidInput)?;
+        Ok(replaces.map_or(Value::Null, replacement).to_string())
+    }
+
+    /// The account whose commit this device refused, as
+    /// `ws_mls::Messenger::blamed` says it.
+    pub fn blamed(&self, conversation: &str) -> Result<Option<String>> {
+        let blamed = self.lock().engine.blamed(&id(conversation)?);
+        let blamed = blamed.map_err(|_| ErrorCode::InvalidInput)?;
+        Ok(blamed.map(|account| hex(account.as_bytes())))
     }
 
     /// Makes the request that brings `accounts` into a group, with `packages` of
@@ -412,8 +439,8 @@ impl Messenger {
 
     /// Processes an entry of the queue as the hub served it, with the tree of
     /// a welcome. Outcome: an object whose `kind` is `message`, `joined`,
-    /// `name`, `changed`, `devices_go`, `ended`, `repeated`, `refused` or
-    /// `stuck`. The `evidence` of a message is what a report of it needs beside
+    /// `name`, `changed`, `devices_go`, `ended`, `left_out`, `repeated`,
+    /// `refused` or `stuck`. The `evidence` of a message is what a report of it needs beside
     /// the text, the group, the sender and the time, or `null` for one that
     /// nobody can report: one that this version cannot show, or that came
     /// without a tag.
@@ -648,6 +675,32 @@ impl Messenger {
         })
     }
 
+    /// Starts a conversation, in place of another one or not. Outcome: its id.
+    fn start(
+        &self,
+        replaces: Option<Replaces>,
+        accounts: &[String],
+        group: bool,
+        packages: &[String],
+        now: u64,
+    ) -> Result<String> {
+        let with = all_accounts(accounts)?;
+        let packages = decode_all(packages)?;
+        self.operate(
+            None,
+            now,
+            |engine, basis| {
+                let unsaved = match replaces {
+                    None => engine.create(&with, group, &packages, basis),
+                    Some(old) => engine.replace(old, &with, group, &packages, basis),
+                }?;
+                let id = hex(unsaved.id());
+                Ok((unsaved, Some(id.into())))
+            },
+            |_| Value::Null,
+        )
+    }
+
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -720,6 +773,31 @@ struct Entry {
     sender: Option<Sender>,
     tag: Option<String>,
     group: Option<serde::de::IgnoredAny>,
+    replaces: Option<Replacement>,
+}
+
+#[derive(Deserialize)]
+struct Replacement {
+    group_id: String,
+    without: Option<String>,
+}
+
+impl Replacement {
+    fn read(&self) -> Result<Replaces> {
+        let without = self.without.as_deref().map(id).transpose()?;
+        Ok(Replaces {
+            group: id(&self.group_id)?,
+            without: without.map(AccountId::from_bytes),
+        })
+    }
+}
+
+/// The JSON of a [`Replacement`].
+fn replacement(replaces: Replaces) -> Value {
+    json!({
+        "group_id": hex(&replaces.group),
+        "without": replaces.without.map(|one| hex(one.as_bytes())),
+    })
 }
 
 #[derive(Deserialize)]
@@ -741,10 +819,15 @@ fn read_entry(entry: &str, tree: Option<&str>) -> Option<(Entry, ConversationId,
             Content::Message(device, data)
         }
         "commit" => Content::Commit(data),
-        "welcome" => Content::Welcome(data, decode(tree?).ok()?, entry.group.is_some()),
+        "welcome" => {
+            let replaces = entry.replaces.as_ref().map(Replacement::read);
+            let (tree, replaces) = (decode(tree?).ok()?, replaces.transpose().ok()?);
+            Content::Welcome(data, tree, entry.group.is_some(), replaces)
+        }
         "leave" => Content::Leave(data),
         "device_revoked" => Content::DeviceRevoked(encoding::key_id(&data).ok()?),
         "account_deleted" => Content::AccountDeleted(encoding::account(&data).ok()?),
+        "replaced" => Content::Replaced(encoding::account(&data).ok()?),
         _ => return None,
     };
     let conversation = id(&entry.group_id).ok()?;
@@ -922,6 +1005,7 @@ fn show(outcome: &Outcome, entry: &Entry) -> Value {
         }),
         Outcome::DevicesGo => json!({ "kind": "devices_go" }),
         Outcome::Ended => json!({ "kind": "ended" }),
+        Outcome::LeftOut => json!({ "kind": "left_out" }),
         Outcome::Repeated => json!({ "kind": "repeated" }),
         Outcome::Refused(_) => json!({ "kind": "refused" }),
         Outcome::Stuck(_) => json!({ "kind": "stuck" }),

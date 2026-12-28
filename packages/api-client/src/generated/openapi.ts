@@ -2372,10 +2372,11 @@ export interface paths {
          * Create a group.
          * @description Takes epoch 0 of a new MLS group with its first commit and welcome, all
          *     or nothing (messaging section 7.3). A group created with two accounts is
-         *     a direct chat, unless it names a `thread`. The commit goes into the queue of the calling device, the
-         *     welcome into that of each added one. A creation sent twice is refused
-         *     with `epoch_conflict`, and the commit in the queue shows that the first
-         *     one counted.
+         *     a direct chat, unless it names a `thread` or `replaces` a group that was
+         *     none. The commit goes into the queue of the calling device, the welcome
+         *     into that of each added one. A creation sent twice is refused with
+         *     `epoch_conflict`, and the commit in the queue shows that the first one
+         *     counted.
          */
         post: operations["create_group"];
         delete?: never;
@@ -2409,6 +2410,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/messaging/groups/{group}/followed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go on in the group that replaces this one.
+         * @description The path names the old group. The calling device is in a group that was
+         *     started in place of it (messaging section 8.10), and its person has one
+         *     conversation there. From then on the hub delivers it nothing of the old
+         *     group, and deletes that once every device in it did so, left or is
+         *     revoked. Asking again changes nothing, also after that. A device that
+         *     starts a replacement goes on there without this request. One on which the
+         *     old conversation still works leaves it instead.
+         */
+        post: operations["followed_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/messaging/groups/{group}/leave": {
         parameters: {
             query?: never;
@@ -2424,9 +2451,36 @@ export interface paths {
          *     section 7.8). They go into the queue of every other device of the group.
          *     From then on the hub takes nothing from the account for this group, a
          *     second leave included, and the next commit has to remove its leaves. The
-         *     hub deletes a group in which nobody else is left.
+         *     hub deletes a group in which nobody else is left. Unless the request says
+         *     that it is for this group alone, the account leaves the whole conversation
+         *     (section 8.10). In its other groups the hub tells nobody.
          */
         post: operations["leave_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/messaging/groups/{group}/lost": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask to be added again.
+         * @description The calling device cannot go on in the group: it refused a commit or a
+         *     welcome, or the hub dropped entries for it (messaging section 7.7). The hub
+         *     drops what waits for the device in this group and names it to the members
+         *     until a commit adds it again or removes it. Asking again meanwhile changes
+         *     nothing, and neither does asking while a welcome for the group lies in the
+         *     queue. A device can do this once a day in a group.
+         */
+        post: operations["lost_group"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9093,6 +9147,7 @@ export interface components {
              *     `external_pub` extension, in base64url without padding.
              */
             group_info: string;
+            replaces?: components["schemas"]["Replacement"] | null;
             /**
              * @description The accepted request to work together whose thread the group carries,
              *     32 hex digits. The hub then names its people (messaging section 7.9).
@@ -9976,6 +10031,13 @@ export interface components {
         };
         /** @description The body of `POST /messaging/groups/{group}/leave`. */
         LeaveInput: {
+            /**
+             * @description Whether the account stays in the other groups of the conversation:
+             *     those that this one replaces, and every one that replaces it or one of
+             *     those (messaging section 8.10). Without it the account leaves them all,
+             *     and nobody brings it back into one.
+             */
+            only_this_group?: boolean;
             /**
              * @description A Remove proposal for each leaf of the caller's account, each an MLS
              *     `PublicMessage` in base64url without padding.
@@ -12794,7 +12856,7 @@ export interface components {
              *     32 bytes of the id of the device key, and for `account_deleted` the 16
              *     bytes of the account id, in the same encoding. In a thread the latter
              *     also names an account that belongs to it no more, and that account gets
-             *     it too.
+             *     it too. For `replaced` the 16 bytes of the id of the account itself.
              */
             data: string;
             group?: components["schemas"]["GroupOrigin"] | null;
@@ -12813,6 +12875,7 @@ export interface components {
              *     clock.
              */
             received_at: number;
+            replaces?: components["schemas"]["Replacement"] | null;
             sender?: components["schemas"]["MessageSender"] | null;
             /**
              * @description The hub's tag, 64 hex digits, for a `message` only. It covers
@@ -12826,7 +12889,7 @@ export interface components {
          * @description What an entry holds.
          * @enum {string}
          */
-        QueueEntryKind: "message" | "commit" | "leave" | "welcome" | "device_revoked" | "account_deleted";
+        QueueEntryKind: "message" | "commit" | "leave" | "welcome" | "device_revoked" | "account_deleted" | "replaced";
         /** @description The response of `GET /messaging/queue`. */
         QueuePage: {
             /** @description The oldest entries, in order. Empty when nothing waits. */
@@ -12834,9 +12897,16 @@ export interface components {
             /**
              * @description The groups for which the hub dropped entries of this device, 64 hex
              *     digits each. The device has to be added to them again (messaging
-             *     section 7.7).
+             *     section 7.7), and says with `POST /messaging/groups/{group}/lost` that
+             *     it waits.
              */
             fell_behind: string[];
+            /**
+             * @description Devices that wait to be added again to a group in which this device can
+             *     commit, at most 100, in no order. The hub's word alone: a device adds
+             *     one only to a group in which, by its own state, the account belongs.
+             */
+            waiting: components["schemas"]["WaitingDevice"][];
         };
         /** @description What an account raises, as only its owner reads it. */
         Raising: {
@@ -13116,6 +13186,20 @@ export interface components {
             links?: string[];
             /** @description The name. */
             name: string;
+        };
+        /**
+         * @description A group that takes the place of one that cannot go on (messaging section
+         *     8.10).
+         */
+        Replacement: {
+            /** @description The id of the old group, 64 hex digits. */
+            group_id: string;
+            /**
+             * @description The account that is left out, 32 hex digits, or null for nobody: the one
+             *     whose commit the device refused. It is null too once that account is
+             *     deleted.
+             */
+            without?: string | null;
         };
         /** @description The removal that holds in place of a reversed decision of no action. */
         ReplacingRemoval: {
@@ -14592,6 +14676,18 @@ export interface components {
              *     clock, in seconds since the Unix epoch.
              */
             recorded_at: number;
+        };
+        /**
+         * @description A device that cannot go on in a group and asks its members to add it again
+         *     (messaging section 7.7).
+         */
+        WaitingDevice: {
+            /** @description The account id, 32 hex digits. */
+            account: string;
+            /** @description The id of the device key, 64 hex digits. */
+            device_key_id: string;
+            /** @description The group id, 64 hex digits. */
+            group_id: string;
         };
         /** @description A revocation that waits, because the device that asked for it is new. */
         WaitingRevocation: {
@@ -21220,13 +21316,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_reachable`, naming an account, or `not_a_member` for a revoked device and for a caller who does not belong to the thread, or `thread_closed`. */
+            /** @description `not_reachable`, naming an account, or `not_a_member` for a revoked device, for a caller who does not belong to the thread, and for a replacement of a group that the hub does not have or that the caller may not replace, or `thread_closed`. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0. `thread_exists`: another group carries the thread. */
+            /** @description `epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0. `thread_exists`: another group carries the thread. `already_replaced`: another group replaces the same one and leaves out the same account, or nobody. `account_left`: the replacement brings in an account that left. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21330,6 +21426,60 @@ export interface operations {
             };
         };
     };
+    followed_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group id, 64 hex digits. */
+                group: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The device goes on in the replacement. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_a_member`: the device is in no group that replaces this one. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `message_queue`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     leave_group: {
         parameters: {
             query?: never;
@@ -21393,6 +21543,60 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `group_commit`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lost_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group id, 64 hex digits. */
+                group: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The device waits, or its welcome does. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_a_member`, also when the account left or there is no such group. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the device was added again today already. Or `rate_limited`: the client sent too many requests of the rate limit class `message_queue`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

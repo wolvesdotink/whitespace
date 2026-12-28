@@ -13,10 +13,12 @@ use crate::groups::{GroupId, not_reachable};
 use crate::{store, threads};
 
 /// What a group is since its creation.
+#[derive(Clone)]
 pub struct Origin {
     /// The two accounts of a direct chat.
     pub direct: Option<Vec<Vec<u8>>>,
-    /// Who created a group of more than two.
+    /// Who created a group of more than two. A replacement keeps the one of the
+    /// group before it, unless it leaves them out.
     pub founder: Option<Vec<u8>>,
     /// The request whose thread the group carries. Such a group has neither of
     /// the others: the hub names its people.
@@ -40,18 +42,28 @@ pub async fn apply(
     change: &CommitChange,
     after: &[AccountId],
 ) -> Result<BTreeSet<AccountId>, Failure> {
-    let former: Vec<(Vec<u8>, bool)> =
-        sqlx::query_as("SELECT account, by_itself FROM messaging.former WHERE group_id = $1")
-            .bind(&group[..])
-            .fetch_all(&mut *conn)
-            .await?;
+    // Whoever left another group of the conversation can have a leaf here.
+    let former: Vec<(Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT account, bool_or(by_itself) FROM ( \
+             SELECT account, by_itself FROM messaging.former WHERE group_id = $1 \
+             UNION ALL SELECT account, TRUE FROM messaging.members \
+             WHERE group_id = $1 AND leaving \
+         ) there GROUP BY account",
+    )
+    .bind(&group[..])
+    .fetch_all(&mut *conn)
+    .await?;
     let former: BTreeMap<_, _> = former.into_iter().collect();
     let leaves = |account: &AccountId| {
         let mut removed = change.removed.iter();
-        removed.any(|device| device.leaving && device.account == *account)
+        former.get(&account.as_bytes()[..]) == Some(&true)
+            || removed.any(|device| device.leaving && device.account == *account)
     };
-    for account in &change.new_accounts {
-        if leaves(account) || former.get(&account.as_bytes()[..]) == Some(&true) {
+    if leaves(&caller) {
+        return Err(HubError::NotAMember.into());
+    }
+    for account in change.added.iter().map(|device| &device.account) {
+        if leaves(account) {
             let account = hex(account.as_bytes());
             return Err(Failure::refuse(
                 Code::AccountLeft,
@@ -158,6 +170,8 @@ pub async fn forget(
 ) -> Result<(), sqlx::Error> {
     for statement in [
         "UPDATE messaging.groups SET founder = NULL WHERE group_id = $1 AND founder = $2",
+        "UPDATE messaging.groups SET left_out = NULL, left_out_day = NULL \
+         WHERE group_id = $1 AND left_out = $2",
         "DELETE FROM messaging.former WHERE group_id = $1 AND account = $2",
     ] {
         let statement = sqlx::query(statement).bind(group).bind(account);

@@ -16,6 +16,7 @@ use ws_protocol::{AccountId, KeyId, UnixTime, post::KeyStatus};
 use crate::error::{Code, Failure};
 use crate::founder::{self, Origin};
 use crate::queues::{self, EntryKind, Of};
+use crate::replacements::{self, Old, Replaces};
 use crate::store::{self, Tx};
 use crate::threads;
 
@@ -97,11 +98,13 @@ async fn off_thread<T: Send + 'static>(
     Ok(done?)
 }
 
-/// The revision and the state of a group that `device` is in.
+/// The revision and the state of a group that `device` is in, unless it goes on
+/// in a replacement.
 async fn load(state: &AppState, group: &GroupId, device: KeyId) -> Result<(i64, Vec<u8>), Failure> {
     sqlx::query_as(
         "SELECT revision, state FROM messaging.groups g WHERE group_id = $1 AND EXISTS \
-         (SELECT 1 FROM messaging.members m WHERE m.group_id = g.group_id AND device_key_id = $2)",
+         (SELECT 1 FROM messaging.members m WHERE m.group_id = g.group_id \
+              AND device_key_id = $2 AND NOT followed)",
     )
     .bind(&group[..])
     .bind(&device.as_bytes()[..])
@@ -237,9 +240,18 @@ async fn lock_at(
     })
 }
 
+/// What a new group is for.
+pub enum Purpose {
+    /// The people in it.
+    Own,
+    /// The thread of this request to work together (messaging section 7.9).
+    Thread([u8; 16]),
+    /// The place of a group that cannot go on (section 8.10).
+    Replacement(Replaces),
+}
+
 /// Creates a group from its epoch 0 and its first commit (messaging section
-/// 7.3), for the thread of the request `thread` if one is named (section 7.9).
-/// Returns its id and its epoch.
+/// 7.3), and returns its id and its epoch.
 ///
 /// A group id it knows ends in `epoch_conflict` before any other check of the
 /// group, so a creator that got no answer learns that the first try counted.
@@ -249,7 +261,7 @@ pub async fn create(
     group_info: Vec<u8>,
     tree: Vec<u8>,
     sent: Commit,
-    thread: Option<[u8; 16]>,
+    purpose: Purpose,
     now: UnixTime,
 ) -> Result<(GroupId, i64), Failure> {
     if group_info.len().max(tree.len()) > MAX_SINGLE_LEAF_SIZE {
@@ -267,35 +279,60 @@ pub async fn create(
         move |sender: &DeviceKeyAnswer<'_>| HubGroup::create(sender, &group_info, &tree, now);
     let checked = check(state, caller, base, sent, now).await?;
     let mut tx = begin(state, caller, &checked.change.added).await?;
-    if let Some(thread) = &thread {
-        let people = threads::people(state, &mut tx, thread).await?;
-        if !people.accounts.contains(&caller.account()) {
-            return Err(HubError::NotAMember.into());
+    let (origin, old) = match &purpose {
+        Purpose::Own => (own_origin(caller, &checked.accounts), None),
+        Purpose::Thread(thread) => {
+            let people = threads::people(state, &mut tx, thread).await?;
+            if !people.accounts.contains(&caller.account()) {
+                return Err(HubError::NotAMember.into());
+            }
+            if !people.open {
+                return Err(thread_closed());
+            }
+            // Alone it would keep the others from a group of their own.
+            if checked.accounts.len() < 2 {
+                return Err(HubError::Malformed.into());
+            }
+            let thread = Some(thread.to_vec());
+            (
+                Origin {
+                    direct: None,
+                    founder: None,
+                    thread,
+                },
+                None,
+            )
         }
-        if !people.open {
-            return Err(thread_closed());
+        Purpose::Replacement(replaces) => {
+            let accounts = &checked.accounts;
+            match replacements::take_over(state, &mut tx, caller, replaces, accounts).await {
+                Ok(old) => (old.origin.clone(), Some(old)),
+                // Of two tries at once, the second waited for the first.
+                Err(refused) => {
+                    let same = known().fetch_one(&mut *tx).await?;
+                    return Err(if same {
+                        HubError::EpochConflict.into()
+                    } else {
+                        refused
+                    });
+                }
+            }
         }
-        // Alone it would keep the others from a group of their own.
-        if checked.accounts.len() < 2 {
-            return Err(HubError::Malformed.into());
-        }
-    }
-    let (direct, founder) = match checked.accounts[..] {
-        _ if thread.is_some() => (None, None),
-        [a, b] => (
-            Some(vec![a.as_bytes().to_vec(), b.as_bytes().to_vec()]),
-            None,
-        ),
-        _ => (None, Some(caller.account().as_bytes().to_vec())),
     };
-    let origin = Origin {
-        direct,
-        founder,
-        thread: thread.map(Vec::from),
+    let left_out = old.as_ref().and_then(|old| old.left_out.as_ref());
+    let day = match left_out {
+        Some(_) => Some(store::today(state, &mut tx).await?.0),
+        None => None,
     };
+    // The first group of a thread can be gone while a replacement goes on.
     let created = sqlx::query(
-        "INSERT INTO messaging.groups (group_id, epoch, direct, founder, thread, state) \
-         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+        "INSERT INTO messaging.groups \
+             (group_id, epoch, direct, founder, thread, state, replaces, left_out, leaves_out, \
+              left_out_day) \
+         SELECT $1, $2, $3, $4, $5, $6, $7::bytea[], $8::bytea, $8 IS NOT NULL, $9::bigint \
+         WHERE $5::bytea IS NULL OR $7 IS NOT NULL \
+             OR NOT EXISTS (SELECT 1 FROM messaging.groups WHERE thread = $5) \
+         ON CONFLICT DO NOTHING",
     )
     .bind(&checked.group[..])
     .bind(checked.epoch)
@@ -303,6 +340,9 @@ pub async fn create(
     .bind(&origin.founder)
     .bind(&origin.thread)
     .bind(&checked.state)
+    .bind(old.as_ref().map(|old| &old.chain))
+    .bind(left_out.map(|out| out.account.as_bytes().to_vec()))
+    .bind(day)
     .execute(&mut *tx)
     .await?;
     if created.rows_affected() == 0 {
@@ -319,8 +359,27 @@ pub async fn create(
     }
     let creator = [(caller.key_id(), caller.account())];
     add_members(&mut tx, &checked.group, &creator, &BTreeSet::new()).await?;
-    deliver_commit(state, tx, caller, &checked, &origin).await?;
+    if let Some(old) = &old {
+        old.hand_over(&mut tx, &checked.group, caller).await?;
+    }
+    deliver_commit(state, tx, caller, &checked, &origin, old.as_ref()).await?;
     Ok((checked.group, checked.epoch))
+}
+
+/// What a group is that `caller` starts with these `accounts` in it.
+fn own_origin(caller: Caller, accounts: &[AccountId]) -> Origin {
+    let (direct, founder) = match accounts {
+        [a, b] => (
+            Some(vec![a.as_bytes().to_vec(), b.as_bytes().to_vec()]),
+            None,
+        ),
+        _ => (None, Some(caller.account().as_bytes().to_vec())),
+    };
+    Origin {
+        direct,
+        founder,
+        thread: None,
+    }
 }
 
 /// Takes a commit with its welcome as the transition of `group` to its next
@@ -349,17 +408,20 @@ pub async fn commit(
     .bind(&checked.state)
     .execute(&mut *tx)
     .await?;
-    deliver_commit(state, tx, caller, &checked, &origin).await?;
+    deliver_commit(state, tx, caller, &checked, &origin, None).await?;
     Ok(checked.epoch)
 }
 
 /// Holds the proposals by which the account of `caller` leaves `group`, and
-/// puts them into the queues of the other devices (messaging section 7.8).
+/// puts them into the queues of the other devices (messaging section 7.8). The
+/// account leaves the whole conversation of the group (section 8.10), whatever
+/// its devices do there, or `only` this group.
 pub async fn leave(
     state: &AppState,
     caller: Caller,
     group: GroupId,
     proposals: Vec<Vec<u8>>,
+    only: bool,
 ) -> Result<(), Failure> {
     let device = caller.key_id();
     let (revision, stored) = load(state, &group, device).await?;
@@ -372,20 +434,32 @@ pub async fn leave(
     .await?;
 
     let mut tx = begin(state, caller, &[]).await?;
+    let account = caller.account();
+    let all = if only {
+        vec![group.to_vec()]
+    } else {
+        replacements::leave_all(&mut tx, &group, &account).await?
+    };
     lock_at(&mut tx, &group, revision).await?;
-    queues::lock_all(&mut tx, &group, &[]).await?;
-    for (statement, value) in [
-        (
-            "UPDATE messaging.groups SET state = $2, revision = revision + 1 WHERE group_id = $1",
-            &stored[..],
-        ),
-        (
-            "UPDATE messaging.members SET leaving = TRUE WHERE group_id = $1 AND account = $2",
-            &caller.account().as_bytes()[..],
-        ),
-    ] {
-        let statement = sqlx::query(statement).bind(&group[..]).bind(value);
-        statement.execute(&mut *tx).await?;
+    let groups: Vec<_> = all.iter().map(Vec::as_slice).collect();
+    queues::lock_all(&mut tx, &groups, &[]).await?;
+    sqlx::query(
+        "UPDATE messaging.groups SET state = $2, revision = revision + 1 WHERE group_id = $1",
+    )
+    .bind(&group[..])
+    .bind(&stored)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE messaging.members SET leaving = TRUE \
+         WHERE group_id = ANY($1) AND account = $2",
+    )
+    .bind(&all)
+    .bind(&account.as_bytes()[..])
+    .execute(&mut *tx)
+    .await?;
+    for other in all.iter().filter(|other| other[..] != group[..]) {
+        drop_abandoned(&mut tx, other).await?;
     }
     if !drop_abandoned(&mut tx, &group).await? {
         let (kind, own) = (EntryKind::Leave, [device.as_bytes().to_vec()]);
@@ -418,7 +492,8 @@ async fn add_members(
                  FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id \
                  WHERE e.device_key_id = d.device AND m.group_id = $1) AS w \
          ON CONFLICT (group_id, device_key_id) \
-         DO UPDATE SET fell_behind = FALSE, leaving = FALSE, invited = EXCLUDED.invited",
+         DO UPDATE SET fell_behind = FALSE, waits = FALSE, leaving = FALSE, followed = FALSE, \
+             invited = EXCLUDED.invited",
     )
     .bind(&group[..])
     .bind(&keys)
@@ -439,14 +514,16 @@ pub fn columns(devices: &[(KeyId, AccountId)]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
 
 /// Applies the rules for the accounts a commit brings in and takes out
 /// (messaging sections 7.2 and 7.4 to 7.8), moves the members along, and puts
-/// the commit and its welcome into the queues. The caller stored the state.
-/// Commits `tx`.
+/// the commit and its welcome into the queues. A replacement of `old` tells whom
+/// it leaves out, and `caller` goes on in it. The caller of this function stored
+/// the state. Commits `tx`.
 async fn deliver_commit(
     state: &AppState,
     mut tx: Tx,
     caller: Caller,
     checked: &Checked,
     origin: &Origin,
+    old: Option<&Old>,
 ) -> Result<(), Failure> {
     let group = &checked.group;
     let (change, after) = (&checked.change, &checked.accounts);
@@ -484,8 +561,10 @@ async fn deliver_commit(
     let added = checked.change.added.iter();
     let added: Vec<_> = added.map(|d| (d.key_id, d.account)).collect();
     let (added_keys, _) = columns(&added);
-    let caller = [(caller.key_id(), caller.account())];
-    queues::lock_all(&mut tx, group, &[&added[..], &caller].concat()).await?;
+    let own = [(caller.key_id(), caller.account())];
+    let mut groups = vec![&group[..]];
+    groups.extend(old.map(|old| &old.group[..]));
+    queues::lock_all(&mut tx, &groups, &[&added[..], &own].concat()).await?;
     // A device that comes back starts from its welcome.
     let to = queues::recipients(&mut tx, group, EntryKind::Commit, &added_keys, None).await?;
     sqlx::query("DELETE FROM messaging.members WHERE group_id = $1 AND device_key_id = ANY($2)")
@@ -505,6 +584,14 @@ async fn deliver_commit(
         let (kind, tree) = (EntryKind::Welcome, checked.tree.as_deref());
         ids.push(queues::put(&mut tx, group, kind, welcome, tree, None, &added_keys).await?);
     }
+    if let Some(old) = old {
+        if let Some(out) = &old.left_out {
+            let (kind, account) = (EntryKind::Replaced, out.account.as_bytes());
+            let (group, to) = (&old.group, &out.devices);
+            ids.push(queues::put(&mut tx, group, kind, account, None, None, to).await?);
+        }
+        replacements::go_on(&mut tx, &old.group, caller).await?;
+    }
     queues::stamp(&mut tx, store::directory(state)?, &ids, None).await?;
     Ok(tx.commit().await?)
 }
@@ -514,6 +601,10 @@ async fn deliver_commit(
 /// queues of the devices that stay, and removes its own. Each group is a
 /// transaction that reads no group state, and a second run finds nothing to
 /// do.
+///
+/// It looks for groups until it finds none. A replacement that was under way
+/// took over the account from a group whose row this waits for, and is there
+/// after it.
 pub async fn end_delivery(
     state: &AppState,
     account: &AccountId,
@@ -521,71 +612,92 @@ pub async fn end_delivery(
 ) -> Result<(), Failure> {
     let id = &account.as_bytes()[..];
     let key = device.map(|device| &device.as_bytes()[..]);
-    let groups: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT group_id FROM messaging.members \
-         WHERE account = $1 AND ($2::bytea IS NULL OR (device_key_id = $2 AND NOT revoked)) \
-         UNION SELECT group_id FROM messaging.groups \
-         WHERE $2 IS NULL AND (direct @> ARRAY[$1] OR founder = $1) \
-         UNION SELECT group_id FROM messaging.former WHERE $2 IS NULL AND account = $1",
-    )
-    .bind(id)
-    .bind(key)
-    .fetch_all(state.pool())
-    .await?;
-    for group in groups {
-        let mut tx = ws_core::begin_write(state.pool()).await?;
-        if device.is_some() {
-            let standing = store::standing(state)?;
-            let standing = standing.lock_standing(&mut tx, &[*account]).await?;
-            if standing != [Standing::Active] {
-                // The deletion of the account ends the delivery to all of it.
+    loop {
+        let groups: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT group_id FROM messaging.members \
+             WHERE account = $1 AND ($2::bytea IS NULL OR (device_key_id = $2 AND NOT revoked)) \
+             UNION SELECT group_id FROM messaging.groups \
+             WHERE $2 IS NULL AND (direct @> ARRAY[$1] OR founder = $1 OR left_out = $1) \
+             UNION SELECT group_id FROM messaging.former WHERE $2 IS NULL AND account = $1",
+        )
+        .bind(id)
+        .bind(key)
+        .fetch_all(state.pool())
+        .await?;
+        if groups.is_empty() {
+            break;
+        }
+        for group in groups {
+            if !end_in(state, &group, account, key).await? {
                 return Ok(());
             }
         }
-        sqlx::query("SELECT 1 FROM messaging.groups WHERE group_id = $1 FOR UPDATE")
-            .bind(&group)
-            .execute(&mut *tx)
-            .await?;
-        queues::lock_all(&mut tx, &group, &[]).await?;
-        let (kind, named, end) = match key {
-            Some(key) => (
-                EntryKind::DeviceRevoked,
-                key,
-                "UPDATE messaging.members SET revoked = TRUE \
-                 WHERE group_id = $1 AND device_key_id = $2 AND NOT revoked",
-            ),
-            None => {
-                sqlx::query(
-                    "UPDATE messaging.groups SET direct = array_remove(direct, $2) \
-                     WHERE group_id = $1 AND direct @> ARRAY[$2]",
-                )
-                .bind(&group)
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-                founder::forget(&mut tx, &group, id).await?;
-                let end = "DELETE FROM messaging.members WHERE group_id = $1 AND account = $2";
-                (EntryKind::AccountDeleted, id, end)
-            }
-        };
-        let ended = sqlx::query(end).bind(&group).bind(named).execute(&mut *tx);
-        if ended.await?.rows_affected() > 0 && !drop_abandoned(&mut tx, &group).await? {
-            let to = queues::recipients(&mut tx, &group, kind, &[], None).await?;
-            let notice = queues::put(&mut tx, &group, kind, named, None, None, &to).await?;
-            queues::stamp(&mut tx, store::directory(state)?, &[notice], None).await?;
-        }
-        tx.commit().await?;
     }
     queues::end(state, account, device).await
 }
 
-/// Deletes `group` if no device in it can commit any more, and tells whether
-/// it did. Then nobody can act on another entry, so the caller queues none.
+/// Ends the delivery in `group` to a deleted `account`, or to its revoked
+/// device `key`. Tells whether it did: the deletion of the account ends the
+/// delivery to all of it.
+async fn end_in(
+    state: &AppState,
+    group: &[u8],
+    account: &AccountId,
+    key: Option<&[u8]>,
+) -> Result<bool, Failure> {
+    let id = &account.as_bytes()[..];
+    let mut tx = ws_core::begin_write(state.pool()).await?;
+    if key.is_some() {
+        let standing = store::standing(state)?;
+        let standing = standing.lock_standing(&mut tx, &[*account]).await?;
+        if standing != [Standing::Active] {
+            return Ok(false);
+        }
+    }
+    sqlx::query("SELECT 1 FROM messaging.groups WHERE group_id = $1 FOR UPDATE")
+        .bind(group)
+        .execute(&mut *tx)
+        .await?;
+    queues::lock_all(&mut tx, &[group], &[]).await?;
+    let (kind, named, end) = match key {
+        Some(key) => (
+            EntryKind::DeviceRevoked,
+            key,
+            "UPDATE messaging.members SET revoked = TRUE \
+             WHERE group_id = $1 AND device_key_id = $2 AND NOT revoked",
+        ),
+        None => {
+            sqlx::query(
+                "UPDATE messaging.groups SET direct = array_remove(direct, $2) \
+                 WHERE group_id = $1 AND direct @> ARRAY[$2]",
+            )
+            .bind(group)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            founder::forget(&mut tx, group, id).await?;
+            let end = "DELETE FROM messaging.members WHERE group_id = $1 AND account = $2";
+            (EntryKind::AccountDeleted, id, end)
+        }
+    };
+    let ended = sqlx::query(end).bind(group).bind(named).execute(&mut *tx);
+    if ended.await?.rows_affected() > 0 && !drop_abandoned(&mut tx, group).await? {
+        let to = queues::recipients(&mut tx, group, kind, &[], None).await?;
+        let notice = queues::put(&mut tx, group, kind, named, None, None, &to).await?;
+        queues::stamp(&mut tx, store::directory(state)?, &[notice], None).await?;
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Deletes `group` if no device in it can commit any more, also because each
+/// goes on in a replacement, and tells whether it did. Then nobody can act on
+/// another entry, so the caller queues none.
 pub async fn drop_abandoned(conn: &mut PgConnection, group: &[u8]) -> Result<bool, sqlx::Error> {
     let dropped = sqlx::query(
         "DELETE FROM messaging.groups g WHERE group_id = $1 AND NOT EXISTS \
          (SELECT 1 FROM messaging.members m \
-          WHERE m.group_id = g.group_id AND NOT revoked AND NOT leaving)",
+          WHERE m.group_id = g.group_id AND NOT revoked AND NOT leaving AND NOT followed)",
     )
     .bind(group)
     .execute(conn)
@@ -606,9 +718,11 @@ impl Conversations for ConversationRecords {
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
             Ok(sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM messaging.members WHERE group_id = $1 AND account = $2)
-                     OR EXISTS (SELECT 1 FROM messaging.groups
-                                WHERE group_id = $1 AND direct @> ARRAY[$2])",
+                "SELECT EXISTS (SELECT 1 FROM messaging.groups g
+                     WHERE (group_id = $1 OR replaces @> ARRAY[$1])
+                         AND (direct @> ARRAY[$2] OR EXISTS (
+                             SELECT 1 FROM messaging.members m
+                             WHERE m.group_id = g.group_id AND account = $2)))",
             )
             .bind(&group_id[..])
             .bind(&account.as_bytes()[..])
@@ -625,7 +739,8 @@ impl Conversations for ConversationRecords {
         Box::pin(async move {
             Ok(sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM messaging.members WHERE group_id = $1
-                                AND device_key_id = $2 AND NOT revoked AND NOT leaving)",
+                                AND device_key_id = $2 AND NOT revoked AND NOT leaving
+                                AND NOT followed)",
             )
             .bind(&group_id[..])
             .bind(&key_id.as_bytes()[..])
@@ -642,7 +757,8 @@ impl Conversations for ConversationRecords {
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
             Ok(sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM messaging.groups WHERE group_id = $1)",
+                "SELECT EXISTS (SELECT 1 FROM messaging.groups
+                                WHERE group_id = $1 OR replaces @> ARRAY[$1])",
             )
             .bind(&group_id[..])
             .fetch_one(conn)
@@ -650,6 +766,9 @@ impl Conversations for ConversationRecords {
         })
     }
 
+    // Nobody replaces a group of a thread that a later one names, so the last is
+    // the one that none names. After more than a hundred, one that is still there
+    // can be named no more, and this gives either.
     fn thread<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -662,7 +781,9 @@ impl Conversations for ConversationRecords {
                      WHERE f.group_id = g.group_id AND by_itself \
                      UNION SELECT account FROM messaging.members m \
                      WHERE m.group_id = g.group_id AND leaving) \
-                 FROM messaging.groups g WHERE thread = $1",
+                 FROM messaging.groups g WHERE thread = $1 AND NOT EXISTS ( \
+                     SELECT 1 FROM messaging.groups later \
+                     WHERE later.replaces @> ARRAY[g.group_id]) LIMIT 1",
             )
             .bind(&request[..])
             .fetch_optional(conn)

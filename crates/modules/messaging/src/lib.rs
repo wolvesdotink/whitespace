@@ -36,8 +36,10 @@ mod export;
 mod founder;
 mod group_routes;
 mod groups;
+mod lost;
 mod messages;
 mod queues;
+mod replacements;
 mod routes;
 mod store;
 mod threads;
@@ -121,6 +123,17 @@ impl Module for Messaging {
                 12,
                 "threads",
                 include_str!("../migrations/0012_threads.sql"),
+            ),
+            Migration::new(13, "lost", include_str!("../migrations/0013_lost.sql")),
+            Migration::new(
+                14,
+                "replacements",
+                include_str!("../migrations/0014_replacements.sql"),
+            ),
+            Migration::new(
+                15,
+                "followed",
+                include_str!("../migrations/0015_followed.sql"),
             ),
         ]
     }

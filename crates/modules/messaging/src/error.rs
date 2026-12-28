@@ -37,6 +37,8 @@ pub enum Code {
     AccountLeft,
     /// Another group carries the thread of this request already.
     ThreadExists,
+    /// Another group replaces the same one and leaves out the same account.
+    AlreadyReplaced,
     /// Nobody writes in this thread now.
     ThreadClosed,
 }
@@ -58,6 +60,7 @@ impl Code {
             Self::NotFounder => "not_founder",
             Self::AccountLeft => "account_left",
             Self::ThreadExists => "thread_exists",
+            Self::AlreadyReplaced => "already_replaced",
             Self::ThreadClosed => "thread_closed",
         }
     }
@@ -75,6 +78,7 @@ impl Code {
             | Self::DirectChatFull
             | Self::AccountLeft
             | Self::ThreadExists
+            | Self::AlreadyReplaced
             | Self::FellBehind => StatusCode::CONFLICT,
         }
     }

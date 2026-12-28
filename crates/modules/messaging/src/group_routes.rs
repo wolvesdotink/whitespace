@@ -17,12 +17,14 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{AppState, LimitClass, Problem, SignedRequest, hex, limited, parse_hex};
-use ws_protocol::UnixTime;
+use ws_protocol::{AccountId, UnixTime};
 
 use crate::error::{Code, Failure};
-use crate::groups::{self, Commit, GroupId};
+use crate::groups::{self, Commit, GroupId, Purpose};
+use crate::lost;
 use crate::messages;
 use crate::queues::{self, EntryKind};
+use crate::replacements::{self, Replaces};
 use crate::routes::{READ_BODY_LIMIT, malformed, no_query, now};
 
 /// The largest body of a route that takes MLS messages: a commit and a
@@ -49,6 +51,8 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::MessageQueue, routes!(read_queue)))
         .routes(limited(LimitClass::MessageQueue, routes!(acknowledge)))
         .routes(limited(LimitClass::MessageQueue, routes!(welcome_tree)))
+        .routes(limited(LimitClass::MessageQueue, routes!(lost_group)))
+        .routes(limited(LimitClass::MessageQueue, routes!(followed_group)))
         .layer(DefaultBodyLimit::max(READ_BODY_LIMIT));
     writes.merge(messages).merge(queue)
 }
@@ -117,6 +121,36 @@ pub struct CreateGroupInput {
     /// The accepted request to work together whose thread the group carries,
     /// 32 hex digits. The hub then names its people (messaging section 7.9).
     pub thread: Option<String>,
+    /// The group that this one takes the place of (messaging section 8.10). It
+    /// is then of the same kind, with the same founder and thread. Not together
+    /// with `thread`, which the hub reads from the old group.
+    pub replaces: Option<Replacement>,
+}
+
+/// A group that takes the place of one that cannot go on (messaging section
+/// 8.10).
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+pub struct Replacement {
+    /// The id of the old group, 64 hex digits.
+    pub group_id: String,
+    /// The account that is left out, 32 hex digits, or null for nobody: the one
+    /// whose commit the device refused. It is null too once that account is
+    /// deleted.
+    pub without: Option<String>,
+}
+
+impl Replacement {
+    fn parse(&self) -> Result<Replaces, Failure> {
+        let group = parse_hex(self.group_id.as_bytes())
+            .ok_or_else(|| malformed("A group id is 64 lowercase hex digits."))?;
+        let without = self.without.as_deref().map(|text| {
+            parse_hex(text.as_bytes())
+                .map(AccountId::from_bytes)
+                .ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))
+        });
+        let without = without.transpose()?;
+        Ok(Replaces { group, without })
+    }
 }
 
 /// The body of `POST /messaging/groups/{group}/leave`.
@@ -125,6 +159,12 @@ pub struct LeaveInput {
     /// A Remove proposal for each leaf of the caller's account, each an MLS
     /// `PublicMessage` in base64url without padding.
     pub proposals: Vec<String>,
+    /// Whether the account stays in the other groups of the conversation:
+    /// those that this one replaces, and every one that replaces it or one of
+    /// those (messaging section 8.10). Without it the account leaves them all,
+    /// and nobody brings it back into one.
+    #[serde(default)]
+    pub only_this_group: bool,
 }
 
 /// The body of `POST /messaging/groups/{group}/messages`.
@@ -200,11 +240,14 @@ pub struct QueueEntry {
     /// section 7.1).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<GroupOrigin>,
+    /// For a `welcome` only: the group that this one replaces.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<Replacement>,
     /// The MLS message in base64url without padding. For `device_revoked` the
     /// 32 bytes of the id of the device key, and for `account_deleted` the 16
     /// bytes of the account id, in the same encoding. In a thread the latter
     /// also names an account that belongs to it no more, and that account gets
-    /// it too.
+    /// it too. For `replaced` the 16 bytes of the id of the account itself.
     pub data: String,
 }
 
@@ -215,8 +258,25 @@ pub struct QueuePage {
     pub entries: Vec<QueueEntry>,
     /// The groups for which the hub dropped entries of this device, 64 hex
     /// digits each. The device has to be added to them again (messaging
-    /// section 7.7).
+    /// section 7.7), and says with `POST /messaging/groups/{group}/lost` that
+    /// it waits.
     pub fell_behind: Vec<String>,
+    /// Devices that wait to be added again to a group in which this device can
+    /// commit, at most 100, in no order. The hub's word alone: a device adds
+    /// one only to a group in which, by its own state, the account belongs.
+    pub waiting: Vec<WaitingDevice>,
+}
+
+/// A device that cannot go on in a group and asks its members to add it again
+/// (messaging section 7.7).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct WaitingDevice {
+    /// The group id, 64 hex digits.
+    pub group_id: String,
+    /// The account id, 32 hex digits.
+    pub account: String,
+    /// The id of the device key, 64 hex digits.
+    pub device_key_id: String,
 }
 
 /// The response of `GET /messaging/queue/{number}/tree`.
@@ -231,10 +291,11 @@ pub struct WelcomeTree {
 ///
 /// Takes epoch 0 of a new MLS group with its first commit and welcome, all
 /// or nothing (messaging section 7.3). A group created with two accounts is
-/// a direct chat, unless it names a `thread`. The commit goes into the queue of the calling device, the
-/// welcome into that of each added one. A creation sent twice is refused
-/// with `epoch_conflict`, and the commit in the queue shows that the first
-/// one counted.
+/// a direct chat, unless it names a `thread` or `replaces` a group that was
+/// none. The commit goes into the queue of the calling device, the welcome
+/// into that of each added one. A creation sent twice is refused with
+/// `epoch_conflict`, and the commit in the queue shows that the first one
+/// counted.
 #[utoipa::path(
     post, path = "/groups", tag = "messaging",
     request_body = CreateGroupInput,
@@ -245,9 +306,9 @@ pub struct WelcomeTree {
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`not_reachable`, naming an account, or `not_a_member` for a revoked device and for a caller who does not belong to the thread, or `thread_closed`.",
+        (status = 403, description = "`not_reachable`, naming an account, or `not_a_member` for a revoked device, for a caller who does not belong to the thread, and for a replacement of a group that the hub does not have or that the caller may not replace, or `thread_closed`.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0. `thread_exists`: another group carries the thread.",
+        (status = 409, description = "`epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0. `thread_exists`: another group carries the thread. `already_replaced`: another group replaces the same one and leaves out the same account, or nobody. `account_left`: the replacement brings in an account that left.",
             body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.",
             body = Problem, content_type = "application/problem+json"),
@@ -264,12 +325,20 @@ async fn create_group(
     let input: CreateGroupInput = body(&signed)?;
     let (info, tree) = (decode(&input.group_info)?, decode(&input.tree)?);
     let first = input.first.decode()?;
-    let thread = input.thread.as_deref().map(|text| {
-        parse_hex(text.as_bytes())
-            .ok_or_else(|| malformed("The id of a request is 32 lowercase hex digits."))
-    });
-    let (caller, thread) = (signed.caller(), thread.transpose()?);
-    let (group, epoch) = groups::create(&state, caller, info, tree, first, thread, time()).await?;
+    let purpose = match (input.thread, input.replaces) {
+        (None, None) => Purpose::Own,
+        (Some(text), None) => parse_hex(text.as_bytes())
+            .map(Purpose::Thread)
+            .ok_or_else(|| malformed("The id of a request is 32 lowercase hex digits."))?,
+        (None, Some(replaces)) => Purpose::Replacement(replaces.parse()?),
+        (Some(_), Some(_)) => {
+            return Err(malformed(
+                "A replacement takes the thread from the old group.",
+            ));
+        }
+    };
+    let caller = signed.caller();
+    let (group, epoch) = groups::create(&state, caller, info, tree, first, purpose, time()).await?;
     let group_id = hex(&group);
     Ok((StatusCode::CREATED, Json(GroupEpoch { group_id, epoch })))
 }
@@ -323,7 +392,9 @@ async fn commit_to_group(
 /// section 7.8). They go into the queue of every other device of the group.
 /// From then on the hub takes nothing from the account for this group, a
 /// second leave included, and the next commit has to remove its leaves. The
-/// hub deletes a group in which nobody else is left.
+/// hub deletes a group in which nobody else is left. Unless the request says
+/// that it is for this group alone, the account leaves the whole conversation
+/// (section 8.10). In its other groups the hub tells nobody.
 #[utoipa::path(
     post, path = "/groups/{group}/leave", tag = "messaging",
     params(("group" = String, Path, description = "The group id, 64 hex digits.")),
@@ -356,7 +427,8 @@ async fn leave_group(
     let input: LeaveInput = body(&signed)?;
     let proposals = input.proposals.iter().map(|text| decode(text));
     let proposals = proposals.collect::<Result<_, _>>()?;
-    groups::leave(&state, signed.caller(), group, proposals).await?;
+    let only = input.only_this_group;
+    groups::leave(&state, signed.caller(), group, proposals, only).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -402,6 +474,91 @@ async fn send_message(
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn waiting_device(waiting: &lost::Waiting) -> WaitingDevice {
+    WaitingDevice {
+        group_id: hex(&waiting.group_id),
+        account: hex(&waiting.account),
+        device_key_id: hex(&waiting.device_key_id),
+    }
+}
+
+/// Ask to be added again.
+///
+/// The calling device cannot go on in the group: it refused a commit or a
+/// welcome, or the hub dropped entries for it (messaging section 7.7). The hub
+/// drops what waits for the device in this group and names it to the members
+/// until a commit adds it again or removes it. Asking again meanwhile changes
+/// nothing, and neither does asking while a welcome for the group lies in the
+/// queue. A device can do this once a day in a group.
+#[utoipa::path(
+    post, path = "/groups/{group}/lost", tag = "messaging",
+    params(("group" = String, Path, description = "The group id, 64 hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The device waits, or its welcome does."),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`not_a_member`, also when the account left or there is no such group.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`: the device was added again today already.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn lost_group(
+    State(state): State<AppState>,
+    path: PathText,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let group = group_id(path)?;
+    no_query(&signed)?;
+    lost::mark(&state, signed.caller(), &group).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Go on in the group that replaces this one.
+///
+/// The path names the old group. The calling device is in a group that was
+/// started in place of it (messaging section 8.10), and its person has one
+/// conversation there. From then on the hub delivers it nothing of the old
+/// group, and deletes that once every device in it did so, left or is
+/// revoked. Asking again changes nothing, also after that. A device that
+/// starts a replacement goes on there without this request. One on which the
+/// old conversation still works leaves it instead.
+#[utoipa::path(
+    post, path = "/groups/{group}/followed", tag = "messaging",
+    params(("group" = String, Path, description = "The group id, 64 hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The device goes on in the replacement."),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`not_a_member`: the device is in no group that replaces this one.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn followed_group(
+    State(state): State<AppState>,
+    path: PathText,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let group = group_id(path)?;
+    no_query(&signed)?;
+    replacements::follow(&state, signed.caller(), &group).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Read your queue.
 ///
 /// Returns the oldest entries of the calling device's queue, at most 100 and
@@ -428,8 +585,8 @@ async fn read_queue(
 ) -> Result<Json<QueuePage>, Failure> {
     no_query(&signed)?;
     let caller = signed.caller();
-    let (entries, behind) = queues::read(&state, caller.account(), caller.key_id()).await?;
-    let entries = entries.into_iter().map(|entry| QueueEntry {
+    let page = queues::read(&state, caller.account(), caller.key_id()).await?;
+    let entries = page.entries.into_iter().map(|entry| QueueEntry {
         number: entry.number,
         kind: entry.kind,
         group_id: hex(&entry.group_id),
@@ -444,11 +601,16 @@ async fn read_queue(
             invited: entry.invited,
             thread: entry.thread.as_deref().map(hex),
         }),
+        replaces: entry.replaces.map(|(group, without)| Replacement {
+            group_id: hex(&group),
+            without: without.as_deref().map(hex),
+        }),
         data: URL_SAFE_NO_PAD.encode(&entry.data),
     });
     Ok(Json(QueuePage {
         entries: entries.collect(),
-        fell_behind: behind.iter().map(|group| hex(group)).collect(),
+        fell_behind: page.behind.iter().map(|group| hex(group)).collect(),
+        waiting: page.waiting.iter().map(waiting_device).collect(),
     }))
 }
 

@@ -2106,9 +2106,9 @@ pub struct ThreadGroup {
 ///
 /// The messaging module implements it. It runs on the caller's connection.
 pub trait Conversations: Send + Sync + 'static {
-    /// Whether `account` is in the group `group_id`, or is one of the two of
-    /// a direct chat, also after it left. False for a group that the hub does
-    /// not hold, such as one that everybody left. Locks nothing.
+    /// Whether `account` is in the group `group_id` or in one that replaces it,
+    /// or is one of the two of a direct chat, also after it left. False if the
+    /// hub holds none of them, such as after everybody left. Locks nothing.
     fn is_member<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -2117,7 +2117,8 @@ pub trait Conversations: Send + Sync + 'static {
     ) -> LookupFuture<'a, bool>;
 
     /// Whether the device `key_id` can send into the group `group_id` now: it
-    /// has a leaf in it, is not revoked and did not leave. Locks nothing.
+    /// has a leaf in it, is not revoked, did not leave and does not go on in a
+    /// replacement. Locks nothing.
     fn can_send<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -2125,8 +2126,8 @@ pub trait Conversations: Send + Sync + 'static {
         key_id: &'a KeyId,
     ) -> LookupFuture<'a, bool>;
 
-    /// Whether the group `group_id` still has a device that can send. Locks
-    /// nothing. A group that ended does not come back under its id.
+    /// Whether the group `group_id`, or one that replaces it, still has a
+    /// device that can send. Locks nothing. Once none has, none ever will.
     fn goes_on<'a>(
         &'a self,
         conn: &'a mut PgConnection,

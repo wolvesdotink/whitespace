@@ -18,10 +18,15 @@ export function messenger(native: NativeMessenger, run: <T>(use: () => T) => T):
     replaced: (now) => run(() => native.replaced(now)),
     create: (accounts, group, packages, now) =>
       run(() => native.create(accounts, group, packages, now)),
+    replace: (old, without, accounts, group, packages, now) =>
+      run(() => native.replace(old, without ?? undefined, accounts, group, packages, now)),
     request: (id) => run(() => native.request(id)),
     answered: (id, code, now) => run(() => native.answered(id, code ?? undefined, now)),
     devices: (id) => run(() => native.devices(id)),
     accounts: (id) => run(() => native.accounts(id)),
+    missing: (id) => run(() => native.missing(id)),
+    replaces: (id) => run(() => native.replaces(id)),
+    blamed: (id) => run(() => native.blamed(id)),
     invite: (id, accounts, packages, now) => run(() => native.invite(id, accounts, packages, now)),
     expel: (id, account, now) => run(() => native.expel(id, account, now)),
     leave: (id, now) => run(() => native.leave(id, now)),

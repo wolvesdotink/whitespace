@@ -40,6 +40,11 @@ export class Messenger {
      */
     attach(conversation: string, message: string, photo: string, caption: string, now: bigint): string;
     /**
+     * The account whose commit this device refused, as
+     * `ws_mls::Messenger::blamed` says it.
+     */
+    blamed(conversation: string): string | undefined;
+    /**
      * The new bytes of a row of [`changes`](Self::changes), or `None` to
      * delete it.
      */
@@ -137,6 +142,11 @@ export class Messenger {
      */
     listed(account: string): string[] | undefined;
     /**
+     * The accounts of a conversation without a device in it, as
+     * `ws_mls::Messenger::missing` says it.
+     */
+    missing(conversation: string): string[];
+    /**
      * The lines in the sealed bytes of `part`, one of the parts of
      * [`read_index`](Self::read_index), in the form of
      * [`seal_lines`](Self::seal_lines). A message that this version cannot
@@ -166,8 +176,8 @@ export class Messenger {
     /**
      * Processes an entry of the queue as the hub served it, with the tree of
      * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
-     * `name`, `changed`, `devices_go`, `ended`, `repeated`, `refused` or
-     * `stuck`. The `evidence` of a message is what a report of it needs beside
+     * `name`, `changed`, `devices_go`, `ended`, `left_out`, `repeated`,
+     * `refused` or `stuck`. The `evidence` of a message is what a report of it needs beside
      * the text, the group, the sender and the time, or `null` for one that
      * nobody can report: one that this version cannot show, or that came
      * without a tag.
@@ -190,10 +200,22 @@ export class Messenger {
      */
     refresh(conversation: string, packages: string[], now: bigint): string;
     /**
+     * Starts a conversation in place of `old`, as [`create`](Self::create)
+     * does, with everybody who belongs to it. `packages` can lack some of them.
+     * `without` is the account that it leaves out, which only
+     * [`blamed`](Self::blamed) names.
+     */
+    replace(old: string, without: string | null | undefined, accounts: string[], group: boolean, packages: string[], now: bigint): string;
+    /**
      * Says that the hub took the last package of last resort, so the keys of
      * those before it go in 31 days.
      */
     replaced(now: bigint): string;
+    /**
+     * What a conversation takes the place of, as `ws_mls::Messenger::replaces`
+     * says it: `{"group_id": id, "without": account or null}`, or `null`.
+     */
+    replaces(conversation: string): string;
     /**
      * The request that waits for the hub, `{"create": body}`,
      * `{"commit": body}` or `{"leave": body}` with the body of the route, or
@@ -267,6 +289,7 @@ export interface InitOutput {
     readonly messenger_accounts: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_answered: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly messenger_attach: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: bigint) => [number, number, number, number];
+    readonly messenger_blamed: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_change: (a: number, b: number, c: number) => [number, number];
     readonly messenger_changes: (a: number) => [number, number];
     readonly messenger_check: (a: number, b: number, c: number) => [number, number];
@@ -284,13 +307,16 @@ export interface InitOutput {
     readonly messenger_learn: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly messenger_leave: (a: number, b: number, c: number, d: bigint) => [number, number, number, number];
     readonly messenger_listed: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly messenger_missing: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_openLines: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly messenger_plaintext: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
     readonly messenger_prepare: (a: number, b: number, c: bigint) => [number, number, number, number];
     readonly messenger_process: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly messenger_readIndex: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_refresh: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
+    readonly messenger_replace: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: bigint) => [number, number, number, number];
     readonly messenger_replaced: (a: number, b: bigint) => [number, number, number, number];
+    readonly messenger_replaces: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_request: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_reveal: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly messenger_saved: (a: number) => [number, number, number, number];
