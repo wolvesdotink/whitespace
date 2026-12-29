@@ -130,7 +130,7 @@ pub struct FoundOpener {
     pub openers: String,
 }
 
-fn opener_id(text: &str) -> Result<KeyId, Failure> {
+pub(crate) fn opener_id(text: &str) -> Result<KeyId, Failure> {
     text::parse_key_id(text)
         .ok_or_else(|| malformed("An opener is named by 64 lowercase hex digits."))
 }

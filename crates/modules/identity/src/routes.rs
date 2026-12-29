@@ -29,7 +29,7 @@ use crate::email;
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::invitations::{self, SignUp};
-use crate::openers::{self, NewOpeners};
+use crate::openers::{self, NewOpeners, opener_id};
 use crate::readers;
 use crate::sharing;
 use crate::store::organisations;
@@ -311,6 +311,12 @@ pub struct NewRootKeyChange {
     /// also if none of its openers stays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub openers: Option<NewOpeners>,
+    /// The hash of the public key of an opener in that list, 64 lowercase hex
+    /// digits, which opened its copy of the new root key on the device before
+    /// this request. The hub notes the day, as for one that a device names
+    /// later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<String>,
     /// The first backup key statement that the new root key signs, a signed
     /// envelope in base64url without padding. Without it the account's devices
     /// make no backup until one of them brings it.
@@ -1503,7 +1509,7 @@ async fn sign_out(
         (
             status = 400,
             description = "The account id, the body, the change or the signature header does not \
-                           parse: `malformed`, `over_limit`, `unknown_version`, \
+                           parse, or `opened` names no opener of the list: `malformed`, `over_limit`, `unknown_version`, \
                            `unknown_critical_extension`, `unsupported_algorithm`, \
                            `wrong_structure_type`.",
             body = Problem,
@@ -1604,6 +1610,7 @@ async fn replace_root_key(
             let change = RootKeyStep::Change(change);
             let along = store::TakenAlong {
                 openers: request.openers.as_ref().map(NewOpeners::read).transpose()?,
+                opened: request.opened.as_deref().map(opener_id).transpose()?,
                 backup_key: (request.backup_key.as_deref())
                     .map(backup_key::read)
                     .transpose()?,

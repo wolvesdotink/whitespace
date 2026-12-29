@@ -1772,6 +1772,8 @@ pub(crate) async fn refuse_new_signer(
 /// it, as received.
 pub(crate) struct TakenAlong {
     pub(crate) openers: Option<openers::NewList>,
+    /// The opener of that list that opened its copy, as the device says.
+    pub(crate) opened: Option<KeyId>,
     pub(crate) backup_key: Option<SignedBackupKey>,
     pub(crate) earlier_backups: Option<EarlierBackups>,
     pub(crate) email: Option<emails::NewConsent>,
@@ -1795,7 +1797,7 @@ impl TakenAlong {
         (number, clock): (i32, UnixTime),
     ) -> Result<Checked<'_>, Failure> {
         let root_keys = (change.old_root_key(), change.new_root_key());
-        let openers = self.openers.as_ref();
+        let openers = (self.openers.as_ref(), self.opened.as_ref());
         let openers =
             openers::check_change(conn, account, root_keys, audience, openers, clock).await?;
         let backup_key = (self.backup_key.as_ref())
