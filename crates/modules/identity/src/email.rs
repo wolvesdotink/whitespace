@@ -117,7 +117,7 @@ pub(crate) fn read_consent(consent: &str, salt: Option<&str>) -> Result<NewConse
     })
 }
 
-fn key(env: &Env) -> Result<&EmailKey, Failure> {
+pub(crate) fn key(env: &Env) -> Result<&EmailKey, Failure> {
     env.email_key().ok_or_else(|| {
         Failure::refuse(
             Code::EmailUnavailable,
@@ -129,7 +129,17 @@ fn key(env: &Env) -> Result<&EmailKey, Failure> {
 
 fn address(body: &[u8]) -> Result<Address, Failure> {
     let new: NewEmailCode = json(body)?;
-    Address::read(&new.address, new.language).ok_or_else(|| {
+    readable(&new.address, new.language)
+}
+
+/// The address `typed`, to find an account by. No mail goes there because of
+/// it, so its language says nothing.
+pub(crate) fn address_of(typed: &str) -> Result<Address, Failure> {
+    readable(typed, Language::English)
+}
+
+fn readable(typed: &str, language: Language) -> Result<Address, Failure> {
+    Address::read(typed, language).ok_or_else(|| {
         Failure::refuse(
             Code::EmailInvalid,
             Place::Content,

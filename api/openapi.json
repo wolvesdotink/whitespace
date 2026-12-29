@@ -7600,6 +7600,282 @@
         "x-whitespace-limit-class": "own_keys"
       }
     },
+    "/identity/accounts/{account}/recovery": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Read the way back into an account that runs.",
+        "description": "Signed by a device key of the account that is not paused, or by the one that\nbegan it.",
+        "operationId": "get_recovery",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "It runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`wrong_account`: the device is of another account. `device_paused`: somebody blocked it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`recovery_over`: none runs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "own_keys"
+      },
+      "put": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Begin the way back into an account whose owner lost every device.",
+        "description": "The new device key in the body signs the request for the account, as at an\nenrolment. The hub tells the address and every device of the account, and\neach of them can stop it. After 14 days the same device can take the account,\nfor 30 days. A repeat by the same device changes nothing.",
+        "operationId": "start_recovery",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRecovery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "This device began it before.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "It runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, `unsupported_algorithm`, `email_invalid`, or `over_limit`: the account has 32 root key changes and can have no more.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`email_code_wrong`: this is not the code that went out last, or it was used. `wrong_account`: the account has another address.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`unknown_account`: no account has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`way_back_off`: the person switched it off. `recovery_running`: another device began one, and the address got its mail again. `email_code_over`: nobody asked for a code in the last 10 minutes, or somebody gave a wrong one 5 times. `key_in_use`: the hub knows the device key already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`email_unavailable`: this hub keeps no email addresses.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_creation"
+      },
+      "delete": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Stop the way back into your account.",
+        "description": "Every device of the account can, also a new one, but for a paused one. The\naddress gets a notice. Succeeds as well if none runs.",
+        "operationId": "stop_recovery",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "None runs."
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`wrong_account`: the device is of another account. `device_paused`: somebody blocked it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "own_keys"
+      }
+    },
     "/identity/accounts/{account}/revocations": {
       "post": {
         "tags": [
@@ -9817,6 +10093,227 @@
           }
         ],
         "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/identity/recovery-accounts": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Find the accounts of an address, for the code that went there.",
+        "description": "The code goes on to hold, because the person chooses one of them with it. A\nwrong one counts as everywhere else.",
+        "operationId": "recovery_accounts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailProof"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The accounts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryAccounts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, or `email_invalid`: no mail can go to this address.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`email_code_wrong`: this is not the code that went out last, or it was used.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`email_code_over`: nobody asked for a code in the last 10 minutes, or somebody gave a wrong one 5 times.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`email_unavailable`: this hub keeps no email addresses.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "account_creation"
+      }
+    },
+    "/identity/recovery-links": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Read what the link in a mail about a way back can stop. Stops nothing.",
+        "operationId": "read_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoveryLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "It runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryLinkView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`recovery_over`: it ended, or the link is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`email_unavailable`: this hub keeps no email addresses.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "account_creation"
+      }
+    },
+    "/identity/recovery-links/stop": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Stop the way back that a link in a mail names.",
+        "description": "Whoever has the link can, without an account. It can do nothing else.",
+        "operationId": "stop_by_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoveryLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "It is stopped."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`recovery_over`: it ended before, or the link is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`email_unavailable`: this hub keeps no email addresses.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "account_creation"
       }
     },
     "/identity/reservations": {
@@ -44441,6 +44938,25 @@
           }
         }
       },
+      "EmailProof": {
+        "type": "object",
+        "description": "An address and the code that went there.",
+        "required": [
+          "address",
+          "code"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address, at most 254 bytes."
+          },
+          "code": {
+            "type": "string",
+            "description": "8 digits."
+          }
+        },
+        "additionalProperties": false
+      },
       "EmailView": {
         "type": "object",
         "description": "The email address of the caller's account.",
@@ -47737,6 +48253,30 @@
             "description": "The receiving key envelope (section 20.3 of the identity protocol),\nsigned by the device that asks, in base64url without padding."
           }
         }
+      },
+      "NewRecovery": {
+        "type": "object",
+        "description": "What begins the way back into an account.",
+        "required": [
+          "address",
+          "code",
+          "device_key"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address of the account."
+          },
+          "code": {
+            "type": "string",
+            "description": "The code that went there, 8 digits."
+          },
+          "device_key": {
+            "type": "string",
+            "description": "The encoded ML-DSA-65 verifying key that signs the request, in base64url\nwithout padding. A new one, which no account has."
+          }
+        },
+        "additionalProperties": false
       },
       "NewRemoval": {
         "type": "object",
@@ -52199,6 +52739,106 @@
           "supporters_shown": {
             "type": "boolean",
             "description": "Whether everybody reads who supports this recipient, of those who\nchoose `public`. Without it a client does not offer that choice."
+          }
+        }
+      },
+      "RecoveryAccount": {
+        "type": "object",
+        "description": "An account that has the address.",
+        "required": [
+          "account",
+          "way_back",
+          "running"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account id, 32 lowercase hex digits."
+          },
+          "running": {
+            "type": "boolean",
+            "description": "Whether one runs. Only one can at a time."
+          },
+          "way_back": {
+            "type": "boolean",
+            "description": "Whether the person allows the way back by mail."
+          }
+        }
+      },
+      "RecoveryAccounts": {
+        "type": "object",
+        "description": "The accounts that have an address.",
+        "required": [
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecoveryAccount"
+            },
+            "description": "At most 100, the one that confirmed the address last first."
+          }
+        }
+      },
+      "RecoveryLink": {
+        "type": "object",
+        "description": "What stands behind the `#` of the link in a mail.",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The token of the link."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecoveryLinkView": {
+        "type": "object",
+        "description": "The way back that a link can stop.",
+        "required": [
+          "account",
+          "recovery"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account id, 32 lowercase hex digits."
+          },
+          "recovery": {
+            "$ref": "#/components/schemas/RecoveryView",
+            "description": "The way back into it."
+          }
+        }
+      },
+      "RecoveryView": {
+        "type": "object",
+        "description": "A way back that runs. All times are by the hub clock, in seconds since the\nUnix epoch.",
+        "required": [
+          "started_at",
+          "opens_at",
+          "ends_at"
+        ],
+        "properties": {
+          "ends_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it ends by itself.",
+            "minimum": 0
+          },
+          "opens_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "From when the device that began it can take the account.",
+            "minimum": 0
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it began.",
+            "minimum": 0
           }
         }
       },

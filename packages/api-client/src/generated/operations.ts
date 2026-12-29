@@ -543,6 +543,27 @@ export const operationTable = {
       }
     }
   },
+  "/identity/accounts/{account}/recovery": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/identity/accounts/{account}/revocations": {
     "post": {
       "signed": true,
@@ -749,6 +770,30 @@ export const operationTable = {
       "signed": true,
       "success": {
         "200": "json"
+      }
+    }
+  },
+  "/identity/recovery-accounts": {
+    "post": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/identity/recovery-links": {
+    "post": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/identity/recovery-links/stop": {
+    "post": {
+      "signed": false,
+      "success": {
+        "204": "none"
       }
     }
   },

@@ -59,6 +59,11 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "POST /identity/accounts/{account}/sign-outs",
     // The same answer whether or not an account has the address.
     "POST /identity/email-requests",
+    // Account ids, for whoever has the code that went to their address or the
+    // link from a mail there.
+    "POST /identity/recovery-accounts",
+    "POST /identity/recovery-links",
+    "POST /identity/recovery-links/stop",
     "POST /identity/reservations",
     // A report without an account, a complaint with its code, and what became
     // of the one a code names.

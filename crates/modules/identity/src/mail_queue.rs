@@ -20,7 +20,8 @@ use crate::env::Env;
 use crate::error::Failure;
 use crate::mail_texts::{Message, words};
 use crate::store::emails::{CODE_SECS, DAY, HOUR, Notice, row_id};
-use crate::store::{begin, peek_hub_clock, to_db};
+use crate::store::recoveries::Attempt;
+use crate::store::{begin, from_db, peek_hub_clock, to_db};
 
 /// How many codes the hub sends on a day at most. The mails that say that an
 /// address opens no way back get a tenth of it for themselves. Notices have no
@@ -35,6 +36,11 @@ impl Default for MailsPerDay {
         Self(NonZeroU32::MIN.saturating_add(999))
     }
 }
+
+/// Where the web app is, such as `https://app.example.org`, for the page that
+/// stops a way back. Without it such a mail waits, and the log says so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppUrl(pub String);
 
 /// Longer than a provider may take for one mail.
 const CLAIM_SECS: u64 = 120;
@@ -167,7 +173,8 @@ pub(crate) async fn send_next(state: &AppState, env: &Env) -> Result<bool, Failu
         .extension::<MailsPerDay>()
         .copied()
         .unwrap_or_default();
-    let claimed = match write(&mut tx, row, key, per_day, clock).await {
+    let app = state.extension::<AppUrl>();
+    let claimed = match write(&mut tx, row, (key, app), per_day, clock).await {
         // This worker cannot write it: it has another key, or it is older than
         // the program that asked for the mail. The claim stays, so the mail
         // waits and the others go on. At its end it counts as dropped.
@@ -262,7 +269,7 @@ async fn count(
 async fn write(
     conn: &mut PgConnection,
     (id, kind, code, bound_to, sealed, happened_at, tries): Row,
-    key: &EmailKey,
+    (key, app): (&EmailKey, Option<&AppUrl>),
     per_day: MailsPerDay,
     clock: UnixTime,
 ) -> Result<Option<Claimed>, Failure> {
@@ -288,6 +295,7 @@ async fn write(
                 } else if tell_no_way(conn, &code, &search, clock).await? {
                     (NO_WAY, None)
                 } else {
+                    no_code_went_out(conn, &code).await?;
                     return Ok(None);
                 }
             }
@@ -295,12 +303,7 @@ async fn write(
         if tries == 1 && !begin_under_ceiling(conn, kind, per_day, clock).await? {
             count(conn, kind, Count::HeldBack, clock).await?;
             // Nobody got it: it confirms nothing, and nobody was told anything.
-            sqlx::query(
-                "UPDATE identity.email_codes SET sealed = NULL, unknown = false WHERE id = $1",
-            )
-            .bind(&code)
-            .execute(conn)
-            .await?;
+            no_code_went_out(conn, &code).await?;
             return Ok(None);
         }
         let until = at(happened_at.saturating_add(to_db(CODE_SECS)?))?;
@@ -323,6 +326,7 @@ async fn write(
     } else {
         let notice = Notice::of_kind(&kind).ok_or(Failure::Internal("a mail of no kind"))?;
         let when = at(happened_at)?;
+        let link;
         let message = match notice {
             Notice::NewDevice => Message::NewDevice(when),
             Notice::NewRootKey => Message::NewRootKey(when),
@@ -330,6 +334,24 @@ async fn write(
             Notice::AddressRemoved => Message::AddressRemoved(when),
             Notice::WayBackOff => Message::WayBackOff(when),
             Notice::AccountDeleted => Message::AccountDeleted(when),
+            Notice::WayBackRuns => {
+                let app = app.ok_or(Failure::Internal("the hub has no address of its web app"))?;
+                let Some((attempt, started_at)) = attempt_of(conn, &id).await? else {
+                    return Ok(None);
+                };
+                let opens_at = Attempt {
+                    started_at: from_db(started_at)?,
+                }
+                .opens_at();
+                link = format!("{}/stop#{}", app.0, key.stop_token(&attempt));
+                Message::WayBackRuns {
+                    began: at(started_at)?,
+                    opens: at(to_db(opens_at)?)?,
+                    link: &link,
+                }
+            }
+            Notice::WayBackStopped => Message::WayBackStopped(when),
+            Notice::WayBackLapsed => Message::WayBackLapsed(when),
         };
         (notice.kind(), words(message, language))
     };
@@ -342,6 +364,22 @@ async fn write(
         written_at: u64::try_from(happened_at).unwrap_or(0),
         tries,
     }))
+}
+
+/// The id of the attempt that the mail `id` tells of, and when it began.
+async fn attempt_of(
+    conn: &mut PgConnection,
+    id: &[u8],
+) -> Result<Option<([u8; 16], i64)>, Failure> {
+    let row: Option<(Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT r.id, r.started_at FROM identity.mails m
+         JOIN identity.recoveries r ON r.id = m.recovery WHERE m.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await?;
+    row.map(|(attempt, at)| Ok((row_id(&attempt)?, at)))
+        .transpose()
 }
 
 /// Whether the code of the row `id` still counts. Inside, the keyed hash of
@@ -388,6 +426,15 @@ async fn tell_no_way(
     .execute(conn)
     .await?;
     Ok(told.rows_affected() > 0)
+}
+
+/// Ends the code of the row `id`, which no mail brought to anybody.
+async fn no_code_went_out(conn: &mut PgConnection, id: &[u8]) -> Result<(), Failure> {
+    sqlx::query("UPDATE identity.email_codes SET sealed = NULL, unknown = false WHERE id = $1")
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Counts a mail that begins, unless the ceiling of the day is reached.

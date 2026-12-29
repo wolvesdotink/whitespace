@@ -10,6 +10,7 @@ mod deletion;
 mod emails;
 mod export;
 mod proxy;
+mod recoveries;
 mod root_key;
 mod waiting;
 

@@ -13,8 +13,8 @@ use ws_core::Problem;
 /// `export_busy`, `not_approved`, `voice_key_replaced`, `last_voice_key`,
 /// `organisation_not_found`, `not_a_recipient`, `approval_used`,
 /// `approval_not_found`, `email_unavailable`, `email_invalid`,
-/// `email_code_wrong`, `email_code_over`, `email_consent_missing` and
-/// `email_consent_wrong`.
+/// `email_code_wrong`, `email_code_over`, `email_consent_missing`,
+/// `email_consent_wrong`, `way_back_off`, `recovery_running` and `recovery_over`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Code {
     /// `malformed`
@@ -146,11 +146,17 @@ pub enum Code {
     /// `email_code_over`: the account waits for no code. The last one was used,
     /// ended, or was wrong too often.
     EmailCodeOver,
+    /// `way_back_off`: the account does not allow the way back by mail.
+    WayBackOff,
+    /// `recovery_running`: somebody else began a way back into the account.
+    RecoveryRunning,
+    /// `recovery_over`: no way back into the account runs any more.
+    RecoveryOver,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 53] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -201,6 +207,9 @@ impl Code {
         Self::EmailCodeOver,
         Self::EmailConsentMissing,
         Self::EmailConsentWrong,
+        Self::WayBackOff,
+        Self::RecoveryRunning,
+        Self::RecoveryOver,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -256,6 +265,9 @@ impl Code {
             Self::EmailCodeOver => "email_code_over",
             Self::EmailConsentMissing => "email_consent_missing",
             Self::EmailConsentWrong => "email_consent_wrong",
+            Self::WayBackOff => "way_back_off",
+            Self::RecoveryRunning => "recovery_running",
+            Self::RecoveryOver => "recovery_over",
         }
     }
 
@@ -362,7 +374,9 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             | Code::EarlierBackupsMissing
             | Code::EmailCodeOver
             | Code::EmailConsentMissing
-            | Code::EmailConsentWrong,
+            | Code::EmailConsentWrong
+            | Code::WayBackOff
+            | Code::RecoveryRunning,
             _,
         ) => StatusCode::CONFLICT,
         (
@@ -370,7 +384,8 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             | Code::NotDeleted
             | Code::OrganisationNotFound
             | Code::OpenerNotFound
-            | Code::ApprovalNotFound,
+            | Code::ApprovalNotFound
+            | Code::RecoveryOver,
             _,
         ) => StatusCode::NOT_FOUND,
         (Code::AccountDeleted, _) => StatusCode::GONE,

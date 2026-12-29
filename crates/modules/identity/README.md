@@ -132,9 +132,32 @@ An account can have one email address, on a hub that keeps addresses ([decision 
 - **No row holds a code.** The hub computes it from its key, the id of the row and what the code is for. A stored hash of 8 digits is a list of 100 million tries.
 - **The answer to a stranger is the same,** and so is the work behind it: the request writes a row, and the worker looks later whether an account has the address. Beyond the limit nothing is written, so a quick answer can say that somebody asked often.
 - **The mails wait in `mails`,** written in the transaction of what they tell of. A task of the worker claims one for two minutes, commits, hands it over and deletes it. A mail that failed goes out again after 1 and 5 minutes, three times after 15, and then each hour, as the same one, until its end. One that this worker cannot write, for example with another key, waits the same way and holds up no other. If the worker dies after the handover, the person gets two.
-- **Six notices:** a new device, a new root key, another address (to the one before), an address that was removed, the way back that was switched off, and the end of the account. At most 20 in a day for an account. The texts are in `src/mail_texts.rs`, in both languages, without a name and without a link.
+- **Six notices:** a new device, a new root key, another address (to the one before), an address that was removed, the way back that was switched off, and the end of the account. At most 20 in a day for an account. The texts are in `src/mail_texts.rs`, in both languages, without a name and without a link. Three more tell of a [way back by mail](#the-way-back-by-mail).
 - **The ceiling `WS_MAIL_PER_DAY`** counts the codes the worker begins on a day, by the hub clock. Above it a code is dropped, not kept: it would come when nobody waits for it. `mail_days` keeps the numbers for 30 days, without any address.
 - **The limits count from rows** that stay for a day after a request: the hash, the time and the account, without the address once the code is over.
+
+## The way back by mail
+
+For a person who lost every passkey and every device ([decision 0016](../../../docs/decisions/0016-sign-in.md#4-the-way-back-by-mail), section 4). Whoever reads the mail of the account's address begins it, and has the account after 14 days unless somebody stops it. **The last step is not there yet:** an attempt can begin, be stopped and end by its time.
+
+**No hub may take addresses before the web app has the page behind the link** (`https://<the app>/stop#<token>`). Without it somebody who lost their device reads that they can stop it, and cannot.
+
+| Call | What it does |
+|---|---|
+| `POST /identity/recovery-accounts` with `{"address", "code"}`, unsigned | `{"accounts": [{"account", "way_back", "running"}]}`, at most 100. The code comes from `POST /identity/email-requests` and still holds afterwards. 403 `email_code_wrong`, 409 `email_code_over` |
+| `PUT /identity/accounts/{account}/recovery` with `{"address", "code", "device_key"}`, signed by that new key | Begins it: 201, or 200 for a repeat. Uses the code. 409 `way_back_off` if the last consent of the root key does not allow it, or there is none, `recovery_running` if another device began one, `key_in_use`. 400 `over_limit` after 32 root key changes |
+| `GET /identity/accounts/{account}/recovery` | `{"started_at", "opens_at", "ends_at"}`, for a device of the account and for the one that began it. 404 `recovery_over` |
+| `DELETE /identity/accounts/{account}/recovery` | Stops it, from any device of the account that is not paused, also a new one. 204, also if none runs |
+| `POST /identity/recovery-links` with `{"token"}`, unsigned | `{"account", "recovery"}`. Programs open the links in mails, so this stops nothing |
+| `POST /identity/recovery-links/stop` with `{"token"}`, unsigned | Stops it. 404 `recovery_over` if it is over |
+
+- **One at a time,** by the primary key of `recoveries`. A second device gets `recovery_running`, and the address gets its mail again.
+- **The device key of the start signs what it asks later.** It is no key of the account, and every other route refuses it. The hub keeps no nonces for it, because nothing that it signs counts twice.
+- **What ends it:** a stop, a new root key, another address or none, an address that no longer opens the way back, the end of the account, and 44 days. Each holds the row of the account first, so a stop that was answered comes before every later step. A suspension, a sign-in and a new device do not end it.
+- **Who hears of it:** the address by mail and every device by a push, when it begins, on days 7 and 13 and when it is stopped. The address also when its time is over. These mails do not count against the 20 of a day, or somebody could use those up first.
+- **The link holds the id of the attempt and a keyed hash of it,** which no table holds. It stands behind the `#`, so no server log gets it. Whoever has it can stop this one attempt and do nothing else.
+- **A code gives 5 tries,** wherever somebody gives it. If an address has several that hold, a wrong try counts for each, and each still counts as right: a stranger who asks for one more does not end the person's own. The refusal depends on the requests, the tries and the time alone, and is the same whether the code went out, was used, or never was one because no account has the address or the day's mails are over. Rejected: `email_code_over` as soon as no code holds, which tells a stranger whether an account has the address once the ceiling is reached. Five wrong tries end them all, so somebody who knows the address can hold up the start for as long as they go on, but not an attempt that runs.
+- **No history.** The row goes with the attempt. Rejected: a list for the person, which would keep who was attacked and when.
 
 ## Who may read what an account publishes
 
@@ -217,7 +240,7 @@ The [organisations module](../organisations/README.md#another-root-key) takes th
 
 1. records the account in `deleted_accounts` with the clock reading;
 2. copies the key ids into `retired_keys`, without the account;
-3. deletes the account's replay records, suspensions, revocations, also those that wait, root key changes, the list of openers with its notes and the copies sealed to them, the backup key, the email address with its codes and mails, receiving keys, the keys of organisations that were sealed to its devices, device keys, accepted terms and account row, and clears when the id was handed out;
+3. deletes the account's replay records, suspensions, revocations, also those that wait, root key changes, the list of openers with its notes and the copies sealed to them, the backup key, the way back by mail that runs, the email address with its codes and mails, receiving keys, the keys of organisations that were sealed to its devices, device keys, accepted terms and account row, and clears when the id was handed out;
    One last mail stays, for an hour at most, with the sealed address and without the account;
 4. publishes `identity.account_deleted` and records the erasure in `ws_core.erasures`.
 
@@ -261,7 +284,7 @@ A request that passed the check just before the decision does not publish after 
 
 A decision can also close an account for good. A closed account is one with a row in `suspensions` that has no end, so a closing takes the locks of a suspension, and one complaint, one export and one deletion cover both.
 
-- **What it may do.** The verifier refuses every signed request with 403 `account_closed`, unless the route is wrapped in `ws_core::open_to_closed`. These routes are: the person's own profile, notifications, statements of reasons, withheld posts and comments, and own reports with their decisions, a complaint, leaving a project, the email address, and the export. Signing in on a new device, signing out, revoking a device and deleting the account check the account's keys and never pass there.
+- **What it may do.** The verifier refuses every signed request with 403 `account_closed`, unless the route is wrapped in `ws_core::open_to_closed`. These routes are: the person's own profile, notifications, statements of reasons, withheld posts and comments, and own reports with their decisions, a complaint, leaving a project, the email address, stopping a way back by mail, and the export. Signing in on a new device, signing out, revoking a device and deleting the account check the account's keys and never pass there.
 - **What others see.** `AccountStanding::hidden` answers the public reads which accounts are deleted or closed, in one query, and they leave both out. `AccountStanding::hidden_or_suspended` also names those suspended until a time to come. The directory of the collaborations module asks it, because nobody can work with them meanwhile. Keys stay readable, since a verifier needs them for what was signed before, and so does the account id behind a handle, since a sign-in with the recovery phrase starts there. The handle stays taken and media stays stored.
 - **New acts on what is hidden.** The hub refuses a report of it, a comment under and a like of a closed account's post, a follow of the account, its key packages and its adding to a chat, as for a deleted account. Taking back a like or a follow still works.
 - **An organisation or a project can be left with a closed owner alone.** Its last owner counts as an owner also while their account is closed, and nobody is told. It goes on without one until a complaint or staff open the account. Until then the [page of the organisation](../organisations/README.md#who-sees-what) is its members' alone, and the [admins of the project](../projects/README.md#closed-accounts) go on running it.
@@ -371,6 +394,7 @@ The last line is the end line. A bundle without it is incomplete:
 | `organisation_root_key_change` (one per change of an organisation's root key that this account asked for) | `organisation`, `recorded_at` (C) |
 | `backup_key` (one, or none) | `statement`, the last one the hub took (as received) |
 | `email` (one, or none) | `email`, null or `address`, `language`, `confirmed_on` in days since 1 January 1970 and `salt`; `consent`, what the root key said last of it, also after the address went |
+| `way_back` (one, or none) | `started_at`, `opens_at`, `ends_at`: a way back by mail that runs |
 | `openers` (one, or none) | `list`, the last one the hub took (as received). The sealed copies are left out: only the opener opens one, and it gets it from the hub |
 | `opener` (one per opener of the list) | `opener`, the hash of its public key, `taken_on` and `first_opened_on`, null if never, in days since 1 January 1970, `taken_by`, the key id of the device that sent it |
 | `opener_request` (one per device that asked, also if its time is over) | `device`, its key id, `request` (as received) |

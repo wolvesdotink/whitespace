@@ -143,7 +143,7 @@ async fn run(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
     } = settings;
     let shutdown = ws_app::listen_for_shutdown()?;
     let (key, emails) = emails
-        .map(|with| (with.key, (with.sender, with.per_day)))
+        .map(|with| (with.key, (with.sender, with.per_day, with.app)))
         .unzip();
     let registry = ws_app::registry_with_email(key)?;
     let connected = tokio::select! {
@@ -183,8 +183,11 @@ async fn run(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
             state = state.with_comment_reviewer(reviewer);
         }
         info!(on = emails.is_some(), "whether this hub can send emails");
-        if let Some((sender, per_day)) = emails {
-            state = state.with_mail_sender(sender).with_extension(per_day);
+        if let Some((sender, per_day, app)) = emails {
+            state = state
+                .with_mail_sender(sender)
+                .with_extension(per_day)
+                .with_extension(app);
         }
         state = parts.install(payments.install(push.install(state)));
         let dispatcher = Dispatcher::new(state.clone(), &registry, dispatcher_config)?;

@@ -59,6 +59,9 @@ mod points {
         /// A root key change was recorded and is about to commit. It holds
         /// the locks on the account and its device keys.
         ChangeRecorded,
+        /// The link in a mail named a way back that runs, which is about to be
+        /// stopped. The request holds no lock.
+        LinkFound,
         /// An account deletion passed its verification and is about to
         /// start its atomic step. It holds no lock.
         DeletionVerified,

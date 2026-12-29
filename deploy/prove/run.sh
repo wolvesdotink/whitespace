@@ -162,6 +162,7 @@ fails ../keys.sh pack "$keys" "$work/site.env"
 grep -qxF 'WS_MAIL_PASSWORD="pass \"\\word"' "$keys/hub/worker.env"
 for process in api worker; do grep -qx 'WS_HUB_EMAIL_KEY=[0-9a-f]\{64\}' "$keys/hub/$process.env"; done
 fails grep -r WS_MAIL_ "$keys/hub/api.env"
+grep -qx 'WS_MAIL_APP_URL=https://app.example.org' "$keys/hub/worker.env"
 fails grep -r 'WS_MAIL_PASSWORD\|WS_HUB_EMAIL_KEY' "$keys/database" "$keys/transcoder"
 rm "$keys/secrets/mail.password"
 ../keys.sh pack "$keys" "$work/site.env"
