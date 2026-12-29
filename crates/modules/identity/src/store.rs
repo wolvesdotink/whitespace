@@ -85,6 +85,7 @@
 //! | [`sharing::put_share`] | | `FOR SHARE`, in id order, then the organisation's row in its module | the recipient's `FOR SHARE` | no; then the share | |
 //! | [`record_revocation`] of a device revocation | | `FOR SHARE` first | the revoked one and the one that asks `FOR NO KEY UPDATE`, in key id order | last | |
 //! | [`record_root_key_change`] | | `FOR NO KEY UPDATE` first | every one `FOR NO KEY UPDATE`, in key id order | last; then the rows of `openers`, those of `opener_requests` and that of `earlier_backups` | |
+//! | [`recovery_finish::finish`] | | `FOR NO KEY UPDATE` first | every one `FOR NO KEY UPDATE`, in key id order, then inserts one | last; then the rows as [`record_root_key_change`] | |
 //! | [`openers::put`], and [`opener_requests`], every write but the worker's | | `FOR NO KEY UPDATE` first | the one that asks `FOR SHARE` | last; then the rows of `openers`, then those of `opener_requests` | |
 //! | [`earlier_backups::delete`] | | `FOR NO KEY UPDATE` first | the one that asks `FOR SHARE` | last; then the row of `earlier_backups` | |
 //! | [`record_backup_key`], then its row of `backup_keys` | | `FOR SHARE` first | | | |
@@ -196,7 +197,8 @@ use ws_protocol::identity::{
     VerifiedRequest,
 };
 use ws_protocol::limits::{
-    MAX_CLOCK_SKEW_SECS, MAX_ROOT_KEY_CHANGE_AGE_SECS, MAX_ROOT_KEY_CHANGES, NEW_DEVICE_SECS,
+    MAX_CLOCK_SKEW_SECS, MAX_PLANNED_ROOT_KEY_CHANGES, MAX_ROOT_KEY_CHANGE_AGE_SECS,
+    NEW_DEVICE_SECS,
 };
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
@@ -217,6 +219,7 @@ pub(crate) mod opener_requests;
 pub(crate) mod openers;
 pub(crate) mod organisations;
 pub(crate) mod recoveries;
+pub(crate) mod recovery_finish;
 pub(crate) mod sharing;
 
 /// How long a reserved account id waits for its first device certificate, and
@@ -562,7 +565,7 @@ const ROOT_KEY_LOCK_CLASS: i32 = 0x6964_726b;
 /// rest of the transaction. Without it a change could wait for a creation at
 /// the index `accounts_root_key` while it holds the clock row, which the
 /// creation needs.
-async fn lock_root_key(conn: &mut PgConnection, root_key: &[u8]) -> Result<(), Failure> {
+pub(crate) async fn lock_root_key(conn: &mut PgConnection, root_key: &[u8]) -> Result<(), Failure> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext(encode(sha256($2), 'hex')))")
         .bind(ROOT_KEY_LOCK_CLASS)
         .bind(root_key)
@@ -1878,7 +1881,7 @@ pub(crate) async fn record_root_key_change(
         }
     };
 
-    write_change(&mut tx, account, change, &hash, (number, None), clock).await?;
+    write_change(&mut tx, account, change, &hash, (number, None), clock, None).await?;
     if let Some(openers) = openers {
         openers.write(&mut tx, signer, clock).await?;
     }
@@ -1913,7 +1916,8 @@ pub(crate) async fn record_root_key_change(
 /// Step 6 of section 9.6: records the checked `change`, whose envelope has the
 /// hash `hash`, as the one with this `number` of `account`, in the request of
 /// `owner` for an organisation. The caller holds the account, all its device
-/// keys and the clock.
+/// keys and the clock. `joins` is a device key that the caller recorded for the
+/// new root key, so the change does not list it and does not end it.
 pub(super) async fn write_change(
     tx: &mut Transaction<'_, Postgres>,
     account: &AccountId,
@@ -1921,6 +1925,7 @@ pub(super) async fn write_change(
     hash: &ContentHash,
     (number, owner): (i32, Option<&AccountId>),
     clock: UnixTime,
+    joins: Option<&KeyId>,
 ) -> Result<(), Failure> {
     let bytes = &account.as_bytes()[..];
     let at = to_db(clock.as_secs())?;
@@ -1929,7 +1934,8 @@ pub(super) async fn write_change(
         let listed = devices.filter(|device| device.1 == state);
         listed.map(|(key, _)| key.as_bytes().to_vec()).collect()
     };
-    let kept = listed(DeviceState::GoesOn);
+    let mut kept = listed(DeviceState::GoesOn);
+    kept.extend(joins.map(|key| key.as_bytes().to_vec()));
     sqlx::query(
         "INSERT INTO identity.root_key_changes
              (account, number, envelope, hash, recorded_at, replaced_root_key, changed_by)
@@ -1997,7 +2003,8 @@ async fn check_change(
         account,
         fields,
         change.new_root_key(),
-        MAX_ROOT_KEY_CHANGES,
+        // A thief cannot use up the places of the way back by mail.
+        MAX_PLANNED_ROOT_KEY_CHANGES,
     )
     .await?
     {
@@ -2085,7 +2092,7 @@ pub(super) async fn check_chain(
     }
     if before.len() >= most {
         return refuse(
-            Code::OverLimit,
+            Code::RootKeyChangesOver,
             "The account has as many root key changes as it can have.",
         );
     }
@@ -2236,7 +2243,10 @@ pub(crate) async fn suspend(
 }
 
 /// Locks every device key of `account`, in key id order, and returns the ids.
-async fn lock_keys(conn: &mut PgConnection, account: &AccountId) -> Result<Vec<Vec<u8>>, Failure> {
+pub(crate) async fn lock_keys(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Vec<Vec<u8>>, Failure> {
     Ok(sqlx::query_scalar(
         "SELECT key_id FROM identity.device_keys WHERE account = $1
          ORDER BY key_id FOR NO KEY UPDATE",

@@ -428,6 +428,7 @@ impl Module for Media {
     fn subscriptions(&self) -> Vec<Subscription> {
         vec![
             erasure::erase_on_deletion(),
+            erasure::end_backups_on_recovery(),
             erasure::end_picture_of_project(),
             erasure::delist_on_removal(),
             erasure::delist_on_story_removal(),

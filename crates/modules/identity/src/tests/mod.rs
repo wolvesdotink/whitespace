@@ -11,6 +11,7 @@ mod emails;
 mod export;
 mod proxy;
 mod recoveries;
+mod recovery_finish;
 mod root_key;
 mod waiting;
 

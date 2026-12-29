@@ -97,9 +97,10 @@ pub const MAX_RECOVERY_ADDRESS_LEN: usize = 254;
 /// it before it records a change, and a verifier when it reads the changes.
 pub const MAX_ROOT_KEY_CHANGES: usize = 32;
 
-/// How many root key changes an organisation has at most for the hub to take
-/// a planned one, so that a thief leaves places for a replacement. Section
-/// 20.6 of `docs/protocol/identity.md`.
+/// How many root key changes an account has at most for the hub to take a
+/// planned one, so that a thief leaves places for the way back: a recovery of a
+/// person, a replacement of an organisation. Sections 9.6 and 20.6 of
+/// `docs/protocol/identity.md`.
 pub const MAX_PLANNED_ROOT_KEY_CHANGES: usize = 24;
 
 /// How long after its signed at the hub records a root key change, in

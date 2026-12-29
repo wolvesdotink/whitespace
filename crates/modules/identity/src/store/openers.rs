@@ -11,7 +11,9 @@ use std::collections::HashSet;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::Caller;
 use ws_crypto::{ContentHash, VerifyingKey};
-use ws_protocol::identity::{Audience, OpenerShare, Openers, SignedOpeners, VerifiedOpeners};
+use ws_protocol::identity::{
+    Audience, OpenerEntry, OpenerShare, Openers, SignedOpeners, VerifiedOpeners,
+};
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
 use super::{
@@ -211,14 +213,36 @@ fn check_shares(
     }
 }
 
-/// The openers of `list` whose entry `before` does not have byte for byte.
-fn added(list: &Openers, before: Option<&Openers>) -> Vec<ContentHash> {
+/// The entries of `list` that `before` does not have byte for byte.
+fn new_entries<'a>(
+    list: &'a Openers,
+    before: Option<&'a Openers>,
+) -> impl Iterator<Item = &'a OpenerEntry> {
     let known = before.map_or(&[][..], Openers::entries);
     let entries = list.entries().iter();
-    entries
-        .filter(|entry| !known.contains(entry))
-        .map(|entry| entry.public_key_hash())
+    entries.filter(|entry| !known.contains(entry))
+}
+
+/// The openers of `list` whose entry `before` does not have byte for byte.
+fn added(list: &Openers, before: Option<&Openers>) -> Vec<ContentHash> {
+    new_entries(list, before)
+        .map(OpenerEntry::public_key_hash)
         .collect()
+}
+
+/// Checks that each entry that is new in `list` names the root key that signed
+/// it. One over another root key may never open the account (section 21.5), and
+/// the person would hear of it when they need it.
+fn check_tags(list: &VerifiedOpeners, before: Option<&Openers>) -> Result<(), Failure> {
+    let own = list.signer();
+    if new_entries(list.contents(), before).all(|entry| entry.tagged_root_key() == own) {
+        return Ok(());
+    }
+    Err(Failure::refuse(
+        Code::OpenerMismatch,
+        Place::Content,
+        "A new opener in the list was made for another root key than the one that signs it.",
+    ))
 }
 
 /// Takes the next list of the caller's account, with a copy for each opener
@@ -329,6 +353,7 @@ async fn check_put<'a>(
             return Err(signer_too_new());
         }
     }
+    check_tags(&list, before)?;
     check_shares(&list, &new.shares, &added)?;
     let went =
         before.is_some_and(|before| before.entries().len() > list.contents().entries().len());
@@ -372,14 +397,44 @@ pub(super) async fn check_change<'a>(
             )),
         };
     };
+    check_first(account, new, audience, openers, before, clock).map(Some)
+}
+
+/// Checks the first list of the root key `new`, which follows `before` or no
+/// list, and a copy for each opener in it.
+pub(super) fn check_first<'a>(
+    account: &AccountId,
+    new: &VerifyingKey,
+    audience: &Audience,
+    openers: &'a NewList,
+    before: Option<VerifiedOpeners>,
+    clock: UnixTime,
+) -> Result<NextOpeners<'a>, Failure> {
     let list = verified(openers, Some(1), account, new, audience, clock)?;
+    check_tags(&list, before.as_ref().map(VerifiedOpeners::contents))?;
     let all = added(list.contents(), None);
     check_shares(&list, &openers.shares, &all)?;
-    Ok(Some(NextOpeners {
+    Ok(NextOpeners {
         before,
         list,
         shares: &openers.shares,
-    }))
+    })
+}
+
+/// Deletes the openers of `account`, with their copies and what new devices
+/// asked for. The caller holds the account's row.
+pub(super) async fn end_all(conn: &mut PgConnection, account: &AccountId) -> Result<(), Failure> {
+    for statement in [
+        "DELETE FROM identity.openers WHERE account = $1",
+        "DELETE FROM identity.opener_lists WHERE account = $1",
+        "DELETE FROM identity.opener_requests WHERE account = $1",
+    ] {
+        sqlx::query(statement)
+            .bind(&account.as_bytes()[..])
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
 }
 
 impl NextOpeners<'_> {

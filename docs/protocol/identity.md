@@ -304,7 +304,7 @@ Rejected alternatives:
 
 The device MUST do this in order. Its account record is what it stores of the account by section 6.2. An account with openers can do it without a phrase, as the end of this section says.
 
-1. Read the account's root key statement and changes from the directory and verify them (directory section 8.6), and the hub's list of the account's device keys (section 9.7), page by page. If this device is new, say from when it can replace the phrase, and stop. If the account has 32 changes, say that it can have no more, and stop.
+1. Read the account's root key statement and changes from the directory and verify them (directory section 8.6), and the hub's list of the account's device keys (section 9.7), page by page. If this device is new, say from when it can replace the phrase, and stop. If the account has 24 changes or more, say that it can make no more here, and stop: the other 8 are for the way back by mail (section 9.6).
 2. Let the person type the old phrase, unless this device still holds it, and check that it gives the account's current root key.
 3. Show the account's other devices that are not revoked, those that are not new first, with the day each signed in. None is selected. The person selects those to keep. This device stays.
 4. Generate the new root key in memory, show its phrase, and let the person confirm that they wrote it down, as at the creation of the account. Say that the old phrase holds until the app says otherwise.
@@ -620,7 +620,7 @@ Verifying, with the root key the verifier expects to be replaced, the account an
 **What the hub does.** It takes the change in a request signed by a device key of the account, also a paused one, in the body of `POST /identity/accounts/{account}/root-key-changes`. If it has recorded the same envelope for the account, it answers 200 with the time it recorded it and changes nothing, and it looks for that again in the atomic step. Otherwise it verifies the change with the account's root key, and then, in one atomic step that excludes every enrolment, revocation, deletion and accepted request of the account, and in which a key whose waiting revocation is due counts as revoked (section 9.7):
 
 1. The account's root key is not the old root key any more: `wrong_signer`. So of two changes that replace the same key, only the first is recorded.
-2. The previous change is not the last one it recorded: `broken_chain`. The new root key is the root key of another account, or one that a recorded change replaced, of any account: `root_key_in_use`. The person then makes a new phrase, because this one can never open the account. The account has 32 changes: `over_limit`.
+2. The previous change is not the last one it recorded: `broken_chain`. The new root key is the root key of another account, or one that a recorded change replaced, of any account: `root_key_in_use`. The person then makes a new phrase, because this one can never open the account. The account has 24 changes, recoveries included: `root_key_changes_over`. The other 8 of 32 places are for the way back by mail (section 23.4), so a thief cannot use them up.
 3. The device key that signed the request is revoked or not listed as going on: `wrong_signer`. It is new: `device_too_new` (section 9.7).
 4. A listed key id is not a device key of the account: `wrong_account`. One listed as going on is revoked: `revoked`. Section 6.5 says what the device does then.
 5. The hub clock is more than 86400 seconds plus the skew after signed at: `expired`. So an envelope that a device kept and the person gave up cannot take effect later. It is more than 300 seconds before signed at: `not_yet_valid`. A change dated after C would verify for nobody.
@@ -1003,7 +1003,7 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | first message of an approval | 4096 bytes |
 | second and third message of an approval | 12288 bytes |
 | lifetime of the box of an approval, and of a code that a signed-in device shows | 600 seconds |
-| root key changes of an account | 32, one a year for a working life. A change that lists ten devices takes 15 KB, and 32 of the largest ones 1.8 MB, extensions included. Replacements and recoveries count, and of an organisation's 32 places the last 8 are for them alone (section 20.6) |
+| root key changes of an account | 32, one a year for a working life. A change that lists ten devices takes 15 KB, and 32 of the largest ones 1.8 MB, extensions included. Replacements and recoveries count, and the last 8 of the 32 places are for them alone (sections 9.6 and 20.6) |
 | age of a root key change or replacement when it is recorded | 86400 seconds, plus the skew |
 | a device key is new | 1209600 seconds (14 days) |
 | a way back by mail waits, then can finish | 1209600 seconds (14 days), then 2592000 seconds (30 days) (section 23.4) |
@@ -1248,7 +1248,7 @@ What a verifier does with one that verifies is in directory section 8.7.
 
 - The request's signer is a device of an owner, so step 3 asks for the role in place of the list.
 - The list MUST hold every voice key of the account that no earlier change ended, and the current voice key MUST go on, alone: `voice_key_replaced`. So whoever changes the root key cannot take the old posts of the organisation away from its readers by leaving out the key that signed them, and the organisation always has a voice key that works. The rest are listed as ended.
-- It refuses a planned change with `over_limit` once the account has 24 changes, replacements included. So a thief cannot use up all 32 places with planned changes and leave none for the way back. Rejected: a time between two planned changes, which would also keep an owner from changing the root key again after a mistake.
+- It refuses a planned change with `root_key_changes_over` once the account has 24 changes, replacements included. So a thief cannot use up all 32 places with planned changes and leave none for the way back. Rejected: a time between two planned changes, which would also keep an owner from changing the root key again after a mistake.
 - It approves no further voice key, `over_limit`, while the account has 1024 that no change ended, revoked ones included. So the list always has room for all of them, and after a replacement, which ends all but one, for new ones.
 
 It takes effect at once, and the hub tells every owner and admin of either.
@@ -1369,7 +1369,9 @@ A new device (section 9.7) may add openers and nothing else. The hub MUST refuse
 
 The hub MUST take shares from a new device only for the entries that are new. Without these rules a stolen passkey locks the owner out on the first day: by a removal, a false tag, a share that does not open, or a full list. Rejected alternative: a limit for each device. A thief passes it with more devices.
 
-From every device the hub takes a list only with a share for each entry that is new in it. Each share names the account, its root key and an opener of the list. Whether a share opens, the hub cannot see.
+From every device the hub takes a list only if each entry that is new in it names the root key that signs the list, or refuses it with `opener_mismatch`. That holds for the first list of a new root key too, and after a way back every entry is new. One over another root key may never open the account, and the person would hear of it when they need it.
+
+The hub also takes a list only with a share for each entry that is new in it. Each share names the account, its root key and an opener of the list. Whether a share opens, the hub cannot see.
 
 The hub MUST take an opener into one account only. Otherwise a key file that somebody put into two accounts opens one of them, and nobody can say why it does not open the other.
 
@@ -1558,7 +1560,7 @@ The device that opened the answer empties the box.
 
 ## 23. The way back by mail
 
-For a person who lost every opener and every device ([decision 0016](../decisions/0016-sign-in.md), section 4). They have no signature of the old root key any more. So the root key says beforehand, while its holder has it, which address the account has and whether it opens such a way back. This section says what is signed. The 14 days, the codes and the mails are rules of the hub, which no signature shows. The hub takes the consent and no recovery yet.
+For a person who lost every opener and every device ([decision 0016](../decisions/0016-sign-in.md), section 4). They have no signature of the old root key any more. So the root key says beforehand, while its holder has it, which address the account has and whether it opens such a way back. This section says what is signed. The 14 days, the codes and the mails are rules of the hub, which no signature shows.
 
 ### 23.1 The consent
 
@@ -1583,7 +1585,7 @@ Parsing: version other than 1 gives `unknown_version`, number 0 and another stat
 
 Verifying, with the root key the verifier expects: storage section 6.2 as structure type 28, then parsing, then `wrong_audience`, `wrong_account`, `not_yet_valid`, and last `broken_chain` if the verifier holds a consent of the same root key with a higher number, or one with the same number and other contents. The number goes up over all three states, so an old way back never beats a later "no address".
 
-**When it counts.** Only the newest one, and only under the account's current root key. An account without one allows nothing. A new root key therefore signs a new consent in the request that brings it, with the same address and state. The hub refuses a change without one with `email_consent_missing` if the account has an address, and one with another address or state with `email_consent_wrong`. If the hub cannot open the address, it takes the change and keeps no consent. It does the same if a paused device sends the change without one, since that device may not read the address, and a thief's new device may have paused it. For an address without a consent only state 2, notices only, counts as the same state.
+**When it counts.** Only the newest one, and only under the account's current root key. An account without one allows nothing. A new root key therefore signs a new consent in the request that brings it, with the same address and state. The hub refuses a change without one with `email_consent_missing` if the account has an address, one with another address or state with `email_consent_wrong`, and one with another number than 1 with `broken_chain`: after the highest number the root key could sign no other one. If the hub cannot open the address, it takes the change and keeps no consent. It does the same if a paused device sends the change without one, since that device may not read the address, and a thief's new device may have paused it. For an address without a consent only state 2, notices only, counts as the same state.
 
 **What the hub does.** `PUT /identity/email` brings the consent and the salt, in a request of a device key that is neither new nor paused. The hub holds the account's row, verifies the consent with the root key of that moment and the last one it took, and compares the hash with the address. A new address needs a code that the hub sent there. Then it stores the consent, the salt and the address in one step.
 
@@ -1630,8 +1632,9 @@ No signature shows these rules, so they bind an honest hub alone. All times are 
 
 1. **Beginning.** A device that is not signed in makes a device key and sends its public half, the address and the code from a mail there, signed with that key. The hub MUST refuse it without the right code, if the account has not allowed the way back to this address, if an attempt runs, and if the account has all 32 changes. The key is not a device key of the account and gives no right but to read this attempt and to finish it.
 2. **Waiting.** The attempt can finish from 1209600 seconds (14 days) after its beginning on, and for 2592000 seconds (30 days) from then. After that it is over. The account goes on as it is, and nothing of it is changed or handed out.
-3. **Telling.** The hub MUST send a mail to the address and wake every device of the account when an attempt begins, on days 7 and 13 and when it is stopped. No daily limit of an account may hold these mails back. Each mail about an attempt that runs has a link that stops it.
+3. **Telling.** The hub MUST send a mail to the address and wake every device of the account when an attempt begins, on days 7, 13 and 14 and when it is stopped. The mail of day 14 says that the attempt can finish now. The last step does not wait for a reminder that is late. No daily limit of an account may hold these mails back. Each mail about an attempt that runs has a link that stops it.
 4. **Stopping.** Every device key of the account that is not paused can stop it, a new one too, and so can whoever has the link. Reading what the link names stops nothing, because programs open the links in mails. A new root key, another address, an address without the way back and the end of the account end it too.
 5. **A stop that the hub confirmed holds.** The hub decides a stop and the last step one after the other. After a confirmed stop, no request signed with that device key reads or finishes that attempt. The same key can begin a new one, with a new code.
+6. **Finishing.** From day 14 on the hub tells the device that began, and nobody else, what the recovery has to name: the last consent, the address, the last root key change and every device key that no change ended. The device asks for a new code, which goes to the address and counts apart from every other code. It sends the code with the recovery (section 23.2), a certificate of its own key by the new root key, and a consent of the new root key for the same address and the way back. The hub MUST take all of it in one step or nothing, and MUST refuse a recovery that does not end exactly the device keys that the account has at that moment. It ends every device key and every opener and deletes the backup keys and the backups of the root key before. Everything else of the account stays.
 
 What a guess gets somebody: a code has 8 digits and ends after 5 wrong tries, wherever it is given, and an address gets at most 10 a day. So a day of guessing hits once in two million days, and a hit only begins the 14 days, with a mail and a push.

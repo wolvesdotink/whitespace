@@ -370,7 +370,7 @@ async fn change_root_key(
     check_change_time(fields, clock)?;
 
     let by = (number, Some(&owner.account()));
-    write_change(tx, organisation, &change, &hash, by, clock).await?;
+    write_change(tx, organisation, &change, &hash, by, clock, None).await?;
     // Both name the root key that is gone.
     sqlx::query("DELETE FROM identity.voice_approvals WHERE account = $1")
         .bind(&organisation.as_bytes()[..])

@@ -39,7 +39,9 @@
 //!   the outbox. Every module removes its data about a deleted account in
 //!   a handler. [`DeviceRevoked`] tells the messaging and notifications
 //!   modules that a device key was revoked, [`AccountKeysChanged`] the
-//!   notifications module that the other devices of an account should look.
+//!   notifications module that the other devices of an account should look, and
+//!   [`AccountRecovered`] the media module that a person came back without any
+//!   device, so that nobody opens the old backups any more.
 //!   [`AccountBlocked`] tells the comments and stories modules that an account
 //!   blocked another.
 //!   [`PostDeleted`] tells the modules that keep records about
@@ -316,7 +318,7 @@ pub use review::{
     CommentReviewer, MAX_REVIEWS_AT_ONCE, ReviewError, ReviewFuture, ReviewInput, ReviewReason,
     Verdict,
 };
-pub use revocation::{AccountKeysChanged, DeviceRevoked};
+pub use revocation::{AccountKeysChanged, AccountRecovered, DeviceRevoked};
 pub use search::{SearchTextError, name_tsquery, plain_text, search_text, words_tsquery};
 pub use staff::{
     Permission, Requirement, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,

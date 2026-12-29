@@ -1531,7 +1531,8 @@ export interface paths {
         /**
          * Read the way back into an account that runs.
          * @description Signed by a device key of the account that is not paused, or by the one that
-         *     began it.
+         *     began it. That one also reads what it has to sign for the last step, once the
+         *     14 days are over.
          */
         get: operations["get_recovery"];
         /**
@@ -1549,6 +1550,55 @@ export interface paths {
          *     address gets a notice. Succeeds as well if none runs.
          */
         delete: operations["stop_recovery"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/accounts/{account}/recovery/codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for the code of the last step of a way back by mail.
+         * @description Signed by the device key that began it, from the day on which it can finish.
+         *     The code goes to the address of the account and holds 10 minutes. An attempt
+         *     gets 3 an hour and 5 a day. Nobody else can use these up.
+         */
+        post: operations["ask_recovery_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/accounts/{account}/recovery/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take the account back: the last step of a way back by mail.
+         * @description In one step the hub records the new root key, ends every device and every
+         *     opener that the account had, and takes the device that began the way back.
+         *     Private messages do not come back: the backup keys of the root key before go,
+         *     and so do the backups. What the account published, its followers and what it
+         *     paid or is owed stay.
+         *
+         *     Signed by the device key that began it. After a lost answer the device sends
+         *     the same recovery again and gets the same answer.
+         */
+        post: operations["finish_recovery"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -15212,6 +15262,11 @@ export interface components {
         RecoveryAccount: {
             /** @description The account id, 32 lowercase hex digits. */
             account: string;
+            /**
+             * @description Its handle, also where only signed-in people may read the profile.
+             *     `null` where it has none or a decision removed it.
+             */
+            handle?: string | null;
             /** @description Whether one runs. Only one can at a time. */
             running: boolean;
             /** @description Whether the person allows the way back by mail. */
@@ -15222,6 +15277,38 @@ export interface components {
             /** @description At most 100, the one that confirmed the address last first. */
             accounts: components["schemas"]["RecoveryAccount"][];
         };
+        /** @description What the device that began a way back sends to take the account. */
+        RecoveryFinish: {
+            /**
+             * @description The first backup key statement of the new root key, in base64url without
+             *     padding.
+             */
+            backup_key?: string | null;
+            /**
+             * @description The certificate of the device key that signs the request, by the new
+             *     root key, in base64url without padding.
+             */
+            certificate: string;
+            /** @description The code for the last step, 8 digits. */
+            code: string;
+            /**
+             * @description The first consent that the new root key signs: for the same address,
+             *     with the way back and with the number 1.
+             */
+            email_consent: string;
+            /**
+             * @description The salt of the hash in that consent, 32 bytes in base64url without
+             *     padding.
+             */
+            email_salt: string;
+            openers?: components["schemas"]["NewOpeners"] | null;
+            /**
+             * @description The recovery, an envelope of structure type 29 signed by the new root
+             *     key, in base64url without padding. It holds the last consent of the root
+             *     key before, and ends every device that the hub named.
+             */
+            recovery: string;
+        };
         /** @description What stands behind the `#` of the link in a mail. */
         RecoveryLink: {
             /** @description The token of the link. */
@@ -15231,8 +15318,30 @@ export interface components {
         RecoveryLinkView: {
             /** @description The account id, 32 lowercase hex digits. */
             account: string;
+            /** @description Its handle, as in `RecoveryAccount`. */
+            handle?: string | null;
             /** @description The way back into it. */
             recovery: components["schemas"]["RecoveryView"];
+        };
+        /** @description What goes into the recovery, the last step of a way back. */
+        RecoveryToSign: {
+            /** @description The address as the person typed it, for the consent of the new root key. */
+            address: string;
+            /**
+             * @description The last consent of the root key that is lost, an envelope in base64url
+             *     without padding. The recovery holds it unchanged.
+             */
+            consent: string;
+            /**
+             * @description The key ids of the devices that the recovery lists as ended, 64
+             *     lowercase hex digits each.
+             */
+            devices: string[];
+            /**
+             * @description The hash of the last change of the account's root key, 64 lowercase hex
+             *     digits. Absent if there is none.
+             */
+            previous_change?: string | null;
         };
         /**
          * @description A way back that runs. All times are by the hub clock, in seconds since the
@@ -15254,6 +15363,7 @@ export interface components {
              * @description When it began.
              */
             started_at: number;
+            to_sign?: components["schemas"]["RecoveryToSign"] | null;
         };
         /** @description A field of the caller's profile that a moderation decision removed. */
         RemovedFieldView: {
@@ -21320,7 +21430,7 @@ export interface operations {
                     "application/json": components["schemas"]["RecoveryView"];
                 };
             };
-            /** @description `malformed`, `unsupported_algorithm`, `email_invalid`, or `over_limit`: the account has 32 root key changes and can have no more. */
+            /** @description `malformed`, `unsupported_algorithm` or `email_invalid`. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21344,7 +21454,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `way_back_off`: the person switched it off. `recovery_running`: another device began one, and the address got its mail again. `email_code_over`: nobody asked for a code in the last 10 minutes, or somebody gave a wrong one 5 times. `key_in_use`: the hub knows the device key already. */
+            /** @description `way_back_off`: the person switched it off. `recovery_running`: another device began one, and the address got its mail again. `email_code_over`: nobody asked for a code in the last 10 minutes, or somebody gave a wrong one 5 times. `key_in_use`: the hub knows the device key already. `root_key_changes_over`: the account has 32 root key changes and can have no more. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21400,6 +21510,150 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ask_recovery_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account id, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A mail is on its way. */
+            202: {
+                content?: never;
+            };
+            /** @description `malformed`: the account id or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Of a device that did not begin it. `wrong_account`: it is of another account. `device_paused`: somebody blocked it. `account_suspended`, `account_closed`: of its account. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `recovery_over`: none runs that this device began. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `recovery_not_ready`: the 14 days are not over. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The attempt had its codes. `Retry-After` says when the next can go out. Or `rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `email_unavailable`: this hub keeps no email addresses. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    finish_recovery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account id, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoveryFinish"];
+            };
+        };
+        responses: {
+            /** @description The hub took this recovery before. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["RootKeyChangeReceipt"];
+                };
+            };
+            /** @description The account is back. */
+            201: {
+                content: {
+                    "application/json": components["schemas"]["RootKeyChangeReceipt"];
+                };
+            };
+            /** @description The body or a statement in it does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `email_code_wrong`: this is not the code that went out last. `wrong_signer`: the account has another root key than the recovery says. `bad_signature`, `wrong_account`, `wrong_audience`: of a statement in the body. `opener_mismatch`: an opener was made for another root key than the new one. `wrong_account` and `device_paused` also for the device that signed the request. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `recovery_over`: none runs that this device began. `unknown_account`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `recovery_not_ready`: the 14 days are not over. `email_code_over`: the attempt waits for no code. `devices_changed`: the recovery does not end the devices that the account has now. `broken_chain`: it does not name the last change, or the number of the new consent or of the list of openers is not 1. `email_consent_wrong`: a consent is not the last one, or not for this address and the way back. `root_key_in_use`, `key_in_use`, `opener_in_use`: another account has it. `revoked`: the hub ended this device key before. `root_key_changes_over`: the account has 32 changes. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `expired`: the recovery was signed more than a day ago. `not_yet_valid`: a statement is dated ahead. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `email_unavailable`: this hub keeps no email addresses. */
+            503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -21506,7 +21760,7 @@ export interface operations {
                     "application/json": components["schemas"]["RootKeyChangeReceipt"];
                 };
             };
-            /** @description The account id, the body, the change or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. `over_limit` also if the account has 32 changes. */
+            /** @description The account id, the body, the change or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21518,13 +21772,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_signer`: the change is not signed by the account's root key, or does not keep the device key that signed the request. `bad_signature`: a signature of the change does not verify. `wrong_account`: the request acts for another account, or the change names another account or a key id that is not a device key of this one. `wrong_audience`: the change names another hub. `device_too_new`: the device key that signed the request is new. */
+            /** @description `wrong_signer`: the change is not signed by the account's root key, or does not keep the device key that signed the request. `bad_signature`: a signature of the change does not verify. `wrong_account`: the request acts for another account, or the change names another account or a key id that is not a device key of this one. `wrong_audience`: the change names another hub. `device_too_new`: the device key that signed the request is new. `opener_mismatch`: an opener that is new in the list of the new root key was made for another one. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `broken_chain`: the change does not name the account's last change. `root_key_in_use`: the new root key is the root key of another account or one that a change replaced. `revoked`: a device key that the change keeps was revoked. `openers_missing`: the account has openers, and the request brings no list of the new root key. `earlier_backups_missing`: the hub keeps backup keys of earlier root keys, and the request brings none. `email_consent_missing`: the account has an email address, the signer is not paused, and the request brings no consent of the new root key. `email_consent_wrong`: that consent is for another address or another choice. `opener_in_use`: an opener of that list is one of another account. `broken_chain` also if the number of that list is not 1. */
+            /** @description `broken_chain`: the change does not name the account's last change. `root_key_in_use`: the new root key is the root key of another account or one that a change replaced. `revoked`: a device key that the change keeps was revoked. `openers_missing`: the account has openers, and the request brings no list of the new root key. `earlier_backups_missing`: the hub keeps backup keys of earlier root keys, and the request brings none. `email_consent_missing`: the account has an email address, the signer is not paused, and the request brings no consent of the new root key. `email_consent_wrong`: that consent is for another address or another choice. `root_key_changes_over`: the account has 24 changes, and the other 8 are for the way back by mail. `opener_in_use`: an opener of that list is one of another account. `broken_chain` also if the number of that list or of that consent is not 1. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -22435,7 +22689,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_signer`, `bad_signature`: the list is not signed by the account's root key. `wrong_account`: the list or a share names another account, or a share another root key. `wrong_audience`: the list names another hub. `device_too_new`: the device is new, and the list removes or changes an opener, adds none, has more than 12, or comes with a share for one that stays. */
+            /** @description `wrong_signer`, `bad_signature`: the list is not signed by the account's root key. `wrong_account`: the list or a share names another account, or a share another root key. `wrong_audience`: the list names another hub. `opener_mismatch`: an opener that is new in the list was made for another root key. `device_too_new`: the device is new, and the list removes or changes an opener, adds none, has more than 12, or comes with a share for one that stays. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -23268,6 +23522,12 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `wrong_signer`: the device was signed out while the request ran. */
+            403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -29574,7 +29834,7 @@ export interface operations {
                     "application/json": components["schemas"]["RootKeyRecorded"];
                 };
             };
-            /** @description `malformed`, a format error of the envelope, or `over_limit`: the organisation has 24 changes, for a planned one, or 32. */
+            /** @description `malformed`, or a format error of the envelope. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -29598,7 +29858,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `broken_chain`: the change does not name the last one. `root_key_in_use`: the new root key has an account, or had one. `voice_key_replaced`: the change does not keep the current voice key alone, or leaves another one out. For a replacement: `website_unproven`: no website verifies the organisation. `website_too_new`: the hub has known the website as the organisation's for less than 14 days. `website_changed`: it changed during the check. */
+            /** @description `broken_chain`: the change does not name the last one. `root_key_in_use`: the new root key has an account, or had one. `voice_key_replaced`: the change does not keep the current voice key alone, or leaves another one out. `root_key_changes_over`: the organisation has 24 changes, for a planned one, or 32. For a replacement: `website_unproven`: no website verifies the organisation. `website_too_new`: the hub has known the website as the organisation's for less than 14 days. `website_changed`: it changed during the check. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

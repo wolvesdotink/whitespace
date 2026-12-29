@@ -119,6 +119,7 @@ fn device_key(path: PathParam) -> Result<KeyId, Failure> {
         (status = 200, description = "The hub keeps the backup.", body = BackupReceipt),
         (status = 400, description = "`malformed`: the body or the open part of the index does not parse. `unknown_version`, `unsupported_algorithm`: of the index. `over_limit`: the index is too large, or the account keeps the backups of 20 other devices. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`wrong_signer`: the device was signed out while the request ran.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`objects_missing`: the hub keeps no part of the caller with these content ids, in `objects`. The last backup stays.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted the caller's account while the request ran.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is larger than any backup.", body = Problem, content_type = "application/problem+json"),

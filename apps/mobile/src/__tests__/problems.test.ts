@@ -343,6 +343,11 @@ it("says what a new device may not do to an organisation or a project, not to an
   expect(sentence(project)).toBe(MESSAGES.en["projects.error.deviceTooNew"]);
 });
 
+it("says that an organisation can have no further main key", async () => {
+  const over = await refusal(409, "root_key_changes_over", "organisation");
+  expect(sentence(over)).toBe(MESSAGES.en["organisations.error.keyChangesOver"]);
+});
+
 it("says why a request to work together was not answered", async () => {
   const gone = await refusal(404, "request_not_found", "collaboration");
   expect(sentence(gone)).toBe(MESSAGES.en["collaborations.error.gone"]);

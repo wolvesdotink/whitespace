@@ -30,7 +30,7 @@ Every answer but that with a picture of a page carries `Cache-Control: no-store`
 | `GET /media/member-pictures/{page}/{content_id}` | yes | The same, also for a page that only its members read | 200, 304, 400, 401, 404, 413, 503 |
 | `POST /media/attachments` | yes | Signs an upload grant for the sealed attachment of a private message | 200, 400, 401, 403, 409, 410, 413, 429, 503 |
 | `DELETE /media/attachments/{content_id}` | yes | Ends the renewals of such an attachment of the caller | 204, 400, 401, 404, 410, 413 |
-| `PUT /media/backups` | yes | Takes the backup of the caller's device: its sealed index and the parts it names | 200, 400, 401, 409, 410, 413 |
+| `PUT /media/backups` | yes | Takes the backup of the caller's device: its sealed index and the parts it names | 200, 400, 401, 403, 409, 410, 413 |
 | `GET /media/backups` | yes | The backups of the caller's account, without their indexes | 200, 400, 401, 413 |
 | `GET /media/backups/{device_key_id}` | yes | The sealed index of one of them | 200, 400, 401, 404, 413 |
 | `PUT /media/backups/{device_key_id}` | yes | Takes the index of one of them sealed to another key, after the recovery phrase was replaced | 204, 400, 401, 403, 404, 410, 413 |
@@ -148,7 +148,7 @@ Nothing scans the bytes, and no list of known pictures is asked about them: the 
 
 Section 11 of [the messaging protocol](../../../docs/protocol/messaging.md). A device seals its messages in parts and uploads each under a grant for an attachment without a conversation. Then it brings its index, sealed to the recovery phrase, and names the parts beside it, because the hub cannot open it. `media.backups` holds the last index of each device and `media.backup_parts` what it names. `renew_leases` renews a part while an index of the account names it. A part that no index names any more, or that was never named, goes with its last lease.
 
-A backup stays when its device signs out: somebody may come back with the words alone. It goes when a device of the account deletes it, and with the account.
+A backup stays when its device signs out: somebody may come back with the words alone. It goes when a device of the account deletes it, with the account, and when the person came [back by mail](../identity/README.md#the-way-back-by-mail): the root key to which it was sealed is lost then, so nobody can open it. A device that ended meanwhile brings none after that.
 
 - A backup that names a part the hub does not keep is refused with `objects_missing`, and the last one stays. Rejected: taking it and saying what is missing, since the last good one would be gone.
 - A device that signed in less than 14 days ago deletes its own backup and no other, as it cannot delete the account. Whoever finds the 24 words could otherwise sign in and destroy the history at once. Rejected: any device deletes any backup. A phone that signed in longer ago can still delete all of them in the hands of a thief. Asking for the words at each deletion would stop that. Rejected: a person has to be able to end the backups at once and without them.
@@ -657,7 +657,7 @@ The HTTP binding's section 13 says how the hosted provider counts stored bytes: 
 
 A retry, a second deletion, and a refused or failed request publish nothing.
 
-The module handles `identity.account_deleted` (see "Account deletion"), `moderation.post_removed` and `moderation.story_removed` (see "Delisting"), and `media.manifest_released` of the posts and the stories module and its own `media.manifest_deleted` (see "Leases and deletion"). Only the handler of `media.manifest_released` publishes: the deletion of the manifest.
+The module handles `identity.account_deleted` (see "Account deletion"), `identity.account_recovered` (see "Backups of messages"), `moderation.post_removed` and `moderation.story_removed` (see "Delisting"), and `media.manifest_released` of the posts and the stories module and its own `media.manifest_deleted` (see "Leases and deletion"). Only the handler of `media.manifest_released` publishes: the deletion of the manifest.
 
 Each event names its account in `ws_core.event_accounts`, so the erasure of a deleted account removes it. Migration 2 records the account of every event stored before the outbox kept that table.
 

@@ -301,8 +301,8 @@ async fn a_change_of_the_root_key_is_refused_unless_it_keeps_the_voice(pool: PgP
     let one_more = planned(after(), &org, &root);
     refused(
         &change(&setup, &owner, &org, &one_more).await,
-        400,
-        "over_limit",
+        409,
+        "root_key_changes_over",
     );
     let way_back = replacement(after(), &org, &root);
     refused(

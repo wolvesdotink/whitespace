@@ -14,7 +14,8 @@ use ws_core::Problem;
 /// `organisation_not_found`, `not_a_recipient`, `approval_used`,
 /// `approval_not_found`, `email_unavailable`, `email_invalid`,
 /// `email_code_wrong`, `email_code_over`, `email_consent_missing`,
-/// `email_consent_wrong`, `way_back_off`, `recovery_running` and `recovery_over`.
+/// `email_consent_wrong`, `way_back_off`, `recovery_running`, `recovery_over`,
+/// `recovery_not_ready`, `devices_changed` and `root_key_changes_over`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Code {
     /// `malformed`
@@ -116,8 +117,8 @@ pub enum Code {
     /// `opener_in_use`: an opener of the list is one of another account, or the
     /// one of an opener request is in a list already.
     OpenerInUse,
-    /// `opener_mismatch`: the entry in an opener request names another root
-    /// key than the account's.
+    /// `opener_mismatch`: a new entry in a list of openers, or the one in an
+    /// opener request, names another root key than the account's.
     OpenerMismatch,
     /// `openers_missing`: the account has openers, and the change of its root
     /// key names none that stay.
@@ -152,11 +153,19 @@ pub enum Code {
     RecoveryRunning,
     /// `recovery_over`: no way back into the account runs any more.
     RecoveryOver,
+    /// `recovery_not_ready`: the 14 days are not over.
+    RecoveryNotReady,
+    /// `devices_changed`: the statement does not end the devices that the
+    /// account has.
+    DevicesChanged,
+    /// `root_key_changes_over`: the root key of the account changed as often as
+    /// it can.
+    RootKeyChangesOver,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 56] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -210,6 +219,9 @@ impl Code {
         Self::WayBackOff,
         Self::RecoveryRunning,
         Self::RecoveryOver,
+        Self::RecoveryNotReady,
+        Self::DevicesChanged,
+        Self::RootKeyChangesOver,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -268,6 +280,9 @@ impl Code {
             Self::WayBackOff => "way_back_off",
             Self::RecoveryRunning => "recovery_running",
             Self::RecoveryOver => "recovery_over",
+            Self::RecoveryNotReady => "recovery_not_ready",
+            Self::DevicesChanged => "devices_changed",
+            Self::RootKeyChangesOver => "root_key_changes_over",
         }
     }
 
@@ -376,7 +391,10 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             | Code::EmailConsentMissing
             | Code::EmailConsentWrong
             | Code::WayBackOff
-            | Code::RecoveryRunning,
+            | Code::RecoveryRunning
+            | Code::RecoveryNotReady
+            | Code::DevicesChanged
+            | Code::RootKeyChangesOver,
             _,
         ) => StatusCode::CONFLICT,
         (

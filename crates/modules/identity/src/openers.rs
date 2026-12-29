@@ -213,7 +213,8 @@ pub(crate) async fn get_openers(
             description = "`wrong_signer`, `bad_signature`: the list is not signed by the \
                            account's root key. `wrong_account`: the list or a share names another \
                            account, or a share another root key. `wrong_audience`: the list names \
-                           another hub. `device_too_new`: the device is new, and the list removes \
+                           another hub. `opener_mismatch`: an opener that is new in the list was \
+                           made for another root key. `device_too_new`: the device is new, and the list removes \
                            or changes an opener, adds none, has more than 12, or comes with a \
                            share for one that stays.",
             body = Problem, content_type = "application/problem+json",

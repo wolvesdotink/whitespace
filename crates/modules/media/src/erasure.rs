@@ -1,10 +1,10 @@
-//! The handlers of an account deletion, of a project's, of a moderator's
+//! The handlers of an account deletion, of a way back by mail, of a project's, of a moderator's
 //! removal that delists the media of a post or a story, of a warning that
 //! delists the photos of messages, and of a deletion that gives up a manifest.
 
 use ws_core::{
-    AccountDeleted, AppState, Delivery, HandlerError, ManifestReleased, MessagesWarned,
-    PostRemoved, ProjectDeleted, StoryRemoved, Subscription,
+    AccountDeleted, AccountRecovered, AppState, Delivery, HandlerError, ManifestReleased,
+    MessagesWarned, PostRemoved, ProjectDeleted, StoryRemoved, Subscription,
 };
 use ws_protocol::ContentId;
 
@@ -44,6 +44,20 @@ pub(crate) fn erase_on_deletion() -> Subscription {
             store::erase(state.pool(), &account)
                 .await
                 .map_err(handler_error)
+        },
+    )
+}
+
+/// The handler of `identity.account_recovered`: ends the backups of the
+/// devices that the person lost. Their root key is gone, so nobody opens them.
+pub(crate) fn end_backups_on_recovery() -> Subscription {
+    Subscription::new(
+        "end_backups_on_recovery",
+        |state: AppState, delivery: Delivery<AccountRecovered>| async move {
+            let parts = delivery.event.parts();
+            let (account, device, at) = parts.ok_or("the event names no device")?;
+            let ended = store::backups::end_before(state.pool(), &account, &device, at).await;
+            ended.map_err(handler_error)
         },
     )
 }

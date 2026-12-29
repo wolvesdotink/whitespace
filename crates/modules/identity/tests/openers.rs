@@ -229,6 +229,16 @@ async fn a_list_is_taken_only_with_the_next_number_and_from_the_root_key(pool: P
     by_device(elsewhere)
         .await
         .assert_refused(FORBIDDEN, "wrong_audience");
+    // An opener that was made for another root key opens the account never.
+    let theirs = Account {
+        id: account.id,
+        root: other.root,
+        device: device_key(),
+    };
+    let foreign = [&one, &entry(&hub, &theirs, 2)];
+    by_device(list(&hub, &account, &foreign, 1))
+        .await
+        .assert_refused(FORBIDDEN, "opener_mismatch");
 
     let first = list(&hub, &account, &both, 1);
     // The second time is the answer that got lost.

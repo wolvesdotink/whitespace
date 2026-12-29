@@ -31,13 +31,13 @@ use crate::error::{Code, Failure, Place};
 use crate::invitations::{self, SignUp};
 use crate::openers::{self, NewOpeners};
 use crate::readers;
-use crate::recovery;
 use crate::sharing;
 use crate::store::organisations;
 use crate::store::{self, Creation, Device, NewDevice, NewRevocationRecord, RevocationKind};
 use crate::terms::{self, TermsAcceptance};
 use crate::text;
 use crate::verifier::{IdentityVerifier, parse_signature};
+use crate::{recovery, recovery_finish};
 
 /// What every handler needs besides the app state.
 #[derive(Clone)]
@@ -182,6 +182,15 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(open_to_closed(limited(
             LimitClass::OwnKeys,
             routes!(recovery::get_recovery, recovery::stop_recovery),
+        )))
+        .routes(limited(
+            LimitClass::AccountCreation,
+            routes!(recovery_finish::ask_recovery_code),
+        ))
+        // The device that got no answer is one of the account by then.
+        .routes(open_to_closed(limited(
+            LimitClass::AccountCreation,
+            routes!(recovery_finish::finish_recovery),
         )))
         .routes(limited(
             LimitClass::AccountCreation,
@@ -613,7 +622,7 @@ pub(crate) fn refused(failure: Failure) -> Response {
 
 /// Parses a device certificate and verifies it for `account` with
 /// `root_key` (section 8).
-fn verify_certificate(
+pub(crate) fn verify_certificate(
     certificate: &[u8],
     root_key: &VerifyingKey,
     account: &AccountId,
@@ -643,7 +652,7 @@ fn verify_enrolment(
 }
 
 /// 201 if this request recorded something, 200 if it was recorded before.
-fn created_or_ok(created: bool) -> StatusCode {
+pub(crate) fn created_or_ok(created: bool) -> StatusCode {
     if created {
         StatusCode::CREATED
     } else {
@@ -1496,8 +1505,7 @@ async fn sign_out(
             description = "The account id, the body, the change or the signature header does not \
                            parse: `malformed`, `over_limit`, `unknown_version`, \
                            `unknown_critical_extension`, `unsupported_algorithm`, \
-                           `wrong_structure_type`. `over_limit` also if the account has 32 \
-                           changes.",
+                           `wrong_structure_type`.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1518,7 +1526,9 @@ async fn sign_out(
                            `wrong_account`: the request acts for another account, or the change \
                            names another account or a key id that is not a device key of this \
                            one. `wrong_audience`: the change names another hub. \
-                           `device_too_new`: the device key that signed the request is new.",
+                           `device_too_new`: the device key that signed the request is new. \
+                           `opener_mismatch`: an opener that is new in the list of the new root \
+                           key was made for another one.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1534,9 +1544,10 @@ async fn sign_out(
                            signer is not paused, and the request brings no consent of the new \
                            root key. \
                            `email_consent_wrong`: that consent is for another address or \
-                           another choice. `opener_in_use`: an opener \
+                           another choice. `root_key_changes_over`: the account has 24 changes, \
+                           and the other 8 are for the way back by mail. `opener_in_use`: an opener \
                            of that list is one of another account. `broken_chain` also if the \
-                           number of that list is not 1.",
+                           number of that list or of that consent is not 1.",
             body = Problem,
             content_type = "application/problem+json",
         ),

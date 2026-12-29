@@ -80,8 +80,8 @@
 //!   renewing it 1, the lease, 4, 5. The messaging module's rows are read
 //!   without a lock.
 //! - A backup of messages ([`backups`]), and the deletion of all: the advisory
-//!   lock that a grant takes first, then 2, 4, 5. Under 5 a backup first takes
-//!   the rows of the parts it names, shared, in the order of the content ids.
+//!   lock that a grant takes first, then 2, 4, 5. A backup takes 3 after 2, and
+//!   under 5 it first takes the rows of the parts it names, shared, in the order of the content ids.
 //!   A renewal that would end a part takes that part's row and no other.
 //! - The identity module takes reservation rows, then 3, shared or
 //!   exclusive, then 4, and nothing after 4 that another transaction holds

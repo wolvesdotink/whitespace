@@ -25,6 +25,11 @@ pub(crate) enum Message<'a> {
         code: &'a str,
         until: OffsetDateTime,
     },
+    /// The code for its last step.
+    Finish {
+        code: &'a str,
+        until: OffsetDateTime,
+    },
     /// Somebody asked for the way back, and no account has the address.
     NoAccount,
     /// Somebody asked for it, and the account with this address allows none.
@@ -42,8 +47,16 @@ pub(crate) enum Message<'a> {
         opens: OffsetDateTime,
         link: &'a str,
     },
+    /// It can finish now, on the device that began it.
+    WayBackReady {
+        began: OffsetDateTime,
+        ends: OffsetDateTime,
+        link: &'a str,
+    },
     WayBackStopped(OffsetDateTime),
     WayBackLapsed(OffsetDateTime),
+    /// A new device has the account.
+    WayBackDone(OffsetDateTime),
 }
 
 const MONTHS_EN: [&str; 12] = [
@@ -135,6 +148,18 @@ fn english(message: Message<'_>) -> (&'static str, String) {
                  The code to get back into the account: {code}\n\n\
                  It works until {}. {NEVER}\n\n\
                  If this was not you, do nothing and tell nobody the code.\n",
+                clock(until, Language::English)
+            ),
+        ),
+        Message::Finish { code, until } => (
+            "Your code for the last step into your account",
+            format!(
+                "Somebody wants to take over a Whitespace account with this address now. The time \
+                 to stop it is almost over.\n\n\
+                 The code for the last step: {code}\n\n\
+                 It works until {}. {NEVER}\n\n\
+                 If this was not you, tell nobody the code. Stop it on a device where you are \
+                 signed in, or on the page in our mails before this one.\n",
                 clock(until, Language::English)
             ),
         ),
@@ -232,6 +257,20 @@ fn english(message: Message<'_>) -> (&'static str, String) {
                 at(opens)
             ),
         ),
+        Message::WayBackReady { began, ends, link } => (
+            "The last step into your account is open",
+            format!(
+                "On {} somebody asked to take over a Whitespace account with this address. Nobody \
+                 stopped it, so they can have the account now.\n\n\
+                 If this was you, you can go on now, on the device where you began. You have time \
+                 until {}.\n\n\
+                 If it was not you, stop it at once, on a device where you are signed in, or on \
+                 this page: {link}\n\n\
+                 Then change the password of this mailbox. Somebody else can read it.\n",
+                at(began),
+                at(ends)
+            ),
+        ),
         Message::WayBackStopped(when) => (
             "Nobody takes over your account",
             format!(
@@ -248,6 +287,17 @@ fn english(message: Message<'_>) -> (&'static str, String) {
                 "Somebody wanted to get back into a Whitespace account with this address and did \
                  not finish in time. It ended on {}. The account is as it was.\n\n\
                  If this was you, you can begin again in the Whitespace app.\n",
+                at(when)
+            ),
+        ),
+        Message::WayBackDone(when) => (
+            "A new device has your account",
+            format!(
+                "A new device took over a Whitespace account with this address on {}, with a code \
+                 from this mailbox. Every device that was signed in before is signed out.\n\n\
+                 If this was you, do nothing.\n\n\
+                 If it was not you, change the password of this mailbox. Then ask for the account \
+                 back in the Whitespace app.\n",
                 at(when)
             ),
         ),
@@ -277,6 +327,18 @@ fn german(message: Message<'_>) -> (&'static str, String) {
                  Der Code, um wieder in das Konto zu kommen: {code}\n\n\
                  Er gilt bis {}. {NEVER}\n\n\
                  Wenn du das nicht warst, tu nichts und gib den Code niemandem.\n",
+                clock(until, Language::German)
+            ),
+        ),
+        Message::Finish { code, until } => (
+            "Dein Code für den letzten Schritt in dein Konto",
+            format!(
+                "Jemand will jetzt ein Whitespace-Konto mit dieser Adresse übernehmen. Die Zeit, \
+                 es zu stoppen, ist fast vorbei.\n\n\
+                 Der Code für den letzten Schritt: {code}\n\n\
+                 Er gilt bis {}. {NEVER}\n\n\
+                 Wenn du das nicht warst, gib den Code niemandem. Stoppe es auf einem Gerät, auf \
+                 dem du angemeldet bist, oder auf der Seite in unseren Mails davor.\n",
                 clock(until, Language::German)
             ),
         ),
@@ -377,6 +439,20 @@ fn german(message: Message<'_>) -> (&'static str, String) {
                 at(opens)
             ),
         ),
+        Message::WayBackReady { began, ends, link } => (
+            "Der letzte Schritt in dein Konto ist offen",
+            format!(
+                "Am {} wollte jemand ein Whitespace-Konto mit dieser Adresse übernehmen. Niemand \
+                 hat es gestoppt, also kann die Person das Konto jetzt haben.\n\n\
+                 Wenn du das warst, kannst du jetzt weitermachen, auf dem Gerät, auf dem du \
+                 angefangen hast. Du hast Zeit bis zum {}.\n\n\
+                 Wenn nicht, stoppe es sofort, auf einem Gerät, auf dem du angemeldet bist, oder \
+                 auf dieser Seite: {link}\n\n\
+                 Ändere dann das Passwort dieses Postfachs. Jemand anderes kann es lesen.\n",
+                at(began),
+                at(ends)
+            ),
+        ),
         Message::WayBackStopped(when) => (
             "Niemand übernimmt dein Konto",
             format!(
@@ -396,6 +472,18 @@ fn german(message: Message<'_>) -> (&'static str, String) {
                 at(when)
             ),
         ),
+        Message::WayBackDone(when) => (
+            "Ein neues Gerät hat dein Konto",
+            format!(
+                "Ein neues Gerät hat am {} ein Whitespace-Konto mit dieser Adresse übernommen, mit \
+                 einem Code aus diesem Postfach. Alle Geräte, die vorher angemeldet waren, sind \
+                 abgemeldet.\n\n\
+                 Wenn du das warst, musst du nichts tun.\n\n\
+                 Wenn nicht, ändere das Passwort dieses Postfachs. Hol dir dann das Konto in der \
+                 Whitespace-App zurück.\n",
+                at(when)
+            ),
+        ),
     }
 }
 
@@ -406,12 +494,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_mail_says_when_in_its_language_and_only_one_has_a_link() {
+    fn every_mail_says_when_in_its_language_and_only_two_have_a_link() {
         let when = OffsetDateTime::from_unix_timestamp(1_804_410_360).unwrap();
         let code = "01234567";
         let codes = [
             Message::Confirm { code, until: when },
             Message::WayBack { code, until: when },
+            Message::Finish { code, until: when },
         ];
         let notices = [
             Message::NewDevice(when),
@@ -422,6 +511,7 @@ mod tests {
             Message::AccountDeleted(when),
             Message::WayBackStopped(when),
             Message::WayBackLapsed(when),
+            Message::WayBackDone(when),
         ];
         let mut subjects = HashSet::new();
         for (language, time, day, never) in [
@@ -453,12 +543,20 @@ mod tests {
             texts.push(words(Message::NoAccount, language));
             texts.push(words(Message::NoWayBack, language));
             let link = "https://app.example/stop#abc";
-            let opens = when + time::Duration::days(14);
-            let began = when;
-            let runs = words(Message::WayBackRuns { began, opens, link }, language);
-            assert_eq!(runs.1.matches(link).count(), 1, "{}", runs.1);
-            assert!(runs.1.contains(&format!("{day} {time}")), "{}", runs.1);
-            texts.push((runs.0, runs.1.replace(link, "")));
+            let (began, opens) = (when, when + time::Duration::days(14));
+            for message in [
+                Message::WayBackRuns { began, opens, link },
+                Message::WayBackReady {
+                    began: when - time::Duration::days(14),
+                    ends: when,
+                    link,
+                },
+            ] {
+                let (subject, text) = words(message, language);
+                assert_eq!(text.matches(link).count(), 1, "{text}");
+                assert!(text.contains(&format!("{day} {time}")), "{text}");
+                texts.push((subject, text.replace(link, "")));
+            }
             for (subject, text) in texts {
                 assert!(subjects.insert(subject), "{subject} twice");
                 for link in ["http", "www.", "://", "  "] {

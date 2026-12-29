@@ -22,6 +22,7 @@ use crate::store::recoveries::{remind, stop, stop_by_link};
 
 const RUNS: &str = "Jemand will dein Konto übernehmen";
 const STOPPED: &str = "Niemand übernimmt dein Konto";
+const READY: &str = "Der letzte Schritt in dein Konto ist offen";
 const LAPSED: &str = "Der Weg zurück in dein Konto ist abgelaufen";
 
 fn path(account: &Account) -> String {
@@ -39,7 +40,7 @@ fn token(letter: &Letter) -> Value {
 
 impl Post {
     /// A code that somebody who did not sign in got for `MIRA`.
-    async fn way_back_code(&self) -> String {
+    pub(super) async fn way_back_code(&self) -> String {
         self.stranger(MIRA)
             .await
             .assert_status(StatusCode::ACCEPTED);
@@ -73,13 +74,13 @@ impl Post {
             .await
     }
 
-    async fn stop(&self, account: &Account, device: &SigningKey) -> Reply {
+    pub(super) async fn stop(&self, account: &Account, device: &SigningKey) -> Reply {
         self.signed(("DELETE", &path(account)), &Value::Null, account, device)
             .await
     }
 
     /// Begins with a new code. Returns the device and the mail about it.
-    async fn begun(&self, account: &Account) -> (SigningKey, Letter) {
+    pub(super) async fn begun(&self, account: &Account) -> (SigningKey, Letter) {
         let device = device_key();
         let code = self.way_back_code().await;
         self.begin(account, &device, &code)
@@ -100,7 +101,7 @@ impl Post {
     }
 }
 
-async fn with_address(pool: PgPool) -> (Post, Account) {
+pub(super) async fn with_address(pool: PgPool) -> (Post, Account) {
     let post = Post::open(pool).await;
     let account = post.hub.create_account().await;
     post.give(&account, MIRA).await;
@@ -113,7 +114,7 @@ async fn whoever_reads_the_mailbox_begins_and_every_device_can_stop_it(pool: PgP
     let code = post.way_back_code().await;
     let proof = json!({"address": MIRA, "code": code});
     let listed = json!({"accounts": [
-        {"account": account.hex(), "way_back": true, "running": false}
+        {"account": account.hex(), "handle": null, "way_back": true, "running": false}
     ]});
     let found = post
         .hub
@@ -218,6 +219,13 @@ async fn a_second_device_does_not_take_the_place_of_the_first(pool: PgPool) {
     assert_eq!(subjects(&post.deliver().await), [RUNS]);
     let read = post.look(&account, &first).await;
     read.assert_status(StatusCode::OK);
+
+    // From day 14 on the mail promises no more days.
+    post.hub.clock.advance(14 * DAY);
+    let code = post.way_back_code().await;
+    let third = post.begin(&account, &device_key(), &code).await;
+    third.assert_refused(StatusCode::CONFLICT, "recovery_running");
+    assert_eq!(subjects(&post.deliver().await), [READY]);
 }
 
 #[sqlx::test(migrations = false)]
@@ -334,12 +342,12 @@ async fn a_start_that_cannot_end_well_is_refused(pool: PgPool) {
     .await
     .unwrap();
     let full = post.begin(&account, &device_key(), &code).await;
-    full.assert_refused(StatusCode::BAD_REQUEST, "over_limit");
+    full.assert_refused(StatusCode::CONFLICT, "root_key_changes_over");
     assert_eq!(post.rows("recoveries").await, 0);
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_hub_reminds_on_two_days_and_ends_it_after_forty_four(pool: PgPool) {
+async fn the_hub_reminds_on_three_days_and_ends_it_after_forty_four(pool: PgPool) {
     let (post, account) = with_address(pool).await;
     let (device, _) = post.begun(&account).await;
     let wakes = post.wakes().await;
@@ -351,6 +359,11 @@ async fn the_hub_reminds_on_two_days_and_ends_it_after_forty_four(pool: PgPool) 
             remind(&post.hub.pool, &post.env).await.unwrap();
         }
         for letter in post.deliver().await {
+            if letter.subject != LAPSED {
+                let path = "/identity/recovery-links";
+                let read = post.hub.post(path, token(&letter)).await;
+                read.assert_status(StatusCode::OK);
+            }
             heard.push((day, letter.subject));
         }
         let read = post.look(&account, &device).await;
@@ -358,9 +371,9 @@ async fn the_hub_reminds_on_two_days_and_ends_it_after_forty_four(pool: PgPool) 
             read.assert_status(StatusCode::OK);
         }
     }
-    let expected = [(7, RUNS), (13, RUNS), (44, LAPSED)];
+    let expected = [(7, RUNS), (13, RUNS), (14, READY), (44, LAPSED)];
     assert_eq!(heard, expected.map(|(day, what)| (day, what.to_owned())));
-    assert_eq!(post.wakes().await, wakes + 2);
+    assert_eq!(post.wakes().await, wakes + 3);
     assert_eq!(post.rows("recoveries").await, 0);
 }
 

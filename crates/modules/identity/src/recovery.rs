@@ -5,28 +5,35 @@
 //! enrolment, and is no key of the account. The hub keeps no nonces for it:
 //! nothing that it signs counts twice.
 
+use std::collections::HashMap;
+
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse as _, Response};
+use axum::response::Response;
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use ws_core::{AppState, Problem, RequestVerifier as _, SignableRequest, SignedRequest};
+use ws_core::{
+    AppState, LookupError, Problem, RequestVerifier as _, SignableRequest, SignedRequest,
+};
 use ws_crypto::{SignatureAlgorithm, VerifyingKey};
+use ws_protocol::AccountId;
+use ws_protocol::identity::VerifiedRequest;
 
 use crate::email::{address_of, key};
 use crate::error::{Code, Failure, Place};
 use crate::routes::{Shared, account_id, envelope, json, own_account, refused};
 use crate::store::recoveries::{self, Attempt, Beginner};
+use crate::store::recovery_finish::{self, ToSign};
 use crate::text;
 use crate::verifier::{IdentityVerifier, parse_signature};
 
-const CLOSED: &str = "`email_unavailable`: this hub keeps no email addresses.";
+pub(crate) const CLOSED: &str = "`email_unavailable`: this hub keeps no email addresses.";
 const CODE: &str = "`email_code_wrong`: this is not the code that went out last, or it was used.";
 const CODE_OVER: &str = "`email_code_over`: nobody asked for a code in the last 10 minutes, or \
                          somebody gave a wrong one 5 times.";
-const REFUSED: &str = "The request is not signed, or the signature was refused.";
+pub(crate) const REFUSED: &str = "The request is not signed, or the signature was refused.";
 
 /// An address and the code that went there.
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
@@ -43,6 +50,9 @@ pub struct EmailProof {
 pub struct RecoveryAccount {
     /// The account id, 32 lowercase hex digits.
     pub account: String,
+    /// Its handle, also where only signed-in people may read the profile.
+    /// `null` where it has none or a decision removed it.
+    pub handle: Option<String>,
     /// Whether the person allows the way back by mail.
     pub way_back: bool,
     /// Whether one runs. Only one can at a time.
@@ -79,6 +89,39 @@ pub struct RecoveryView {
     pub opens_at: u64,
     /// When it ends by itself.
     pub ends_at: u64,
+    /// What the device that began it has to sign over. Only for that device, and
+    /// only once it can take the account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_sign: Option<RecoveryToSign>,
+}
+
+/// What goes into the recovery, the last step of a way back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct RecoveryToSign {
+    /// The last consent of the root key that is lost, an envelope in base64url
+    /// without padding. The recovery holds it unchanged.
+    pub consent: String,
+    /// The address as the person typed it, for the consent of the new root key.
+    pub address: String,
+    /// The hash of the last change of the account's root key, 64 lowercase hex
+    /// digits. Absent if there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_change: Option<String>,
+    /// The key ids of the devices that the recovery lists as ended, 64
+    /// lowercase hex digits each.
+    pub devices: Vec<String>,
+}
+
+impl From<ToSign> for RecoveryToSign {
+    fn from(signs: ToSign) -> Self {
+        let devices = signs.devices.iter();
+        Self {
+            consent: text::base64(&signs.consent),
+            address: signs.address,
+            previous_change: signs.previous_change.map(|hash| text::hex(&hash)),
+            devices: devices.map(|key| text::hex(key.as_bytes())).collect(),
+        }
+    }
 }
 
 impl From<Attempt> for RecoveryView {
@@ -87,6 +130,7 @@ impl From<Attempt> for RecoveryView {
             started_at: attempt.started_at,
             opens_at: attempt.opens_at(),
             ends_at: attempt.ends_at(),
+            to_sign: None,
         }
     }
 }
@@ -104,6 +148,8 @@ pub struct RecoveryLink {
 pub struct RecoveryLinkView {
     /// The account id, 32 lowercase hex digits.
     pub account: String,
+    /// Its handle, as in `RecoveryAccount`.
+    pub handle: Option<String>,
     /// The way back into it.
     pub recovery: RecoveryView,
 }
@@ -133,14 +179,37 @@ pub(crate) async fn recovery_accounts(
     let address = address_of(&proof.address)?;
     let proof = (&address, &*proof.code);
     let found = recoveries::accounts_of(state.pool(), proof, key, &shared.env).await?;
+    let ids: Vec<AccountId> = found.iter().map(|found| found.account).collect();
+    let mut handles = handles_of(&state, &ids).await?;
     let accounts = found.into_iter().map(|found| RecoveryAccount {
         account: text::hex(found.account.as_bytes()),
+        handle: handles.remove(&found.account),
         way_back: found.way_back,
         running: found.running,
     });
     Ok(Json(RecoveryAccounts {
         accounts: accounts.collect(),
     }))
+}
+
+/// The handles of `accounts`, for somebody who proved that they read the mail
+/// of each. An app without profiles knows none.
+async fn handles_of(
+    state: &AppState,
+    accounts: &[AccountId],
+) -> Result<HashMap<AccountId, String>, Failure> {
+    let Some(profiles) = state.published_profiles() else {
+        return Ok(HashMap::new());
+    };
+    let mut conn = state.pool().acquire().await?;
+    let found = profiles
+        .handles_among(&mut conn, accounts)
+        .await
+        .map_err(|error| match error {
+            LookupError::Database(err) => Failure::Database(err),
+            _ => Failure::Internal("the profiles gave no handles"),
+        })?;
+    Ok(found.into_iter().collect())
 }
 
 /// Begin the way back into an account whose owner lost every device.
@@ -157,11 +226,11 @@ pub(crate) async fn recovery_accounts(
     responses(
         (status = 200, description = "This device began it before.", body = RecoveryView),
         (status = 201, description = "It runs.", body = RecoveryView),
-        (status = 400, description = "`malformed`, `unsupported_algorithm`, `email_invalid`, or `over_limit`: the account has 32 root key changes and can have no more.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`malformed`, `unsupported_algorithm` or `email_invalid`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = REFUSED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`email_code_wrong`: this is not the code that went out last, or it was used. `wrong_account`: the account has another address.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`unknown_account`: no account has this id.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`way_back_off`: the person switched it off. `recovery_running`: another device began one, and the address got its mail again. `email_code_over`: nobody asked for a code in the last 10 minutes, or somebody gave a wrong one 5 times. `key_in_use`: the hub knows the device key already.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`way_back_off`: the person switched it off. `recovery_running`: another device began one, and the address got its mail again. `email_code_over`: nobody asked for a code in the last 10 minutes, or somebody gave a wrong one 5 times. `key_in_use`: the hub knows the device key already. `root_key_changes_over`: the account has 32 root key changes and can have no more.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted the account.", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = CLOSED, body = Problem, content_type = "application/problem+json"),
     ),
@@ -211,7 +280,8 @@ pub(crate) async fn start_recovery(
 /// Read the way back into an account that runs.
 ///
 /// Signed by a device key of the account that is not paused, or by the one that
-/// began it.
+/// began it. That one also reads what it has to sign for the last step, once the
+/// 14 days are over.
 #[utoipa::path(
     get, path = "/accounts/{account}/recovery", tag = "identity",
     params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
@@ -229,39 +299,60 @@ pub(crate) async fn get_recovery(
     Path(account): Path<String>,
     signable: SignableRequest,
 ) -> Result<Json<RecoveryView>, Response> {
-    let verifier = IdentityVerifier::of(&state).map_err(refused)?;
-    let unverified = signable.unverified();
     let named = account_id(&account).map_err(refused)?;
+    let signer = signer(&state, &named, &signable).await?;
+    let (pool, env) = (state.pool(), &shared.env);
+    let read = async {
+        let attempt = recoveries::read(pool, &named, env).await?;
+        let mut view = RecoveryView::from(attempt.ok_or_else(recoveries::over)?);
+        if let Signer::Began(request) = signer {
+            let (began, key) = (request.key_id(), key(env)?);
+            let signs = recovery_finish::to_sign(pool, &named, &began, key, env).await?;
+            view.to_sign = signs.map(Into::into);
+        }
+        Ok(view)
+    };
+    read.await.map(Json).map_err(refused)
+}
+
+/// Who asks about the way back into an account.
+pub(crate) enum Signer {
+    /// The device that began it, with the request it signed.
+    Began(VerifiedRequest),
+    /// A device of the account.
+    Device,
+}
+
+/// Verifies `signable`, which names `account`, with the key that began the way
+/// back into it or with a device key of the account.
+pub(crate) async fn signer(
+    state: &AppState,
+    account: &AccountId,
+    signable: &SignableRequest,
+) -> Result<Signer, Response> {
+    let verifier = IdentityVerifier::of(state).map_err(refused)?;
+    let unverified = signable.unverified();
     let signature = parse_signature(&unverified).map_err(refused)?;
     let (signer, pool) = (signature.signer_key_id(), state.pool());
-    let began = recoveries::device_key(pool, &named, &signer).await;
+    let began = recoveries::device_key(pool, account, &signer).await;
     if let Some(bytes) = began.map_err(refused)? {
         let device = VerifyingKey::from_bytes(&bytes)
             .map_err(|_| refused(Failure::Internal("a stored device key does not parse")))?;
-        let verified = verifier.verify_with_key(&signature, &device, &named, &unverified);
-        verified.map_err(refused)?;
-    } else {
-        let caller = verifier.verify(pool, unverified).await;
-        let caller = caller.map_err(ws_core::signature_rejection)?;
-        if caller.account() != named {
-            return Err(refused(Failure::refuse(
-                Code::WrongAccount,
-                Place::Content,
-                "Only a device of the account can ask for this.",
-            )));
-        }
-        let admitted = signable.admit_account(named, caller.key_id());
-        admitted.map_err(|limited| refused(Failure::RateLimited(limited)))?;
+        let verified = verifier.verify_with_key(&signature, &device, account, &unverified);
+        return verified.map(Signer::Began).map_err(refused);
     }
-    let read = recoveries::read(pool, &named, &shared.env).await;
-    match read.map_err(refused)? {
-        Some(attempt) => Ok(Json(attempt.into())),
-        None => Err(none_runs().into_response()),
+    let caller = verifier.verify(pool, unverified).await;
+    let caller = caller.map_err(ws_core::signature_rejection)?;
+    if caller.account() != *account {
+        return Err(refused(Failure::refuse(
+            Code::WrongAccount,
+            Place::Content,
+            "Only a device of the account can ask for this.",
+        )));
     }
-}
-
-fn none_runs() -> Problem {
-    Problem::from(recoveries::over())
+    let admitted = signable.admit_account(*account, caller.key_id());
+    admitted.map_err(|limited| refused(Failure::RateLimited(limited)))?;
+    Ok(Signer::Device)
 }
 
 /// Stop the way back into your account.
@@ -318,8 +409,10 @@ pub(crate) async fn read_link(
     let id = linked(&shared, &body)?;
     let found = recoveries::of_link(state.pool(), &id, &shared.env).await?;
     let (account, attempt) = found.ok_or_else(recoveries::over)?;
+    let handle = handles_of(&state, &[account]).await?.remove(&account);
     Ok(Json(RecoveryLinkView {
         account: text::hex(account.as_bytes()),
+        handle,
         recovery: attempt.into(),
     }))
 }
