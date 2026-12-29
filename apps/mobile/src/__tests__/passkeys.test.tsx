@@ -199,6 +199,49 @@ it("asks for the new passkey at the next start, and lets the person in without i
   expect(await screen.findByRole("button", { name: HOME })).toBeOnTheScreen();
 });
 
+it("asks for the key file at the next start where there are no passkeys, and holds nobody there", async () => {
+  const { device, hub } = newPlace();
+  const first = await open({ device, hub });
+  await createAccount(en);
+  await fillProfile(en, "quill", "Quill");
+  await press("button", en["recovery.later"]);
+  await press("button", en["recovery.confirmGoOn"]);
+  await screen.findByRole("button", { name: HOME });
+  await first.unmount();
+
+  // The settings put a file on the list, and the app ended there.
+  const file = {
+    ...{ id: new Uint8Array([1]), credentialId: null, name: "file.txt", madeOn: 0 },
+    ...{ opened: false, takenOn: null, takenBy: null },
+  };
+  const readOpeners: typeof core.readOpeners = async (...on) => {
+    const read = await core.readOpeners(...on);
+    return read.ok ? { ...read, openers: [file] } : read;
+  };
+  // The dialog that some browsers never report as closed, and then one that they do.
+  const pickSmallFile = jest.fn<Promise<Uint8Array | null>, []>(async () => null);
+  pickSmallFile.mockReturnValueOnce(new Promise(() => {}));
+  const files = { saveFile: async () => false, pickSmallFile };
+  await open({ device, hub }, "/", { ...files, loadCore: async () => ({ ...core, readOpeners }) });
+  expect(await heading(en["keyFile.check.title"])).toBeOnTheScreen();
+  await press("button", en["keyFile.choose"]);
+  await press("button", en["common.cancel"]);
+  expect(await screen.findByText(en["keyFile.error.dismissed"])).toBeOnTheScreen();
+  await press("button", en["keyFile.choose"]);
+  expect(pickSmallFile).toHaveBeenCalledTimes(2);
+  expect(await screen.findByText(en["keyFile.error.dismissed"])).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["common.cancel"] })).toBeNull();
+  expect(await screen.findByRole("button", { name: en["passkey.words"] })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: en["passkey.save.press"] })).toBeNull();
+  await press("button", en["recovery.later"]);
+  expect(await screen.findByRole("button", { name: HOME })).toBeOnTheScreen();
+  await press("button", "Profile, tab, 4 of 4");
+  await press("button", en["ownProfile.account"]);
+  expect(await screen.findByText(en["account.keyFileSaved"])).toBeOnTheScreen();
+  await press("link", en["keyFile.check.title"]);
+  expect(await heading(en["keyFile.check.title"])).toBeOnTheScreen();
+});
+
 it("offers another passkey only where the one at the hub gives no answer for itself", async () => {
   const place = newPlace();
   const first = await open(place);

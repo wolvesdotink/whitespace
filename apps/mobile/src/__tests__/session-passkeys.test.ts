@@ -4,6 +4,7 @@
 // and sign-in are played here; packages/crypto/test/openers.hub.test.ts runs
 // them against the real hub.
 
+import { waitFor } from "@testing-library/react-native";
 import * as core from "@whitespace/crypto";
 import { type MemoryPasskeys, memoryPasskeys } from "@whitespace/crypto/test-passkeys";
 import type { PasskeyChange } from "../passkeys/passkeys";
@@ -49,8 +50,12 @@ afterEach(() => {
   for (const controller of places.splice(0)) controller.dispose();
 });
 
-async function start(place: Place, extras: Partial<typeof core> = {}): Promise<SessionController> {
-  const { device, hub, passkeys, oneTab, files } = place;
+async function start(
+  place: Place,
+  extras: Partial<typeof core> = {},
+  hasPasskeys = true,
+): Promise<SessionController> {
+  const { device, hub, oneTab, files } = place;
   const provePasskey: typeof core.provePasskey = async (_, { store, passkey }) => {
     passkey.secret.fill(0);
     if (place.proof !== null) return place.proof;
@@ -65,7 +70,7 @@ async function start(place: Place, extras: Partial<typeof core> = {}): Promise<S
     environmentFor(
       device,
       { fetch: hub.fetch, hubRootKey },
-      { ...files, passkeys, oneTab, loadCore },
+      { ...files, ...(hasPasskeys && { passkeys: place.passkeys }), oneTab, loadCore },
     ),
   );
   places.push(controller);
@@ -162,7 +167,7 @@ it("keeps the root key until the next start has seen the passkey open the accoun
   expect(sheets(place)).toEqual([1, 0]);
   expect(list(one)).toBeDefined();
   expect(signedIn(controller)).toMatchObject({
-    ...{ step: "address", phraseDue: true, passkeySaved: true },
+    ...{ step: "address", phraseDue: true, waySaved: "passkey" },
   });
   expect(await holdsKey(place)).toBe(true);
   // So no notice tells the person of the passkey that they made here.
@@ -176,10 +181,10 @@ it("keeps the root key until the next start has seen the passkey open the accoun
   expect(signedIn(next).step).toBe("recovery");
   const again = await opened(next);
   expect(again.at).toEqual(fresh("check"));
-  expect(signedIn(next).passkeySaved).toBe(true);
+  expect(signedIn(next).waySaved).toBe("passkey");
   expect(await press(next, again.setup, "check")).toEqual(fresh("kept"));
   expect(signedIn(next)).toMatchObject({ step: "done", phraseDue: false });
-  expect(signedIn(next).passkeySaved).toBeUndefined();
+  expect(signedIn(next).waySaved).toBeUndefined();
   expect(await holdsKey(place)).toBe(false);
   // Nothing asks any more, and nothing here can make another one.
   expect(next.passkeySetup()).toBeNull();
@@ -278,7 +283,7 @@ describe("a passkey that does not open the account", () => {
       another: true,
     });
     expect(await holdsKey(place)).toBe(true);
-    expect(signedIn(controller).passkeySaved).toBeUndefined();
+    expect(signedIn(controller).waySaved).toBeUndefined();
     // The provider takes this one for its own, although the hub has the other on its list.
     expect((await press(controller, setup, "save")).step).toBe("saved");
     expect(place.passkeys.create).toHaveBeenLastCalledWith(
@@ -715,6 +720,216 @@ function stickOf() {
   };
   return { stick, files };
 }
+
+/** An account past its sign-up that put its way back off, with a stick for a key file. */
+async function settled(hasPasskeys = false) {
+  const { stick, files } = stickOf();
+  const place: Place = { ...newPlace(), files };
+  const begin = (extras: Partial<typeof core> = {}) => start(place, extras, hasPasskeys);
+  const controller = await begin();
+  await controller.create();
+  const { api } = signedIn(controller);
+  // Nothing of the sign-up knows of a key file: without passkeys it shows the words, as ever.
+  if (!hasPasskeys) expect(controller.passkeySetup()).toBeNull();
+  await api.saveProfile({ handle: "quill", display_name: "Quill" });
+  controller.finishOnboarding();
+  if (!hasPasskeys) expect(controller.passkeySetup()).toBeNull();
+  controller.putPhraseOff();
+  controller.finishOnboarding();
+  expect(signedIn(controller).step).toBe("done");
+  const { keyFile } = api.passkeys;
+  const choose = async () => {
+    const chosen = await keyFile?.open();
+    if (!chosen?.ok) throw new Error("no file");
+    return chosen.value;
+  };
+  /** What the settings do up to the hub's answer to the list. */
+  const list = async () => {
+    expect(await keyFile?.save("Whoever has this file has the account.")).toMatchObject({
+      ok: true,
+    });
+    const add = await choose();
+    const signed = await api.passkeys.sign(null, { before: null, add });
+    if (!signed.ok) throw new Error(signed.problem.kind);
+    return api.passkeys.send(signed.value);
+  };
+  return { place, stick, begin, controller, api, choose, list };
+}
+
+describe("a key file as the first way in", () => {
+  it("takes the key off this device once the file opened its copy, and not before", async () => {
+    const { place, controller, api, choose, list } = await settled();
+    expect(await list()).toEqual({ ok: true, value: null });
+    expect(await holdsKey(place)).toBe(true);
+    await api.passkeys.read();
+    expect(signedIn(controller)).toMatchObject({ phraseDue: true, waySaved: "keyFile" });
+
+    place.proof = { ok: false, step: "closed" };
+    expect(await api.passkeys.prove(await choose())).toEqual({
+      ok: false,
+      problem: { kind: "key_file", why: "closed" },
+    });
+    expect(await holdsKey(place)).toBe(true);
+    expect(signedIn(controller).phraseDue).toBe(true);
+
+    place.proof = null;
+    expect(await api.passkeys.prove(await choose())).toEqual({ ok: true, value: null });
+    expect(await holdsKey(place)).toBe(false);
+    expect(signedIn(controller).phraseDue).toBe(false);
+    expect(signedIn(controller).waySaved).toBeUndefined();
+  });
+
+  it.each([
+    ["without passkeys", false],
+    ["with passkeys", true],
+  ])("is asked for at the next start if it opened nothing yet, %s", async (_, hasPasskeys) => {
+    const { place, stick, begin, list } = await settled(hasPasskeys);
+    await list();
+    const next = await begin();
+    expect(signedIn(next).step).toBe("recovery");
+    const { setup, at } = await opened(next);
+    expect(at).toEqual(fresh("file"));
+    const choose = async () => {
+      const chosen = await next.keyFile()?.open();
+      if (chosen === undefined) throw new Error("no files here");
+      return chosen;
+    };
+
+    // A closed dialog, another file and one that opens nothing leave the key
+    // here. Whoever has passkeys can take one instead.
+    const { file } = stick;
+    stick.file = null;
+    const failed = (why: string) => ({
+      ...{ step: "file", problem: { kind: "key_file", why }, another: hasPasskeys },
+    });
+    expect(await setup.file(await choose())).toEqual(failed("dismissed"));
+    stick.file = new TextEncoder().encode("Another file.");
+    expect(await setup.file(await choose())).toEqual(failed("no_key"));
+    stick.file = file;
+    place.proof = { ok: false, step: "closed" };
+    expect(await setup.file(await choose())).toEqual(failed("closed"));
+    expect(await holdsKey(place)).toBe(true);
+    // No sheet asked for a passkey that is not there.
+    expect(sheets(place)).toEqual([0, 0]);
+
+    place.proof = null;
+    expect(await setup.file(await choose())).toEqual(fresh("kept"));
+    expect(await holdsKey(place)).toBe(false);
+  });
+
+  it("gives way to a passkey where the file is lost, and then the passkey is asked for", async () => {
+    const { place, begin, list } = await settled(true);
+    await list();
+    const next = await begin();
+    const { setup } = await opened(next);
+    expect((await press(next, setup, "save")).step).toBe("saved");
+    const read = await core.readOpeners(crypto, settings(place));
+    expect(read.ok && read.openers).toHaveLength(2);
+    expect((await opened(await begin())).at).toEqual(fresh("check"));
+  });
+
+  it("leaves the words where the list cannot be read and there are no passkeys", async () => {
+    const { place, begin, list } = await settled();
+    await list();
+    const next = await begin();
+    place.hub.queue("GET /identity/openers", "lost");
+    expect(await next.passkeySetup()?.read()).toEqual({ ok: true, value: null });
+    expect((await opened(next)).at).toEqual(fresh("file"));
+  });
+
+  it("is done where another tab saw it open the account", async () => {
+    const { place, begin, controller, api, choose, list } = await settled();
+    await list();
+    const other = await begin();
+    expect(await api.passkeys.prove(await choose())).toMatchObject({ ok: true });
+    place.proof = { ok: false, step: "no_root_key" };
+    expect(await signedIn(other).api.passkeys.prove(await choose())).toMatchObject({ ok: true });
+    expect(signedIn(other).phraseDue).toBe(false);
+    // The tab that was first has no key any more to sign another list with.
+    const signed = await api.passkeys.sign(null, { before: null, add: await choose() });
+    expect(signed.ok).toBe(false);
+    expect(signedIn(controller).phraseDue).toBe(false);
+  });
+
+  it.each([
+    ["without passkeys", false, null, "keyFile"],
+    ["with passkeys", true, "passkey", "passkey"],
+  ] as const)(
+    "says only of what this device can check that it is saved, %s",
+    async (_, has, alone, both) => {
+      const { begin } = await settled(has);
+      const rest = { name: "one", madeOn: 0, opened: false, takenOn: null, takenBy: null };
+      const passkey = { ...rest, id: new Uint8Array([1]), credentialId: new Uint8Array([1]) };
+      const file = { ...rest, id: new Uint8Array([2]), credentialId: null };
+      let openers: core.OwnOpener[] = [];
+      const controller = await begin({
+        readOpeners: async (...on) => {
+          const read = await core.readOpeners(...on);
+          return read.ok ? { ...read, openers } : read;
+        },
+      });
+      const said = () => signedIn(controller).waySaved ?? null;
+      const { api } = signedIn(controller);
+      for (const [listed, way] of [
+        [[passkey], alone],
+        [[passkey, file], both],
+        [[file], "keyFile"],
+        // Somebody took the file off, so the reminder has to come back.
+        [[], null],
+      ] as const) {
+        openers = [...listed];
+        await api.passkeys.read();
+        expect(said()).toBe(way);
+        await controller.passkeySetup()?.read();
+        expect(said()).toBe(way);
+        controller.passkeySetup()?.leave();
+      }
+    },
+  );
+
+  it("adds nothing with the key of this device once the list moved on, and never removes with it", async () => {
+    const { place, begin, choose, list } = await settled();
+    await list();
+    const sign = async (controller: SessionController, before: string | null, remove?: string) => {
+      const { passkeys } = signedIn(controller).api;
+      await passkeys.keyFile?.save("Another one.");
+      const change = remove === undefined ? { add: await choose() } : { remove };
+      return passkeys.sign(null, { before, ...change });
+    };
+    const moved = { ok: false, problem: { kind: "passkey", why: "list_changed" } };
+    const read = await core.readOpeners(crypto, settings(place));
+    if (!read.ok) throw new Error(read.step);
+    const [id] = read.openers.map((one) => core.toHex(one.id));
+    const controller = await begin();
+    expect(await sign(controller, null)).toEqual(moved);
+    expect(await sign(controller, read.list)).toMatchObject({ ok: true });
+    expect(await sign(controller, read.list, id)).toMatchObject({ ok: false });
+    // The hub's word that one opened the account changes nothing of the signed list.
+    const later = await begin({
+      readOpeners: async (...on) => {
+        const now = await core.readOpeners(...on);
+        return now.ok
+          ? { ...now, openers: now.openers.map((one) => ({ ...one, opened: true })) }
+          : now;
+      },
+    });
+    expect(await sign(later, read.list)).toEqual(moved);
+  });
+
+  it("follows the record where another tab changed it during the proof", async () => {
+    const { place, begin, list, choose } = await settled();
+    await list();
+    const other = await begin({
+      provePasskey: async () => {
+        const record = await core.readAccountRecord(place.device.store);
+        if (record !== null) await core.forgetRootKey(crypto, place.device.store, record);
+        throw new core.AccountRecordChangedError();
+      },
+    });
+    expect(await signedIn(other).api.passkeys.prove(await choose())).toMatchObject({ ok: false });
+    await waitFor(() => expect(signedIn(other).phraseDue).toBe(false));
+  });
+});
 
 function settings({ device, hub }: Place) {
   const { store } = device;

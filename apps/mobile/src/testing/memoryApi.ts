@@ -200,6 +200,7 @@ type Method = Exclude<
   | "requestPasskey"
   | "signPasskeys"
   | "sendPasskeys"
+  | "provePasskeys"
   | "readEmail"
   | "signEmail"
   | "askEmailCode"
@@ -2123,6 +2124,17 @@ export function memoryApi(
           openers === "add" || file !== null || asked !== undefined
             ? [...all, added]
             : all.filter(({ id }) => openers !== `remove ${id}`);
+        return { ok: true, value: null };
+      },
+      prove: async (file) => {
+        file.secret.fill(0);
+        requests.push(`prove ${file.name}`);
+        const answer = queued<null>("provePasskeys");
+        if (answer !== undefined) return answer;
+        state.holdsRootKey = false;
+        state.passkeys = (state.passkeys ?? []).map((one) =>
+          one.id === file.opener ? { ...one, opened: true } : one,
+        );
         return { ok: true, value: null };
       },
       request: async ({ id }) => {

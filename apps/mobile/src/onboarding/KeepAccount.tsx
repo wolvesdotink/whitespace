@@ -7,7 +7,7 @@ import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useSystemBack } from "../components/systemBack";
-import { useIsAsked } from "../passkeys/useQuestion";
+import { useFileQuestion, useIsAsked } from "../passkeys/useQuestion";
 import type { SessionController } from "../session/controller";
 import type { PasskeySetup, SetupState } from "../session/passkeySetup";
 import type { Problem } from "../session/problems";
@@ -22,6 +22,7 @@ const TEXTS = {
   use: { title: "passkey.use.title", body: "passkey.use.body", press: "passkey.use.press" },
   send: { title: "passkey.send.title", body: "passkey.send.body", press: "common.tryAgain" },
   check: { title: "passkey.check.title", body: "passkey.check.body", press: "passkey.use.press" },
+  file: { title: "keyFile.check.title", body: "keyFile.check.body", press: "keyFile.choose" },
 } as const satisfies Record<Step, Record<"title" | "body" | "press", MessageId>>;
 
 type KeepAccountProps = {
@@ -39,7 +40,8 @@ type KeepAccountProps = {
 /**
  * Gives the account a way back that does not hang on this device: a passkey,
  * or the recovery phrase on paper. Where this device has no passkeys, it is
- * the phrase alone.
+ * the phrase alone. A key file that the settings put on the list and that
+ * opened nothing yet is asked for here too.
  */
 export function KeepAccount(props: KeepAccountProps) {
   const { actions, storageKept, askLater, onLater } = props;
@@ -58,7 +60,7 @@ export function KeepAccount(props: KeepAccountProps) {
           setPressed(false);
           setWords("chosen");
         }}
-        onNameless={() => setWords("alone")}
+        onWordsAlone={() => setWords("alone")}
       />
     );
   }
@@ -82,12 +84,12 @@ function KeepPasskey({
   onLater,
   onDone,
   onWords,
-  onNameless,
+  onWordsAlone,
 }: KeepAccountProps & {
   setup: PasskeySetup;
   onWords: () => void;
-  /** The account has no handle yet to name a passkey by. */
-  onNameless: () => void;
+  /** Only the words are left (`PasskeySetup.read`). */
+  onWordsAlone: () => void;
 }) {
   const intl = useIntl();
   const say = (id: MessageId) => intl.formatMessage({ id });
@@ -95,7 +97,8 @@ function KeepPasskey({
   const [unread, setUnread] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(true);
   // The other ways stay open while the system asks, and taking one ends the question.
-  const isAsked = useIsAsked(setup.question);
+  const file = useFileQuestion(actions.keyFile());
+  const isAsked = useIsAsked(setup.question) || file.isAsked;
   const isOff = busy && !isAsked;
   const running = useRef(false);
   const { confirming, ask, cancel, trigger } = useConfirmation(at?.step);
@@ -140,7 +143,7 @@ function KeepPasskey({
       return null;
     }
     if (found.value === null) {
-      onNameless();
+      onWordsAlone();
       return null;
     }
     if (!press || found.value.step !== "save") return found.value;
@@ -154,9 +157,13 @@ function KeepPasskey({
     return () => setup.leave();
   }, []);
 
+  const press = async (step: Step) =>
+    step === "file" ? setup.file(await file.choose()) : setup.press(step);
   const later = () => {
-    setup.question.close();
-    if (askLater && at?.step !== "check") ask();
+    setup.question?.close();
+    file.close();
+    // The hub has what the check asks for, so nothing is at risk.
+    if (askLater && at?.step !== "check" && at?.step !== "file") ask();
     else onLater();
   };
   const leave = useSystemBack(() => {
@@ -185,9 +192,11 @@ function KeepPasskey({
               onPress={later}
               disabled={isOff}
             />
+            {/* Some browsers never say that somebody closed the dialog. */}
+            {file.isAsked && <PillButton label={say("common.cancel")} onPress={file.close} />}
             {at?.another && (
               <PillButton
-                label={say("passkey.another")}
+                label={say(at.step === "file" ? "passkey.save.press" : "passkey.another")}
                 onPress={() => void go(() => setup.press("save"))}
                 disabled={busy}
               />
@@ -197,7 +206,7 @@ function KeepPasskey({
                 ref={main}
                 variant="primary"
                 label={say(busy ? "passkey.busy" : (text?.press ?? "common.tryAgain"))}
-                onPress={() => void go(() => (at === null ? read(false) : setup.press(at.step)))}
+                onPress={() => void go(() => (at === null ? read(false) : press(at.step)))}
                 disabled={busy}
               />
             )}

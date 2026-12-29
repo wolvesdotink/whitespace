@@ -53,6 +53,8 @@ export function KeyAway({ api, leave }: { api: AccountApi; leave: () => void }) 
     void passkeys.refresh();
   }, [passkeys]);
 
+  // Only what the key on this device puts on the list opens the account.
+  const isFirst = meta?.holdsRootKey === true && items.length === 0;
   const away = items.filter(({ id }) => ticked.includes(id));
   const untried = away.filter(({ opened }) => !opened);
   const untriedPasskeys = untried.filter(({ credentialId }) => credentialId !== null);
@@ -81,81 +83,81 @@ export function KeyAway({ api, leave }: { api: AccountApi; leave: () => void }) 
         </Text>
         <List items={costs.map(say)} />
       </Panel>
-      {meta?.holdsRootKey === true && items.length === 0 ? (
+      {isFirst ? (
         <Panel gap="md">
           <Text>{say("away.first")}</Text>
           <PillButton label={say("account.keep")} {...linkTo("/recovery-phrase")} />
         </Panel>
       ) : (
-        <>
-          <Panel gap="md">
-            <Text variant="title" level={2}>
-              {say("away.twoTitle")}
-            </Text>
-            <Text>{say("away.twoBody")}</Text>
-            {items.length > 0 && <Text>{say("away.tick")}</Text>}
-            <PagedEntries list={passkeys} words={WORDS} testID="key-away">
-              {({ id, name, madeAt, opened }) => (
-                <Checkbox
-                  testID="away-key"
-                  label={intl.formatMessage(
-                    { id: "replace.passkey" },
-                    { name: nameOf(name), date: dayOf(intl, madeAt) },
-                  )}
-                  {...(!opened && { hint: say("replace.passkeyUnused") })}
-                  checked={ticked.includes(id)}
-                  onChange={(on) =>
-                    setTicked(on ? [...ticked, id] : ticked.filter((one) => one !== id))
-                  }
-                  disabled={busy}
-                />
-              )}
-            </PagedEntries>
-            {untried.length > 0 && <Text>{say("away.tryBody")}</Text>}
-            {problem !== null && !busy && <ProblemNotice problem={problem} />}
-            {untried.length > untriedPasskeys.length && (
-              <PillButton
-                label={say("away.tryFile")}
-                onPress={() => void tryOne(file.choose, "away.fileOpens")}
-                disabled={busy}
-              />
-            )}
-            {/* Some browsers never say that somebody closed the dialog. */}
-            {file.isAsked && <PillButton label={say("common.cancel")} onPress={file.close} />}
-            {untriedPasskeys.length > 0 && api.passkeys.offered && (
-              <PillButton
-                label={say(sheet.isAsked ? "passkey.busy" : "away.tryPasskey")}
-                onPress={() =>
-                  void tryOne(
-                    () => sheet.ask(() => api.passkeys.use(untriedPasskeys)),
-                    "passkeys.opens",
-                  )
+        <Panel gap="md">
+          <Text variant="title" level={2}>
+            {say("away.twoTitle")}
+          </Text>
+          <Text>{say("away.twoBody")}</Text>
+          {items.length > 0 && <Text>{say("away.tick")}</Text>}
+          <PagedEntries list={passkeys} words={WORDS} testID="key-away">
+            {({ id, name, madeAt, opened }) => (
+              <Checkbox
+                testID="away-key"
+                label={intl.formatMessage(
+                  { id: "replace.passkey" },
+                  { name: nameOf(name), date: dayOf(intl, madeAt) },
+                )}
+                {...(!opened && { hint: say("replace.passkeyUnused") })}
+                checked={ticked.includes(id)}
+                onChange={(on) =>
+                  setTicked(on ? [...ticked, id] : ticked.filter((one) => one !== id))
                 }
                 disabled={busy}
               />
             )}
-          </Panel>
-          {meta !== undefined && <AddKeyFile api={api} />}
-          <Panel gap="md">
-            <Text variant="title" level={2}>
-              {say("away.newTitle")}
-            </Text>
-            {isReady ? (
-              <>
-                <Text>
-                  {intl.formatMessage(
-                    { id: "away.newBody" },
-                    { names: intl.formatList(away.map(({ name }) => nameOf(name))) },
-                  )}
-                </Text>
-                <Text>{say("away.newWhy")}</Text>
-                <PillButton label={say("replace.title")} {...linkTo(REPLACE_PATH)} />
-              </>
-            ) : (
-              <Text>{say("away.newNotYet")}</Text>
-            )}
-          </Panel>
-        </>
+          </PagedEntries>
+          {untried.length > 0 && <Text>{say("away.tryBody")}</Text>}
+          {problem !== null && !busy && <ProblemNotice problem={problem} />}
+          {untried.length > untriedPasskeys.length && (
+            <PillButton
+              label={say("away.tryFile")}
+              onPress={() => void tryOne(file.choose, "away.fileOpens")}
+              disabled={busy}
+            />
+          )}
+          {/* Some browsers never say that somebody closed the dialog. */}
+          {file.isAsked && <PillButton label={say("common.cancel")} onPress={file.close} />}
+          {untriedPasskeys.length > 0 && api.passkeys.offered && (
+            <PillButton
+              label={say(sheet.isAsked ? "passkey.busy" : "away.tryPasskey")}
+              onPress={() =>
+                void tryOne(
+                  () => sheet.ask(() => api.passkeys.use(untriedPasskeys)),
+                  "passkeys.opens",
+                )
+              }
+              disabled={busy}
+            />
+          )}
+        </Panel>
+      )}
+      <AddKeyFile api={api} />
+      {!isFirst && (
+        <Panel gap="md">
+          <Text variant="title" level={2}>
+            {say("away.newTitle")}
+          </Text>
+          {isReady ? (
+            <>
+              <Text>
+                {intl.formatMessage(
+                  { id: "away.newBody" },
+                  { names: intl.formatList(away.map(({ name }) => nameOf(name))) },
+                )}
+              </Text>
+              <Text>{say("away.newWhy")}</Text>
+              <PillButton label={say("replace.title")} {...linkTo(REPLACE_PATH)} />
+            </>
+          ) : (
+            <Text>{say("away.newNotYet")}</Text>
+          )}
+        </Panel>
       )}
       {comesBack !== "no" && (
         <Panel gap="md">

@@ -14,6 +14,7 @@ import {
   newProfile,
   openApp,
   openProfile,
+  putPhraseOff,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
@@ -29,12 +30,9 @@ async function choose(page: Page, id: Parameters<typeof text>[0], path: string) 
   await (await dialog).setFiles(path);
 }
 
-test("a key file signs in a browser that knows nothing, until another one removes it", async ({
-  page,
-  newContext,
-  shoot,
-}) => {
-  const check = async (on: Page, name: string) => {
+/** Looks at a page in both widths, and walks it. */
+const checks =
+  (shoot: (on: Page, name: string) => Promise<unknown>) => async (on: Page, name: string) => {
     await expectNoHorizontalOverflow(on, name);
     await shoot(on, name);
     const size = on.viewportSize();
@@ -46,6 +44,63 @@ test("a key file signs in a browser that knows nothing, until another one remove
     await walkScreen(on, name);
     await expectAccessible(on, name);
   };
+
+test("a key file is the first way into an account, also where the app ended before the file was tried", async ({
+  page,
+  newContext,
+  shoot,
+}) => {
+  const check = checks(shoot);
+  const profile = newProfile();
+  await openApp(page);
+  await createAccount(page);
+  await chooseProfile(page, profile);
+  await putPhraseOff(page);
+  await expectTabs(page);
+  await openApp(page, "/passkeys");
+  // The check at each start leaves the words where nothing is on the list.
+  await putPhraseOff(page);
+  await check(page, "first key file offered");
+  const saved = page.waitForEvent("download");
+  await press(page, "keyFile.make");
+  const path = await (await saved).path();
+  await choose(page, "keyFile.choose", path);
+  await expect(page.getByText(text("keyFile.connectFirstBody"))).toBeVisible();
+  await check(page, "first key file to add");
+
+  // The hub takes the list and never hears that the file opened the account.
+  const opened = "**/identity/openers/opened";
+  await page.route(opened, (route) => route.abort("connectionreset"));
+  await press(page, "keyFile.connect");
+  await expect(page.getByTestId("passkey")).toHaveCount(1);
+  await expect(page.getByText(text("problem.unreachable"))).toBeVisible();
+  await check(page, "first key file not tried");
+  await page.unroute(opened);
+  await openApp(page);
+  const heading = page.getByRole("heading", { name: text("keyFile.check.title") });
+  await expect(heading).toBeVisible();
+  await check(page, "key file asked for at the start");
+  await choose(page, "keyFile.choose", path);
+  await expectTabs(page);
+
+  // The browser holds no key any more, so it asks for nothing and shows no words.
+  await openApp(page, "/account");
+  await expect(page.getByText(text("account.phraseKept"))).toBeVisible();
+  const other = await (await newContext()).newPage();
+  await openApp(other);
+  await other.getByRole("link", { name: text("welcome.signIn") }).click();
+  await choose(other, "keyFile.signIn", path);
+  await expectTabs(other);
+  await openProfile(other);
+  await expectProfileHeader(other, profile);
+});
+
+test("a key file signs in a browser that knows nothing, until another one removes it", async ({
+  page,
+  newContext,
+  shoot,
+}) => {
+  const check = checks(shoot);
   const profile = newProfile();
   await openApp(page);
   await createAccount(page);
