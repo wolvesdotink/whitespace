@@ -41,6 +41,7 @@ crates/       Rust library crates
   ws-fetch    HTTPS to addresses that strangers name: the guarded fetcher, the process that confines it, the hub's check of a storage node, a node's client for its hub, the push to a browser's push service, and the clients for Apple's and Google's
   ws-web-push Wakes a browser through its maker's push service
   ws-phone-push Wakes the phone app through the push services of Apple and Google
+  ws-mail     Hands the hub's emails to a mail provider over SMTP, encrypted or not at all
   ws-reviewer-http Asks a language model for the review of a comment
   ws-transcode-http What the hub and the service that converts videos say to each other
   ws-shield   Asks a list of known pictures of child abuse about the fingerprint of a picture
@@ -352,6 +353,11 @@ Both processes read their settings from environment variables:
 | `WS_REVIEWER_MODEL` | required with `WS_REVIEWER_URL` | ws-worker | The model's name, as the server knows it |
 | `WS_REVIEWER_TOKEN` | unset | ws-worker | Optional bearer token the model server asks for. Never shown in messages or logs |
 | `WS_REVIEWER_CONCURRENCY` | `10` | ws-worker | How many reviews one worker asks the model server for at once, 1 to 10. A server without a GPU should start at 1: a review that takes longer than 30 seconds, waiting for its turn included, has failed |
+| `WS_MAIL_HOST` | none | ws-worker | The server of the mail provider that takes the hub's emails, such as `mail.example.org`. Without any `WS_MAIL_` setting the hub sends none. With one of them, every other without a default has to be there, or the worker does not start (see [`ws-mail`](crates/ws-mail/README.md)) |
+| `WS_MAIL_PORT` | `587` | ws-worker | Its port, one that starts in the clear and takes `STARTTLS`. The worker refuses 25 and 465: the first is for mail between providers, and on the second TLS comes first |
+| `WS_MAIL_USER` | required with `WS_MAIL_HOST` | ws-worker | The name with which the hub signs in to the provider |
+| `WS_MAIL_PASSWORD` | required with `WS_MAIL_HOST` | ws-worker | The password for it. A secret |
+| `WS_MAIL_FROM` | required with `WS_MAIL_HOST` | ws-worker | The address the hub's emails come from, without a name. Mails that cannot be delivered come back to it |
 | `WS_REPORTER_CONTACT_DAYS` | `184` | ws-worker | How many days the name and email address in a report of illegal content stay after the last decision about it, 184 to 3650. They stay longer while a complaint is open. State the number in the privacy statement (see [What the operator must write](docs/legal-texts.md)) |
 
 ### Changing the franking key

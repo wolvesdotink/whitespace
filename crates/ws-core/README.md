@@ -23,6 +23,7 @@ A module that needs another module's records takes a trait from this crate, impl
 | `PublishedComments` | The comments module |
 | `HubDirectory` | The directory module |
 | `CommentReviewer` | The reviewer binary or service |
+| `MailSender` | `ws-mail`, in a worker with `WS_MAIL_HOST` |
 | `HubRecordSigner`, `DerivationSigner` | The hub binary (holds the media key) |
 | `MessageTagger` | The hub binary (holds the franking keys) |
 | `MessageChecker` | The hub binary (holds the franking keys) |

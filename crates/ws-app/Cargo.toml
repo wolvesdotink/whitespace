@@ -35,6 +35,7 @@ ws-projects.workspace = true
 ws-collaborations.workspace = true
 ws-reviewer-http.workspace = true
 ws-web-push.workspace = true
+ws-mail.workspace = true
 ws-phone-push.workspace = true
 ws-stripe.workspace = true
 tracing.workspace = true

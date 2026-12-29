@@ -4,9 +4,9 @@
 //!
 //! It reads the shared settings from `ws_app::config::CommonConfig`, the
 //! comment reviewer's and the push senders' from
-//! `ws_app::config::comment_reviewer` and `PushSenders`, how long a
-//! reporter's contact data stays from `contact_retention`, the operator's
-//! legal texts from `ws_app::legal`, the payment provider from
+//! `ws_app::config::comment_reviewer` and `PushSenders`, who carries the
+//! hub's emails from `mail_sender`, how long a reporter's contact data
+//! stays from `contact_retention`, the operator's legal texts from `ws_app::legal`, the payment provider from
 //! `ws_app::payments`, which closed parts of the product are open from
 //! `ws_app::open_parts`, and nothing else. At
 //! startup it migrates the database, like the API server (see the `ws_app`
@@ -51,11 +51,12 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use tracing::{error, info, warn};
-use ws_app::config::{CommonConfig, ContactRetention, PushSenders, Vars};
+use ws_app::config::{CommonConfig, ConfigError, ContactRetention, PushSenders, Vars};
 use ws_app::legal::LegalTexts;
 use ws_app::open_parts::OpenParts;
 use ws_app::payments::Payments;
 use ws_core::{Dispatcher, DispatcherConfig, Task, TaskExit, loggable_database_error};
+use ws_mail::Smtp;
 use ws_reviewer_http::HttpReviewer;
 
 /// How long the pool may take to close after the dispatcher stopped.
@@ -73,23 +74,15 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let vars = Vars::from_process();
-    let read = CommonConfig::from_vars(&vars).and_then(|config| {
-        let reviewer = ws_app::config::comment_reviewer(&vars)?;
-        let contacts = ws_app::config::contact_retention(&vars)?;
-        let texts = LegalTexts::from_vars(&vars)?;
-        let push = PushSenders::from_vars(&vars)?;
-        let payments = Payments::from_vars(&vars, texts.as_ref())?;
-        let parts = OpenParts::from_vars(&vars, &payments)?;
-        Ok((config, reviewer, push, contacts, texts, payments, parts))
-    });
-    let (config, reviewer, push, contacts, texts, payments, parts) = match read {
-        Ok(read) => read,
+    let settings = match Settings::from_vars(&vars) {
+        Ok(settings) => settings,
         Err(err) => {
             eprintln!("ws-worker: invalid configuration: {err}");
             return ExitCode::FAILURE;
         }
     };
-    if let Err(err) = ws_app::init_logging(config.log_format, &config.log_filter) {
+    if let Err(err) = ws_app::init_logging(settings.config.log_format, &settings.config.log_filter)
+    {
         eprintln!("ws-worker: cannot set up logging: {err}");
         return ExitCode::FAILURE;
     }
@@ -100,9 +93,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(
-        config, reviewer, push, contacts, texts, payments, parts,
-    )) {
+    match runtime.block_on(run(settings)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "ws-worker failed");
@@ -111,15 +102,46 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(
+/// Everything the worker reads from its environment.
+struct Settings {
     config: CommonConfig,
     reviewer: Option<HttpReviewer>,
     push: PushSenders,
+    mail: Option<Smtp>,
     contacts: ContactRetention,
     texts: Option<LegalTexts>,
     payments: Payments,
     parts: OpenParts,
-) -> Result<(), Box<dyn std::error::Error>> {
+}
+
+impl Settings {
+    fn from_vars(vars: &Vars<'_>) -> Result<Self, ConfigError> {
+        let texts = LegalTexts::from_vars(vars)?;
+        let payments = Payments::from_vars(vars, texts.as_ref())?;
+        Ok(Self {
+            config: CommonConfig::from_vars(vars)?,
+            reviewer: ws_app::config::comment_reviewer(vars)?,
+            push: PushSenders::from_vars(vars)?,
+            mail: ws_app::config::mail_sender(vars)?,
+            contacts: ws_app::config::contact_retention(vars)?,
+            parts: OpenParts::from_vars(vars, &payments)?,
+            texts,
+            payments,
+        })
+    }
+}
+
+async fn run(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
+    let Settings {
+        config,
+        reviewer,
+        push,
+        mail,
+        contacts,
+        texts,
+        payments,
+        parts,
+    } = settings;
     let shutdown = ws_app::listen_for_shutdown()?;
     let registry = ws_app::registry()?;
     let connected = tokio::select! {
@@ -157,6 +179,10 @@ async fn run(
         let mut state = ws_app::worker_state(pool.clone(), texts).with_extension(contacts);
         if let Some(reviewer) = reviewer {
             state = state.with_comment_reviewer(reviewer);
+        }
+        info!(on = mail.is_some(), "whether this hub can send emails");
+        if let Some(mail) = mail {
+            state = state.with_mail_sender(mail);
         }
         state = parts.install(payments.install(push.install(state)));
         let dispatcher = Dispatcher::new(state.clone(), &registry, dispatcher_config)?;

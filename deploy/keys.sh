@@ -14,9 +14,9 @@
 #                                     the texts in <folder>/legal-texts, and
 #                                     takes apple.p8, google.json,
 #                                     reviewer.token, shield.password,
-#                                     orders.password, hetzner.token and
-#                                     franking.retired, a key on each line,
-#                                     from <folder>/secrets
+#                                     orders.password, mail.password,
+#                                     hetzner.token and franking.retired, a
+#                                     key on each line, from <folder>/secrets
 #
 # Running `certify` and `pack` again is the renewal. WS_ROOTKEY names the
 # tool; by default it is the release's.
@@ -64,7 +64,7 @@ pack)
   for name in ${DATABASE_URL+DATABASE_URL} "${!WS_@}" "${!ORDERS_@}"; do
     case $name in
     # Both servers get the site file.
-    DATABASE_URL | WS_HUB_*_SEED | WS_HUB_*FRANKING_KEY* | WS_WEB_PUSH_KEY | WS_APPLE_PUSH_KEY | WS_GOOGLE_PUSH_SERVICE_ACCOUNT | WS_REVIEWER_TOKEN | WS_STRIPE_KEY | WS_STRIPE_WEBHOOK_SECRETS | WS_SHIELD_PASSWORD | ORDERS_PASSWORD | WS_OPS_HETZNER_TOKEN*)
+    DATABASE_URL | WS_HUB_*_SEED | WS_HUB_*FRANKING_KEY* | WS_WEB_PUSH_KEY | WS_APPLE_PUSH_KEY | WS_GOOGLE_PUSH_SERVICE_ACCOUNT | WS_REVIEWER_TOKEN | WS_STRIPE_KEY | WS_STRIPE_WEBHOOK_SECRETS | WS_SHIELD_PASSWORD | WS_MAIL_PASSWORD | ORDERS_PASSWORD | WS_OPS_HETZNER_TOKEN*)
       stop "$name is a secret and does not belong in the site file: see docs/deploy.md" ;;
     esac
   done
@@ -129,6 +129,16 @@ pack)
   else
     echo "off: the list of known pictures of child abuse. $dir/secrets/shield.password is missing or empty"
   fi
+  mail=
+  if has mail.password; then
+    : "${WS_MAIL_HOST:?is not in the site file}" "${WS_MAIL_USER:?is not in the site file}" \
+      "${WS_MAIL_FROM:?is not in the site file}"
+    mail="$(settings ^WS_MAIL_)"$'\n'"WS_MAIL_PASSWORD=\"$(secret mail.password | sed 's/[\\"]/\\&/g')\""
+  elif [ -n "$(settings ^WS_MAIL_)" ]; then
+    stop "the site file has WS_MAIL settings, and $dir/secrets/mail.password is missing or empty"
+  else
+    echo "off: emails of the hub. $dir/secrets/mail.password is missing or empty"
+  fi
   # A file for curl, so that the password is in no list of processes. Empty, it
   # switches off what an earlier one switched on.
   orders=
@@ -179,7 +189,7 @@ WS_STORAGE_DIR=/srv/whitespace/files
 WS_STORAGE_PROVIDER_ID=$provider_id
 WS_STORAGE_BASE_URL=https://$HUB_HOST/hosted-storage
 WS_HUB_RETIRED_FRANKING_KEYS=$(! has franking.retired || grep . "$dir/secrets/franking.retired" | paste -sd,)
-$(settings ^WS_ | grep -vE '^WS_(OPS|REVIEWER|WEB_PUSH)_' || true)
+$(settings ^WS_ | grep -vE '^WS_(MAIL|OPS|REVIEWER|WEB_PUSH)_' || true)
 $push
 $pay
 $shield
@@ -191,6 +201,7 @@ $database_url
 WS_API_LEGAL_TEXTS_DIR=/etc/whitespace/legal-texts
 $(settings '^WS_(APPLE_PUSH|DATABASE|LOG|OPEN|PAYMENTS|REPORTER|STRIPE)_')
 $reviewer
+$mail
 $push
 $pay
 EOF
