@@ -213,8 +213,10 @@ export {
   type MessagesOptions,
   type Question,
   type Replaces,
+  type SentWords,
   type StartResult,
   type StoryRef,
+  type Unsent,
 } from "./messages.ts";
 export {
   endPasskeyRequest,

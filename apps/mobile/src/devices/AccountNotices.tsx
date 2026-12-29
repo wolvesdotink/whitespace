@@ -70,6 +70,7 @@ export function AccountNotices({
     takeover: takeoverStore,
     address,
     kept,
+    conversations,
     newNotifications,
   } = storesFor(api);
   const cutOff = useSnapshot(kept).length > 0;
@@ -157,15 +158,29 @@ export function AccountNotices({
     // The directory's answer verified, so it needs no list of the devices.
     if (recoveredAt !== null) {
       kept.block(true);
+      void conversations.block(true);
       onStopped({ kind: "recovered", at: recoveredAt, reads });
       return;
     }
     // What it was last holds until the next answer.
     if (loading) return;
-    kept.block(ended || pausedUntil !== null);
+    const blocked = ended || pausedUntil !== null;
+    kept.block(blocked);
+    void conversations.block(blocked);
     if (ended) onStopped({ kind: "ended", replaced });
     else onStopped(pausedUntil === null ? null : { kind: "paused", until: pausedUntil, replaces });
-  }, [kept, onStopped, loading, pausedUntil, ended, replaced, recoveredAt, reads, replaces]);
+  }, [
+    conversations,
+    kept,
+    onStopped,
+    loading,
+    pausedUntil,
+    ended,
+    replaced,
+    recoveredAt,
+    reads,
+    replaces,
+  ]);
   useEffect(() => () => onStopped(null), [onStopped]);
 
   useEffect(() => {

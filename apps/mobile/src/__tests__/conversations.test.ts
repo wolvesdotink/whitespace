@@ -7,14 +7,17 @@ import type {
   Group,
   GroupResult,
   MessageLine,
+  Messages,
   StartResult,
+  Unsent,
 } from "@whitespace/crypto";
 import { png } from "@whitespace/crypto/test-png";
-import { type Chat, ConversationStore, chatsOf, shownText } from "../messages/store";
-import { manualClock } from "../testing/manualClock";
+import { answerTo, type Chat, ConversationStore, chatsOf, shownText } from "../messages/store";
+import { flush, manualClock } from "../testing/manualClock";
 import { memoryApi } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { noMessages } from "../testing/noMessages";
+import { turnApp } from "../testing/screens";
 
 const ADA = "a".repeat(32);
 const BEN = "b".repeat(32);
@@ -42,6 +45,12 @@ const line = (at: number, text: string): MessageLine => ({
   state: "received",
 });
 
+/** An answer of the hub that refuses with this code. */
+function refusal(code: string): ApiProblem {
+  const members = { type: "about:blank", title: null, detail: null, instance: null, pointer: null };
+  return new ApiProblem(403, { ...members, code, block: null, objects: null }, {}, new Headers());
+}
+
 /** A store over `Messages` that hold `all` with their lines, and count the calls of `sync`. */
 function opened(
   all: Conversation[],
@@ -63,7 +72,7 @@ function opened(
     photos,
     holdsMessages: async () => true,
   };
-  const store = new ConversationStore(api, async () => new Map(), clock.after);
+  const store = new ConversationStore(api, async () => new Map(), clock);
   return { store, messages, openMessages, advance, pending };
 }
 
@@ -367,12 +376,222 @@ it("starts again with one person in the place of what this device lost, unless o
   expect(await store.start(ADA)).toEqual({ kind: "unreachable" });
   expect(start).not.toHaveBeenCalled();
   // The hub does not know it any more after this account ended it, as a backup does not say.
-  const members = { type: "about:blank", title: null, detail: null, instance: null, pointer: null };
-  const code = { ...members, code: "not_a_member", block: null, objects: null };
-  const deleted = new ApiProblem(403, code, {}, new Headers());
+  const deleted = refusal("not_a_member");
   for (const [i, error] of (["account_left", deleted] as const).entries()) {
     replace.mockResolvedValueOnce({ ok: false, error, accounts: [] });
     expect(await store.start(ADA)).toBeNull();
     expect(start).toHaveBeenCalledTimes(i + 1);
   }
+});
+
+describe("what somebody began to write", () => {
+  const DAY = 86_400;
+  const NOW = 1_800_000_000;
+
+  /** The conversations of a device, whose store each `run` of the app reads anew. */
+  function device(all = [conversation("1")]) {
+    let disk: Unsent = {};
+    let at = NOW;
+    return {
+      kept: () => Object.fromEntries(Object.entries(disk).map(([name, { text }]) => [name, text])),
+      /** The time at which the next words get there. */
+      setTime: (time: number) => (at = time),
+      /** `opens`: whether it opens the messages at once. */
+      async run(opens = true) {
+        const made = opened(all);
+        const messages = Object.assign(made.messages, {
+          unsent: async () => disk,
+          keepUnsent: jest.fn<Promise<void>, Parameters<Messages["keepUnsent"]>>(async (words) => {
+            const next = { ...disk };
+            for (const [name, text] of words(disk)) {
+              if (text === "") delete next[name];
+              else next[name] = { text, at };
+            }
+            disk = next;
+          }),
+          send: async (...[, , , words]: Parameters<Messages["send"]>): Promise<number | null> => {
+            const { [words?.name ?? ""]: _, ...others } = disk;
+            disk = others;
+            words?.onWritten();
+            return 1;
+          },
+        });
+        if (opens) await made.store.look();
+        return { ...made, messages };
+      },
+    };
+  }
+  const leave = () => turnApp("background");
+
+  it("is there at the next start, once they rest or leave the app, and asks before it is kept", async () => {
+    const { run } = device();
+    const first = await run();
+    first.store.write(ADA, "I beg");
+    first.store.write(ADA, "I began");
+    expect(first.store.isUnkept()).toBe(true);
+    await first.advance(1_999);
+    expect(first.messages.keepUnsent).not.toHaveBeenCalled();
+    await first.advance(1);
+    expect(first.store.isUnkept()).toBe(false);
+    first.store.write(BEN, "Dear Ben");
+    await leave();
+
+    const { store } = await run();
+    expect([store.draftOf(ADA), store.draftOf(BEN)]).toEqual(["I began", "Dear Ben"]);
+    store.write(ADA, "");
+    await flush();
+    expect((await run()).store.draftOf(ADA)).toBe("");
+  });
+
+  it("stays unsent until the message is written down, and is never both", async () => {
+    const { kept, run } = device();
+    const { store, messages } = await run();
+    const { send } = messages;
+    let goOn = () => {};
+    messages.send = (...all) =>
+      new Promise((resolve) => {
+        goOn = () => resolve(send(...all));
+      });
+    store.write(ADA, "Are you there?");
+    const sent = store.send("1", ADA, store.draftOf(ADA));
+    expect(store.draftOf(ADA)).toBe("");
+    store.write(ADA, "Ben");
+    await leave();
+    expect(kept()).toEqual({ [ADA]: "Are you there?\nBen" });
+    goOn();
+    expect(await sent).toBeNull();
+    await leave();
+    expect(kept()).toEqual({ [ADA]: "Ben" });
+
+    messages.send = async () => null;
+    store.write(ADA, "Too late.");
+    const late = store.send("1", ADA, store.draftOf(ADA));
+    store.write(ADA, "Ben");
+    expect(await late).toBe("over");
+    expect(store.draftOf(ADA)).toBe("Too late.\nBen");
+  });
+
+  it("leaves the field of another tab once it is sent, unless that tab changed it", async () => {
+    const { run } = device();
+    const one = await run();
+    one.store.write(ADA, "To Ada");
+    one.store.write(BEN, "To Ben");
+    await leave();
+    const other = await run();
+    other.store.write(BEN, "To Ben too");
+    await one.store.send("1", ADA, "To Ada");
+    await one.store.send("1", BEN, "To Ben");
+    await other.store.look();
+    expect([other.store.draftOf(ADA), other.store.draftOf(BEN)]).toEqual(["", "To Ben too"]);
+  });
+
+  it("is not on the disk of a blocked device, also from the run before, until the block is lifted", async () => {
+    const { kept, run } = device();
+    const first = await run();
+    first.store.write(ADA, "I began");
+    await leave();
+    first.store.stopKeeping();
+    const { store } = await run(false);
+    await store.block(true);
+    expect(kept()).toEqual({});
+    await store.block(false);
+    expect(kept()).toEqual({ [ADA]: "I began" });
+  });
+
+  it("is on the disk of a blocked device from no tab, and stays in the field of each", async () => {
+    const { kept, run } = device();
+    const one = await run();
+    const other = await run();
+    other.store.write(BEN, "To Ben");
+    await leave();
+    expect(kept()).toEqual({ [BEN]: "To Ben" });
+    await one.store.block(true);
+    expect(kept()).toEqual({});
+    // The other tab only knows it from the hub, and its list of devices comes later.
+    Object.assign(other.messages, { sync: async () => refusal("device_paused") });
+    await other.store.look();
+    expect(other.store.draftOf(BEN)).toBe("To Ben");
+  });
+
+  it("makes the browser ask again for what was written while a message was on its way", async () => {
+    const { run } = device();
+    const { store, messages } = await run();
+    const { send, keepUnsent } = messages;
+    let writeLine = () => {};
+    let answer = () => {};
+    messages.send = async (...all) => {
+      await new Promise<void>((resolve) => {
+        writeLine = resolve;
+      });
+      const line = await send(...all);
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      return line;
+    };
+    // What `UnloadGuard` draws: it looks again only once it hears of a change.
+    let asks = store.isUnkept();
+    store.subscribe(() => {
+      asks = store.isUnkept();
+    });
+    store.write(ADA, "Hello");
+    const sent = store.send("1", ADA, "Hello");
+    store.write(ADA, "World");
+    await leave();
+    expect(asks).toBe(false);
+    Object.assign(messages, { keepUnsent: () => new Promise(() => {}) });
+    // The line is on the disk, and the hub has not answered yet.
+    writeLine();
+    await flush();
+    expect(asks).toBe(true);
+    messages.keepUnsent = keepUnsent;
+    answer();
+    await sent;
+  });
+
+  it("stays with the newer of two groups when the older one ends, and goes with the last", async () => {
+    const group: Group = { founder: BEN, name: "Choir", full: false };
+    const old = { ...conversation("1"), with: null, group } as const;
+    const next = { ...old, id: "2", replaces: { id: "1", without: null } };
+    const { kept, run } = device([old, next]);
+    const { store, messages } = await run();
+    store.write("2", "I began");
+    await leave();
+    messages.before = (id: string) => (id === "2" ? ["1"] : []);
+    messages.conversations = [{ ...old, state: "ended" }, next];
+    await store.look();
+    expect(store.draftOf("2")).toBe("I began");
+    // The hub said that the group is over while a message was on its way there.
+    messages.send = async () => {
+      messages.conversations = [old, next].map((one) => ({ ...one, state: "ended" }));
+      return null;
+    };
+    expect(await store.send("2", "2", "I began")).toBe("over");
+    await flush();
+    expect(kept()).toEqual({});
+  });
+
+  it("goes with a conversation that the person ends, a group that is over and a story that ended", async () => {
+    const group: Group = { founder: BEN, name: "Choir", full: false };
+    const choir = { ...conversation("2"), with: null, group } as const;
+    const { kept, run, setTime } = device([conversation("1"), choir]);
+    const { store, messages } = await run();
+    for (const name of [ADA, BEN, "2"]) store.write(name, "I began");
+    setTime(NOW - DAY + 60);
+    store.write(answerTo("01"), "Nice.");
+    await leave();
+    setTime(NOW - DAY - 60);
+    store.write(answerTo("02"), "Nice.");
+    await leave();
+    expect(Object.keys(kept())).toHaveLength(5);
+
+    messages.end = async () => {
+      messages.conversations = [conversation("1", { state: "left" }), { ...choir, state: "ended" }];
+    };
+    await store.end("1");
+    await flush();
+    await run();
+    await flush();
+    expect(kept()).toEqual({ [BEN]: "I began", [answerTo("01")]: "Nice." });
+  });
 });

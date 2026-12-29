@@ -482,10 +482,9 @@ function Writer({
   const intl = useIntl();
   const { busy, failed, run } = useAction();
   const field = useRef<FocusTarget>(null);
-  // The field guards what stands in it itself.
+  // The field guards its photo itself.
   const away = open === null || ending.confirming;
-  const began = store.draftOf(account).trim() !== "" || store.photoOf(account) !== null;
-  useUnloadGuard(!blocked && away && began);
+  useUnloadGuard(!blocked && away && store.photoOf(account) !== null);
   const start = useRef<FocusTarget>(null);
   // The button or the field that had the focus is gone.
   const was = useRef(open);

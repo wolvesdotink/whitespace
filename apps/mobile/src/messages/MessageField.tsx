@@ -14,7 +14,6 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { commentRoomOf } from "../compose/rules";
 import { useUnloadGuard } from "../compose/UnloadGuard";
 import { useOneAtATime } from "../passkeys/useQuestion";
-import { constructText } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import type { ConversationStore } from "./store";
 
@@ -35,8 +34,9 @@ export function useAction() {
 
 /**
  * The field of a message with its button. What stands in it stays in `store`
- * under the name `draft`. `send` gets the text, and what it did not write down
- * comes back to the field; `over` says no reason, for a screen that shows it.
+ * under the name `draft`. `send` gets the text and is a call of the store,
+ * which empties the field and brings back what it did not write down. `over`
+ * says no reason, for a screen that shows it.
  */
 export function MessageField({
   ref,
@@ -75,23 +75,16 @@ export function MessageField({
   );
   const draftNow = () => store.draftOf(draft);
   const text = useSyncExternalStore(store.subscribe, draftNow, draftNow);
-  const write = (next: string) => store.write(draft, next);
   const { busy, failed, setFailed, run } = useAction();
-  useUnloadGuard(text.trim() !== "" || busy);
+  // `UnloadGuard` asks about the words that the disk does not have yet.
+  useUnloadGuard(busy);
   // Messaging protocol section 9.1: as much as a comment.
   const room = commentRoomOf(text);
   const press = () =>
     run(async () => {
-      // A look for messages can hold this up for seconds. What stays in the
-      // field meanwhile would go twice, and what somebody adds would be lost.
-      write("");
+      const sent = send(text);
       focus(field.current);
-      const answer = await send(constructText(text));
-      // What did not go comes back, before what was written since, also for
-      // the next conversation if this one is over, and for a field that opened
-      // meanwhile in the place of this one.
-      const since = draftNow();
-      if (answer !== null) write([text, since].filter((part) => part !== "").join("\n"));
+      const answer = await sent;
       return answer === "over" ? null : answer;
     });
   const problem = failed === "not_reachable" ? null : failed;
@@ -109,7 +102,7 @@ export function MessageField({
         label={label}
         value={text}
         onChangeText={(next) => {
-          write(next);
+          store.write(draft, next);
           setFailed(null);
         }}
         multiline

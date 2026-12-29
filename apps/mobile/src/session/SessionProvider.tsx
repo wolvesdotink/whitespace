@@ -49,7 +49,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         endStores(last);
         if (environment.kind === "available") environment.emptyCaches?.();
       }
-      if (api !== null && last !== api) storesFor(api).kept.start();
+      if (api !== null && last !== api) {
+        storesFor(api).kept.start();
+        storesFor(api).conversations.startKeeping();
+      }
       last = api;
     };
     check();
@@ -59,8 +62,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (last === null) return;
       // Android can build the app's screens anew in the same process. From here
       // on the new ones keep the words, and this run sends nothing by itself.
-      const { kept, draft, partDrafts, partStories, projectStories, storyDraft } = storesFor(last);
+      const { conversations, kept, draft, partDrafts, partStories, projectStories, storyDraft } =
+        storesFor(last);
       kept.end();
+      conversations.stopKeeping();
       for (const post of [draft, ...partDrafts.all()]) post.stop();
       for (const story of [storyDraft, ...partStories.all(), ...projectStories.all()]) story.rest();
     };

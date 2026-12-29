@@ -24,6 +24,7 @@ import { flush } from "../testing/manualClock";
 import { memoryApi, OWN, type PublishStep, refused } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { memoryStorage } from "../testing/memoryStorage";
+import { noMessages } from "../testing/noMessages";
 import { renderScreens, turnApp as turn } from "../testing/screens";
 import { environmentFor, newDevice, startedController } from "../testing/session";
 
@@ -44,6 +45,23 @@ function start(
     { kept, photos: memoryPhotos().kit, ...(recordings && { recordings }) },
   );
   return { memory, storage, ...storesFor(memory.api) };
+}
+
+/** The words of messages that a device holds, and what gives them to the conversations of `api`. */
+function sealedWords() {
+  const words = new Map<string, string>();
+  const messages: typeof noMessages = {
+    ...noMessages,
+    unsent: async () =>
+      Object.fromEntries([...words].map(([name, text]) => [name, { text, at: 1 }])),
+    keepUnsent: async (all) => {
+      const kept = [...words].map(([name, text]) => [name, { text, at: 1 }] as const);
+      for (const [name, text] of all(Object.fromEntries(kept))) words.set(name, text);
+    },
+  };
+  const holdFor = (api: AccountApi) =>
+    void Object.assign(api, { openMessages: async () => messages });
+  return { words, holdFor };
 }
 
 type Stores = ReturnType<typeof start>;
@@ -217,14 +235,19 @@ it("says that a story on its way may be published, until the person dismisses it
 it("holds no words in the storage of a blocked device, until the block is lifted", async () => {
   const run = start();
   const own = { id: "own", own: true, signedInAt: 1, newUntil: null, endedAt: null };
-  const stored = () => start(run.storage).draft.getSnapshot().text;
+  const { words, holdFor } = sealedWords();
+  holdFor(run.memory.api);
+  await run.conversations.look();
+  run.conversations.write("ada", " A message");
+  const stored = () =>
+    start(run.storage).draft.getSnapshot().text + (words.get("ada") ?? "never kept");
   run.draft.setText("A post");
   run.memory.world.devices = [{ ...own, pausedUntil: 1_800_086_400 }];
   await notices(run);
   expect(stored()).toBe("");
   run.memory.world.devices = [{ ...own, pausedUntil: null }];
   await turn("active");
-  expect(stored()).toBe("A post");
+  expect(stored()).toBe("A post A message");
   run.memory.queue("readDevices", refused({ kind: "device_not_accepted" }));
   await turn("active");
   await turn("background");
@@ -334,6 +357,8 @@ async function open(environment: SessionEnvironment) {
   };
   return {
     draft: storesFor(last().api).draft,
+    api: last().api,
+    messages: storesFor(last().api).conversations,
     signOut: () => act(() => last().session.actions.signOut()),
     comment: () => last().mode.text,
     write: (text: string) => act(async () => last().mode.changeText(text)),
@@ -362,9 +387,18 @@ it("keeps the words when Android builds the screens anew, and the old ones bring
   await old.again();
   old.draft.setText("A post");
   await old.write("A comment");
+  const { holdFor } = sealedWords();
+  holdFor(old.api);
+  await old.messages.look();
+  old.messages.write("ada", "A message");
   await turn("background");
   await old.unmount();
+  old.messages.write("ada", "A late word");
+  await turn("background");
   const now = await open(environment);
+  holdFor(now.api);
+  await now.messages.look();
+  expect(now.messages.draftOf("ada")).toBe("A message");
   expect(now.draft.getSnapshot().text).toBe("A post");
   expect(now.comment()).toBe("A comment");
 

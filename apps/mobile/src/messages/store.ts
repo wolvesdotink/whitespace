@@ -13,11 +13,13 @@ import type {
   MessageLine,
   PhotoHalt,
   Question,
+  SentWords,
 } from "@whitespace/crypto";
 import { graphemes } from "@whitespace/ui";
+import { AppState } from "react-native";
 import type { PostImage } from "../images/read";
 import type { PhotoRefusal, PickedPhoto, PreparedPhoto } from "../photos/prepare";
-import type { AccountApi, NewReport } from "../session/controller";
+import { type AccountApi, constructText, type NewReport } from "../session/controller";
 import { isCommentTextCode, type Problem, problemOf, problemOfThrown } from "../session/problems";
 import type { Byline } from "../state/accountStores";
 import { type DraftClock, platformClock } from "../state/draft";
@@ -30,6 +32,12 @@ const SLOW_MS = 30_000;
 const QUICK_LOOKS = 24;
 /** How many lines a search for one of this account reads at once. */
 const LINES_AT_ONCE = 100;
+/** How long after the last letter the words go to the disk, as those of a post do. */
+const REST_MS = 2_000;
+/** What the names of the answers to stories begin with. */
+const STORY = "story:";
+/** How long a story is there, in seconds. */
+const STORY_LASTS = 86_400;
 
 export type MessagesSnapshot = {
   /** `failed`: the messenger did not load, or the device's store did not open. */
@@ -166,6 +174,12 @@ export const isLost = ({ state }: Conversation) =>
 const isWritable = ({ state, replaces }: Conversation) =>
   state === "open" || (state === "new" && replaces === undefined);
 
+/** Under which name `ConversationStore` has the answer to a story. */
+export const answerTo = (story: string) => `${STORY}${story}`;
+
+/** Words, and those that came after them. */
+const joined = (...all: string[]) => all.filter((text) => text.trim() !== "").join("\n");
+
 /** Why a conversation is over, or `null` while it goes on. */
 export const overOf = ({ state }: Conversation): OverState | null =>
   state === "new" || state === "open" ? null : state;
@@ -264,10 +278,21 @@ type NamesOf = (
 export class ConversationStore {
   /** The backup of these conversations. Each look for messages writes one if it is due. */
   readonly backup: BackupStore;
+  /** What stands in the fields, by the names of `draftOf`. */
   readonly #drafts = new Map<string, string>();
+  /** The messages that are not written down yet. Until then the disk has them as unsent. */
+  readonly #going = new Set<{ readonly name: string; readonly text: string }>();
+  /** The names whose words the disk can have otherwise. */
+  readonly #unkept = new Set<string>();
+  /** How often the words changed, here or on the disk by what this did. */
+  #changes = 0;
+  #blocked = false;
+  #front: { remove(): void } | null = null;
+  /** Drops the save that waits for the person to rest. */
+  #dropSave = () => {};
   readonly #api: Api;
   #namesOf: NamesOf;
-  readonly #after: DraftClock["after"];
+  readonly #clock: DraftClock;
   #snapshot: MessagesSnapshot = {
     phase: "loading",
     conversations: [],
@@ -295,16 +320,30 @@ export class ConversationStore {
   /** See `rest`. */
   #rests = false;
 
-  constructor(api: Api, namesOf: NamesOf, after = platformClock.after) {
+  constructor(api: Api, namesOf: NamesOf, clock = platformClock) {
     this.#api = api;
     this.#namesOf = namesOf;
-    this.#after = after;
+    this.#clock = clock;
     this.backup = new BackupStore(
       api,
       () => this.#open(),
-      after,
+      clock.after,
       () => this.#sooner(),
     );
+    this.startKeeping();
+  }
+
+  /** Keeps the words on the disk from now on. */
+  startKeeping(): void {
+    // The app leaves the front before a phone ends it.
+    this.#front ??= AppState.addEventListener("change", () => void this.#save());
+  }
+
+  /** Keeps none any more: the disk may belong to another run or session now. */
+  stopKeeping(): void {
+    this.#front?.remove();
+    this.#front = null;
+    this.#dropSave();
   }
 
   getSnapshot = (): MessagesSnapshot => this.#snapshot;
@@ -341,16 +380,139 @@ export class ConversationStore {
     return oldest !== undefined && this.goesOnIn(oldest) === place ? oldest : place;
   }
 
-  /** What a person began to write to an account or about a story, which outlives the page. */
+  /**
+   * What a person began to write to an account, to a group or about a story
+   * (`answerTo`). It outlives the page, and on the disk of this device the app.
+   */
   draftOf(name: string): string {
     return this.#drafts.get(this.#keptFor(name)) ?? "";
   }
 
   /** Keeps `text` as what the person began to write. A field that shows it follows. */
   write(name: string, text: string): void {
-    if (text === "") this.#drafts.delete(this.#keptFor(name));
-    else this.#drafts.set(this.#keptFor(name), text);
+    this.#writeKept(this.#keptFor(name), text);
+  }
+
+  /** `write` for a name that `#keptFor` gave. */
+  #writeKept(kept: string, text: string): void {
+    this.#put(kept, text);
+    this.#unkept.add(kept);
+    this.#changes += 1;
+    this.#dropSave();
+    if (text.trim() === "") void this.#save();
+    else this.#dropSave = this.#clock.after(REST_MS, () => void this.#save());
     this.#heard();
+  }
+
+  #put(kept: string, text: string): void {
+    if (text === "") this.#drafts.delete(kept);
+    else this.#drafts.set(kept, text);
+  }
+
+  /** Whether the end of the app would lose words, as long as the disk does not have them. */
+  isUnkept = (): boolean => [...this.#unkept].some((name) => this.#unsent(name) !== "");
+
+  /** What the disk has to hold under `name`: with what is on its way, until that is a message. */
+  #unsent(name: string): string {
+    if (this.#blocked) return "";
+    const going = [...this.#going].filter((one) => one.name === name).map(({ text }) => text);
+    return joined(...going, this.#drafts.get(name) ?? "");
+  }
+
+  /** Brings the words to the disk. What it did not take waits for the next call. */
+  async #save(): Promise<void> {
+    this.#dropSave();
+    if (this.#front === null || this.#messages === null) return;
+    if (this.#unkept.size === 0 && !this.#blocked) return;
+    let kept: ReadonlyMap<string, string> = new Map();
+    const words: Parameters<Messages["keepUnsent"]>[0] = (disk) => {
+      // A blocked device holds none of any tab.
+      const names = [...this.#unkept, ...(this.#blocked ? Object.keys(disk) : [])];
+      kept = new Map(names.map((name) => [name, this.#unsent(name)]));
+      return kept;
+    };
+    const done = await this.#messages.keepUnsent(words).then(
+      () => true,
+      () => false,
+    );
+    if (!done) return;
+    for (const [name, text] of kept) if (this.#unsent(name) === text) this.#unkept.delete(name);
+    this.#changes += 1;
+    this.#heard();
+  }
+
+  /** The words on the disk, with nothing on its way there or changed here meanwhile. */
+  async #onDisk(messages: Messages): ReturnType<Messages["unsent"]> {
+    for (;;) {
+      const changes = this.#changes;
+      const disk = await messages.unsent();
+      if (changes === this.#changes) return disk;
+    }
+  }
+
+  /** Puts the words of the last run into the fields, before what the person wrote until now. */
+  async #bringBack(messages: Messages): Promise<void> {
+    const storyEnded = this.#clock.now() / 1000 - STORY_LASTS;
+    for (const [name, { text, at }] of Object.entries(await this.#onDisk(messages))) {
+      const own = this.#drafts.get(name) ?? "";
+      // Nobody can open the story again.
+      if (name.startsWith(STORY) && at < storyEnded) this.#writeKept(name, own);
+      else if (own !== "") this.#writeKept(name, joined(text, own));
+      else this.#put(name, text);
+    }
+  }
+
+  /** Drops what another tab sent or emptied, unless it changed here since. */
+  async #follow(messages: Messages): Promise<void> {
+    const disk = await this.#onDisk(messages);
+    const going = [...this.#going].map(({ name }) => name);
+    for (const name of [...this.#drafts.keys()]) {
+      if (name in disk || this.#unkept.has(name) || going.includes(name)) continue;
+      this.#put(name, "");
+    }
+    this.#heard();
+  }
+
+  /** While the device is blocked, its disk holds none of the words. */
+  async block(blocked: boolean): Promise<void> {
+    if (blocked === this.#blocked) return;
+    this.#blocked = blocked;
+    // Once the block is lifted, they have to go there again.
+    for (const name of this.#drafts.keys()) this.#unkept.add(name);
+    for (const { name } of this.#going) this.#unkept.add(name);
+    this.#heard();
+    // Only an open store can take them away.
+    if (blocked && this.#messages === null) {
+      const holds = await this.#api.holdsMessages().catch(() => false);
+      if (holds) await this.#open().catch(() => {});
+    }
+    await this.#save();
+  }
+
+  /**
+   * Takes the words `text` out of the field `name` while `send` writes them
+   * down, which a look for messages can hold up for seconds. What stayed in the
+   * field would go twice, and what somebody adds would be lost. What it did not
+   * write down comes back, before what was written since, also for a field that
+   * opened meanwhile in the place of that one.
+   */
+  async #take<T>(name: string, text: string, send: (words: SentWords) => Promise<T>): Promise<T> {
+    const going = { name: this.#keptFor(name), text };
+    this.#going.add(going);
+    this.write(name, "");
+    const onWritten = () => {
+      this.#going.delete(going);
+      this.#changes += 1;
+      // What was written since went from the disk with it.
+      this.#unkept.add(going.name);
+      this.#heard();
+      void this.#save();
+    };
+    try {
+      return await send({ name: going.name, onWritten });
+    } finally {
+      if (this.#going.delete(going)) this.write(name, joined(text, this.draftOf(name)));
+    }
   }
 
   photoOf(place: string): ChosenPhoto | null {
@@ -423,7 +585,11 @@ export class ConversationStore {
 
   /** The messages, once the first call loaded the messenger. The next call tries again if one fails. */
   async #open(): Promise<Messages> {
-    this.#opening ??= this.#api.openMessages();
+    this.#opening ??= this.#api.openMessages().then(async (messages) => {
+      // Without them the messages are still there.
+      await this.#bringBack(messages).catch(() => {});
+      return messages;
+    });
     try {
       this.#messages = await this.#opening;
       return this.#messages;
@@ -438,6 +604,7 @@ export class ConversationStore {
     try {
       if (this.#messages === null) this.#set({ phase: "loading", problem: null });
       const messages = await this.#open();
+      void this.#save();
       const { conversations } = this.#snapshot;
       // What this device holds shows before the hub answers. That it holds
       // nothing says nothing yet.
@@ -450,6 +617,12 @@ export class ConversationStore {
       else this.#tell(problemOfThrown(error));
     }
     if (this.#messages !== null) {
+      // The hub can refuse a blocked device before the list of devices says so,
+      // and another tab took the words from the disk already.
+      const refused = ["device_paused", "device_not_accepted"];
+      if (!this.#blocked && !refused.includes(this.#snapshot.problem?.kind ?? "")) {
+        await this.#follow(this.#messages).catch(() => {});
+      }
       if (!this.#rests) {
         void this.#upload(this.#messages);
         void this.backup.run(this.#messages);
@@ -460,7 +633,7 @@ export class ConversationStore {
     if (this.#rests || this.#watchers.size === 0 || this.#messages === null) return;
     const quick = this.#quick > 0 && this.#snapshot.problem === null;
     this.#quick -= 1;
-    this.#drop = this.#after(quick ? QUICK_MS : SLOW_MS, () => void this.look());
+    this.#drop = this.#clock.after(quick ? QUICK_MS : SLOW_MS, () => void this.look());
   }
 
   /** Brings the photos that wait to the storage. A photo takes long, so nothing waits for it. */
@@ -762,6 +935,7 @@ export class ConversationStore {
   leave(id: string, only = false) {
     return this.#group(async (messages) => {
       await messages.end(id, only ? "group" : "whole");
+      this.#leftWith(id);
       return { ok: true, id, waiting: false };
     });
   }
@@ -790,8 +964,11 @@ export class ConversationStore {
   }
 
   /** Writes a message down and starts to send it, unless the conversation is over. */
-  async send(id: string, text: string): Promise<Problem | "over" | null> {
-    return this.#sent(await this.#write((messages) => messages.send(id, text)));
+  async send(id: string, place: string, text: string): Promise<Problem | "over" | null> {
+    const line = this.#take(place, text, (words) =>
+      this.#write((messages) => messages.send(id, constructText(text), null, words)),
+    );
+    return this.#sent(await line);
   }
 
   /** The same with the photo chosen for `place`, which `caption` describes. */
@@ -799,16 +976,22 @@ export class ConversationStore {
     const chosen = this.photoOf(place);
     if (chosen?.kind !== "ready") return { kind: "unexpected" };
     const { blob, mediaType } = chosen.photo;
-    const line = await this.#write(async (messages) => {
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      return messages.sendPhoto(id, { bytes, mediaType }, caption);
-    });
+    const line = await this.#take(place, caption, (words) =>
+      this.#write(async (messages) => {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        return messages.sendPhoto(id, { bytes, mediaType }, constructText(caption), words);
+      }),
+    );
     if (typeof line === "number" && this.photoOf(place) === chosen) this.dropPhoto(place);
     return this.#sent(line);
   }
 
   #sent(line: number | Problem | "over"): Problem | "over" | null {
-    if (typeof line !== "number") return line;
+    if (typeof line !== "number") {
+      // The words that came back go too if the group is over.
+      if (line === "over") this.#tell(this.#snapshot.problem);
+      return line;
+    }
     this.#sooner();
     return null;
   }
@@ -820,17 +1003,11 @@ export class ConversationStore {
    * answer gets lost. Anything else wrote nothing down.
    */
   async answer(account: string, story: string, text: string): Promise<StoryAnswer> {
-    const id = await this.#start(account);
-    if (typeof id !== "string") return id;
-    const { conversations } = this.#ready();
-    if (conversations.some((one) => one.id === id && one.state === "asking")) {
-      return { failed: { kind: "asks" } };
-    }
-    if (this.cameBack(account)?.asks) return { failed: { kind: "came_back" } };
-    const number = await this.#write((messages) => messages.send(id, text, { story }));
-    if (typeof number !== "number") {
-      return { failed: number === "over" ? { kind: "unexpected" } : number };
-    }
+    const written = await this.#take(answerTo(story), text, (words) =>
+      this.#answer(account, story, constructText(text), words),
+    );
+    if ("failed" in written) return written;
+    const { id, number } = written;
     try {
       await this.look();
       const [line] = await this.#ready().lines(id, number, number);
@@ -839,6 +1016,25 @@ export class ConversationStore {
       // It is written down, and a person who reads of a failure would write it again.
       return { written: "waiting" };
     }
+  }
+
+  /** Writes an answer down, and says where. */
+  async #answer(
+    account: string,
+    story: string,
+    text: string,
+    words: SentWords,
+  ): Promise<{ id: string; number: number } | Extract<StoryAnswer, { failed: unknown }>> {
+    const id = await this.#start(account);
+    if (typeof id !== "string") return id;
+    const { conversations } = this.#ready();
+    if (conversations.some((one) => one.id === id && one.state === "asking")) {
+      return { failed: { kind: "asks" } };
+    }
+    if (this.cameBack(account)?.asks) return { failed: { kind: "came_back" } };
+    const number = await this.#write((messages) => messages.send(id, text, { story }, words));
+    if (typeof number === "number") return { id, number };
+    return { failed: number === "over" ? { kind: "unexpected" } : number };
   }
 
   /** The number of the line. */
@@ -855,7 +1051,16 @@ export class ConversationStore {
 
   async end(id: string): Promise<void> {
     await this.#ready().end(id);
+    this.#leftWith(id);
     this.#sooner();
+  }
+
+  /** What the person began to write goes with a direct chat that they ended. For a group see `#tell`. */
+  #leftWith(id: string): void {
+    const { conversations } = this.#ready();
+    const other = conversations.find((one) => one.id === id)?.with;
+    if (other == null || conversations.some((one) => one.with === other && isLive(one))) return;
+    this.write(other, "");
   }
 
   #sooner(): void {
@@ -879,6 +1084,21 @@ export class ConversationStore {
       conversations: this.#messages?.conversations ?? [],
       problem: same ? last : problem,
     });
+    // Of two groups that both went on the older one can end later, and then
+    // `#keptFor` gives its name for the newer one.
+    for (const [name, text] of [...this.#drafts]) {
+      const kept = this.#keptFor(name);
+      if (kept === name) continue;
+      this.#writeKept(name, "");
+      this.#writeKept(kept, joined(this.#drafts.get(kept) ?? "", text));
+    }
+    // Nobody finds a field again for what they began to write to a group that is over.
+    for (const name of [...this.#drafts.keys()]) {
+      const id = this.goesOnIn(name);
+      const here = this.#snapshot.conversations.find((one) => one.id === id);
+      const isOver = here != null && !isLive(here) && !isLost(here) && here.state !== "asking";
+      if (isOver) this.#writeKept(name, "");
+    }
   }
 
   /** Reads the names that are missing. */

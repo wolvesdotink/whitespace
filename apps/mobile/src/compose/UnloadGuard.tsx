@@ -1,6 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
 import { usePreventRemove } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useIntl } from "react-intl";
 import { Alert, Platform } from "react-native";
 import type { AccountApi } from "../session/controller";
@@ -77,13 +77,17 @@ export function useFormGuard(ask: boolean, body: MessageId = "form.leave.body"):
  * The guard for the drafts that outlive their screen, in this tab's memory
  * only (app README, "Decisions"): the post (`unfinished`), whose pending
  * state a closed tab can neither send again nor give up, the story
- * (`unfinishedStory`), and those for parts of a collaboration and for projects. It renders nothing.
+ * (`unfinishedStory`), and those for parts of a collaboration and for projects.
+ * The words of a message only until the disk has them. It renders nothing.
  */
 export function UnloadGuard({ api }: { api: AccountApi }) {
-  const { draft, partDrafts, partStories, projectStories, storyDraft } = storesFor(api);
+  const { conversations, draft, partDrafts, partStories, projectStories, storyDraft } =
+    storesFor(api);
   const post = unfinished(useSnapshot(draft));
   const story = unfinishedStory(useSnapshot(storyDraft));
   const placed = [useSnapshot(partDrafts), useSnapshot(partStories), useSnapshot(projectStories)];
-  useUnloadGuard(post || story || placed.some((unsent) => unsent !== "none"));
+  const { subscribe, isUnkept } = conversations;
+  const message = useSyncExternalStore(subscribe, isUnkept, isUnkept);
+  useUnloadGuard(message || post || story || placed.some((unsent) => unsent !== "none"));
   return null;
 }

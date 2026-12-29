@@ -157,6 +157,17 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   await expect(chat.getByText(text("messages.new"), { exact: true })).toHaveCount(0);
   await chat.getByRole("link").click();
   await expect(other.page.getByTestId("message-text")).toHaveValue("And then");
+  // The browser asks before a reload only until the words are on the disk.
+  const asks = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  await other.page.getByTestId("message-text").fill("And then,");
+  expect(await other.page.evaluate(asks)).toBe(true);
+  await expect.poll(() => other.page.evaluate(asks)).toBe(false);
+  await other.page.reload();
+  await expect(other.page.getByTestId("message-text")).toHaveValue("And then,");
   await write(other.page, "Yes.");
   await expect(message(page, "Yes.")).toBeVisible();
   await expectAnnounced(

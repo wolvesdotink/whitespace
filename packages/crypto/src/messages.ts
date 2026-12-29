@@ -317,6 +317,16 @@ interface Index {
   readonly people?: Readonly<Record<string, Person>>;
 }
 
+/** The words that stand in a field and are not sent, by the names that the app gives them. */
+export type Unsent = Readonly<Record<string, { readonly text: string; readonly at: number }>>;
+
+/** The unsent words that a message is made of, which go in the write that has its line. */
+export interface SentWords {
+  readonly name: string;
+  /** Called before `keepUnsent` asks again for what is unsent. */
+  readonly onWritten: () => void;
+}
+
 /** What to write beside the changes of the messenger. */
 interface Rows {
   readonly index?: Index;
@@ -324,6 +334,7 @@ interface Rows {
   readonly backup?: BackupState;
   /** A sealed photo that waits, or `null` once it does no more. */
   readonly sealed?: readonly [name: string, bytes: Uint8Array | null];
+  readonly words?: SentWords | undefined;
 }
 
 /** What `Messenger.process` says of an entry of the queue. */
@@ -609,6 +620,17 @@ const codeOf = (refused: ApiProblem) =>
 /** An id for a message. */
 const newMessage = () => toHex(globalThis.crypto.getRandomValues(new Uint8Array(16)));
 
+const isUnsent = (all: unknown): all is Unsent =>
+  typeof all === "object" &&
+  !Array.isArray(all) &&
+  Object.values(Object(all)).every((one) => {
+    const { text, at }: Partial<Record<"text" | "at", unknown>> = Object(one);
+    return typeof text === "string" && typeof at === "number";
+  });
+
+/** What the row `head` holds after a write. */
+const newHead = () => globalThis.crypto.getRandomValues(new Uint8Array(16));
+
 const INDEX = "index";
 const BACKUP = "backup";
 
@@ -635,6 +657,8 @@ export class Messages {
   /** The store may hold something else than this object. */
   #stale = true;
   #last: Promise<unknown> = Promise.resolve();
+  /** The writes of the store, of which each waits for the disk and none for the hub. */
+  #writes: Promise<unknown> = Promise.resolve();
   /** The conversations whose devices have to be compared with the directory. */
   readonly #due = new Set<string>();
   /**
@@ -1080,17 +1104,19 @@ export class Messages {
   /**
    * Writes a message down for the next `sync` to send, and gives the number of
    * its line, or `null` if the conversation is over. Fails with a
-   * `CryptoError` for a text that cannot be sent, such as `too_long`.
+   * `CryptoError` for a text that cannot be sent, such as `too_long`. The
+   * unsent `words` go with it, so no end of the app leaves both or neither.
    */
   send(
     id: string,
     text: string,
     replyTo: MessageRef | StoryRef | null = null,
+    words?: SentWords,
   ): Promise<number | null> {
     return this.#alone(async () => {
       await this.#refresh();
       call(() => this.#messenger.check(text));
-      return this.#say(id, { text, replyTo });
+      return this.#say(id, { text, replyTo }, { words });
     });
   }
 
@@ -1105,6 +1131,7 @@ export class Messages {
     id: string,
     { bytes, mediaType }: { readonly bytes: Uint8Array; readonly mediaType: string },
     caption = "",
+    words?: SentWords,
   ): Promise<number | null> {
     return this.#alone(async () => {
       await this.#refresh();
@@ -1118,14 +1145,15 @@ export class Messages {
         media_type: mediaType,
         locations: [],
       };
-      return this.#say(id, { text: caption, replyTo: null, photo }, sealed);
+      const row = [this.#photoName(photo), sealed] as const;
+      return this.#say(id, { text: caption, replyTo: null, photo }, { words, sealed: row });
     });
   }
 
   async #say(
     id: string,
     said: Pick<MessageOf, "text" | "replyTo" | "photo">,
-    sealed?: Uint8Array,
+    beside: Pick<Rows, "sealed" | "words">,
   ): Promise<number | null> {
     const message = newMessage();
     const [kind, account, at] = ["message", this.#own, this.#clock()] as const;
@@ -1135,11 +1163,70 @@ export class Messages {
       const takes = isWritable(entry) && !isMoved(this.#index.conversations, entry);
       number = takes ? entry.lines + 1 : null;
       if (number === null) return {};
-      const rows = this.#append({ ...entry, waiting: [...entry.waiting, number] }, line);
-      if (said.photo === undefined || sealed === undefined) return rows;
-      return { ...rows, sealed: [this.#photoName(said.photo), sealed] };
+      const waiting = [...entry.waiting, number];
+      return { ...this.#append({ ...entry, waiting }, line), ...beside };
     });
     return number;
+  }
+
+  /** What `keepUnsent` last wrote, here or in another tab. */
+  async unsent(): Promise<Unsent> {
+    const [row = null] = await this.#options.store.read(this.#device, [this.#unsentName]);
+    return this.#openUnsent(row) ?? {};
+  }
+
+  /**
+   * What the row of the unsent words holds, or `null` if it does not open.
+   * Nobody can bring those words back, and they must not keep a message from
+   * going, so the next write of the row takes its place.
+   */
+  #openUnsent(row: Uint8Array | null): Unsent | null {
+    if (row === null) return {};
+    try {
+      const all: unknown = this.#unseal(this.#unsentName, row);
+      return isUnsent(all) ? all : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Keeps the texts that `words` gives, each in the place of the one before,
+   * and drops those that are empty. Unlike the other calls it waits for no
+   * `sync`: a phone can end the app while that waits for the hub. So `words` is
+   * asked only when the write is due, and again if another tab came first. It
+   * gets what is `kept` until then, also by other tabs. No backup has them.
+   */
+  keepUnsent(words: (kept: Unsent) => ReadonlyMap<string, string>): Promise<void> {
+    const { store } = this.#options;
+    return this.#inTurn(async () => {
+      for (;;) {
+        const name = this.#unsentName;
+        const [expected = null, row = null] = await store.read(this.#device, [HEAD, name]);
+        if (expected === null) throw new CryptoError("signed_out");
+        const before = this.#openUnsent(row);
+        const kept = { ...before };
+        let isNew = before === null;
+        for (const [one, text] of words({ ...before })) {
+          if ((kept[one]?.text ?? "") === text) continue;
+          isNew = true;
+          if (text === "") delete kept[one];
+          else kept[one] = { text, at: this.#clock() };
+        }
+        if (!isNew) return;
+        const head = newHead();
+        const changes = new Map([[name, this.#sealUnsent(kept)], [HEAD, head] as const]);
+        if (!(await store.write(this.#device, expected, changes))) continue;
+        // Nothing else changed, so this object needs to read nothing again.
+        if (sameHead(this.#head, expected)) this.#head = head;
+        return;
+      }
+    });
+  }
+
+  #sealUnsent(all: Unsent): Uint8Array | null {
+    if (Object.keys(all).length === 0) return null;
+    return call(() => this.#messenger.seal(this.#unsentName, JSON.stringify(all)));
   }
 
   /**
@@ -1529,6 +1616,13 @@ export class Messages {
   #alone<T>(run: () => Promise<T>): Promise<T> {
     const done = this.#last.then(run);
     this.#last = done.catch(() => {});
+    return done;
+  }
+
+  /** Runs one write of the store after the other. */
+  #inTurn<T>(run: () => Promise<T>): Promise<T> {
+    const done = this.#writes.then(run);
+    this.#writes = done.catch(() => {});
     return done;
   }
 
@@ -2378,6 +2472,11 @@ export class Messages {
     return MESSAGE + this.#messenger.hide(`photo-${photo.content_id}`);
   }
 
+  /** The same, so the store does not say that somebody began to write. */
+  get #unsentName(): string {
+    return MESSAGE + this.#messenger.hide("unsent");
+  }
+
   /** The index with `entry` in the place of its conversation, or as the last one. */
   #with(entry: Entry, index = this.#index): Index {
     const all = [...index.conversations];
@@ -2447,10 +2546,10 @@ export class Messages {
   }
 
   /** Writes all of it if the store still has the head `expected`. */
-  async #write(
+  #write(
     expected: Uint8Array | null,
     changes: Map<string, Uint8Array | null>,
-    { index, lines = [], backup, sealed }: Rows,
+    { index, lines = [], backup, sealed, words }: Rows,
   ): Promise<boolean> {
     const put = (name: string, value: unknown) =>
       changes.set(
@@ -2461,17 +2560,24 @@ export class Messages {
     if (sealed !== undefined) changes.set(...sealed);
     if (index !== undefined) put(INDEX, index);
     if (backup !== undefined) put(BACKUP, backup);
-    if (changes.size === 0) return true;
-    const head = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    if (changes.size === 0) return Promise.resolve(true);
+    const head = newHead();
     changes.set(HEAD, head);
     // Until the store said that it wrote, nobody knows what it holds.
     this.#stale = true;
-    if (!(await this.#options.store.write(this.#device, expected, changes))) return false;
-    this.#stale = false;
-    this.#head = head;
-    if (index !== undefined) this.#index = index;
-    if (backup !== undefined) this.#backup = backup;
-    return true;
+    return this.#inTurn(async () => {
+      if (words !== undefined) {
+        const { [words.name]: _, ...others } = await this.unsent();
+        changes.set(this.#unsentName, this.#sealUnsent(others));
+      }
+      if (!(await this.#options.store.write(this.#device, expected, changes))) return false;
+      this.#stale = false;
+      this.#head = head;
+      if (index !== undefined) this.#index = index;
+      if (backup !== undefined) this.#backup = backup;
+      words?.onWritten();
+      return true;
+    });
   }
 
   async #read(names: readonly string[]): Promise<MessageLine[]> {
