@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { MESSAGES } from "@whitespace/i18n";
 import { BOARD_NAMES, NOW } from "./names";
 
 const { WS_PICTURES_URL } = process.env;
@@ -9,6 +10,12 @@ const LOOKS = [
   { width: 360, scheme: "dark", direction: "rtl", locale: "en" },
   { width: 195, scheme: "dark", direction: "ltr", locale: "de" },
 ] as const;
+
+/** What a screen says while it reads. A field on `parts` says that a copy is made, for good. */
+const waits = (locale: keyof typeof MESSAGES) => {
+  const { "compose.photo.making": _, ...others } = MESSAGES[locale];
+  return Object.values(others).filter((text) => text.endsWith("…"));
+};
 
 for (const board of BOARD_NAMES) {
   for (const { width, ...look } of LOOKS) {
@@ -24,19 +31,22 @@ for (const board of BOARD_NAMES) {
       );
       await page.setViewportSize({ width, height: 780 });
       await page.goto(`${WS_PICTURES_URL}/?${new URLSearchParams({ board, ...look })}`);
-      await page.waitForLoadState("networkidle");
-      await page.evaluate(() => document.fonts.ready);
-      // The window grows until the page's own list or screen, the first that
-      // scrolls, holds all it has, so one picture shows the whole board.
-      const scroller = await page.evaluateHandle(() =>
-        Array.from(document.querySelectorAll("#root div")).find(
+      // Every board is taller than this window, so it is drawn once something
+      // scrolls: the page's own list or screen. It is complete once no line
+      // says any more that something is read.
+      const scroller = await page.waitForFunction((waiting) => {
+        const all = Array.from(document.querySelectorAll("#root *"));
+        if (all.some((element) => waiting.includes(element.textContent))) return null;
+        return all.find(
           (element) =>
             getComputedStyle(element).overflowY === "auto" &&
             element.scrollHeight > element.clientHeight,
-        ),
-      );
+        );
+      }, waits(look.locale));
+      // The window grows until that holds all it has, so one picture shows the
+      // whole board.
       const hidden = () =>
-        scroller.evaluate((it) => (it === undefined ? 0 : it.scrollHeight - it.clientHeight));
+        scroller.evaluate((it) => (it == null ? 0 : it.scrollHeight - it.clientHeight));
       let height = 780;
       for (let more = await hidden(); more > 0; more = await hidden()) {
         height += more;
