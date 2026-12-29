@@ -42,7 +42,7 @@ async function openAnswer(page: Page, handle: string, name: string): Promise<voi
   await expect(page.getByTestId("message-text")).toBeFocused();
 }
 
-test("a reader answers a story, its author reads which one, and no request names it", async ({
+test("a reader answers a story, its author reads which one, and only the report of a view names it", async ({
   page,
   newContext,
   shoot,
@@ -64,6 +64,8 @@ test("a reader answers a story, its author reads which one, and no request names
   const named: string[] = [];
   const forms = [story, Buffer.from(story, "hex").toString("base64url")];
   page.on("request", (request) => {
+    // The viewer reports a story it showed, up to half a minute later, answered or not.
+    if (new URL(request.url()).pathname === "/stories/views") return;
     const all = `${request.url()} ${request.postData()}`;
     if (forms.some((form) => all.includes(form))) named.push(all);
   });
