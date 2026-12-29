@@ -54,6 +54,7 @@ import {
   useSession,
 } from "../session/SessionProvider";
 import { storesFor } from "../state/accountStores";
+import { STOP_PATH } from "../stop/token";
 import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
 
 // If the native module refuses, the splash hides on its own and startup
@@ -258,15 +259,17 @@ function Navigation() {
     status === "signed_in" ? state.api.account : null,
     signedIn,
   );
-  // The public pages read nothing of this device, so the cover leaves them
-  // be: a link to one does not wait for the client core.
+  // The public pages need nothing of this device, so no cover lies over them:
+  // a link to one does not wait for the client core, and whoever was blocked
+  // by a thief can still stop what the thief asked for.
   const pathname = usePathname();
   const open =
-    [COSTS_PATH, TRANSPARENCY_PATH, FREE_SOFTWARE_PATH, OPEN_REPORT_PATH].some(
+    [COSTS_PATH, TRANSPARENCY_PATH, FREE_SOFTWARE_PATH, OPEN_REPORT_PATH, STOP_PATH].some(
       (path) => path === pathname,
     ) || pathname.startsWith(LEGAL_PATH);
   const loading = state.status === "loading" && !open;
-  const hidden = loading || stopped !== null;
+  const blocked = open ? null : stopped;
+  const hidden = loading || blocked !== null;
   const covered = useRef<ComponentRef<typeof View>>(null);
   // `aria-hidden` hides the tabs from screen readers but leaves their links
   // in the focus order. `inert` takes them out of both. React Native Web
@@ -318,9 +321,9 @@ function Navigation() {
         }}
       />
       {loading && <LoadingCover />}
-      {stopped !== null && state.status === "signed_in" && (
+      {blocked !== null && state.status === "signed_in" && (
         // The hub takes no withdrawal of a pending post from this device either.
-        <StoppedDevice stopped={stopped} state={state} signOut={() => void actions.signOut()} />
+        <StoppedDevice stopped={blocked} state={state} signOut={() => void actions.signOut()} />
       )}
       {state.status === "signed_in" && <Announcements api={state.api} />}
       {state.status === "signed_in" && <UnloadGuard api={state.api} />}
@@ -810,11 +813,11 @@ function Routes({
         />
       </Stack.Protected>
       {/* The platform's costs, its transparency report, its operator's legal texts, a report without
-          an account, the licences, an invitation link and the way back from
+          an account, the page that stops a way back, the licences, an invitation link and the way back from
           the payment provider are public: open in every state. A guard that
           closes falls back to the first open route in the router's order
           (groups, then shorter names), so a public route needs a name longer
-          than "welcome". */}
+          than "welcome", as "stop/index" is. */}
       <Stack.Screen
         name="platform-costs"
         options={{ title: intl.formatMessage({ id: "costs.title" }) }}
@@ -831,6 +834,10 @@ function Routes({
       <Stack.Screen
         name="report-content"
         options={{ title: intl.formatMessage({ id: "openReport.title" }) }}
+      />
+      <Stack.Screen
+        name="stop/index"
+        options={{ title: intl.formatMessage({ id: "stop.title" }) }}
       />
       <Stack.Screen
         name="from-provider/receiving"

@@ -3917,5 +3917,17 @@
   "money.paid.whoDeleted": "Bezahlt von {from} an ein Konto, das inzwischen gelöscht ist.",
   "money.paid.noInvoice": "Das ist ein Nachweis der Zahlung, keine Rechnung.",
   "money.paid.openParts": "Teile öffnen: {amount}, {date, date, long}, {date, time, short}",
-  "money.receipt.save": "Beleg speichern"
+  "money.receipt.save": "Beleg speichern",
+  "stop.title": "Eine Anfrage für dein Konto stoppen",
+  "stop.noLink": "Öffne den Link in der E-Mail noch einmal, oder kopiere den ganzen Link von dort in die Adresszeile. Diese Seite vergisst den Link, wenn du sie neu lädst.",
+  "stop.reading": "Die Anfrage wird gesucht…",
+  "stop.waits": "Am {began, date, long} wollte jemand dein Konto übernehmen. Wenn niemand das stoppt, kann die Person das Konto ab {opens, date, long}, {opens, time, short} haben.",
+  "stop.ready": "Am {began, date, long} wollte jemand dein Konto übernehmen. Seit {opens, date, long}, {opens, time, short} kann die Person es jederzeit haben, wenn niemand das stoppt.",
+  "stop.before": "Wenn du das warst, schließe diese Seite. Stoppen beendet die Anfrage, und niemand kann das rückgängig machen: Wer gefragt hat, muss neu fragen und dann noch einmal 14 Tage warten. Alles andere im Konto bleibt, wie es ist.",
+  "stop.press": "Stoppen",
+  "stop.stopped": "Gestoppt. Durch diese Anfrage bekommt niemand das Konto.",
+  "stop.over": "Für diesen Link läuft keine Anfrage. Sie wurde gestoppt, ihre Zeit ist abgelaufen, oder jemand hat sie abgeschlossen. Wenn deine Geräte abgemeldet wurden, hat jemand das Konto. Wenn die E-Mail neu ist, kopiere den ganzen Link von dort und öffne ihn.",
+  "stop.mailbox": "Wenn du das nicht warst, ändere jetzt das Passwort deines Postfachs. Wer deine E-Mails lesen kann, kann noch einmal fragen.",
+  "stop.again": "Wenn du selbst nicht in dein Konto kommst, bitte danach in der App per E-Mail um dein Konto.",
+  "stop.never": "Diese Seite fragt nie nach einem Code, einem Passwort oder einem Passkey."
 }

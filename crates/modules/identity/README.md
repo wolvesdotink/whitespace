@@ -140,7 +140,7 @@ An account can have one email address, on a hub that keeps addresses ([decision 
 
 For a person who lost every passkey and every device ([decision 0016](../../../docs/decisions/0016-sign-in.md#4-the-way-back-by-mail), section 4). Whoever reads the mail of the account's address begins it, and has the account after 14 days unless somebody stops it. **The last step is not there yet:** an attempt can begin, be stopped and end by its time.
 
-**No hub may take addresses before the web app has the page behind the link** (`https://<the app>/stop#<token>`). Without it somebody who lost their device reads that they can stop it, and cannot.
+**No hub may take addresses before its web app has the page behind the link** (`https://<the app>/stop#<token>`, `apps/mobile/src/stop`). Without it somebody who lost their device reads that they can stop it, and cannot.
 
 | Call | What it does |
 |---|---|

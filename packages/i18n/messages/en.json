@@ -3917,5 +3917,17 @@
   "money.paid.whoDeleted": "Paid by {from} to an account that is deleted now.",
   "money.paid.noInvoice": "This is a record of the payment, not an invoice.",
   "money.paid.openParts": "Open the parts: {amount}, {date, date, long}, {date, time, short}",
-  "money.receipt.save": "Save the receipt"
+  "money.receipt.save": "Save the receipt",
+  "stop.title": "Stop a request for your account",
+  "stop.noLink": "Open the link in the mail again, or copy the whole link from it into the address bar. This page forgets the link when you reload it.",
+  "stop.reading": "Looking for the request…",
+  "stop.waits": "On {began, date, long} somebody asked to take over your account. If nobody stops it, they can have the account from {opens, date, long}, {opens, time, short}.",
+  "stop.ready": "On {began, date, long} somebody asked to take over your account. Since {opens, date, long}, {opens, time, short} they can have it at any moment, unless somebody stops it.",
+  "stop.before": "If this was you, close this page. Stopping ends the request, and nobody can undo that: whoever asked has to ask again, and then wait another 14 days. Everything else in the account stays as it is.",
+  "stop.press": "Stop it",
+  "stop.stopped": "Stopped. Nobody gets the account through this request.",
+  "stop.over": "No request is running for this link. It was stopped, it ran out, or somebody finished it. If your devices were signed out, somebody has the account. If the mail is new, copy the whole link from it and open that.",
+  "stop.mailbox": "If it was not you, change the password of your mailbox now. Whoever can read your mail can ask again.",
+  "stop.again": "If you cannot get into your account yourself, ask for it by email in the app after that.",
+  "stop.never": "This page never asks for a code, a password or a passkey."
 }

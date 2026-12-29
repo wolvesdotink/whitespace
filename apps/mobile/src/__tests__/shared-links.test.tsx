@@ -107,6 +107,14 @@ it.each([
   expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
 });
 
+it("asks nobody for an account who comes from the page that stops a way back", async () => {
+  await open("/stop", hubWithAuthor());
+  await screen.findByText(en["stop.noLink"]);
+  await press("button", en["common.back"]);
+  expect(await screen.findByRole("heading", { name: en["welcome.title"] })).toBeOnTheScreen();
+  expect(screen.queryByText(en["welcome.pageNeedsAccount"])).toBeNull();
+});
+
 it("leads a visitor to who supports an account, without a signature", async () => {
   const hub = hubWithAuthor();
   const other = "d".repeat(32);

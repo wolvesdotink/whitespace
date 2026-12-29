@@ -14,6 +14,7 @@ const PASSED_BY = [
   "legal-texts",
   "transparency-report",
   "report-content",
+  "stop",
   "from-provider",
   "invitation",
   "+not-found",

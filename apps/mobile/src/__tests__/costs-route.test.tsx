@@ -21,6 +21,7 @@ import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { storedNodes } from "../state/nodeChoices";
+import { STOP_PATH } from "../stop/token";
 import { storedOpened } from "../stories/opened";
 import { november, page } from "../testing/costs";
 import { ROUTES } from "../testing/routes";
@@ -114,5 +115,8 @@ it("opens by its address while the session loads, and shows the months again wit
   expect(screen.queryByTestId("session-loading")).toBeNull();
   await act(() => router.push(TRANSPARENCY_PATH));
   expect(await screen.findByRole("heading", { name: en["transparency.title"] })).toBeOnTheScreen();
+  expect(screen.queryByTestId("session-loading")).toBeNull();
+  await act(() => router.push(STOP_PATH));
+  expect(await screen.findByRole("heading", { name: en["stop.title"] })).toBeOnTheScreen();
   expect(screen.queryByTestId("session-loading")).toBeNull();
 });
