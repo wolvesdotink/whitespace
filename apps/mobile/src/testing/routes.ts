@@ -19,6 +19,7 @@ import DecisionsScreen from "../app/decisions";
 import DeleteAccountScreen from "../app/delete-account";
 import DeviceContentScreen from "../app/device-content/[device]";
 import EditProfileScreen from "../app/edit-profile";
+import EmailRoute from "../app/email-address";
 import ExportDataScreen from "../app/export-data";
 import FollowersScreen from "../app/followers";
 import FollowingScreen from "../app/following";
@@ -188,6 +189,7 @@ export const ROUTES = {
   "transparency-report": TransparencyScreen,
   invitation: InvitationScreen,
   "legal-texts/[document]": LegalRoute,
+  "email-address": EmailRoute,
   "export-data": ExportDataScreen,
   news: NewsRoute,
   "kept-stories": KeptStoriesRoute,

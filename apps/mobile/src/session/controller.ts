@@ -88,6 +88,7 @@ import { type Device, type DeviceList, deviceOf, type Replacements } from "../de
 import { type DeviceEntries, type PublishedKind, readPublished } from "../devices/published";
 import { answerOf, type ReplacementApi } from "../devices/replacement";
 import type { Takeover } from "../devices/takeover";
+import type { EmailApi } from "../email/email";
 import {
   type DecodedImage,
   type ImageDecoder,
@@ -161,8 +162,10 @@ import {
   type PageKind,
   type Problem,
   problemOf,
+  problemOfAddress,
   problemOfApproval,
   problemOfDeletion,
+  problemOfEmail,
   problemOfExport,
   problemOfOpening,
   problemOfOwnKey,
@@ -1285,6 +1288,7 @@ export interface AccountApi extends BlocksApi {
   readonly passkeys: PasskeyApi;
   /** What asks who holds this phone, before an act with the root key that it holds itself. A browser has none. */
   readonly screenLock?: ScreenLock | undefined;
+  readonly email: EmailApi;
   /**
    * Opens the conversations of this device. The first call loads the
    * messenger, on the web a script of its own; it fails if that does not
@@ -4926,6 +4930,52 @@ export class SessionController {
           ),
         endRequest: (device) =>
           answered(() => env.core.endPasskeyRequest(crypto, { ...this.#options(env), device })),
+      },
+      email: {
+        read: async () => {
+          try {
+            const read = await env.core.readAddress(crypto, this.#options(env));
+            if (read.ok) return { ok: true, value: read };
+            const closed =
+              read.step === "read" &&
+              read.error.kind === "problem" &&
+              read.error.is("email_unavailable");
+            return closed
+              ? { ok: true, value: null }
+              : { ok: false, problem: problemOfAddress(read) };
+          } catch (error: unknown) {
+            return { ok: false, problem: problemOfThrown(error) };
+          }
+        },
+        sign: async (from, change) => {
+          const signed = await withRootKey(from, async (rootKey) => {
+            if (rootKey === null) throw new Error("no root key");
+            return env.core.signAddress(crypto, { ...this.#options(env), rootKey, ...change });
+          });
+          if (!signed.ok) return signed;
+          const { value } = signed;
+          return value.ok
+            ? { ok: true, value: value.signed }
+            : // The statement before is of a root key that no longer counts.
+              { ok: false, problem: { kind: "email", why: "changed" } };
+        },
+        askCode: async (address, language) => {
+          const asked = await hub.post("/identity/email/codes", { body: { address, language } });
+          return asked.ok
+            ? { ok: true, value: null }
+            : { ok: false, problem: problemOfEmail(asked.error) };
+        },
+        send: async (signed, code) => {
+          try {
+            const options = { ...this.#options(env), signed, code };
+            const sent = await env.core.sendAddress(crypto, options);
+            return sent.ok
+              ? { ok: true, value: null }
+              : { ok: false, problem: problemOfAddress(sent) };
+          } catch (error: unknown) {
+            return { ok: false, problem: problemOfThrown(error) };
+          }
+        },
       },
       dismissedStorage: () => whileLive(env.dismissed.of(account)),
       knownPasskeys: () => whileLive(env.knownPasskeys.of(account)),

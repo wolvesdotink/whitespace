@@ -1,0 +1,98 @@
+// The email address of an account, against a real hub that writes its mails to
+// a file: a person adds one from the account page with the code from the mail.
+
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import { expect, test } from "../fixtures";
+import {
+  chooseProfile,
+  confirmRecovery,
+  createAccount,
+  expectTabs,
+  isolated,
+  newProfile,
+  openAccount,
+  openApp,
+  openProfile,
+} from "../support/app";
+import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
+import { walkScreen } from "../support/keyboard";
+import { text } from "../support/messages";
+import { stored } from "../support/storage";
+
+const mails = join(tmpdir(), `ws-mails-${randomUUID()}`);
+const ADDRESS = "mira.north@mail.example";
+test.use({ hubEnv: { WS_TEST_HUB_MAILS: mails } });
+
+/** The code of the newest mail to `address`, once there are `count` of them. */
+async function codeIn(address: string, count = 1): Promise<string> {
+  let codes: string[] = [];
+  await expect
+    .poll(
+      () => {
+        const lines = existsSync(mails) ? readFileSync(mails, "utf8").split("\n") : [];
+        const texts = lines.filter(Boolean).map((line) => JSON.parse(line));
+        codes = texts
+          .filter(({ to }) => to === address)
+          .flatMap((mail) => /\b\d{8}\b/.exec(mail.text) ?? []);
+        return codes.length;
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(count);
+  return codes.at(-1) ?? "";
+}
+
+test("a person adds an email address with the code from the mail", async ({ page, shoot }) => {
+  test.slow();
+  const check = async (on: Page, name: string) => {
+    await expectNoHorizontalOverflow(on, name);
+    await shoot(on, name);
+    await walkScreen(on, name);
+    await expectAccessible(on, name);
+  };
+  const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await openApp(page);
+  await createAccount(page);
+  await chooseProfile(page, newProfile());
+  const words = await confirmRecovery(page);
+  await expectTabs(page);
+  await openProfile(page);
+  await openAccount(page);
+  const panel = page.getByTestId("email-panel");
+  await expect(panel.getByText(text("email.none"))).toBeVisible();
+  await panel.getByRole("link", { name: text("email.add") }).click();
+  await expect(page).toHaveURL(/\/email-address$/);
+  await check(page, "no email address");
+
+  await page.getByTestId("email-address").fill(ADDRESS);
+  await press(text("email.add"));
+  const add = text("email.do", { act: "add", by: "words" });
+  await page.getByTestId("phrase").fill(words);
+  await check(page, "an email address before the yes");
+  await press(add);
+  await expect(page.getByText(text("email.sent", { address: isolated(ADDRESS) }))).toBeVisible();
+  const code = await codeIn(ADDRESS);
+  await expect(page.locator(":focus")).toHaveAttribute("data-testid", "email-code");
+  await page.getByTestId("email-code").fill(code === "00000000" ? "00000001" : "00000000");
+  await press(text("email.confirm"));
+  await expect(page.getByText(text("email.error.code_wrong"))).toBeVisible();
+  await check(page, "a wrong code");
+  // Neither the address nor what was signed for it is on the disk before it counts.
+  expect(JSON.stringify(await stored(page))).not.toContain(ADDRESS);
+  await page.getByTestId("email-code").fill(`${code.slice(0, 4)} ${code.slice(4)}`);
+  await press(text("email.confirm"));
+  await expect(page.getByTestId("email-now")).toContainText(ADDRESS);
+  // The button that did it is gone, and the page takes the focus.
+  await expect(page.locator(":focus")).toHaveText(text("email.title"));
+  await check(page, "an email address");
+
+  // As with the letters at double size.
+  await page.setViewportSize({ width: 195, height: 700 });
+  await check(page, "an email address at 195 pixels");
+  await page.reload();
+  await expect(page.getByTestId("email-now")).toContainText(ADDRESS);
+});

@@ -461,6 +461,9 @@ export type PasskeyFault =
   | "too_new"
   | "full";
 
+/** Why the hub took no address. `changed`: another device or tab changed it since it was read. */
+export type EmailFault = "invalid" | "code_wrong" | "code_over" | "changed" | "too_new";
+
 /**
  * Why a key file does not do what the person wanted. `no_account` to
  * `not_ticked` are what `PasskeyFault` says of a passkey, or
@@ -557,6 +560,7 @@ export type Problem =
   | { readonly kind: "phrase_replaced" | "phrase_recovered"; readonly at: number }
   | { readonly kind: "passkey"; readonly why: PasskeyFault }
   | { readonly kind: "key_file"; readonly why: KeyFileFault }
+  | { readonly kind: "email"; readonly why: EmailFault }
   /** Why a device let no other one in, or was not let in itself. */
   | { readonly kind: "approval"; readonly why: ApprovalFault }
   /** The hub deleted the account. */
@@ -1222,6 +1226,36 @@ export function problemOfOpeners(error: ApiError): Problem {
   return problemOf(error, "signed");
 }
 
+/** What the hub says of the address of the account, and what else can go wrong with a signed request. */
+export function problemOfEmail(error: ApiError): Problem {
+  if (error.kind === "problem") {
+    if (error.is("email_invalid")) return { kind: "email", why: "invalid" };
+    if (error.is("email_code_wrong")) return { kind: "email", why: "code_wrong" };
+    if (error.is("email_code_over")) return { kind: "email", why: "code_over" };
+    if (error.is("device_too_new")) return { kind: "email", why: "too_new" };
+    // Status 403: the key that signed is no longer the account's. With 401 it is the device's.
+    const isOldKey = error.status === 403 && error.is("wrong_signer");
+    if (isOldKey || error.is("broken_chain") || error.is("email_consent_wrong")) {
+      return { kind: "email", why: "changed" };
+    }
+  }
+  return problemOf(error, "signed");
+}
+
+/** Why the address was not read or sent. */
+export function problemOfAddress(
+  result: Extract<NotOwn, { readonly step: "read" | "unverified" | "not_signed_in" }>,
+): Problem {
+  switch (result.step) {
+    case "read":
+      return problemOfEmail(result.error);
+    case "unverified":
+      return { kind: "sign_in", why: "unverified" };
+    case "not_signed_in":
+      return { kind: "unexpected" };
+  }
+}
+
 /** Why nobody was signed in from `side`, or `null` if the person left. */
 export function problemOfApproval(result: NotApproved, side: "new" | "signed_in"): Problem | null {
   switch (result.step) {
@@ -1365,6 +1399,8 @@ export function messageOf(problem: Problem): {
       return { id: `passkey.error.${problem.why}` };
     case "key_file":
       return { id: `keyFile.error.${problem.why}` };
+    case "email":
+      return { id: `email.error.${problem.why}` };
     case "approval":
       return { id: `approval.error.${problem.why}` };
     case "account_deleted":

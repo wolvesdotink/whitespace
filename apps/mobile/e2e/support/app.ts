@@ -204,8 +204,11 @@ export async function expectProfileHeader(page: Page, profile: Profile): Promise
 
 /** From the profile tab: opens the account screen with the gear. */
 export async function openAccount(page: Page): Promise<void> {
+  // The page asks for the email address by itself, and a test may record what comes after.
+  const address = page.waitForRequest((r) => new URL(r.url()).pathname === "/identity/email");
   await page.getByRole("button", { name: text("ownProfile.account") }).click();
   await expect(page.getByTestId("account")).toBeVisible();
+  await address;
 }
 
 /** This device's sign-out as the hub received and answered it. */

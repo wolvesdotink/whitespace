@@ -554,3 +554,43 @@ describe("exporting the account", () => {
     expect(hub.count(EXPORT)).toBe(0);
   });
 });
+
+describe("the email address", () => {
+  it("does not show where the hub keeps none, and any other failure is one", async () => {
+    const { hub, state } = await signedInDevice();
+    const { email } = state.api;
+    hub.queue("GET /identity/email", problem(503, "email_unavailable"));
+    expect(await email.read()).toEqual({ ok: true, value: null });
+    hub.queue("GET /identity/email", problem(403, "device_paused"));
+    expect(await email.read()).toEqual({ ok: false, problem: { kind: "device_paused" } });
+  });
+
+  it("says what each refusal of an address means", async () => {
+    const { hub, state } = await signedInDevice();
+    const { email } = state.api;
+    const address = { text: "mira@mail.example", wayBack: false };
+    const signed = await email.sign(null, { before: null, address });
+    if (!signed.ok) throw new Error("not signed");
+    const cases = [
+      [problem(400, "email_invalid"), "invalid"],
+      [problem(403, "email_code_wrong"), "code_wrong"],
+      [problem(409, "email_code_over"), "code_over"],
+      [problem(409, "broken_chain"), "changed"],
+      [problem(409, "email_consent_wrong"), "changed"],
+      // The key to the account is a new one. With 401 it would be the key of this device.
+      [problem(403, "wrong_signer"), "changed"],
+      [problem(403, "device_too_new"), "too_new"],
+    ] as const;
+    for (const [answer, why] of cases) {
+      const refused = { ok: false, problem: { kind: "email", why } };
+      hub.queue("PUT /identity/email", answer);
+      expect(await email.send(signed.value, "12345678")).toEqual(refused);
+      hub.queue("POST /identity/email/codes", answer);
+      expect(await email.askCode(address.text, "en")).toEqual(refused);
+    }
+    hub.queue("POST /identity/email/codes", problem(429, "rate_limited"));
+    expect(await email.askCode(address.text, "en")).toMatchObject({
+      problem: { kind: "rate_limited" },
+    });
+  });
+});
