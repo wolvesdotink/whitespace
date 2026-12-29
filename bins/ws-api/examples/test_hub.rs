@@ -131,6 +131,7 @@ mod payments;
 
 use std::io::Read;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -399,6 +400,10 @@ fn root_key() -> Result<SigningKey, Error> {
     ))
 }
 
+/// After this time a connection that nothing uses goes back to the server. A test file runs its hubs
+/// until its end, and all files together would take more connections than a server gives.
+const IDLE: Duration = Duration::from_secs(2);
+
 async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> {
     let url = with_database(base, database)?;
     let app_url = std::env::var("WS_TEST_HUB_PAYMENTS").ok();
@@ -407,6 +412,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     }
     let pool = PgPoolOptions::new()
         .max_connections(8)
+        .idle_timeout(IDLE)
         .connect(&url)
         .await?;
     let organisations = if proves_websites() {
@@ -485,6 +491,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     // recovers, all before it serves.
     let provider_pool = PgPoolOptions::new()
         .max_connections(4)
+        .idle_timeout(IDLE)
         .connect(&url)
         .await?;
     let clock = ws_identity::IdentityDirectory::new();
