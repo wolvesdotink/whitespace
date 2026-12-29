@@ -1,7 +1,12 @@
 // What the page "Get back into your account" asks the hub and this device.
 
 import { type components, createApiClient } from "@whitespace/api-client";
-import type { OwnWayBack, WayBackOptions, WhitespaceCrypto } from "@whitespace/crypto";
+import type {
+  FinishWayBackResult,
+  OwnWayBack,
+  WayBackOptions,
+  WhitespaceCrypto,
+} from "@whitespace/crypto";
 import type { Outcome } from "../session/controller";
 import type { CryptoCore, SessionEnvironment } from "../session/environment-types";
 import { problemOfEmail, problemOfThrown } from "../session/problems";
@@ -13,6 +18,16 @@ export type Found = components["schemas"]["RecoveryAccount"];
 
 /** The address as the person typed it, and the code that went there. */
 export type Proof = components["schemas"]["EmailProof"];
+
+/** How a request of this device stands at the hub. */
+export interface Standing {
+  /** `null` if it does not run. */
+  readonly times: OwnWayBack["times"];
+  /** Where the code of the last step goes. `null` as long as nobody can take it. */
+  readonly address: string | null;
+  /** The hub took the last step before, and its answer got lost. As after `finish`. */
+  readonly taken: boolean;
+}
 
 export type WayBackApi = {
   /** The requests of this device, as it remembers them. */
@@ -30,8 +45,14 @@ export type WayBackApi = {
    * hub sent the link that stops it once more.
    */
   begin(account: Found, proof: Proof): Promise<Outcome<"began" | "taken">>;
-  /** Reads a request of this device. `null` if it does not run. */
-  read(account: string): Promise<Outcome<OwnWayBack["times"]>>;
+  /** Asks the hub how a request of this device stands. */
+  read(account: string): Promise<Outcome<Standing>>;
+  /** Has the code of the last step sent. `not_now`: `read` says why. */
+  askLastCode(account: string): Promise<Outcome<"done" | "not_now">>;
+  /** The last step, with the address that the page showed. After `done` the account is stored here, and `enter` opens it. */
+  finish(account: string, proof: Proof): Promise<Outcome<"done" | "not_now">>;
+  /** Signs in with what `finish` stored. */
+  enter(): Promise<void>;
   /** Deletes it from this device, which then cannot go on with it. */
   forget(account: string): Promise<Outcome<null>>;
 };
@@ -39,11 +60,14 @@ export type WayBackApi = {
 type Available = Extract<SessionEnvironment, { kind: "available" }>;
 
 export function wayBackOf(
-  env: Pick<Available, "fetch" | "persist"> & { readonly core: CryptoCore },
+  env: Pick<Available, "fetch" | "persist" | "channel"> & { readonly core: CryptoCore },
   crypto: WhitespaceCrypto,
   options: Omit<WayBackOptions, "account">,
+  enter: () => Promise<void>,
 ): WayBackApi {
   const hub = createApiClient({ baseUrl: options.baseUrl, fetch: env.fetch });
+  // The other tabs would else take the request for one that somebody stopped.
+  const taken = () => env.channel?.post();
   const accounts = async (body: Proof): Promise<Outcome<readonly Found[]>> => {
     const found = await hub.post("/identity/recovery-accounts", { body });
     if (!found.ok) return refused(found);
@@ -74,8 +98,24 @@ export function wayBackOf(
     read: (account) =>
       stored(async () => {
         const read = await env.core.readWayBack(crypto, { ...options, account });
-        return read.ok ? { ok: true, value: read.times } : refused(read);
+        if (!read.ok) return refused(read);
+        const { times, address, record } = read;
+        if (record) taken();
+        return { ok: true, value: { times, address, taken: record !== undefined } };
       }),
+    askLastCode: (account) =>
+      stored(async () => {
+        const asked = await env.core.askWayBackCode(crypto, { ...options, account });
+        return asked.ok ? { ok: true, value: "done" } : notTaken(asked);
+      }),
+    finish: (account, proof) =>
+      stored(async () => {
+        const finished = await env.core.finishWayBack(crypto, { ...options, account, ...proof });
+        if (!finished.ok) return notTaken(finished);
+        taken();
+        return { ok: true, value: "done" };
+      }),
+    enter,
     forget: (account) =>
       stored(async () => {
         await env.core.forgetWayBack(options.store, account);
@@ -95,3 +135,18 @@ async function stored<T>(act: () => Promise<Outcome<T>>): Promise<Outcome<T>> {
 
 const refused = ({ error }: { readonly error: Parameters<typeof problemOfEmail>[0] }) =>
   ({ ok: false, problem: problemOfEmail(error) }) as const;
+
+/** Why the last step did not go on. */
+function notTaken(
+  result: Exclude<FinishWayBackResult, { readonly ok: true }>,
+): Outcome<"done" | "not_now"> {
+  switch (result.step) {
+    case "over":
+    case "not_ready":
+      return { ok: true, value: "not_now" };
+    case "unverified":
+      return { ok: false, problem: { kind: "sign_in", why: "unverified" } };
+    case "hub":
+      return refused(result);
+  }
+}

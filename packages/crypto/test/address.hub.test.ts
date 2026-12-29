@@ -6,10 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ApiProblem, createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
+  askWayBackCode,
   beginWayBack,
   blockDevice,
   createAccount,
   finalizeAccount,
+  finishWayBack,
+  forgetRootKey,
   forgetWayBack,
   loadCrypto,
   loadRootKey,
@@ -17,7 +20,9 @@ import {
   MemorySecretStore,
   openRootKey,
   prepareReplacement,
+  readAccountRecord,
   readAddress,
+  readReplacements,
   readWayBack,
   replaceRootKey,
   resumeReplacement,
@@ -30,6 +35,7 @@ import {
   type WhitespaceCrypto,
   waysBack,
 } from "../src/index.ts";
+import { change } from "../src/wayBackStore.ts";
 import { clientOf } from "./accounts.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
 
@@ -378,7 +384,7 @@ test("a device that knows nothing begins a way back, and the link in the mail st
   const { startedAt, opensAt, endsAt } = begun.times;
   expect([opensAt - startedAt, endsAt - opensAt]).toEqual([14 * 86_400, 30 * 86_400]);
   const own = { ...settings(store), account };
-  expect(await readWayBack(crypto, own)).toEqual(begun);
+  expect(await readWayBack(crypto, own)).toMatchObject(begun);
   expect(await waysBack(store)).toEqual([{ account, handle: "mira", times: begun.times }]);
 
   const token = await mailed(address, /(?<=\/stop#)\S+/);
@@ -386,11 +392,18 @@ test("a device that knows nothing begins a way back, and the link in the mail st
     ok: true,
   });
   // The key stays until the person gives it up.
-  expect(await readWayBack(crypto, own)).toEqual({ ok: true, times: null });
+  expect(await readWayBack(crypto, own)).toMatchObject({ ok: true, times: null });
   expect(await waysBack(store)).toHaveLength(1);
   await forgetWayBack(store, account);
   expect(await store.get("way-back")).toBeNull();
 });
+
+/** The code that somebody gets who is signed in nowhere. */
+async function strangersCode(address: string): Promise<string> {
+  const body = { address, language: "en" as const };
+  await createApiClient({ baseUrl: hub.url }).post("/identity/email-requests", { body });
+  return mailed(address, /(?<=get back into the account: )\d{8}/);
+}
 
 test.each(["before", "after"])(
   "a refusal in another tab, %s the hub took the key, leaves the key",
@@ -399,9 +412,7 @@ test.each(["before", "after"])(
     await give(owner, phrase, address, true);
     const account = (await loadSession(crypto, owner, hub.rootKey))?.accountText ?? "";
     const store = new MemorySecretStore();
-    const body = { address, language: "en" as const };
-    await createApiClient({ baseUrl: hub.url }).post("/identity/email-requests", { body });
-    const code = await mailed(address, /(?<=get back into the account: )\d{8}/);
+    const code = await strangersCode(address);
     const begin = (typed: string, fetch: FetchFunction) => {
       const options = { ...settings(store, fetch), account, handle: null, address, code: typed };
       return beginWayBack(crypto, options);
@@ -428,6 +439,176 @@ test.each(["before", "after"])(
     expect(await right).toMatchObject({ ok: true });
     taken();
     expect(await wrong).toMatchObject({ ok: false });
-    expect(await readWayBack(crypto, { ...settings(store), account })).toEqual(await right);
+    expect(await readWayBack(crypto, { ...settings(store), account })).toMatchObject(await right);
   },
 );
+
+test("the last step gives the account to the device that waited, also if the answer gets lost", async () => {
+  const shared = hub;
+  hub = await startHub({ env: { WS_TEST_HUB_MAILS: mails, WS_TEST_HUB_WAY_BACK_OPENS: "yes" } });
+  try {
+    const [{ store: owner, phrase }, address] = [await newAccount(), "last.step@mail.example"];
+    await give(owner, phrase, address, true);
+    const account = (await loadSession(crypto, owner, hub.rootKey))?.accountText ?? "";
+    const store = new MemorySecretStore();
+    const begun = await beginWayBack(crypto, {
+      ...settings(store),
+      ...{ account, address, handle: null },
+      code: await strangersCode(address),
+    });
+    expect(begun).toMatchObject({ ok: true });
+    const own = { ...settings(store), account };
+    expect(await readWayBack(crypto, own)).toMatchObject({ ok: true, address });
+
+    expect(await askWayBackCode(crypto, own)).toEqual({ ok: true });
+    const code = await mailed(address, /(?<=code for the last step: )\d{8}/);
+    const wrong = code === "00000000" ? "00000001" : "00000000";
+    const finish = (by: FetchFunction, proof = { address, code }) =>
+      finishWayBack(crypto, { ...own, ...settings(store, by), ...proof });
+    // It signs for no address that the person did not see.
+    const unseen = await finish(fetch, { address: "other@mail.example", code });
+    expect(unseen).toMatchObject({ ok: false, step: "unverified" });
+    // Nothing stays of one that another tab removes meanwhile.
+    const before = (await store.get("way-back")) ?? new Uint8Array();
+    const removes: FetchFunction = async (input, init) => {
+      if (input.endsWith("/root-key")) await forgetWayBack(store, account);
+      return fetch(input, init);
+    };
+    expect(await finish(removes)).toEqual({ ok: false, step: "over" });
+    expect(await store.get("way-back")).toBeNull();
+    await store.set("way-back", before);
+
+    const refused = await finish(fetch, { address, code: wrong });
+    expect(refused).toMatchObject({ ok: false, step: "hub", error: { status: 403 } });
+    // A device that signs in meanwhile has to end too, so what was signed does not fit any more.
+    const late = await signInWithPhrase(crypto, { ...settings(new MemorySecretStore()), phrase });
+    expect(late).toMatchObject({ ok: true });
+
+    // While this tab signs anew, another one does too and is first. The hub took
+    // that step, and both answers get lost: the device asks, and has the account.
+    const lost: FetchFunction = async (input, init) => {
+      const answer = await fetch(input, init);
+      if (input.endsWith("/finish") && answer.ok) throw new TypeError("connection reset");
+      return answer;
+    };
+    const unheard = { ok: false, step: "hub", error: { kind: "network" } };
+    let other: ReturnType<typeof finish> | null = null;
+    const second: FetchFunction = async (input, init) => {
+      const answer = await lost(input, init);
+      // The last read before it signs.
+      if (input.endsWith("/root-key")) {
+        other ??= finish(lost);
+        await other;
+      }
+      return answer;
+    };
+    expect(await finish(second)).toMatchObject(unheard);
+    expect(await other).toMatchObject(unheard);
+    expect(await readAccountRecord(store)).toBeNull();
+    const kept = (await store.get("way-back")) ?? new Uint8Array();
+    const record = { state: "finalized", rootKey: "held", account };
+    expect(await readWayBack(crypto, own)).toMatchObject({ ok: true, times: null, record });
+    expect(await store.get("way-back")).toBeNull();
+    // A tab that comes later finds the account, and no request that somebody stopped.
+    expect(await readWayBack(crypto, own)).toMatchObject({ record });
+    expect(await finish(fetch)).toMatchObject({ ok: true, record });
+
+    // The new root key signed for the same address, which stays the way back.
+    expect((await read(store)).address).toMatchObject({ text: address, use: "way-back" });
+    expect(await readAddress(crypto, settings(owner))).toMatchObject({ ok: false });
+
+    // If the app ended before it deleted them, no copy of the root key outlives the record's.
+    await store.set("way-back", kept);
+    const taken = await readAccountRecord(store);
+    if (taken !== null) await forgetRootKey(crypto, store, taken);
+    expect(await store.get("way-back")).toBeNull();
+  } finally {
+    hub = shared;
+  }
+});
+
+test("somebody who came back can come back again, also after a new root key of their own", async () => {
+  const shared = hub;
+  const env = { WS_TEST_HUB_WAY_BACK_OPENS: "yes", WS_TEST_HUB_OLD_DEVICES: "yes" };
+  hub = await startHub({ env: { WS_TEST_HUB_MAILS: mails, ...env } });
+  try {
+    const [{ store: owner, phrase }, address] = [await newAccount(), "again@mail.example"];
+    await give(owner, phrase, address, true);
+    const account = (await loadSession(crypto, owner, hub.rootKey))?.accountText ?? "";
+    /** Takes the account on a device that knows nothing. */
+    const comeBack = async () => {
+      const own = { ...settings(new MemorySecretStore()), account, address };
+      const code = await strangersCode(address);
+      expect(await beginWayBack(crypto, { ...own, code, handle: null })).toMatchObject({
+        ok: true,
+      });
+      expect(await askWayBackCode(crypto, own)).toEqual({ ok: true });
+      const last = await mailed(address, /(?<=code for the last step: )\d{8}/);
+      expect(await finishWayBack(crypto, { ...own, code: last })).toMatchObject({ ok: true });
+      return own.store;
+    };
+    await comeBack();
+    const second = await comeBack();
+    // The own ways back are no news to the device that took them.
+    const reading = await readReplacements(crypto, settings(second));
+    expect(reading).toMatchObject({ ok: true, changes: 2, recoveredAt: null });
+
+    // As if the app had ended before it deleted the copy of the last step.
+    const last = { rootKey: new Uint8Array([1]), step: null };
+    const known = { account, handle: null, times: null };
+    await change(second, () => [{ known, device: "", key: new Uint8Array([1]), last }]);
+    const words = (await loadRootKey(crypto, second))?.phrase() ?? "";
+    const { result } = await replace(second, words);
+    expect(result).toMatchObject({ ok: true });
+    expect(await second.get("way-back")).toBeNull();
+    const third = await comeBack();
+    expect((await read(third)).address).toMatchObject({ text: address, use: "way-back" });
+    // The device before did not take this one, and says so.
+    const before = await readReplacements(crypto, settings(second));
+    expect(before).toMatchObject({ ok: true, recoveredAt: expect.any(Number) });
+  } finally {
+    hub = shared;
+  }
+});
+
+test("the last step of one way back never lands in the next one", async () => {
+  const shared = hub;
+  hub = await startHub({ env: { WS_TEST_HUB_MAILS: mails, WS_TEST_HUB_WAY_BACK_OPENS: "yes" } });
+  try {
+    const [{ store: owner, phrase }, address] = [await newAccount(), "crossing@mail.example"];
+    await give(owner, phrase, address, true);
+    const account = (await loadSession(crypto, owner, hub.rootKey))?.accountText ?? "";
+    const own = { ...settings(new MemorySecretStore()), account, address };
+    const begin = async () => {
+      const code = await strangersCode(address);
+      expect(await beginWayBack(crypto, { ...own, code, handle: null })).toMatchObject({
+        ok: true,
+      });
+    };
+    await begin();
+    // While a tab signs, the first one is stopped, and another tab begins the next.
+    let crossed = false;
+    const crosses: FetchFunction = async (input, init) => {
+      if (input.endsWith("/root-key") && !crossed) {
+        crossed = true;
+        const token = await mailed(address, /(?<=\/stop#)\S+/);
+        const client = createApiClient({ baseUrl: hub.url });
+        const stopped = await client.post("/identity/recovery-links/stop", { body: { token } });
+        expect(stopped).toMatchObject({ ok: true });
+        await forgetWayBack(own.store, account);
+        await begin();
+      }
+      return fetch(input, init);
+    };
+    const finish = (code: string, by: FetchFunction = fetch) =>
+      finishWayBack(crypto, { ...own, fetch: by, code });
+    await finish("00000000", crosses);
+    expect(crossed).toBe(true);
+    // A step for the device key of the first one would now be refused for good.
+    expect(await askWayBackCode(crypto, own)).toEqual({ ok: true });
+    const code = await mailed(address, /(?<=code for the last step: )\d{8}/);
+    expect(await finish(code)).toMatchObject({ ok: true });
+  } finally {
+    hub = shared;
+  }
+});

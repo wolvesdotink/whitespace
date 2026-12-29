@@ -4044,5 +4044,20 @@
   "wayBack.unsure": "Du hast um {whose} gebeten. Ob Whitespace die Anfrage angenommen hat, ist noch nicht bekannt.",
   "wayBack.over": "Von diesem Gerät läuft keine Anfrage für {whose}. Sie wurde gestoppt, ihre Zeit ist abgelaufen, oder sie hat nie begonnen. Wenn sie gestoppt wurde und du das nicht warst, hat jemand anderes ein Gerät dieses Kontos oder liest deine E-Mails.",
   "wayBack.forget": "Von diesem Gerät entfernen",
-  "wayBack.another": "Um ein anderes Konto bitten"
+  "wayBack.another": "Um ein anderes Konto bitten",
+  "wayBack.ready": "Du kannst {whose} jetzt zurückholen, nur auf diesem Gerät. Die Anfrage endet am {ends, date, long}, {ends, time, short}.",
+  "wayBack.take": "Zurückholen",
+  "takeBack.title": "{whose} zurückholen",
+  "takeBack.gone": "Das löscht deine privaten Nachrichten und ihre Sicherung, und niemand kann sie zurückbringen. Jedes andere Gerät des Kontos wird abgemeldet. Passkeys, Schlüsseldateien und 24 Wörter von vorher öffnen nichts mehr.",
+  "takeBack.look": "Wenn du davon noch etwas finden könntest oder ein Gerät, das angemeldet ist, such zuerst danach. Damit behältst du deine Nachrichten.",
+  "takeBack.address": "Für den letzten Schritt brauchst du einen Code, der an {address} geht.",
+  "takeBack.last": "Das ist der letzte Schritt. Niemand kann ihn rückgängig machen.",
+  "takeBack.take": "Konto zurückholen",
+  "takeBack.back": "Du bist wieder da",
+  "takeBack.there": "Dein Name, dein Profil, deine Beiträge, wer dir folgt und deine Organisationen und Projekte sind da. Deine privaten Nachrichten von vorher sind weg, und ihre Sicherung auch.",
+  "takeBack.empty": "Die Passkeys, Schlüsseldateien und 24 Wörter von vorher öffnen nichts mehr. Jetzt öffnet nur dieses Gerät dein Konto.",
+  "takeBack.next": "Als Nächstes machst du einen neuen Weg, es zu öffnen. Wenn du dieses Gerät vorher verlierst, kannst du wieder per E-Mail um dein Konto bitten.",
+  "takeBack.waits": "Dieses Gerät ist neu in deinem Konto. 14 Tage lang kann es das Konto nicht löschen, seine E-Mail-Adresse nicht ändern, keinen neuen Schlüssel dafür machen und nicht einrichten, wohin dein Geld geht.",
+  "takeBack.others": "90 Tage lang sehen andere, dass dein Konto per E-Mail einen neuen Schlüssel bekommen hat, und in Unterhaltungen werden sie danach gefragt. Ruf an, wer dir wichtig ist, und sag, dass du es warst.",
+  "takeBack.owner": "Wenn niemand sonst den Hauptschlüssel deiner Organisation hat, kannst du ihn nach diesen 14 Tagen ersetzen. Die Website der Organisation muss das bestätigen."
 }

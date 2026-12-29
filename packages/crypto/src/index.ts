@@ -354,12 +354,12 @@ export {
   type TermsVersion,
 } from "./terms.ts";
 export {
+  askWayBackCode,
   type BeginWayBackOptions,
   beginWayBack,
-  forgetWayBack,
-  type OwnWayBack,
+  type FinishWayBackResult,
+  finishWayBack,
   readWayBack,
   type WayBackOptions,
-  type WayBackTimes,
-  waysBack,
 } from "./wayBack.ts";
+export { forgetWayBack, type OwnWayBack, type WayBackTimes, waysBack } from "./wayBackStore.ts";

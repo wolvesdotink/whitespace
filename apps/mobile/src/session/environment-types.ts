@@ -116,6 +116,8 @@ export type CryptoCore = Pick<
   | "beginWayBack"
   | "readWayBack"
   | "forgetWayBack"
+  | "askWayBackCode"
+  | "finishWayBack"
 >;
 
 /** Why this build cannot hold an account. */

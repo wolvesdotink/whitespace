@@ -26,6 +26,7 @@ import {
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
+import { AUTHENTICATOR, authenticator } from "../support/passkeys";
 import { stored } from "../support/storage";
 
 const sources = join(appDir, "../../packages/crypto/src");
@@ -65,26 +66,6 @@ async function open(page: Page, { hasPrf = true, host = "localhost" } = {}) {
   const touches = (enabled: boolean) =>
     devtools.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled });
   return { verified, touches };
-}
-
-const AUTHENTICATOR = {
-  protocol: "ctap2",
-  ctap2Version: "ctap2_1",
-  transport: "internal",
-  hasResidentKey: true,
-  hasUserVerification: true,
-  hasPrf: true,
-  isUserVerified: true,
-} as const;
-
-/** An authenticator for `page`, whose person proves who they are unless told otherwise. axe ends it. */
-async function authenticator(page: Page, { hasPrf = true, isUserVerified = true } = {}) {
-  const devtools = await page.context().newCDPSession(page);
-  await devtools.send("WebAuthn.enable");
-  const { authenticatorId } = await devtools.send("WebAuthn.addVirtualAuthenticator", {
-    options: { ...AUTHENTICATOR, hasPrf, isUserVerified },
-  });
-  return { devtools, authenticatorId };
 }
 
 /** Makes a passkey for the account of 16 times `account`. */

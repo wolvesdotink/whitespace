@@ -8,19 +8,24 @@ import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import type { Problem } from "../session/problems";
 import type { WayBackApi } from "./api";
+import type { Ready } from "./TakeBack";
 import { useWhose } from "./useWhose";
 
-/** The requests that this device began, each with the day from which it can go on. */
+/** The requests that this device began, each with the day from which it can go on, or the way on. */
 export function OwnRequests({
   api,
   own,
   onForgotten,
+  onReady,
+  onTaken,
   onAsk,
   onBack,
 }: {
   api: WayBackApi;
   own: readonly OwnWayBack[];
   onForgotten: () => void;
+  onReady: (ready: Ready) => void;
+  onTaken: () => void;
   onAsk: () => void;
   onBack: () => void;
 }) {
@@ -37,7 +42,14 @@ export function OwnRequests({
         </Text>
       </View>
       {own.map((request) => (
-        <Request key={request.account} api={api} request={request} onForgotten={onForgotten} />
+        <Request
+          key={request.account}
+          api={api}
+          request={request}
+          onForgotten={onForgotten}
+          onReady={onReady}
+          onTaken={onTaken}
+        />
       ))}
       <PillButton label={intl.formatMessage({ id: "wayBack.another" })} onPress={onAsk} />
     </ActionScreen>
@@ -48,22 +60,30 @@ function Request({
   api,
   request: { account, handle, times: known },
   onForgotten,
+  onReady,
+  onTaken,
 }: {
   api: WayBackApi;
   request: OwnWayBack;
   onForgotten: () => void;
+  onReady: (ready: Ready) => void;
+  onTaken: () => void;
 }) {
   const intl = useIntl();
   const whose = useWhose()(handle);
   const [times, setTimes] = useState(known);
+  const [address, setAddress] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
+  const taken = useRef(onTaken);
   const read = useCallback(async () => {
     setProblem(null);
     const answer = await api.read(account);
     if (!answer.ok) return setProblem(answer.problem);
-    setTimes(answer.value);
-    setOver(answer.value === null);
+    if (answer.value.taken) return taken.current();
+    setTimes(answer.value.times);
+    setAddress(answer.value.address);
+    setOver(answer.value.times === null);
   }, [api, account]);
   useEffect(() => void read(), [read]);
   const forget = async () => {
@@ -79,7 +99,7 @@ function Request({
           : times === null
             ? intl.formatMessage({ id: "wayBack.unsure" }, { whose })
             : intl.formatMessage(
-                { id: "wayBack.waits" },
+                { id: address === null ? "wayBack.waits" : "wayBack.ready" },
                 {
                   whose,
                   began: times.startedAt * 1000,
@@ -97,6 +117,13 @@ function Request({
         <ProblemNotice
           problem={problem}
           action={{ label: intl.formatMessage({ id: "common.tryAgain" }), onPress: read }}
+        />
+      )}
+      {!over && address !== null && (
+        <PillButton
+          variant="primary"
+          label={intl.formatMessage({ id: "wayBack.take" })}
+          onPress={() => onReady({ account, handle, address })}
         />
       )}
       {over && (

@@ -55,6 +55,7 @@ The tests run in Chromium, on emulators and on simulators. Nobody has tried thes
     - Create an account with "Use 24 words instead", and sign in with the words on a second device.
     - Make a key file on a phone and on a computer, put it on a USB stick, and sign in with it on both.
     - Follow "Keep your key off your phone" to its end with two key files. The passkey of the phone must open nothing afterwards.
+    - Give an account an address. Begin the way back on another device, stop it once from the mail and once from a device of the account. Then begin again, wait the 14 days and finish it.
     - Try a phone without a screen lock, and one below Android 14 without Google's services: each has to say what to do, and go on.
 
     Then add a device with "Add a device", once with the code of the new device and once with "This device has no camera", between two phones and between a phone and a computer.

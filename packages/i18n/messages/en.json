@@ -4044,5 +4044,20 @@
   "wayBack.unsure": "You asked for {whose}. Whether Whitespace took the request is not known yet.",
   "wayBack.over": "No request for {whose} is running from this device. It was stopped, it ran out, or it never began. If it was stopped and you did not do that, somebody else has a device of this account or reads your email.",
   "wayBack.forget": "Remove from this device",
-  "wayBack.another": "Ask for another account"
+  "wayBack.another": "Ask for another account",
+  "wayBack.ready": "You can take {whose} back now, on this device only. The request ends on {ends, date, long}, {ends, time, short}.",
+  "wayBack.take": "Take it back",
+  "takeBack.title": "Take {whose} back",
+  "takeBack.gone": "This deletes your private messages and their backup, and nobody can bring them back. Every other device of the account is signed out. Passkeys, key files and 24 words from before open nothing any more.",
+  "takeBack.look": "If you may still find one of them, or a device that is signed in, look for it first. With it you keep your messages.",
+  "takeBack.address": "For the last step you need a code that goes to {address}.",
+  "takeBack.last": "This is the last step. Nobody can undo it.",
+  "takeBack.take": "Take the account back",
+  "takeBack.back": "You are back",
+  "takeBack.there": "Your name, your profile, your posts, your followers and your organisations and projects are there. Your private messages from before are gone, and so is their backup.",
+  "takeBack.empty": "The passkeys, key files and 24 words from before open nothing any more. Now this device alone opens your account.",
+  "takeBack.next": "Next you make a new way to open it. If you lose this device before that, you can ask for your account by email again.",
+  "takeBack.waits": "This device is new to your account. For 14 days it cannot delete the account, change its email address, make a new key for it or set up where your money goes.",
+  "takeBack.others": "For 90 days people see that your account got a new key by email, and in conversations they are asked about it. Call those who matter to you and tell them that it was you.",
+  "takeBack.owner": "If nobody else has the main key of your organisation, you can replace it after these 14 days. The website of the organisation has to confirm that."
 }

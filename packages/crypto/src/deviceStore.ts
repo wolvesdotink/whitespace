@@ -16,6 +16,7 @@ import {
 import { MESSAGE, type MessageStore } from "./messageStore.ts";
 import { handedBy } from "./rootStorageKey.ts";
 import { type SecretStore, sameBytes } from "./store.ts";
+import { holdsRootKey } from "./wayBackStore.ts";
 
 /** Small texts under a name, with the methods of the browser's `Storage`. */
 export type DeviceValues = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -41,8 +42,9 @@ export interface Vault {
 
 /**
  * This file is there while the vault may have sealed a root key since its
- * last `forgetRootKey`: from before each write of the account record on. It
- * says when to call the vault again, which can take long to make a key.
+ * last `forgetRootKey`: from before each write of the account record, or of a
+ * way back with a new root key, on. It says when to call the vault again, which can
+ * take long to make a key.
  */
 const ROOT_KEY_MARK = "root-key-sealed";
 
@@ -72,7 +74,8 @@ export function deviceStore(vault: Vault): {
   };
   const write = (name: string, value: Uint8Array | null) => {
     open();
-    if (name === "account" && value !== null && readFile(ROOT_KEY_MARK) === undefined) {
+    const isRootKey = name === "account" || (name === "way-back" && holdsRootKey(value));
+    if (isRootKey && value !== null && readFile(ROOT_KEY_MARK) === undefined) {
       writeFile(ROOT_KEY_MARK, new Uint8Array());
     }
     writeFile(name, value ?? undefined);
@@ -97,6 +100,12 @@ export function deviceStore(vault: Vault): {
       forgetRootKey: async (expected) => {
         if (!isStill("account", expected)) return false;
         if (read(ROOT_KEY_MARK) === null) return true;
+        // The hub may know no other root key of an account than the one that
+        // waits here for its answer. The mark stays until that one is gone.
+        const waysBack = read("way-back");
+        const isDue = !holdsRootKey(waysBack);
+        waysBack?.fill(0);
+        if (!isDue) return true;
         // The vault can fail after it deleted the key. The library must not
         // seal another root key under it then, so it gets its keys anew.
         unlocked = false;

@@ -47,6 +47,7 @@ import {
   verifiedOpeners,
 } from "./openers.ts";
 import { directory, learn, type Own, signedIn, signing, storedViewer } from "./own.ts";
+import { forgetWayBack } from "./wayBackStore.ts";
 
 /** A device key of the account in the hub's list, which the hub does not sign. */
 export type ListedDevice = components["schemas"]["ListedDevice"];
@@ -519,6 +520,8 @@ async function follow(
 ): Promise<"replaced_here" | "replaced_elsewhere" | null> {
   if (sameBytes(current, own.rootPublic)) return null;
   const how = replacedBy(crypto, own.replacement, current);
+  // As `forgetRootKey` does: the record gives up the root key here too.
+  if (own.info.rootKey === "held") await forgetWayBack(options.store, own.info.account);
   const written = await rewrite(options.store, own.info, (parsed) => {
     if (parsed.info.state !== "finalized") return { done: null };
     // Another tab did it, and may have stored a change of the new key since.
