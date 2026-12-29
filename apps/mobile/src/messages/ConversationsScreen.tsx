@@ -1,4 +1,4 @@
-import { EmptyState, Panel, PillButton, Text } from "@whitespace/ui";
+import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useEffect, useMemo, useRef } from "react";
 import { useIntl } from "react-intl";
 import { Pressable } from "react-native";
@@ -13,6 +13,7 @@ import { type Byline, storesFor, useSnapshot } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import { BackupAsk } from "./BackupScreen";
 import { groupTitle, namesIn } from "./group";
+import { NoMessages } from "./NoMessages";
 import { RestoreState } from "./RestoreState";
 import { conversationHref, groupHref, NEW_GROUP_PATH } from "./routes";
 import { type Chat, chatsOf } from "./store";
@@ -32,6 +33,8 @@ export function ConversationsScreen({ api }: { api: AccountApi }) {
   );
   const { restore } = useSnapshot(store.backup);
   const chats = useMemo(() => chatsOf(conversations, store.placeOf), [conversations, store]);
+  // A group stands here before its first message.
+  const isEmpty = chats.every(({ at }) => at === null);
   const { announcer } = storesFor(api);
   const linkTo = useLinkTo();
   const titleOf = (id: string, group: NonNullable<Chat["group"]>) => {
@@ -73,20 +76,17 @@ export function ConversationsScreen({ api }: { api: AccountApi }) {
       </Text>,
     );
   }
-  const ask = chats.length > 0 && <BackupAsk key="ask" store={store.backup} />;
+  const ask = chats.length > 0 && <BackupAsk key="ask" api={api} store={store.backup} />;
   return (
     <ActionScreen testID="conversations" back={leave}>
       <Text variant="title" level={1}>
         {intl.formatMessage({ id: "messages.title" })}
       </Text>
       <OpeningState store={store} phase={phase} problem={problem} />
-      <RestoreState store={store.backup} linked />
-      {phase === "ready" && problem === null && chats.length === 0 && restore?.running !== true && (
-        <EmptyState
-          icon="message"
-          title={intl.formatMessage({ id: "messages.emptyTitle" })}
-          body={intl.formatMessage({ id: "messages.emptyBody" })}
-        />
+      <RestoreState api={api} store={store.backup} />
+      {/* The notice of a restore says itself what came and what did not. */}
+      {phase === "ready" && problem === null && restore === null && isEmpty && (
+        <NoMessages api={api} store={store.backup} front={front} hasChats={chats.length > 0} />
       )}
       {phase === "ready" && (
         <PillButton

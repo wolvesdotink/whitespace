@@ -73,7 +73,7 @@ import {
   recordingRead,
 } from "@whitespace/crypto/feed";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
-import type { PasskeyQuestion } from "@whitespace/crypto/passkey";
+import type { OpenedPasskey, PasskeyQuestion } from "@whitespace/crypto/passkey";
 import type { AddDeviceAsks, Codes, NewDeviceAsks } from "../approval/approval";
 import type { Area, Areas } from "../areas/areas";
 import {
@@ -1284,7 +1284,7 @@ export interface AccountApi extends BlocksApi {
   /** Brings back into `messages` what other devices backed up. */
   restoreMessages(
     messages: Pick<Messages, "backup">,
-    from: KeyFrom,
+    rootKey: RootKey,
     signal: AbortSignal,
   ): Promise<Outcome<readonly Restored[]>>;
   /**
@@ -1924,8 +1924,22 @@ export class SessionController {
    * Signs in to the account that a passkey opens. The system's sheet opens in
    * the same moment, so call it from a press. Why nobody was signed in goes to
    * the state's `passkey`. Once the enrolment is stored, it is as after `signIn`.
+   * `goOn` then gets the passkey as it was used, so that one touch also brings
+   * the messages back. What it holds is wiped once `goOn` is done.
    */
-  signInWithPasskey(): Promise<void> {
+  async signInWithPasskey(goOn?: (used: OpenedPasskey) => Promise<unknown>): Promise<void> {
+    const own: { used?: OpenedPasskey } = {};
+    try {
+      await this.#signInWithPasskey((used) => {
+        own.used = { ...used, secret: used.secret.slice() };
+      });
+      if (own.used !== undefined && this.#state.status === "signed_in") await goOn?.(own.used);
+    } finally {
+      own.used?.secret.fill(0);
+    }
+  }
+
+  #signInWithPasskey(opened: (used: OpenedPasskey) => void): Promise<void> {
     return this.#action("none", async (env, crypto) => {
       const { ended } = this.#state.status === "none" ? this.#state : {};
       const show = (busy: boolean, problem: Problem | null) => {
@@ -1942,6 +1956,7 @@ export class SessionController {
       try {
         const used = await (env.passkeys?.open() ?? NO_PASSKEYS);
         if (!used.ok) return show(false, problemOfPasskey(used));
+        opened(used);
         result = await env.core.signInWithPasskey(crypto, {
           ...this.#options(env),
           passkey: used,
@@ -4680,21 +4695,17 @@ export class SessionController {
             ? { ...answer, byPasskey: true }
             : answer;
         },
-        reseal: async ({ old, fresh }) => {
-          try {
-            const phrases = { oldPhrase: old, newPhrase: fresh };
-            const options = { ...this.#options(env), ...phrases };
-            const sealed = await env.core.resealBackups(crypto, options);
-            if (sealed.ok) {
-              const { backups } = sealed;
-              if (backups === null) return { which: null, problem: { kind: "server" } };
-              return { behind: backups.behind > 0 };
-            }
-            if (sealed.step === "not_signed_in") throw new Error("no session");
-            return { which: sealed.which, problem: problemOfSignIn(sealed) };
-          } catch (error: unknown) {
-            return { which: null, problem: problemOfThrown(error) };
-          }
+        reseal: async (from) => {
+          const answer = await withRootKey(from, async (rootKey) => {
+            if (rootKey === null) throw new Error("no session");
+            return env.core.resealBackups(crypto, { ...this.#options(env), rootKey });
+          });
+          if (!answer.ok) return answer;
+          if (!answer.value.ok) return { problem: { kind: "unexpected" } };
+          const { backups } = answer.value;
+          return backups === null
+            ? { problem: { kind: "server" } }
+            : { behind: backups.behind > 0 };
         },
         resume: async () => {
           try {
@@ -4731,16 +4742,12 @@ export class SessionController {
         const newest = Math.max(...others.map((one) => one.written_at));
         return { ok: true, value: others.length === 0 ? null : newest };
       },
-      restoreMessages: async ({ backup }, from, signal) => {
-        const restored = await withRootKey(from, async (rootKey) => {
-          const viewer = await ownPins();
-          if (rootKey === null || viewer === null) throw new Error("no session");
-          return backup.restore(rootKey, { addresses: lookupOf(viewer), signal });
-        });
-        if (!restored.ok) return restored;
-        const { value } = restored;
-        if (value.ok) return { ok: true, value: value.backups };
-        return { ok: false, problem: problemOf(value.error, "signed") };
+      restoreMessages: async ({ backup }, rootKey, signal) => {
+        const viewer = await ownPins();
+        if (viewer === null) throw new Error("no session");
+        const restored = await backup.restore(rootKey, { addresses: lookupOf(viewer), signal });
+        if (restored.ok) return { ok: true, value: restored.backups };
+        return { ok: false, problem: problemOf(restored.error, "signed") };
       },
       withRootKey,
       blockDevice: async (device, from) => {

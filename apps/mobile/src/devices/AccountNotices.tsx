@@ -206,6 +206,7 @@ export function AccountNotices({
           {said !== null && (
             <Panel testID="replacement-outcome">
               <ReplacementOutcome
+                api={api}
                 said={said}
                 store={replacement}
                 start={() => router.navigate(REPLACE_PATH)}

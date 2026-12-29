@@ -27,6 +27,15 @@ export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+/** `fromBase64` for a text that anybody can have sent, or `null` for one that is none. */
+export function readBase64(text: string): Uint8Array<ArrayBuffer> | null {
+  try {
+    return fromBase64(text);
+  } catch {
+    return null;
+  }
+}
+
 /** Bytes to base64url without padding, the form the hub uses. */
 export function toBase64Url(bytes: Uint8Array): string {
   let binary = "";

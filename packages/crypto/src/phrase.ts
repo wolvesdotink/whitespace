@@ -7,7 +7,6 @@ import {
   AccountRecordChangedError,
   type CreateAccountOptions,
   keyIdOf,
-  openRootKey,
   reencode,
   rewrite,
   rootPublicOf,
@@ -116,8 +115,8 @@ export type ReplacementResult =
    * recorded change was signed, one of `OwnReplacements.kept`, or `null` if
    * another tab finished it and this one did not read it in the directory.
    * `backups` is what the new phrase does not open of the messages, or `null`
-   * if the hub did not say. While some are `behind`, only the old phrase opens
-   * them, and `resealBackups` takes both. With `only_openers` there is no new
+   * if the hub did not say. While some are `behind`, the old phrase opens them
+   * too, and `resealBackups` ends that. With `only_openers` there is no new
    * phrase.
    */
   | {
@@ -174,12 +173,6 @@ export type ReplaceRootKeyResult =
    * only `loseEarlierBackups` goes on.
    */
   | { readonly ok: false; readonly step: "earlier_backups_closed" };
-
-/** The phrase that opened the account before, and the one that does now. */
-interface BothPhrases {
-  readonly oldPhrase: string;
-  readonly newPhrase: string;
-}
 
 /** After this many seconds the hub cannot record a change any more (section 6.5, step 7). */
 const changeLifetime = 86_700;
@@ -289,11 +282,11 @@ async function replace(
   if (!ready.ok) {
     if (ready.step !== "replaced_here") return ready;
     const { at, only_openers } = ready;
-    const { from, newPhrase } = options;
-    const typed = typeof from === "string" && newPhrase !== null;
-    const backups = typed
-      ? await resealWith(crypto, options, own.session, { oldPhrase: from, newPhrase })
-      : null;
+    const { newPhrase } = options;
+    const typed = newPhrase === null ? null : crypto.readPhrase(newPhrase);
+    if (!typed?.ok) return { ok: true, at, backups: null, only_openers };
+    keys.push(typed.rootKey);
+    const backups = await reseal(crypto, options, own.session, [null, typed.rootKey]);
     return { ok: true, at, backups, only_openers };
   }
   const signed = await sign(crypto, options, own, ready, opener, keys);
@@ -315,53 +308,35 @@ async function replace(
   return { ...result, backups: await reseal(crypto, options, own.session, [from, to]) };
 }
 
+export interface ResealBackupsOptions extends CreateAccountOptions {
+  /** The account's root key, opened for this. The caller disposes it. */
+  readonly rootKey: RootKey;
+}
+
 /**
- * Seals the backups that the old phrase opens to the new one, which is the
- * account's by now: `replaceRootKey` does it, and this is for after a stop in
+ * Seals the backups of earlier root keys to the one that counts, with what the
+ * hub keeps of them: `replaceRootKey` does it, and this is for after a stop in
  * between. A device that signed in less than 14 days ago seals none but its
  * own: the hub refuses the others.
  */
 export async function resealBackups(
   crypto: WhitespaceCrypto,
-  options: CreateAccountOptions & BothPhrases,
+  options: ResealBackupsOptions,
 ): Promise<
   | { readonly ok: true; readonly backups: BackupsLeft | null }
   | { readonly ok: false; readonly step: "not_signed_in" }
-  | Extract<ReplaceRootKeyResult, { readonly step: "phrase" | "other_root_key" }>
 > {
-  const right = await openRootKey(crypto, options.store, options.newPhrase);
-  if (!right.ok) return right.step === "not_signed_in" ? right : { ...right, which: "new" };
-  right.rootKey.dispose();
-  const old = crypto.readPhrase(options.oldPhrase);
-  if (!old.ok) return { ok: false, step: "phrase", which: "old", fault: old.fault };
-  old.rootKey.dispose();
   return signedIn(crypto, options, async ({ session }) => ({
     ok: true,
-    backups: await resealWith(crypto, options, session, options),
+    backups: await reseal(crypto, options, session, [null, options.rootKey]),
   }));
-}
-
-/** `null` also for a text that is no phrase. */
-async function resealWith(
-  crypto: WhitespaceCrypto,
-  options: CreateAccountOptions,
-  session: Session,
-  { oldPhrase, newPhrase }: BothPhrases,
-): Promise<BackupsLeft | null> {
-  const [from, to] = [crypto.readPhrase(oldPhrase), crypto.readPhrase(newPhrase)];
-  try {
-    if (!from.ok || !to.ok) return null;
-    return await reseal(crypto, options, session, [from.rootKey, to.rootKey]);
-  } finally {
-    for (const reading of [from, to]) if (reading.ok) reading.rootKey.dispose();
-  }
 }
 
 async function reseal(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
   session: Session,
-  keys: readonly [RootKey, RootKey],
+  keys: readonly [RootKey | null, RootKey],
 ): Promise<BackupsLeft | null> {
   const viewer = await storedViewer(crypto, options);
   try {

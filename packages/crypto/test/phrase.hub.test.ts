@@ -1,7 +1,7 @@
 // Replacing the recovery phrase and blocking a device, against the real hub.
 
 import { ApiProblem, createApiClient, type FetchFunction } from "@whitespace/api-client";
-import { fromBase64 } from "../src/bytes.ts";
+import { fromBase64, toBase64Url } from "../src/bytes.ts";
 import {
   AccountRecordChangedError,
   blockDevice,
@@ -567,18 +567,23 @@ function opened(phrase: string) {
   return reading.rootKey;
 }
 
-async function clientOf(store: SecretStore) {
+async function clientOf(store: SecretStore, fetch?: FetchFunction) {
   const session = await loadSession(crypto, store, hub.rootKey);
   if (session === null) throw new Error("signed out");
-  return createApiClient({ ...settings(store), signer: session.signer() });
+  return createApiClient({ ...settings(store, fetch), signer: session.signer() });
 }
 
 /** The conversations of the device of `store`, as a start of the app opens them. */
-async function messagesOf(store: SecretStore, viewer = crypto.createViewerState(hub.rootKey)) {
+async function messagesOf(
+  store: SecretStore,
+  viewer = crypto.createViewerState(hub.rootKey),
+  fetch?: FetchFunction,
+) {
   const session = await loadSession(crypto, store, hub.rootKey);
   if (session === null) throw new Error("signed out");
-  const client = await clientOf(store);
-  return Messages.open({ crypto, client, session, viewer, store: new MemoryMessageStore() });
+  const client = await clientOf(store, fetch);
+  const options = { crypto, client, session, viewer, store: new MemoryMessageStore() };
+  return Messages.open({ ...options, ...(fetch && { fetch }) });
 }
 
 /** Two devices of an account, each with a backup of the message that somebody sent. */
@@ -608,15 +613,21 @@ async function backedUp() {
   return { ...devices, both, chat: started.id };
 }
 
-/** What a device that signs in with `phrase` gets from the backups. */
-async function restored(phrase: string, chat: string) {
+/** A restore on a device that signs in with `phrase`. */
+async function restoring(phrase: string, fetch?: FetchFunction, signal?: AbortSignal) {
   const store = await signIn(phrase);
   const root = crypto.readPhrase(phrase);
   if (typeof store === "string" || !root.ok) throw new Error("not signed in");
   const viewer = crypto.createViewerState(hub.rootKey);
-  const messages = await messagesOf(store, viewer);
+  const messages = await messagesOf(store, viewer, fetch);
   const addresses = directoryAddresses(createApiClient(settings(store)), viewer);
-  const got = await messages.backup.restore(root.rootKey, { addresses });
+  const access = { addresses, ...(signal && { signal }) };
+  return { messages, got: await messages.backup.restore(root.rootKey, access) };
+}
+
+/** What a device that signs in with `phrase` gets from the backups. */
+async function restored(phrase: string, chat: string, fetch?: FetchFunction) {
+  const { messages, got } = await restoring(phrase, fetch);
   if (!got.ok) throw got.error;
   const lines = got.backups.some(({ result }) => result === "whole")
     ? await messages.lines(chat, 1, 9)
@@ -634,17 +645,12 @@ test("the new phrase opens the backups, also that of a device that the change si
   expect(await both[0].backup.start()).toBeNull();
 });
 
-test("after a stop in between each device seals its own backup anew, and the two phrases the rest", async () => {
+test("after a stop in between the new phrase opens what is left, and seals it anew", async () => {
   const { first, tablet, phrase, next, both, chat } = await backedUp();
   const keep = await listed(first, tablet);
-  const typed = { oldPhrase: phrase, newPhrase: next };
   const replacing = { from: phrase, newPhrase: next, keep, keepOpeners: [] };
   const cut = { ...settings(first, cutAtChange(fetch)), ...replacing };
   expect(await replaceRootKey(crypto, cut)).toMatchObject({ step: "waiting" });
-  expect(await resealBackups(crypto, { ...settings(first), ...typed })).toMatchObject({
-    step: "other_root_key",
-    which: "new",
-  });
   expect(await resumeReplacement(crypto, settings(first))).toMatchObject({
     ok: true,
     backups: { behind: 2 },
@@ -656,8 +662,19 @@ test("after a stop in between each device seals its own backup anew, and the two
   expect(marks).toHaveLength(2);
   expect(marks).toContainEqual({ own: true, behind: false });
   expect(marks).toContainEqual({ own: false, behind: true });
-  expect(await restored(next, chat)).toEqual([["other_phrase", "whole"], 1]);
-  expect(await resealBackups(crypto, { ...settings(first), ...typed })).toEqual({
+  expect(await restored(next, chat)).toEqual([["whole", "whole"], 1]);
+  const rootKey = opened(next);
+  // A hub without what opens the older one.
+  const kept: FetchFunction = async (url, init) => {
+    const response = await fetch(url, init);
+    if (!url.endsWith("/identity/openers")) return response;
+    return Response.json({ ...(await response.json()), earlier_backups: null });
+  };
+  expect(await resealBackups(crypto, { ...settings(first, kept), rootKey })).toEqual({
+    ok: true,
+    backups: { behind: 1, unverified: 0 },
+  });
+  expect(await resealBackups(crypto, { ...settings(first), rootKey })).toEqual({
     ok: true,
     backups: { behind: 0, unverified: 0 },
   });
@@ -730,7 +747,7 @@ describe("a change after one that left the backups behind", () => {
   });
 });
 
-test("a backup that its device did not write is left as it is, and counted apart", async () => {
+test("a backup that lies under the name of another device is left as it is, and counted apart", async () => {
   const { first, tablet, phrase, next, chat } = await backedUp();
   const [phone, other] = [await clientOf(first), await clientOf(tablet)];
   const at = async (store: SecretStore) => ({ device_key_id: await deviceId(store) });
@@ -746,8 +763,58 @@ test("a backup that its device did not write is left as it is, and counted apart
   const options = { ...settings(first), from: phrase, newPhrase: next, keep: [], keepOpeners: [] };
   const backups = { behind: 0, unverified: 1 };
   expect(await replaceRootKey(crypto, options)).toEqual({ ...done, backups });
-  expect(await restored(next, chat)).toEqual([["other_phrase", "whole"], 1]);
+  expect(await restored(next, chat)).toEqual([["unverified", "whole"], 1]);
   // It is still sealed to the earlier key, so the hub keeps that one.
   const read = await phone.get("/identity/openers");
   expect(read.ok && read.data.earlier_backups).not.toBeNull();
 });
+
+test("a hub that garbles backups and names another key for them is not believed", async () => {
+  const { first, phrase, next, chat } = await backedUp();
+  const own = await deviceId(first);
+  const garbled: FetchFunction = async (url, init) => {
+    const response = await fetch(url, init);
+    const { pathname } = new URL(url);
+    if ((init?.method ?? "GET") !== "GET" || !pathname.includes("/media/backups")) return response;
+    const body = await response.json();
+    const recipient = "0".repeat(64);
+    if (pathname.endsWith("/backups")) {
+      const backups = body.backups.map((one: object) => ({ ...one, recipient }));
+      return Response.json({ backups });
+    }
+    // One is no base64 at all, and of the other the last byte is another one.
+    if (pathname.endsWith(own)) return Response.json({ ...body, index: "?" });
+    const index = fromBase64(body.index);
+    index[index.length - 1] = (index.at(-1) ?? 0) ^ 1;
+    return Response.json({ ...body, recipient, index: toBase64Url(index) });
+  };
+  expect(await restored(phrase, chat, garbled)).toEqual([["unverified", "unverified"], 0]);
+  const change = { from: phrase, newPhrase: next, keep: [], keepOpeners: [] };
+  expect(await replaceRootKey(crypto, { ...settings(first, garbled), ...change })).toEqual({
+    ...done,
+    backups: { behind: 0, unverified: 2 },
+  });
+});
+
+test.each(["index", "part"])(
+  "a restore that is stopped puts nothing on the device, and asks for nothing more: at the %s",
+  async (where) => {
+    const { phrase } = await backedUp();
+    const stop = new AbortController();
+    const later: string[] = [];
+    let isRead = false;
+    const stopping: FetchFunction = async (url, init) => {
+      if (stop.signal.aborted) later.push(url);
+      const response = await fetch(url, init);
+      // The parts of a backup come after its index, from the storage.
+      const isIndex = /\/media\/backups\/./.test(new URL(url).pathname);
+      if (where === "index" ? isIndex : isRead) stop.abort();
+      isRead ||= isIndex;
+      return response;
+    };
+    const { messages, got } = await restoring(phrase, stopping, stop.signal);
+    expect(got).toMatchObject({ ok: false, error: { kind: "network", aborted: true } });
+    expect(messages.conversations).toEqual([]);
+    expect(later).toEqual([]);
+  },
+);

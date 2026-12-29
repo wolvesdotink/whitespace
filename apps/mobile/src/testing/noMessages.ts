@@ -37,7 +37,7 @@ export const noMessages: Awaited<ReturnType<AccountApi["openMessages"]>> = {
   backup: {
     state: { on: false, gone: false, answered: false, writtenAt: null },
     decline: async () => {},
-    start: async () => "needs_phrase",
+    start: async () => "needs_key",
     run: async () => null,
     delete: async () => null,
     list: async () => ({ ok: true, backups: [] }),

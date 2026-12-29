@@ -845,7 +845,7 @@ Known limit: whoever left a group, or was taken out of it, keeps the messages th
 
 ### 11.1 What is backed up
 
-Only the recovery phrase opens a backup (plan, "Messaging"). Each device writes a backup of its own, in two kinds of object: the index (section 11.3) and the parts (section 11.4). It holds:
+Only what opens the account opens a backup: one of its openers (identity section 21) or the recovery phrase. Each device writes a backup of its own, in two kinds of object: the index (section 11.3) and the parts (section 11.4). It holds:
 
 - The conversations of the device, with their group ids, whether each is a direct chat or a group, the other accounts in them and the name of a group.
 - Their messages: the plaintext, with the sender, the time, whether the hub took it, and for a received message what a report of it needs (section 12.2).
@@ -862,7 +862,7 @@ It does not hold:
 
 ### 11.2 The backup key
 
-A device seals its backups to the backup key, an ML-KEM-1024 key pair that the recovery phrase gives:
+A device seals its backups to the backup key, an ML-KEM-1024 key pair that comes from the seed of the root key:
 
 ```
 half(n)     = derive_key("whitespace/messaging/v1/backup-key", [root_seed, n])     n is one byte, 1 or 2
@@ -870,9 +870,9 @@ backup_seed = half(1) || half(2)
 backup key  = the ML-KEM-1024 key pair of the 64-byte seed backup_seed (d, then z)
 ```
 
-`root_seed` is the 32-byte seed that the phrase encodes, which is the seed of the root key (identity section 6.1), and `derive_key` is `ws_crypto::derive_key`, BLAKE3 in its key derivation mode, over the 33 bytes of the parts. The phrase then gives two key pairs: the root key straight from the seed, and the backup key through this label, which nothing else uses. Neither tells anything about the other.
+`root_seed` is the 32-byte seed of the root key (identity section 6.1), which the phrase encodes and of which each opener has a sealed copy, and `derive_key` is `ws_crypto::derive_key`, BLAKE3 in its key derivation mode, over the 33 bytes of the parts. The seed then gives two key pairs: the root key straight from the seed, and the backup key through this label, which nothing else uses. Neither tells anything about the other.
 
-A device has the seed only while the account holder creates the account or types the phrase (identity section 6.2). It then derives the pair, keeps the public half, and wipes the private half with the root key, after it opened what it wants to restore. So what a signed-in device holds opens no backup, its own included.
+A device that does not hold the root key itself has the seed only while the account holder uses an opener or types the phrase (identity sections 6.2 and 21). It then derives the pair, keeps the public half, and wipes the private half with the root key, after it opened what it wants to restore. So what such a device holds opens no backup, its own included.
 
 **The statement.** The root key signs which key the devices seal to. This is an envelope of storage section 6:
 
@@ -990,7 +990,7 @@ Opening, with the pair that the phrase gives: more bytes than the largest index 
 Decisions:
 
 - **Sign, then seal.** The device that replaces the phrase has both phrases in its hands for a moment. It opens each index of the account with the old one and seals it to the new one, and each keeps the signature of the device that wrote it, also of a device that is gone. Rejected: a signature over the sealed bytes, which that device could not renew for another one. The hub could check such a signature, but it knows from the signed request which device brings an index.
-- **It seals them after the hub recorded the change.** Until then either phrase can hold, and the person has both. If the app stops in between, each device that stays signed in writes its own backup to the new key within a day, also with no new message. For the others the person types both phrases once more, and keeps the old one until then. A person with openers keeps nothing: the change brings the earlier backup keys to the hub, sealed for the new root key, and a later touch opens them (identity section 21.8). Rejected: before the change, after which the old phrase, if it still holds, opens nothing. Rejected: two sealed indexes for each device at the hub, which then serves one that the old phrase opens until somebody deletes it.
+- **It seals them after the hub recorded the change.** Until then either phrase can hold, and the person has both. If the app stops in between, each device that stays signed in writes its own backup to the new key within a day, also with no new message. The others stay sealed to the key before, and nobody needs the old phrase for them: the change brings the earlier backup keys to the hub, sealed for the new root key (identity section 21.8). So the new phrase or an opener brings them back as they are, and seals them anew later. Rejected: to ask for both phrases then, for which the person would have to keep a paper that the app calls worthless. Rejected: before the change, after which the old phrase, if it still holds, opens nothing. Rejected: two sealed indexes for each device at the hub, which then serves one that the old phrase opens until somebody deletes it.
 - **It checks the signature of each index first, as a restore does, and leaves it on.** The index verifies after as it did before. One that does not verify stays as it is, and the result counts it apart. Rejected: sealing whatever opens, with which the new phrase opens something that no device of the account wrote.
 - **A signature at all.** The backup key is public to the hub, so without one the hub could write a history that nobody lived, and seal it.
 - **The index of a revoked device counts.** What a person restores is most often the history of a phone that is gone. So a thief who holds a signed-in device can leave false messages in its backup, as they can in the conversations themselves.
@@ -1038,7 +1038,7 @@ Decisions:
 
 The parts are objects at the hub's provider, with a grant and a lease as for an attachment (sections 10.2 and 10.4) but without a conversation. `PUT /media/backups` brings the sealed index and the content ids of its parts, and the hub renews the leases of the parts while an index of the account names them. It keeps one index for each device, the last one, and returns them to the devices of the account only. `crates/modules/media/README.md` has the routes, limits and decisions.
 
-A new device that has the phrase lists the indexes, opens those it can, loads their parts and verifies all of it. Its own first backup brings all messages in parts of its own, since their places count differently there. `PUT /media/backups/{device_key_id}` brings an index sealed to another key (section 11.3), and `DELETE` ends one backup. A device that is new (identity section 9.7) ends its own only, so the restored one deletes those it took over once it is no longer new, and only those of devices that are signed out.
+A new device that has the root secret lists the indexes, opens those it can, also with the earlier keys that the hub keeps (identity section 21.8), loads their parts and verifies all of it. Its own first backup brings all messages in parts of its own, since their places count differently there. `PUT /media/backups/{device_key_id}` brings an index sealed to another key (section 11.3), and `DELETE` ends one backup. A device that is new (identity section 9.7) ends its own only, so the restored one deletes those it took over once it is no longer new, and only those of devices that are signed out.
 
 ### 11.6 What a restored device can read
 

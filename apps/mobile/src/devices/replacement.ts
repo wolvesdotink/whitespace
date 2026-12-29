@@ -20,8 +20,8 @@ export const REPLACE_PATH = "/new-recovery-words";
  */
 export type Settled = { readonly byPasskey?: true } /**
  * The new ones. `at` is when this device's change was signed, or `null` if
- * nobody here read it. `behind`: as far as the app knows, some backup of the
- * messages opens only with the old ones.
+ * nobody here read it. `behind`: as far as the app knows, the old ones open
+ * some backup of the messages too.
  */ & (
   | { readonly kind: "replaced"; readonly at: number | null; readonly behind?: true }
   /** The old ones: the hub can no longer record the change. */
@@ -62,8 +62,8 @@ export type ReplacementApi = {
   replace(change: Change): Promise<Settled | NotSent>;
   /** Sends a stored change again. `null` if none is stored, and then it asks nobody. */
   resume(): Promise<Settled | NotSent | null>;
-  /** Changes the backups that the old words open to the new ones. */
-  reseal(words: BothWords): Promise<Resealed>;
+  /** Changes the backups of the keys before to the one that counts, which `from` opens. */
+  reseal(from: KeyFrom): Promise<Resealed>;
 };
 
 export type Change = {
@@ -78,19 +78,15 @@ export type Change = {
   readonly loseBackups?: boolean;
 };
 
-export type BothWords = { readonly old: string; readonly fresh: string };
-
-/** Whether backups are left that the new words do not open, or what is wrong, and with which words. */
-export type Resealed =
-  | { readonly behind: boolean }
-  | { readonly which: "old" | "new" | null; readonly problem: Problem };
+/** Whether backups are left that an earlier key opens, or what is wrong. */
+export type Resealed = { readonly behind: boolean } | { readonly problem: Problem };
 
 /** Typing the phrases again changes nothing about these answers of the hub. */
 const PASSING = ["unreachable", "server", "clock", "rate_limited", "device_not_accepted"];
 
 /**
  * The new words count. `left` is how many backups of the messages the old ones
- * alone open. Nobody is told to destroy the old ones unless the hub said none.
+ * open too. Unless the hub said none, the person can change them.
  */
 function replaced(at: number | null, left?: number): Settled {
   return { kind: "replaced", at, ...(MESSAGES_OFFERED && left !== 0 && { behind: true }) };
@@ -169,8 +165,8 @@ export class ReplacementStore {
   readonly #listeners = new Set<() => void>();
   readonly #api: AccountApi;
   readonly #changed: () => Promise<void>;
-  /** The words of a change that left backups behind. */
-  readonly #words = new HeldWords<BothWords>();
+  /** The new words of a change that left backups behind. */
+  readonly #words = new HeldWords();
 
   constructor(api: AccountApi, changed: () => Promise<void>) {
     this.#api = api;
@@ -214,12 +210,9 @@ export class ReplacementStore {
       const overtaken =
         answer.kind === "other_window" ||
         (answer.kind === "words" && (answer.which === "old" || !waited));
-      const { from, fresh } = change;
+      const { fresh } = change;
       const became = overtaken ? await this.#overtaken(fresh, waited) : answer;
-      const wordsLeft = became.kind === "replaced" && became.behind;
-      if (wordsLeft && typeof from === "string" && fresh !== null) {
-        this.#words.hold({ old: from, fresh });
-      }
+      if (became.kind === "replaced" && became.behind && fresh !== null) this.#words.hold(fresh);
       return this.#take(became);
     });
 
@@ -250,20 +243,24 @@ export class ReplacementStore {
     this.#words.drop();
   }
 
+  /** The new words, while the app has them for one more `reseal`. */
+  held = (): string | null => this.#words.get();
+
   /**
-   * Tries again to change the backups to the new words. `no_words`: the person
-   * has to type both first. `behind`: it did what it could, and some are left.
+   * Tries again to change the backups to the new key, which `from` opens.
+   * `behind`: it did what it could, and some are left.
    */
-  reseal = (): Promise<Problem | "no_words" | "behind" | null> =>
+  reseal = (from: KeyFrom): Promise<Problem | "behind" | null> =>
     this.#next(async () => {
-      const words = this.#words.get();
-      if (words === null) return "no_words";
-      const answer = await this.#api.replacement.reseal(words);
+      const answer = await this.#api.replacement.reseal(from);
       if ("problem" in answer) return answer.problem;
       this.#words.drop();
       if (answer.behind) return "behind";
       const { said } = this.#snapshot;
-      if (said?.kind === "replaced") this.#set({ said: replaced(said.at, 0) });
+      if (said?.kind === "replaced") {
+        const { behind: _, ...rest } = said;
+        this.#set({ said: rest });
+      }
       return null;
     });
 

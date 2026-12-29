@@ -3,9 +3,8 @@
 // written; this turns it on with the root key, and off, says why the last one
 // is missing, and brings back what other devices backed up.
 
-import type { BackupHalt, Restored } from "@whitespace/crypto";
+import type { BackupHalt, BackupList, KeyFrom, Restored, RootKey } from "@whitespace/crypto";
 import { placeOf } from "../compose/refusals";
-import type { BothWords, Resealed } from "../devices/replacement";
 import { HeldWords } from "../onboarding/heldWords";
 import type { AccountApi } from "../session/controller";
 import { type Problem, problemOf, problemOfThrown } from "../session/problems";
@@ -20,14 +19,14 @@ type Messages = Awaited<ReturnType<AccountApi["openMessages"]>>;
 export type BackupSnapshot = {
   /** `null` until the messages are open. */
   readonly state: Messages["backup"]["state"] | null;
-  /** Why what came last is in no backup. `needs_phrase`: it takes the recovery phrase to go on. */
-  readonly halt: Problem | "needs_phrase" | null;
+  /** Why what came last is in no backup. `needs_key`: it takes a passkey or the recovery phrase to go on. */
+  readonly halt: Problem | "needs_key" | null;
   /**
    * Whether the hub has backups of other devices of the account. `too_new`: it
    * does, and does not let this device delete them yet. `null`: not known.
    */
   readonly others: "none" | "some" | "too_new" | null;
-  /** Whether one of those opens only with a recovery phrase from before. */
+  /** Whether one of those is still sealed to an earlier key. */
   readonly behind: boolean;
   /** The last restore, until the person read it. */
   readonly restore: Restore | null;
@@ -40,15 +39,13 @@ export type Restore = {
   readonly upto: number | null;
   /**
    * Why some did not come, which another try can bring. `parts`: the hub's
-   * storage did not give all, or the recovery phrase was gone too early.
+   * storage did not give all.
    */
   readonly missing: Problem | "parts" | null;
-  /** Whether one opens only with a recovery phrase from before. */
+  /** Whether one is sealed to an earlier key and does not open. */
   readonly earlier: boolean;
   /** Whether no device of the account wrote one of them as it is. */
   readonly unverified: boolean;
-  /** Whether nobody looked for them: this device signed in, and what the others hold did not come along. */
-  readonly leftBehind?: true;
 };
 
 const RUNNING: Restore = {
@@ -67,7 +64,7 @@ type Api = Pick<
 function haltOf(halt: BackupHalt | null): BackupSnapshot["halt"] {
   // `state` says that it is gone.
   if (halt === null || halt === "gone") return null;
-  if (halt === "needs_phrase") return halt;
+  if (halt === "needs_key") return halt;
   switch (halt.kind) {
     case "retry":
       return { kind: halt.reason === "network" ? "unreachable" : "server" };
@@ -91,8 +88,8 @@ export class BackupStore {
     ...{ state: null, halt: null, others: null },
     ...{ behind: false, restore: null },
   };
-  /** The recovery phrase of a restore, for one more try. */
-  readonly #words = new HeldWords<string>();
+  /** The recovery phrase of a restore, for one more try. A passkey is used once more instead. */
+  readonly #words = new HeldWords();
   readonly #stop = new AbortController();
   readonly #listeners = new Set<() => void>();
 
@@ -127,13 +124,17 @@ export class BackupStore {
   }
 
   /**
-   * Turns the backup on and starts to write it. `phrase` is what the person
-   * typed, or `null` while nobody asked them. `needs_phrase`: it does not go
+   * Turns the backup on and starts to write it. `from` is what the person used
+   * or typed, or `null` while nobody asked them. `needs_key`: it does not go
    * without.
    */
-  async start(phrase: string | null): Promise<Problem | "needs_phrase" | null> {
-    const messages = await this.#open();
-    const started = await this.#api.withRootKey(phrase, (key) => messages.backup.start(key));
+  async start(from: KeyFrom | null): Promise<Problem | "needs_key" | null> {
+    const messages = await this.#open().catch((error: unknown) => {
+      // Nobody else wipes what a passkey gave, if the act does not begin.
+      if (from !== null && typeof from !== "string") from.secret.fill(0);
+      throw error;
+    });
+    const started = await this.#api.withRootKey(from, (key) => messages.backup.start(key));
     if (!started.ok) return started.problem;
     if (started.value !== null) return haltOf(started.value);
     void this.run(messages, true);
@@ -149,43 +150,51 @@ export class BackupStore {
   }
 
   /**
-   * Brings back what other devices of the account backed up. `phrase` is what
-   * the person typed. The problem says what is wrong with it; what else
-   * became of the restore is in the snapshot. The phrase stays for one more
-   * try, unless nothing is missing or the person leaves the app.
+   * Brings back what other devices of the account backed up. `from` is what
+   * the person used or typed. It answers as soon as that opened the key to the
+   * account, or says what is wrong with it; what became of the restore is in
+   * the snapshot. The key is opened once, since a passkey does it once.
    */
-  async restore(phrase: string): Promise<Problem | null> {
-    const right = await this.#api.withRootKey(phrase, async () => null);
-    if (!right.ok) return right.problem;
-    this.#words.hold(phrase);
-    await this.#restore(true);
-    return null;
+  restore = (from: KeyFrom): Promise<Problem | null> => {
+    // Words of a try before are for one more.
+    const isAgain = from === this.#words.get();
+    return new Promise((answer) => {
+      const opened = this.#api.withRootKey(from, async (rootKey) => {
+        if (typeof from === "string" && !isAgain) this.#words.hold(from);
+        answer(null);
+        if (rootKey !== null) await this.#restore(rootKey);
+        const { restore } = this.#snapshot;
+        if (isAgain || !restore?.missing) this.#words.drop();
+      });
+      // Once it has answered this says nothing any more.
+      void opened.then((done) => answer(done.ok ? null : done.problem));
+    });
+  };
+
+  /** The key did not open, so a restore did not begin, and no page is there that asked for it. */
+  missed(problem: Problem): void {
+    if (this.#snapshot.restore?.running) return;
+    this.#set({ restore: { ...RUNNING, running: false, missing: problem } });
   }
 
-  /** Tries once more with the phrase that `restore` got. `false`: it is gone. */
-  again(): boolean {
-    if (this.#words.get() === null) return false;
-    void this.#restore(false);
-    return true;
-  }
+  /** The words for one more try, unless something else is to be used or the person left the app. */
+  held = (): string | null => this.#words.get();
 
-  /** `more`: the phrase stays for another try if something is missing. */
-  async #restore(more: boolean): Promise<void> {
+  async #restore(rootKey: RootKey): Promise<void> {
     if (this.#snapshot.restore?.running) return;
     this.#set({ restore: RUNNING });
     let restore: Restore | null;
     try {
-      restore = await this.#bringBack();
+      restore = await this.#bringBack(rootKey);
     } catch (error: unknown) {
       restore = { ...RUNNING, running: false, missing: problemOfThrown(error) };
     }
-    if (!more || restore === null || restore.missing === null) this.#words.drop();
     this.#set({ restore });
     if (restore !== null) this.#restored();
   }
 
   /** `null`: there is no backup of another device. */
-  async #bringBack(): Promise<Restore | null> {
+  async #bringBack(rootKey: RootKey): Promise<Restore | null> {
     // Asked first, so an account without a backup loads no messenger.
     const newest = await this.#api.newestBackup();
     const ended = { ...RUNNING, running: false };
@@ -193,9 +202,7 @@ export class BackupStore {
     if (newest.value === null) return null;
     this.#set({ restore: { ...RUNNING, upto: newest.value } });
     const messages = await this.#open();
-    const phrase = this.#words.get();
-    if (phrase === null) return { ...ended, missing: "parts" };
-    const answer = await this.#api.restoreMessages(messages, phrase, this.#stop.signal);
+    const answer = await this.#api.restoreMessages(messages, rootKey, this.#stop.signal);
     if (!answer.ok) return { ...ended, missing: answer.problem };
     const has = (result: Restored["result"]) => answer.value.some((one) => one.result === result);
     const came = answer.value.filter(({ result }) => result === "whole" || result === "partly");
@@ -203,14 +210,9 @@ export class BackupStore {
       running: false,
       upto: came.length === 0 ? null : Math.max(...came.map((one) => one.writtenAt)),
       missing: has("partly") ? "parts" : null,
-      earlier: has("other_phrase"),
+      earlier: has("other_key"),
       unverified: has("unverified"),
     };
-  }
-
-  /** Says that this device signed in without the messages of the others. */
-  leftBehind(): void {
-    this.#set({ restore: { ...RUNNING, running: false, leftBehind: true } });
   }
 
   /** The person read what came back. */
@@ -219,12 +221,16 @@ export class BackupStore {
     this.#set({ restore: null });
   };
 
-  /** Changes the backups that the phrase from before opens to the one that counts, and says what is wrong. */
-  async reseal(words: BothWords): Promise<Extract<Resealed, { readonly problem: Problem }> | null> {
-    const answer = await this.#api.replacement.reseal(words);
-    if ("problem" in answer) return answer;
-    await this.look();
-    return null;
+  /**
+   * Changes the backups of earlier keys to the one that counts, which `from`
+   * opens, and says what is wrong. `behind`: it did what it could, and some are
+   * left, also those that nothing opens any more.
+   */
+  async reseal(from: KeyFrom): Promise<Problem | "behind" | null> {
+    const answer = await this.#api.replacement.reseal(from);
+    if ("problem" in answer) return answer.problem;
+    const isKnown = (await this.look()) === null;
+    return answer.behind || (isKnown && this.#snapshot.behind) ? "behind" : null;
   }
 
   /** Stops a restore and lets go of the phrase, once the session is over. */
@@ -233,15 +239,21 @@ export class BackupStore {
     this.#words.drop();
   }
 
-  /** Reads whether other devices of the account have backups. */
-  async look(): Promise<void> {
-    const listed = await (await this.#open()).backup.list();
-    if (!listed.ok) return;
+  /** Reads whether other devices of the account have backups, or says why it could not. */
+  async look(): Promise<Problem | null> {
+    let listed: BackupList;
+    try {
+      listed = await (await this.#open()).backup.list();
+    } catch (error: unknown) {
+      return problemOfThrown(error);
+    }
+    if (!listed.ok) return problemOf(listed.error, "signed");
     const others = listed.backups.filter(({ own }) => !own);
     this.#set({
       others: others.length > 0 ? "some" : "none",
       behind: others.some(({ behind }) => behind),
     });
+    return null;
   }
 
   /** Turns the backup of this device off and deletes it, then those of the other devices. */
