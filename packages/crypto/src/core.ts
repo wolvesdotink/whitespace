@@ -2489,7 +2489,9 @@ export class ViewerState {
    * (directory protocol section 8.6). Without them, a statement that names
    * another root key than the pinned one fails with `root_key_changed`, and
    * with a replacement of a lost key that the pin does not have, it fails with
-   * `root_key_replaced`. Returns when the hub signed the statement.
+   * `root_key_replaced`, and with a person's way back by mail with
+   * `root_key_recovered`, which no call here takes yet. Returns when the hub
+   * signed the statement.
    */
   pinRootKey(
     account: Uint8Array,

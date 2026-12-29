@@ -24,6 +24,9 @@
 //!   takes over the account, and which devices go on.
 //! - [`RootKeyReplacement`]: the new root key of an organisation that lost
 //!   its old one states the same alone.
+//! - [`RecoveryConsent`]: the root key says which mail address the account has,
+//!   and whether somebody who reads that mail may give it a new root key.
+//! - [`RootKeyRecovery`]: such a new root key takes over, with that consent.
 //! - [`AccountDeletion`]: the root key asks one hub to delete the account.
 //! - [`ExportHeader`]: the hub directory key states which sealed export it
 //!   sends to which device, for which request.
@@ -138,6 +141,7 @@ mod export;
 mod key_sharing;
 mod messaging_key;
 mod opener;
+mod recovery;
 mod request;
 mod revocation;
 mod root_key_change;
@@ -178,6 +182,11 @@ pub use opener::{
     OPENER_KEY_ALGORITHM, OPENER_KEY_CONTEXT, OPENER_REQUEST_VERSION, OPENER_SECRET_LEN,
     OPENER_TAG_CONTEXT, OPENERS_VERSION, Opener, OpenerEntry, OpenerKind, OpenerRequest, Openers,
     SignedOpenerRequest, SignedOpeners, VerifiedOpenerRequest, VerifiedOpeners,
+};
+pub use recovery::{
+    RECOVERY_ADDRESS_CONTEXT, RECOVERY_CONSENT_VERSION, RECOVERY_SALT_LEN, RecoveryAddress,
+    RecoveryConsent, RootKeyRecovery, SignedRecoveryConsent, SignedRootKeyRecovery,
+    VerifiedRecoveryConsent, VerifiedRootKeyRecovery, recovery_address_hash,
 };
 pub use request::{
     Audience, CanonicalQuery, HttpRequest, REQUEST_CONTEXT, REQUEST_MAGIC, REQUEST_VERSION,

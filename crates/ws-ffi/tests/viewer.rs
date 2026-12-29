@@ -452,6 +452,29 @@ fn a_replaced_root_key_is_pinned_only_when_agreed_to() {
 }
 
 #[test]
+fn a_root_key_can_change_after_a_recovery_and_an_organisation_has_none() {
+    const VECTORS: &str = include_str!("../../ws-protocol/tests/vectors/identity-v1.json");
+    let v: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
+    let mut cases = v["envelopes"].as_array().unwrap().iter();
+    let recovery = cases.find(|case| case["name"] == "root-key-recovery");
+    let recovery = support::unhex(recovery.unwrap()["envelope"].as_str().unwrap());
+    let f = Fixture::build();
+    let (account, hub) = (f.account.as_bytes(), &f.hub_root_key);
+    let (now, next) = (RootKey::generate().unwrap(), RootKey::generate().unwrap());
+    let before = || Some(recovery.clone());
+    let keep = || vec![f.active.device_key_id.as_bytes().to_vec()];
+    let change = now
+        .change(account, hub, &next, before(), keep(), vec![], NOW)
+        .unwrap();
+    let hash = ws_crypto::ContentHash::of(&recovery);
+    let mut parts = change.windows(hash.as_bytes().len());
+    assert!(parts.any(|part| part == hash.as_bytes()));
+    let lost = now.verifying_key();
+    let replaced = next.replace_lost(account, hub, &lost, before(), keep(), vec![], NOW);
+    assert_eq!(code(replaced), ErrorCode::WrongStructureType);
+}
+
+#[test]
 fn a_standing_tells_when_the_key_asked_about_was_recorded_while_it_acts() {
     let f = Fixture::build();
     let state = ready(&f);

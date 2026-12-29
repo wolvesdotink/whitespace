@@ -32,6 +32,7 @@ export const errorCodes = [
   "revocation_mismatch",
   "root_key_changed",
   "root_key_replaced",
+  "root_key_recovered",
   "broken_chain",
   "role_conflict",
   "opener_mismatch",

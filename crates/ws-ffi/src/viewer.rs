@@ -404,9 +404,11 @@ impl ViewerState {
     /// [`BrokenChain`](ErrorCode::BrokenChain) if they do not lead to the
     /// statement's root key,
     /// [`RootKeyChanged`](ErrorCode::RootKeyChanged) if another root key is
-    /// pinned and they do not lead on from it, and
+    /// pinned and they do not lead on from it,
     /// [`RootKeyReplaced`](ErrorCode::RootKeyReplaced) if they do through an
-    /// organisation's replacement of a lost key that the pin does not have.
+    /// organisation's replacement of a lost key that the pin does not have, and
+    /// [`RootKeyRecovered`](ErrorCode::RootKeyRecovered) if they do through a
+    /// person's way back by mail. No call here takes that one yet.
     /// On an error no pin changes.
     #[expect(
         clippy::needless_pass_by_value,

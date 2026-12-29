@@ -128,6 +128,12 @@ pub enum StructureType {
     BackupIndex,
     /// The openers of an account, signed by its root key. Code 27.
     Openers,
+    /// Which mail address an account has and whether it allows the way back by
+    /// mail, signed by its root key. Code 28.
+    RecoveryConsent,
+    /// A root key recovery, signed by the new root key of a person who lost
+    /// the old one, with the consent of the old one inside. Code 29.
+    RootKeyRecovery,
     /// The request of a device that its opener joins them, signed by its
     /// device key. Code 30.
     OpenerRequest,
@@ -164,6 +170,8 @@ impl StructureType {
             Self::BackupKey => 25,
             Self::BackupIndex => 26,
             Self::Openers => 27,
+            Self::RecoveryConsent => 28,
+            Self::RootKeyRecovery => 29,
             Self::OpenerRequest => 30,
             Self::ConnectionStatement => 6,
             Self::KeyStanding => 49,
@@ -219,6 +227,12 @@ impl StructureType {
             Self::BackupKey => SigningContext::new(b"whitespace/identity/v1/backup-key"),
             Self::BackupIndex => SigningContext::new(b"whitespace/identity/v1/backup-index"),
             Self::Openers => SigningContext::new(b"whitespace/identity/v1/openers"),
+            Self::RecoveryConsent => {
+                SigningContext::new(b"whitespace/identity/v1/recovery-consent")
+            }
+            Self::RootKeyRecovery => {
+                SigningContext::new(b"whitespace/identity/v1/root-key-recovery")
+            }
             Self::OpenerRequest => SigningContext::new(b"whitespace/identity/v1/opener-request"),
             Self::ConnectionStatement => {
                 SigningContext::new(b"whitespace/storage/v1/connection-statement")
@@ -240,6 +254,8 @@ impl StructureType {
             | Self::AccountDeletion
             | Self::BackupKey
             | Self::Openers
+            | Self::RecoveryConsent
+            | Self::RootKeyRecovery
             | Self::HubKeyCertificate => SignatureAlgorithm::MlDsa87,
             Self::MediaManifest
             | Self::UploadGrant
@@ -293,7 +309,8 @@ pub(crate) trait Codec: Sized {
 /// [`FiguresRecord`], or one of the directory structures
 /// [`HubKeyCertificate`], [`KeyStanding`], [`RootKeyStatement`] and
 /// [`ProviderEntry`], an [`MlsKeyCertificate`], a [`ReceivingKey`], a
-/// [`BackupKey`], a [`BackupIndex`], [`Openers`], an [`OpenerRequest`] or a
+/// [`BackupKey`], a [`BackupIndex`], [`Openers`], a [`RecoveryConsent`], a
+/// [`RootKeyRecovery`], an [`OpenerRequest`] or a
 /// [`ConnectionStatement`]. Other crates cannot implement it.
 ///
 /// The trait gives no access to the payload codec, so a generic function
@@ -317,6 +334,8 @@ pub(crate) trait Codec: Sized {
 /// [`SignOut`]: crate::identity::SignOut
 /// [`RootKeyChange`]: crate::identity::RootKeyChange
 /// [`RootKeyReplacement`]: crate::identity::RootKeyReplacement
+/// [`RecoveryConsent`]: crate::identity::RecoveryConsent
+/// [`RootKeyRecovery`]: crate::identity::RootKeyRecovery
 /// [`AccountDeletion`]: crate::identity::AccountDeletion
 /// [`ExportHeader`]: crate::identity::ExportHeader
 /// [`Post`]: crate::post::Post

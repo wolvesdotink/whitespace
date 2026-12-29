@@ -19,10 +19,10 @@ use ws_fuzz::protocol::{EnvelopeSpec, account, identity_key, now, other_account}
 use ws_protocol::directory::{HubKeyring, RootKeyChain, SignInAnswer, open_account};
 use ws_protocol::identity::{
     ApprovalCode, Audience, CanonicalQuery, EarlierBackups, HttpRequest, KeyShare, Opener, OpenerShare,
-    ROOT_KEY_ACCEPTANCE_CONTEXT, RequestSignature, RootKeyReplacement, SignedAccountDeletion,
+    ROOT_KEY_ACCEPTANCE_CONTEXT, RequestSignature, RootKeyChangeFields, RootKeyRecovery, RootKeyReplacement, SignedAccountDeletion,
     SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate, SignedOpenerRequest,
-    SignedOpeners, SignedReceivingKey, SignedRootKeyChange, SignedRootKeyReplacement,
-    SignedSignOut,
+    SignedOpeners, SignedReceivingKey, SignedRecoveryConsent, SignedRootKeyChange,
+    SignedRootKeyRecovery, SignedRootKeyReplacement, SignedSignOut,
 };
 use ws_protocol::post::KeyStatus;
 use ws_protocol::{ENVELOPE_HEADER_LEN as HEADER_LEN, StructureType};
@@ -72,7 +72,7 @@ const OLD_KEY: usize = 1 + 32 + 16;
 const KEY_LEN: usize = 1 + 2592;
 const DEVICES: usize = OLD_KEY + 2 * KEY_LEN + 32 + 8;
 
-/// The payload of a change or a replacement with the keys of this target, and
+/// The payload of a change, a replacement or a recovery with the keys of this target, and
 /// where the extensions begin. `None` if it ends before.
 fn between_own_keys(payload: &[u8]) -> Option<(Vec<u8>, usize)> {
     let mut payload = payload.to_vec();
@@ -85,12 +85,12 @@ fn between_own_keys(payload: &[u8]) -> Option<(Vec<u8>, usize)> {
     Some((payload, extensions))
 }
 
-/// A client reads a change once more, as a step of the account's chain.
-fn check_chain(envelope: &[u8]) {
-    let chain = RootKeyChain::verify(&account(), ROOT.verifying_key(), &[envelope], &HUB, now());
-    if let Ok(chain) = chain {
-        assert!(chain.root_key() == NEXT_ROOT.verifying_key());
-    }
+/// A client reads a change once more, as the only step of the account's chain:
+/// it takes what the hub took, `fields`, if that names no step before it.
+fn check_chain(envelope: &[u8], fields: Option<&RootKeyChangeFields>) {
+    let next = NEXT_ROOT.verifying_key();
+    let chain = RootKeyChain::verify(&account(), next, &[envelope], &HUB, now());
+    assert!(chain.is_ok() == fields.is_some_and(|fields| fields.previous_change.is_none()));
 }
 
 fuzz_target!(|data: &[u8]| {
@@ -196,6 +196,29 @@ fuzz_target!(|data: &[u8]| {
                 SignedOpeners::from_bytes(bytes)?.verify(root, account, &HUB, None, now)?;
             Ok(verified.contents().to_payload_bytes())
         }),
+        28 => check(StructureType::RecoveryConsent, &ROOT, payload, |bytes| {
+            let signed = SignedRecoveryConsent::from_bytes(bytes)?;
+            let verified = signed.verify(root, account, &HUB, None, now)?;
+            Ok(verified.contents().to_payload_bytes())
+        }),
+        // The consent inside is signed: only the one of the vectors gets
+        // through its check, and all others stop there.
+        29 => {
+            let Some((payload, _)) = between_own_keys(payload) else {
+                return;
+            };
+            let structure = StructureType::RootKeyRecovery;
+            check(structure, &NEXT_ROOT, &payload, |bytes| {
+                let verified = SignedRootKeyRecovery::from_bytes(bytes)?;
+                let verified = verified.verify(account, &HUB, now);
+                check_chain(bytes, verified.as_ref().ok().map(|v| v.contents().fields()));
+                let verified = verified?;
+                let recovery = verified.contents();
+                let (fields, consent) = (recovery.fields().clone(), recovery.consent().clone());
+                let again = RootKeyRecovery::sign(fields, root, consent, &NEXT_ROOT);
+                Ok(again.map(|again| again.as_bytes()[HEADER_LEN..][..payload.len()].to_vec()))
+            })
+        }
         30 => check(StructureType::OpenerRequest, &DEVICE, payload, |bytes| {
             let signed = SignedOpenerRequest::from_bytes(bytes)?;
             let verified = signed.verify(device, account, &HUB, KeyStatus::Active, root, now)?;
@@ -210,9 +233,10 @@ fuzz_target!(|data: &[u8]| {
             if code == 24 {
                 let structure = StructureType::RootKeyReplacement;
                 check(structure, &NEXT_ROOT, &payload, |bytes| {
-                    check_chain(bytes);
                     let verified = SignedRootKeyReplacement::from_bytes(bytes)?;
-                    let verified = verified.verify(account, &HUB, now)?;
+                    let verified = verified.verify(account, &HUB, now);
+                    check_chain(bytes, verified.as_ref().ok().map(|v| v.contents().fields()));
+                    let verified = verified?;
                     let fields = verified.contents().fields().clone();
                     let again = RootKeyReplacement::sign(fields, root, &NEXT_ROOT);
                     Ok(again.map(|again| again.as_bytes()[HEADER_LEN..][..payload.len()].to_vec()))
@@ -222,9 +246,10 @@ fuzz_target!(|data: &[u8]| {
                 let accepted = accepted.expect("sign").as_bytes().to_vec();
                 payload.splice(extensions..extensions, accepted);
                 check(StructureType::RootKeyChange, &ROOT, &payload, |bytes| {
-                    check_chain(bytes);
                     let verified = SignedRootKeyChange::from_bytes(bytes)?;
-                    let verified = verified.verify(root, account, &HUB, now)?;
+                    let verified = verified.verify(root, account, &HUB, now);
+                    check_chain(bytes, verified.as_ref().ok().map(|v| v.contents().fields()));
+                    let verified = verified?;
                     Ok(verified.contents().to_payload_bytes())
                 })
             }

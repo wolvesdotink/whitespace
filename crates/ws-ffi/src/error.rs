@@ -99,6 +99,9 @@ codes! {
     /// is an organisation's replacement of a key it lost, which nobody agreed
     /// to yet.
     RootKeyReplaced => "root_key_replaced",
+    /// The root key changes lead to the statement's root key, and one of them
+    /// is the way back of a person who lost the key before.
+    RootKeyRecovered => "root_key_recovered",
     /// The root key changes served for an account do not form one chain that
     /// leads to its root key.
     BrokenChain => "broken_chain",
@@ -244,6 +247,7 @@ impl From<ws_protocol::Error> for ClientError {
             E::RevocationMismatch => ErrorCode::RevocationMismatch,
             E::RootKeyChanged => ErrorCode::RootKeyChanged,
             E::RootKeyReplaced => ErrorCode::RootKeyReplaced,
+            E::RootKeyRecovered => ErrorCode::RootKeyRecovered,
             E::BrokenChain => ErrorCode::BrokenChain,
             E::RoleConflict => ErrorCode::RoleConflict,
             E::OpenerMismatch => ErrorCode::OpenerMismatch,
@@ -355,6 +359,7 @@ mod tests {
             E::RevocationMismatch,
             E::RootKeyChanged,
             E::RootKeyReplaced,
+            E::RootKeyRecovered,
             E::BrokenChain,
             E::OpenerMismatch,
             E::RoleConflict,

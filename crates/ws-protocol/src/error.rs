@@ -161,6 +161,11 @@ pub enum Error {
     /// key it lost, or somebody claims so. Directory section 8.7.
     #[error("root key replaced without the old one")]
     RootKeyReplaced,
+    /// The root key changes lead to the statement's root key, and one of them
+    /// is the way back of a person who lost the key before and had allowed it.
+    /// Directory section 8.8.
+    #[error("root key recovered without the old one")]
+    RootKeyRecovered,
 
     /// The list of openers has no entry of this opener, or the opener did not
     /// make the entry's tag, or an opener request names another root key than
@@ -252,6 +257,7 @@ impl Error {
             Self::RevocationMismatch => "revocation_mismatch",
             Self::RootKeyChanged => "root_key_changed",
             Self::RootKeyReplaced => "root_key_replaced",
+            Self::RootKeyRecovered => "root_key_recovered",
             Self::OpenerMismatch => "opener_mismatch",
             Self::RoleConflict => "role_conflict",
             Self::ClockWentBack => "clock_went_back",
@@ -302,6 +308,7 @@ mod tests {
             Error::RevocationMismatch,
             Error::RootKeyChanged,
             Error::RootKeyReplaced,
+            Error::RootKeyRecovered,
             Error::OpenerMismatch,
             Error::RoleConflict,
             Error::ClockWentBack,

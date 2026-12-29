@@ -285,6 +285,12 @@ async fn change_root_key(
     let keys = keys.ok_or_else(unknown_account)?;
     let change = RootKeyStep::verify(envelope, organisation, audience, env.now())
         .map_err(|err| Failure::protocol(err, Place::Content, "root key change"))?;
+    if change.is_recovery() {
+        // The way back by mail is a person's.
+        let refused = ws_protocol::Error::WrongStructureType;
+        let what = "root key change";
+        return Err(Failure::protocol(refused, Place::Content, what));
+    }
     let new_root_key = change.new_root_key();
     let replacement = change.is_replacement();
     let answer = |recorded_at, new| RootKeyChanged {

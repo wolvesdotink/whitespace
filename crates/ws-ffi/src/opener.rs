@@ -457,8 +457,12 @@ impl ViewerState {
         self.with_state(system_time, |state, now| {
             let opened = open_account(&opener.opener, &answer, state.keyring(), now)?;
             let statement = SignedRootKeyStatement::from_bytes(statement)?;
-            state.pin(&opened.account, &statement, &changes, now)?;
-            let signer = KeyId::of(opened.root_key.verifying_key());
+            // A way back in the chain lies before the root key in the opener's
+            // tag, or `open_account` would have refused it: the holder of the
+            // opener is the person who took it, and needs no telling.
+            let root_key = opened.root_key.verifying_key();
+            state.pin_recovered(&opened.account, &statement, &changes, now, root_key)?;
+            let signer = KeyId::of(root_key);
             Ok(OpenedAccount {
                 account: opened.account,
                 root_key: opened.root_key,
