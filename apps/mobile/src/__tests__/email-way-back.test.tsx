@@ -17,13 +17,13 @@ import { renderScreens } from "../testing/screens";
 const en = MESSAGES.en;
 const has = (use: "notices" | "way-back" | null): EmailState => ({
   address: { text: "mira@mail.example", language: "en", confirmedOn: 20_000, use },
-  ...{ fits: true, consent: use },
+  ...{ fits: true, consent: use, consentedOn: 20_000 },
 });
 
 it.each([
   [
     "a first address opens it",
-    { address: null, fits: true, consent: null },
+    { address: null, fits: true, consent: null, consentedOn: null },
     " for the way back",
     "wayBack",
   ],

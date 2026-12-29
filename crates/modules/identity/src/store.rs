@@ -1932,7 +1932,7 @@ pub(crate) async fn record_root_key_change(
     ws_core::publish(&mut tx, &changed)
         .await
         .map_err(unpublished)?;
-    emails::write_change(&mut tx, account, email, env.email_key()).await?;
+    emails::write_change(&mut tx, account, email, env.email_key(), clock).await?;
     recoveries::end(&mut tx, account).await?;
     emails::notify(&mut tx, account, Notice::NewRootKey, clock).await?;
     hook!(env, ChangeRecorded);

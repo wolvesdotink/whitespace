@@ -20,7 +20,6 @@ import {
   type Refusal,
   type RetryReason,
   type SecretStore,
-  type SignedAddress,
   type SignedStory,
   type TermsRead,
   unixSecondsFromMillis,
@@ -40,7 +39,8 @@ import {
   storedDismissed,
 } from "../devices/devices";
 import { storedTakeover, type Takeover } from "../devices/takeover";
-import type { EmailState } from "../email/email";
+import type { EmailState, SignedChange } from "../email/email";
+import { storedAddress } from "../email/known";
 import { storedFeedSeen } from "../feed/rules";
 import type { DecodedImage, ImageRead, PostImage } from "../images/read";
 import type { LegalText } from "../legal/useLegalText";
@@ -592,6 +592,7 @@ export function memoryApi(
   const nodes = storedNodes(options.storage ?? memoryStorage());
   const dismissed = storedDismissed(options.storage ?? memoryStorage());
   const knownPasskeys = storedKnown(options.storage ?? memoryStorage());
+  const knownAddress = storedAddress(options.storage ?? memoryStorage());
   const passkeyWish = storedWish(options.storage ?? memoryStorage());
   const takeover = storedTakeover(options.storage ?? memoryStorage());
   const pushChoice = storedPushChoice(options.storage ?? memoryStorage());
@@ -2041,7 +2042,9 @@ export function memoryApi(
     saveFile: options.saveFile,
     readDevices: async () => {
       requests.push("GET /identity/accounts/{account}/keys");
-      const value = { devices: [...state.devices], changedTerms: state.changedTerms };
+      const { changedTerms, email } = state;
+      const emailMark = email?.consent ?? null;
+      const value = { devices: [...state.devices], changedTerms, emailMark };
       return queued<DeviceList>("readDevices") ?? { ok: true, value };
     },
     readTakeover: async () =>
@@ -2059,8 +2062,8 @@ export function memoryApi(
         const by = from === null ? "the key here" : typeof from === "string" ? from : nameOf(from);
         const what = address && `${address.text}${address.wayBack ? " for the way back" : ""}`;
         requests.push(`sign ${what} with ${by}`);
-        const value = { consent: what ?? "none", salt: null };
-        return queued<SignedAddress>("signEmail") ?? { ok: true, value };
+        const value = { consent: what ?? "none", salt: null, address };
+        return queued<SignedChange>("signEmail") ?? { ok: true, value };
       },
       askCode: async (address, language) => {
         requests.push(`mail a code to ${address} in ${language}`);
@@ -2074,7 +2077,7 @@ export function memoryApi(
         const use = back === undefined ? "notices" : "way-back";
         const address =
           consent === "none" ? null : ({ text, language: "en", confirmedOn: 20_000, use } as const);
-        state.email = { address, fits: true, consent };
+        state.email = { address, fits: true, consent, consentedOn: 20_000 };
         return { ok: true, value: null };
       },
     },
@@ -2194,6 +2197,7 @@ export function memoryApi(
     },
     dismissedStorage: () => dismissed.of(OWN),
     knownPasskeys: () => knownPasskeys.of(OWN),
+    knownAddress: () => knownAddress.of(OWN),
     passkeyWish: () => passkeyWish.of(OWN),
     takeoverStorage: () => takeover.of(OWN),
     // A hub that sends no push. The push tests bring their own.

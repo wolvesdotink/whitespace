@@ -17,6 +17,7 @@ import { getLocales } from "expo-localization";
 import { Platform } from "react-native";
 import { storedDismissed } from "../devices/devices";
 import { storedTakeover } from "../devices/takeover";
+import { storedAddress } from "../email/known";
 import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
@@ -116,6 +117,7 @@ export function defaultEnvironment(): SessionEnvironment {
     nodes: storedNodes(values),
     dismissed: storedDismissed(values),
     knownPasskeys: storedKnown(values),
+    knownAddress: storedAddress(values),
     passkeyWish: storedWish(values),
     takeover: storedTakeover(values),
     pushChoice: storedPushChoice(values),

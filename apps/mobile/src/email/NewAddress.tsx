@@ -86,7 +86,8 @@ export function NewAddress({
   };
   const send = async () => {
     if (signed === null) return;
-    const sent = await change.tell(() => api.email.send(signed, code.replace(/\s/g, "")));
+    const { address: watch } = storesFor(api);
+    const sent = await change.tell(() => watch.send(signed, code.replace(/\s/g, "")));
     if (!sent.ok) {
       if (isOvertaken(sent.problem)) onDone(true);
       return;

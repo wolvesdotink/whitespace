@@ -15,6 +15,9 @@ import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useSystemBack } from "../components/systemBack";
+import type { EmailState } from "../email/email";
+import { isolate } from "../i18n/isolate";
+import { useRead } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { KeepPhrase } from "../onboarding/KeepPhrase";
@@ -40,6 +43,10 @@ type Form = {
   readonly fresh: string;
 };
 const EMPTY: Form = { step: "old", old: "", keep: [], fresh: "" };
+
+/** Whether the new key takes no address along: the account has none, or the hub keeps none. */
+const isNone = (state: EmailState | null) =>
+  state === null || (state.address === null && state.fits);
 
 /**
  * Makes a new key for the account. The person sees every device and passkey
@@ -104,6 +111,23 @@ export function ReplaceWords({
     if (said !== null) told.current = true;
     else if (told.current) leave();
   }, [said, leave]);
+
+  // Read each time, since an address that came is what the person must see here.
+  // Nothing waits for the answer.
+  const [mail] = useRead(api.email.read, false);
+  const alongside = mail !== null && !(mail.ok && isNone(mail.value)) && (
+    <Text testID="replace-address">
+      {mail.ok && mail.value?.address
+        ? intl.formatMessage(
+            { id: "replace.address" },
+            {
+              address: isolate(mail.value.address.text),
+              wayBack: mail.value.address.use === "way-back" ? "yes" : "no",
+            },
+          )
+        : say("replace.addressUnread")}
+    </Text>
+  );
 
   const open = useCallback(async () => {
     setReady(null);
@@ -423,6 +447,7 @@ export function ReplaceWords({
           {touchesOld && <Text>{say("replace.touchOld")}</Text>}
           {types && <Text>{say("replace.typeOld")}</Text>}
           {types && field(old, (typed) => change({ old: typed }))}
+          {ready.devices.length === 0 && passkeys.length === 0 && alongside}
         </Step>
       );
     }
@@ -499,6 +524,7 @@ export function ReplaceWords({
           {(others?.length ?? 0) > shown && (
             <PillButton label={say("devices.more")} onPress={() => setShown(shown + SHOWN)} />
           )}
+          {alongside}
         </Step>
       );
     }

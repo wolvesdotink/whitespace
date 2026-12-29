@@ -89,6 +89,7 @@ import { type DeviceEntries, type PublishedKind, readPublished } from "../device
 import { answerOf, type ReplacementApi } from "../devices/replacement";
 import type { Takeover } from "../devices/takeover";
 import type { EmailApi } from "../email/email";
+import type { KnownAddress } from "../email/known";
 import {
   type DecodedImage,
   type ImageDecoder,
@@ -1348,6 +1349,8 @@ export interface AccountApi extends BlocksApi {
   dismissedStorage(): AccountValue<readonly string[]>;
   /** The passkeys that the person knows of on this device (`passkeys/known.ts`). */
   knownPasskeys(): AccountValue<readonly KnownPasskey[]>;
+  /** The email address of the account that the person knows of on this device (`email/known.ts`). */
+  knownAddress(): AccountValue<KnownAddress>;
   /** Whether this device waits for a passkey of its own (`passkeys/wish.ts`). */
   passkeyWish(): AccountValue<PasskeyWish>;
   /** The way back by mail into this account that ran when this device asked last (`devices/takeover.ts`). */
@@ -1719,6 +1722,7 @@ export class SessionController {
     this.#ready?.nodes.clear(account);
     this.#ready?.dismissed.clear(account);
     this.#ready?.knownPasskeys.clear(account);
+    this.#ready?.knownAddress.clear(account);
     this.#ready?.passkeyWish.clear(account);
     this.#ready?.takeover.clear(account);
     this.#ready?.pushChoice.clear(account);
@@ -4772,7 +4776,8 @@ export class SessionController {
         const devices = listed.devices.map(deviceOf(own));
         const group = (device: Device) => (device.own ? 0 : device.endedAt === null ? 1 : 2);
         devices.sort((a, b) => group(a) - group(b) || b.signedInAt - a.signedInAt);
-        return { ok: true, value: { devices, changedTerms: listed.changedTerms } };
+        const { changedTerms, emailMark } = listed;
+        return { ok: true, value: { devices, changedTerms, emailMark } };
       },
       readPublished: readPublished({
         ...{ hub, core: env.core, crypto, account, viewer: ownPins, verifyOwn },
@@ -5051,7 +5056,7 @@ export class SessionController {
           if (!signed.ok) return signed;
           const { value } = signed;
           return value.ok
-            ? { ok: true, value: value.signed }
+            ? { ok: true, value: { ...value.signed, address: change.address } }
             : // The statement before is of a root key that no longer counts.
               { ok: false, problem: { kind: "email", why: "changed" } };
         },
@@ -5075,6 +5080,7 @@ export class SessionController {
       },
       dismissedStorage: () => whileLive(env.dismissed.of(account)),
       knownPasskeys: () => whileLive(env.knownPasskeys.of(account)),
+      knownAddress: () => whileLive(env.knownAddress.of(account)),
       passkeyWish: () => whileLive(env.passkeyWish.of(account)),
       takeoverStorage: () => whileLive(env.takeover.of(account)),
       readTakeover: async () => {

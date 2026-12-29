@@ -511,6 +511,11 @@ impl Module for Identity {
                 "mails about another bank account for payouts",
                 include_str!("../migrations/0033_payout_bank_mails.sql"),
             ),
+            Migration::new(
+                34,
+                "when the hub took what the root key says of the email address",
+                include_str!("../migrations/0034_consent_times.sql"),
+            ),
         ]
     }
 

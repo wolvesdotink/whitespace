@@ -342,6 +342,7 @@ async fn write(
             Notice::NewRootKey => Message::NewRootKey(when),
             Notice::AddressChanged => Message::AddressChanged(when),
             Notice::AddressRemoved => Message::AddressRemoved(when),
+            Notice::WayBackOn => Message::WayBackOn(when),
             Notice::WayBackOff => Message::WayBackOff(when),
             Notice::AccountDeleted => Message::AccountDeleted(when),
             Notice::WayBackRuns | Notice::WayBackReady => {

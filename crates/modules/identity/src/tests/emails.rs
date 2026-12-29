@@ -284,7 +284,7 @@ pub(super) fn subjects(letters: &[Letter]) -> Vec<&str> {
 async fn an_account_gets_the_address_whose_code_it_gives_back(pool: PgPool) {
     let post = Post::open(pool).await;
     let account = post.hub.create_account().await;
-    let nothing = json!({"email": null, "consent": null});
+    let nothing = json!({"email": null, "consent": null, "consented_on": null});
     let read = post.read(&account, &account.device).await;
     assert_eq!(read.assert_status(StatusCode::OK), &nothing);
 
@@ -320,6 +320,7 @@ async fn an_account_gets_the_address_whose_code_it_gives_back(pool: PgPool) {
     let held = json!({
         "email": {"address": MIRA, "language": "de", "confirmed_on": today, "salt": body["salt"]},
         "consent": body["consent"],
+        "consented_on": today,
     });
     let read = post.read(&account, &account.device).await;
     assert_eq!(read.assert_status(StatusCode::OK), &held);
@@ -551,7 +552,8 @@ async fn the_root_key_says_what_the_address_is_for(pool: PgPool) {
     assert_eq!(subjects(&letters), ["Deine Adresse wurde entfernt"]);
     assert_eq!(letters[0].to, MIRA);
     let read = post.read(&account, &account.device).await;
-    let nothing = json!({"email": null, "consent": body["consent"]});
+    let today = post.hub.now() / DAY;
+    let nothing = json!({"email": null, "consent": body["consent"], "consented_on": today});
     assert_eq!(read.assert_status(StatusCode::OK), &nothing);
 
     // An old yes never beats a later no, and nothing comes back without a code.
@@ -560,6 +562,103 @@ async fn the_root_key_says_what_the_address_is_for(pool: PgPool) {
     let body = post.says(&account, way_back(MIRA));
     let reply = post.put(&account, &body).await;
     reply.assert_refused(StatusCode::CONFLICT, "email_consent_wrong");
+}
+
+/// Whoever gets at the root key for a moment could otherwise give the account
+/// their own address in silence, and take it 14 days later.
+#[sqlx::test(migrations = false)]
+async fn what_the_root_key_signs_wakes_the_others_and_reaches_the_old_address(pool: PgPool) {
+    let post = Post::open(pool).await;
+    let account = post.hub.create_account().await;
+    post.give(&account, MIRA).await;
+    assert_eq!(post.wakes().await, 1, "the first address");
+    let other = device_key();
+    post.hub.add_device(&account, &other).await;
+    let (paused, _) = post.hub.add_paused_device(&account).await;
+    for _ in 0..20 {
+        post.hub.add_device(&account, &device_key()).await;
+    }
+    assert_eq!(post.deliver().await.len(), 20, "all that a day has");
+
+    let mark = async |device: &SigningKey| {
+        let path = format!("/identity/accounts/{}/keys", account.hex());
+        let read = post.signed(("GET", &path), &Value::Null, &account, device);
+        read.await.assert_status(StatusCode::OK)["email_mark"].clone()
+    };
+    let mut marks = vec![mark(&other).await];
+    for (says, subject) in [
+        (notices_only(MIRA), "Der Weg zurück per Mail ist aus"),
+        (way_back(MIRA), "Der Weg zurück per Mail ist an"),
+        (way_back(OTHER), "Deine Adresse wurde ersetzt"),
+        (None, "Deine Adresse wurde entfernt"),
+    ] {
+        let mut body = post.says(&account, says);
+        let mut to = MIRA;
+        if says == way_back(OTHER) {
+            post.ask(&account, OTHER).await;
+            body["code"] = post.deliver().await[0].code().into();
+        } else if says.is_none() {
+            to = OTHER;
+        }
+        let before = post.wakes().await;
+        for _ in 0..2 {
+            // The repeat tells nobody again.
+            let done = post.put(&account, &body).await;
+            done.assert_status(StatusCode::NO_CONTENT);
+        }
+        let letters = post.deliver().await;
+        assert_eq!(subjects(&letters), [subject]);
+        assert_eq!(letters[0].to, to);
+        assert_eq!(post.wakes().await, before + 1, "{subject}");
+        marks.push(mark(&other).await);
+    }
+    // Each is another one, and a blocked device does not learn that there is any.
+    assert!(marks.iter().all(Value::is_string), "{marks:?}");
+    let different: HashSet<_> = marks.iter().map(Value::to_string).collect();
+    assert_eq!(different.len(), marks.len());
+    assert!(mark(&paused).await.is_null());
+}
+
+/// Switching needs no code, so one account could otherwise fill the queue of
+/// the hub, or somebody's mailbox.
+#[sqlx::test(migrations = false)]
+async fn a_day_has_ten_mails_for_the_switch_and_they_hide_no_other(pool: PgPool) {
+    let post = Post::open(pool).await;
+    let account = post.hub.create_account().await;
+    post.give(&account, MIRA).await;
+    let switch = async |says| {
+        let body = post.says(&account, says);
+        let done = post.put(&account, &body).await;
+        done.assert_status(StatusCode::NO_CONTENT);
+    };
+    for turn in 1..=11 {
+        let is_on = turn % 2 == 0;
+        switch(Some((MIRA, is_on))).await;
+        let sent = usize::from(turn <= 10);
+        assert_eq!(post.deliver().await.len(), sent, "switch {turn}");
+        // The other devices hear of it all the same.
+        assert_eq!(post.wakes().await, turn + 1, "switch {turn}");
+    }
+    let read = post.read(&account, &account.device).await;
+    let email = &read.assert_status(StatusCode::OK)["email"];
+    assert_eq!(email["address"], MIRA);
+
+    post.hub.add_device(&account, &device_key()).await;
+    let letters = post.deliver().await;
+    assert_eq!(subjects(&letters), ["Ein neues Gerät hat sich angemeldet"]);
+    let letters = post.give(&account, OTHER).await;
+    assert_eq!(subjects(&letters), ["Deine Adresse wurde ersetzt"]);
+    // An address that goes and comes again begins no new number.
+    switch(None).await;
+    let letters = post.deliver().await;
+    assert_eq!(subjects(&letters), ["Deine Adresse wurde entfernt"]);
+    post.give(&account, MIRA).await;
+    switch(notices_only(MIRA)).await;
+    assert_eq!(post.deliver().await.len(), 0);
+
+    post.hub.clock.advance(DAY);
+    switch(way_back(MIRA)).await;
+    assert_eq!(post.deliver().await.len(), 1, "the next day");
 }
 
 /// A hub that could give an account an address without its root key could take

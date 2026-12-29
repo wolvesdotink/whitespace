@@ -7,6 +7,7 @@ import { RequestLists } from "../collaborations/requests";
 import { type Device, type DeviceList, devicesList } from "../devices/devices";
 import { ReplacementStore } from "../devices/replacement";
 import { TakeoverStore } from "../devices/takeover";
+import { AddressWatch } from "../email/known";
 import type { SeenUntil } from "../feed/rules";
 import type { Pictured, PublicWords } from "../members/api";
 import { PROJECTS_OFFERED, VOICES_OFFERED } from "../members/offered";
@@ -186,6 +187,8 @@ export type AccountStores = {
   readonly replacement: ReplacementStore;
   /** The way back by mail into this account, while one runs. */
   readonly takeover: TakeoverStore;
+  /** What happened to the email address of the account, and not by this device. */
+  readonly address: AddressWatch;
   /** Whether the hub wakes this browser. */
   readonly push: PushStore;
   /** The conversations of this device. Nothing loads them before a page that shows them. */
@@ -341,6 +344,7 @@ export function storesFor(api: AccountApi): AccountStores {
   const organisations = new PagedList((cursor) => api.organisations.list(cursor));
   const marks = new Map<string, NewNotifications>();
   const devices = devicesList(api);
+  const address = new AddressWatch(api);
   const passkeys = passkeyList(api);
   const made: AccountStores = {
     feed,
@@ -398,15 +402,20 @@ export function storesFor(api: AccountApi): AccountStores {
       await Promise.all([devices.refresh(), passkeys.refresh()]);
     }),
     takeover: new TakeoverStore(api),
+    address,
     push: new PushStore(api),
     conversations: new ConversationStore(api, (accounts, known) => bylinesOf(api, accounts, known)),
   };
+  let last: DeviceList | undefined;
   devices.subscribe(() => {
     const { first, meta, refreshing } = devices.getSnapshot();
     const own = meta?.devices.find((device) => device.own);
     if (first.kind !== "ready" || refreshing || own?.pausedUntil !== null) return;
     // The hub takes this device's requests, so no refusal of a block still holds.
     unblocked();
+    // Once for each list.
+    if (meta !== undefined && meta !== last) void address.heard(meta.emailMark);
+    last = meta;
     const stories = [storyDraft, ...partStories.all(), ...projectStories.all()];
     for (const held of [draft, ...partDrafts.all(), ...stories]) held.afterRefusal("device_paused");
   });

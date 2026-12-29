@@ -137,6 +137,7 @@ pub(crate) async fn to_sign(
         return Ok(None);
     }
     let (held, consent) = emails::read(&mut tx, account, Some(key)).await?;
+    let consent = consent.map(|(envelope, _)| envelope);
     let (held, consent) = held.zip(consent).ok_or_else(over)?;
     let previous_change = sqlx::query_scalar(
         "SELECT hash FROM identity.root_key_changes WHERE account = $1
@@ -340,7 +341,7 @@ async fn record(
     if let Some(statement) = checked.backup_key {
         super::write_backup_key(tx, account, &statement).await?;
     }
-    emails::write_change(tx, account, checked.consent, Some(key)).await?;
+    emails::write_change(tx, account, checked.consent, Some(key), clock).await?;
     recoveries::end(tx, account).await?;
     let recovered = ws_core::AccountRecovered::new(account, new_key, clock);
     ws_core::publish(tx, &recovered)

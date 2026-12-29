@@ -7,6 +7,7 @@ import type * as Core from "@whitespace/crypto";
 import type { MessageStore, SecretStore } from "@whitespace/crypto";
 import type { Passkeys } from "@whitespace/crypto/passkey";
 import type { Takeover } from "../devices/takeover";
+import type { KnownAddress } from "../email/known";
 import type { ImageDecoder } from "../images/read";
 import type { DeviceSeen } from "../notifications/seen";
 import type { KnownPasskey } from "../passkeys/known";
@@ -185,6 +186,8 @@ export type SessionEnvironment =
       readonly dismissed: DeviceValue<readonly string[]>;
       /** The passkeys of the signed-in account that the person knows of on this device. */
       readonly knownPasskeys: DeviceValue<readonly KnownPasskey[]>;
+      /** The email address of the signed-in account that the person knows of on this device. */
+      readonly knownAddress: DeviceValue<KnownAddress>;
       /** Whether this device waits for a passkey of its own (`passkeys/wish.ts`). */
       readonly passkeyWish: DeviceValue<PasskeyWish>;
       /** The way back by mail that ran when this device asked last (`devices/takeover.ts`). */

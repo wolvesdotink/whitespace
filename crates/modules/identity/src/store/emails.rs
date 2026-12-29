@@ -11,14 +11,15 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{Caller, RateLimited};
 use ws_crypto::VerifyingKey;
 use ws_protocol::identity::{
-    Audience, RECOVERY_SALT_LEN, RecoveryAddress, SignedRecoveryConsent, VerifiedRecoveryConsent,
-    recovery_address_hash,
+    Audience, RECOVERY_SALT_LEN, RecoveryAddress, RecoveryConsent, SignedRecoveryConsent,
+    VerifiedRecoveryConsent, recovery_address_hash,
 };
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
 use super::openers::{check_acts, lock_for};
 use super::{
-    KeyState, begin, from_db, hub_clock, is_new, key_state, recoveries, signer_too_new, to_db,
+    KeyState, begin, from_db, hub_clock, is_new, key_state, peek_hub_clock, recoveries,
+    signer_too_new, to_db, unpublished,
 };
 use crate::email_key::{Address, EmailKey, ID_LEN, Purpose, bound_to};
 use crate::env::Env;
@@ -38,6 +39,9 @@ const A_DAY: usize = 5;
 const A_DAY_UNSIGNED: usize = 10;
 /// How many notices an account gets in a day.
 const NOTICES: i32 = 20;
+/// How many notices an account gets in a day that its way back went on or off.
+/// They have a number of their own, so that neither kind hides the other.
+const SWITCHES: i32 = 10;
 /// How long a notice waits for a provider that does not answer.
 const NOTICE_SECS: u64 = 3 * DAY;
 /// How long the address of a deleted account stays, for the last notice.
@@ -54,6 +58,8 @@ pub(crate) enum Notice {
     /// Another address is there instead.
     AddressChanged,
     AddressRemoved,
+    /// The address opens the way back from now on.
+    WayBackOn,
     /// The address stays for notices.
     WayBackOff,
     AccountDeleted,
@@ -79,6 +85,7 @@ impl Notice {
             Self::NewRootKey => "new_root_key",
             Self::AddressChanged => "address_changed",
             Self::AddressRemoved => "address_removed",
+            Self::WayBackOn => "way_back_on",
             Self::WayBackOff => "way_back_off",
             Self::AccountDeleted => "account_deleted",
             Self::WayBackRuns => "way_back_runs",
@@ -97,6 +104,7 @@ impl Notice {
             Self::NewRootKey,
             Self::AddressChanged,
             Self::AddressRemoved,
+            Self::WayBackOn,
             Self::WayBackOff,
             Self::AccountDeleted,
             Self::WayBackRuns,
@@ -159,7 +167,32 @@ async fn held(
     Ok(read(conn, account, key).await?.0)
 }
 
-/// The columns of `identity.emails`, and the envelope of the last consent.
+/// What tells one answer about the address of the caller's account from the
+/// next: another one comes with each consent. `None` if the current root key said
+/// nothing yet, on a hub that keeps no addresses, and for a paused device, which
+/// may not learn of the address.
+pub(crate) async fn mark(
+    pool: &PgPool,
+    caller: &Caller,
+    env: &Env,
+) -> Result<Option<Vec<u8>>, Failure> {
+    if env.email_key().is_none() {
+        return Ok(None);
+    }
+    let mut conn = pool.acquire().await?;
+    let clock = peek_hub_clock(&mut conn, env).await?;
+    if key_state(&mut conn, &caller.key_id(), clock).await? != KeyState::Acts {
+        return Ok(None);
+    }
+    let mark = "SELECT sha256(envelope) FROM identity.recovery_consents WHERE account = $1";
+    Ok(sqlx::query_scalar(mark)
+        .bind(&caller.account().as_bytes()[..])
+        .fetch_optional(&mut *conn)
+        .await?)
+}
+
+/// The columns of `identity.emails`, the envelope of the last consent, and when
+/// the hub took it.
 type Row = (
     Option<Vec<u8>>,
     Option<Vec<u8>>,
@@ -167,7 +200,11 @@ type Row = (
     Option<Vec<u8>>,
     Option<i64>,
     Option<Vec<u8>>,
+    Option<i64>,
 );
+
+/// A consent as received, and when the hub took it, if it kept that.
+pub(crate) type Taken = (Vec<u8>, Option<u64>);
 
 /// The address of `account`, and its last consent as [`consent`] gives it. One
 /// statement reads both, so that the salt is the one of that consent.
@@ -175,22 +212,24 @@ pub(crate) async fn read(
     conn: &mut PgConnection,
     account: &AccountId,
     key: Option<&EmailKey>,
-) -> Result<(Option<Held>, Option<Vec<u8>>), Failure> {
+) -> Result<(Option<Held>, Option<Taken>), Failure> {
     let row: Option<Row> = sqlx::query_as(
-        "SELECT id, search, sealed, salt, confirmed_at, envelope
+        "SELECT id, search, sealed, salt, confirmed_at, envelope, taken_at
          FROM identity.emails FULL JOIN identity.recovery_consents USING (account)
          WHERE account = $1",
     )
     .bind(&account.as_bytes()[..])
     .fetch_optional(conn)
     .await?;
-    let Some((id, search, sealed, salt, confirmed_at, envelope)) = row else {
+    let Some((id, search, sealed, salt, confirmed_at, envelope, taken_at)) = row else {
         return Ok((None, None));
     };
+    let taken_at = taken_at.map(from_db).transpose()?;
+    let consent = envelope.map(|envelope| (envelope, taken_at));
     let (Some(id), Some(search), Some(sealed), Some(salt), Some(confirmed_at)) =
         (id, search, sealed, salt, confirmed_at)
     else {
-        return Ok((None, envelope));
+        return Ok((None, consent));
     };
     let id = row_id(&id)?;
     let bound_to = bound_to(Some(account), &id);
@@ -208,7 +247,7 @@ pub(crate) async fn read(
         confirmed_at: from_db(confirmed_at)?,
         salt,
     };
-    Ok((Some(held), envelope))
+    Ok((Some(held), consent))
 }
 
 /// Refuses a device that may not name the address. A new one may be a thief's
@@ -402,8 +441,11 @@ pub(crate) async fn ask_unsigned(
 /// Takes what the root key says of the address of the caller's account. With
 /// `code` the account gets the address to which that code went. Without one it
 /// keeps the address it has, or loses it, as the consent says. The holder of an
-/// address hears if it goes or no longer opens a way back. A repeat succeeds
-/// and changes nothing.
+/// address hears if it goes, and if it opens a way back from now on or no longer.
+/// A repeat succeeds and changes nothing.
+///
+/// Publishes [`ws_core::AccountKeysChanged`] if the account has another address
+/// than before, or the same one for something else.
 pub(crate) async fn put(
     pool: &PgPool,
     caller: &Caller,
@@ -417,7 +459,13 @@ pub(crate) async fn put(
     let taken = async {
         check_names(&mut tx, &caller.key_id(), clock).await?;
         let of = (&account, &root_key, audience);
-        take(&mut tx, of, (new, code), key, clock).await
+        if take(&mut tx, of, (new, code), key, clock).await? {
+            let changed = ws_core::AccountKeysChanged::new(&account, &caller.key_id());
+            ws_core::publish(&mut tx, &changed)
+                .await
+                .map_err(unpublished)?;
+        }
+        Ok(())
     };
     let taken = taken.await;
     match taken {
@@ -468,13 +516,15 @@ fn is_for(
     })
 }
 
+/// Returns whether the account has another address than before, or the same one
+/// for something else.
 async fn take(
     tx: &mut Transaction<'_, Postgres>,
     of: Of<'_>,
     (new, code): (&NewConsent, Option<&str>),
     key: &EmailKey,
     clock: UnixTime,
-) -> Result<(), Failure> {
+) -> Result<bool, Failure> {
     let (account, root_key, audience) = of;
     let before = last_consent(tx, of, clock).await?;
     let consent = (new.consent)
@@ -482,19 +532,23 @@ async fn take(
         .map_err(|err| Failure::protocol(err, Place::Content, "consent"))?;
     let before = before.as_ref().map(VerifiedRecoveryConsent::contents);
     if before == Some(consent.contents()) {
-        return Ok(());
+        return Ok(false);
     }
+    let before = before.map(RecoveryConsent::address);
     let says = consent.contents().address();
-    // An attempt goes on only if the same address still opens the way back.
-    let goes_on = match (says, new.salt, code) {
+    let same_use =
+        before.is_some_and(|before| std::mem::discriminant(before) == std::mem::discriminant(says));
+    let is_same = match (says, new.salt, code) {
         (RecoveryAddress::None, None, None) => {
-            notify(tx, account, Notice::AddressRemoved, clock).await?;
+            // Without a number for a day. An address gets one mail when it goes,
+            // and the next one needs a code, of which a day has `A_DAY`.
+            notify_always(tx, account, Notice::AddressRemoved, clock).await?;
             end_codes(tx, account, None).await?;
             sqlx::query("DELETE FROM identity.emails WHERE account = $1")
                 .bind(&account.as_bytes()[..])
                 .execute(&mut **tx)
                 .await?;
-            false
+            same_use
         }
         (RecoveryAddress::NoticesOnly(_) | RecoveryAddress::WayBack(_), Some(salt), code) => {
             let search: Option<Vec<u8>> =
@@ -515,23 +569,34 @@ async fn take(
             if !is_for(says, &next.2, &salt)? {
                 return Err(other_address());
             }
-            let had_way_back = before
-                .is_some_and(|before| matches!(before.address(), RecoveryAddress::WayBack(_)));
             let is_same = search.as_ref() == Some(&next.1);
-            match search {
-                Some(search) if search != next.1 => {
-                    notify(tx, account, Notice::AddressChanged, clock).await?;
+            let had_way_back = matches!(before, Some(RecoveryAddress::WayBack(_)));
+            let has_way_back = matches!(says, RecoveryAddress::WayBack(_));
+            let notice = match (had_way_back, has_way_back) {
+                // It is not of this account yet, and got the code.
+                _ if search.is_none() => None,
+                _ if !is_same => Some(Notice::AddressChanged),
+                (false, true) => Some(Notice::WayBackOn),
+                (true, false) => Some(Notice::WayBackOff),
+                _ => None,
+            };
+            let is_told = match notice {
+                // The switch itself counts all the same: the person must always
+                // be able to turn it off.
+                Some(Notice::WayBackOn | Notice::WayBackOff) => {
+                    count_switch(tx, account, clock).await?
                 }
-                Some(_) if had_way_back && matches!(says, RecoveryAddress::NoticesOnly(_)) => {
-                    notify(tx, account, Notice::WayBackOff, clock).await?;
-                }
-                _ => {}
+                // Another address needed a code.
+                _ => true,
+            };
+            if let Some(notice) = notice.filter(|_| is_told) {
+                notify_always(tx, account, notice, clock).await?;
             }
             write(tx, account, next, &salt, key, confirmed_at).await?;
             if code.is_some() {
                 end_codes(tx, account, None).await?;
             }
-            is_same && matches!(says, RecoveryAddress::WayBack(_))
+            is_same && same_use
         }
         _ => {
             return Err(Failure::refuse(
@@ -542,10 +607,35 @@ async fn take(
             ));
         }
     };
-    if !goes_on {
+    // An attempt goes on only if the same address still opens the way back.
+    if !(is_same && matches!(says, RecoveryAddress::WayBack(_))) {
         recoveries::end(tx, account).await?;
     }
-    write_consent(tx, account, &consent).await
+    write_consent(tx, account, &consent, clock).await?;
+    Ok(!is_same)
+}
+
+/// Counts a switch of the way back, which needs no code. Returns whether the
+/// address hears of it. Without a consent there is nothing to count at, which
+/// only a new root key leaves behind.
+async fn count_switch(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    clock: UnixTime,
+) -> Result<bool, Failure> {
+    let switches: Option<i32> = sqlx::query_scalar(
+        "UPDATE identity.recovery_consents
+         SET switches = CASE WHEN switched_on = $2 THEN LEAST(switches, $3) + 1 ELSE 1 END,
+             switched_on = $2
+         WHERE account = $1
+         RETURNING switches",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(to_db(clock.as_secs() / DAY)?)
+    .bind(SWITCHES)
+    .fetch_optional(conn)
+    .await?;
+    Ok(switches.is_none_or(|switches| switches <= SWITCHES))
 }
 
 async fn write(
@@ -584,16 +674,19 @@ async fn write_consent(
     conn: &mut PgConnection,
     account: &AccountId,
     consent: &VerifiedRecoveryConsent,
+    clock: UnixTime,
 ) -> Result<(), Failure> {
     let way_back = matches!(consent.contents().address(), RecoveryAddress::WayBack(_));
     sqlx::query(
-        "INSERT INTO identity.recovery_consents (account, envelope, way_back) VALUES ($1, $2, $3)
-         ON CONFLICT (account) DO UPDATE
-         SET envelope = excluded.envelope, way_back = excluded.way_back",
+        "INSERT INTO identity.recovery_consents (account, envelope, way_back, taken_at)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (account) DO UPDATE SET envelope = excluded.envelope,
+             way_back = excluded.way_back, taken_at = excluded.taken_at",
     )
     .bind(&account.as_bytes()[..])
     .bind(consent.as_bytes())
     .bind(way_back)
+    .bind(to_db(clock.as_secs())?)
     .execute(conn)
     .await?;
     Ok(())
@@ -686,6 +779,7 @@ pub(super) async fn write_change(
     account: &AccountId,
     next: Option<NextConsent>,
     key: Option<&EmailKey>,
+    clock: UnixTime,
 ) -> Result<(), Failure> {
     sqlx::query("DELETE FROM identity.recovery_consents WHERE account = $1")
         .bind(&account.as_bytes()[..])
@@ -703,7 +797,7 @@ pub(super) async fn write_change(
     } = next.held;
     let address = (id, search, address);
     write(conn, account, address, &next.salt, key, confirmed_at).await?;
-    write_consent(conn, account, &next.consent).await
+    write_consent(conn, account, &next.consent, clock).await
 }
 
 /// The id, the search hash and the text of an address.
@@ -856,7 +950,10 @@ async fn address_of(
 }
 
 /// As [`notify`], and without its number for a day: whoever makes noise first
-/// must not keep this one from the person.
+/// must not keep this one from the person. So it is for what the root key signed,
+/// or what the mailbox itself began, and never for what a stranger can cause. The
+/// caller sees to it that something else ends them, or one account could fill
+/// the queue.
 pub(super) async fn notify_always(
     conn: &mut PgConnection,
     account: &AccountId,

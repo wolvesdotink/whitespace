@@ -239,7 +239,7 @@ function Act({
     { address: isolate(text) },
   );
   const send = async (statement: NonNullable<typeof signed>) => {
-    const sent = await change.tell(() => api.email.send(statement, null));
+    const sent = await change.tell(() => storesFor(api).address.send(statement, null));
     if (!sent.ok) {
       if (isOvertaken(sent.problem)) onDone(true);
       return;

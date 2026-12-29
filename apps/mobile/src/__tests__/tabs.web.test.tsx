@@ -8,6 +8,7 @@ import { getMockContext } from "expo-router/build/testing-library/mock-config";
 import { act, type ComponentType, type PropsWithChildren, type ReactNode } from "react";
 import { storedDismissed } from "../devices/devices";
 import { storedTakeover } from "../devices/takeover";
+import { storedAddress } from "../email/known";
 import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
@@ -261,6 +262,7 @@ describe("the cover while the session loads", () => {
       nodes: storedNodes(undefined),
       dismissed: storedDismissed(undefined),
       knownPasskeys: storedKnown(undefined),
+      knownAddress: storedAddress(undefined),
       passkeyWish: storedWish(undefined),
       takeover: storedTakeover(undefined),
       pushChoice: storedPushChoice(undefined),

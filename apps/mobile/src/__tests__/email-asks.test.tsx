@@ -16,10 +16,11 @@ import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
 const ADDRESS = "mira@mail.example";
-const none: EmailState = { address: null, fits: true, consent: null };
+const none: EmailState = { address: null, fits: true, consent: null, consentedOn: null };
 const has = (use: "notices" | null): EmailState => ({
   address: { text: ADDRESS, language: "en", confirmedOn: 20_000, use },
   fits: true,
+  consentedOn: 20_000,
   consent: use && ADDRESS,
 });
 const own: Device = {
