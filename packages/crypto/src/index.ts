@@ -186,12 +186,14 @@ export {
   type StoryRef,
 } from "./messages.ts";
 export {
+  endPasskeyRequest,
   type KeyFrom,
   type NewOpeners,
   type NotOpened,
   type NotOwn,
   type OpenedRootKey,
   type OpenerEnds,
+  type OpenerRequest,
   type OpenersChange,
   type OwnOpener,
   type OwnOpeners,
@@ -202,6 +204,7 @@ export {
   type ProofResult,
   provePasskey,
   readOpeners,
+  requestPasskey,
   type SignedOpeners,
   type SignPasskeyOptions,
   sendOpeners,

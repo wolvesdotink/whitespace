@@ -155,27 +155,32 @@ const waiting = ({ signal }: { signal: AbortSignal }) =>
 
 describe("the new device", () => {
   /** Opens the page as a person without an account does. */
-  async function atSignIn(exchange: Exchange) {
-    await open(exchange);
+  async function atSignIn(exchange: Exchange, device = newDevice()) {
+    await open(exchange, { device, hub: fakeHub(crypto) });
     await press("link", en["welcome.signIn"]);
     await press("link", en["approval.use"]);
   }
 
   it("shows its code, asks whose account it is, and is signed in on a yes", async () => {
     let own: boolean | null = null;
+    let account = "";
+    const device = newDevice();
     const signIn: typeof core.signInByApproval = async (loaded, options) => {
       options.showCode({ text: code(), until });
       own = await options.confirm({ account: "", handle: "quill" });
       // It stands for the sign-in: both end with an account and a device of it.
       const created = await core.createAccount(loaded, options);
       if (!created.ok) throw new Error(created.step);
+      account = created.record.account;
       return created;
     };
-    await atSignIn({ signIn });
+    await atSignIn({ signIn, passkeys: memoryPasskeys() }, device);
     expect(await screen.findByText(/Is .*@quill.* your account\?/)).toBeOnTheScreen();
     await press("button", en["approval.mine"]);
     expect(await screen.findByText(en["profileSetup.title"])).toBeOnTheScreen();
     expect(own).toBe(true);
+    // The app offers it a passkey of its own, now or later.
+    expect(device.passkeyWish.of(account).read()).toBe("offer");
   });
 
   it("says that nobody was signed in after a no, and makes a new code", async () => {

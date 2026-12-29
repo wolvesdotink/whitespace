@@ -46,8 +46,7 @@ import {
   openOwn,
   verifiedOpeners,
 } from "./openers.ts";
-import { directory, type Own, signedIn, signing } from "./own.ts";
-import { loadViewerState, saveViewerState } from "./store.ts";
+import { directory, learn, type Own, signedIn, signing, storedViewer } from "./own.ts";
 
 /** A device key of the account in the hub's list, which the hub does not sign. */
 export type ListedDevice = components["schemas"]["ListedDevice"];
@@ -469,36 +468,6 @@ async function lookUp(
       return { ok: false, step: "unverified", code };
     }
   });
-}
-
-/** Runs `read` on the stored viewer state and stores the state after it. */
-async function learn<T>(
-  crypto: WhitespaceCrypto,
-  options: CreateAccountOptions,
-  read: (viewer: ViewerState) => T,
-): Promise<T> {
-  const viewer = await storedViewer(crypto, options);
-  try {
-    const result = read(viewer);
-    await saveViewerState(options.store, viewer);
-    return result;
-  } finally {
-    viewer.dispose();
-  }
-}
-
-/** The stored viewer state, or a new one if there is none that loads. */
-async function storedViewer(
-  crypto: WhitespaceCrypto,
-  { store, hubRootKey, clock }: CreateAccountOptions,
-): Promise<ViewerState> {
-  try {
-    const stored = await loadViewerState(crypto, store, hubRootKey, clock);
-    if (stored !== null) return stored;
-  } catch (error: unknown) {
-    if (!(error instanceof CryptoError)) throw error;
-  }
-  return crypto.createViewerState(hubRootKey, clock);
 }
 
 /**

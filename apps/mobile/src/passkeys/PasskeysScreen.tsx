@@ -1,7 +1,6 @@
-import type { KeyFrom, NewOpeners } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { type FocusTarget, focus, refocus } from "../components/focus";
@@ -12,14 +11,16 @@ import { useRead } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { AccountApi, Outcome } from "../session/controller";
-import type { Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { DecisionsPage, type DecisionsWords } from "../statements/DecisionsPage";
 import { dateOf } from "../statements/sentences";
-import { type KnownPasskey, without } from "./known";
-import { dayOf, type NewPasskey, namedOr, type Passkey, type PasskeyChange } from "./passkeys";
+import { without } from "./known";
+import { dayOf, type NewPasskey, namedOr, type Passkey, wantsId } from "./passkeys";
+import { RequestPanel, UseOnce, Waiting } from "./Requests";
+import { Unsent, useChange } from "./useChange";
 import { useOwnKey } from "./useOwnKey";
 import { useOneAtATime, useQuestion } from "./useQuestion";
+import { useWish } from "./wish";
 
 const WORDS: DecisionsWords = {
   title: "passkeys.title",
@@ -50,7 +51,15 @@ export function PasskeysScreen({ api }: { api: AccountApi }) {
   }, [devices]);
   // The panel of a passkey goes with it, and the focus would fall to the page.
   const top = useRef<FocusTarget>(null);
-  const onGone = () => refocus(top.current);
+  const [gone, onGone] = useReducer((times: number) => times + 1, 0);
+  // Only once the panel left: a button that is still there holds the focus.
+  useEffect(() => {
+    if (gone > 0) refocus(top.current);
+  }, [gone]);
+  const requests = meta?.requests ?? [];
+  const own = requests.find((one) => one.own);
+  const wish = useWish(api, items);
+  const unused = wish.listed?.opened === false ? wish.listed : null;
   // A device that holds the key makes the first one alone.
   const isFirst = meta?.holdsRootKey === true && items.length === 0;
   return (
@@ -60,14 +69,36 @@ export function PasskeysScreen({ api }: { api: AccountApi }) {
       testID="passkeys"
       action={
         <View ref={top} tabIndex={-1} style={{ gap: theme.space.md }}>
+          {requests.map(
+            (request) =>
+              !request.own && (
+                <RequestPanel
+                  key={wantsId(request)}
+                  {...{ request, api, onGone }}
+                  devices={known}
+                />
+              ),
+          )}
           {items.length === 1 && <Text>{intl.formatMessage({ id: "passkeys.single" })}</Text>}
           {isFirst ? (
             <PillButton
               label={intl.formatMessage({ id: "account.keep" })}
               {...linkTo("/recovery-phrase")}
             />
+          ) : own !== undefined ? (
+            <Waiting api={api} device={own.device} onGone={onGone} />
+          ) : unused !== null ? (
+            <UseOnce api={api} passkey={unused} settle={wish.settle} onGone={onGone} />
           ) : (
-            api.passkeys.offered && meta !== undefined && <Add api={api} />
+            api.passkeys.offered &&
+            meta !== undefined && (
+              <Add
+                api={api}
+                wish={wish}
+                canAsk={known.some((one) => !one.own && one.endedAt === null)}
+                onAsked={onGone}
+              />
+            )
           )}
         </View>
       }
@@ -82,92 +113,34 @@ export function PasskeysScreen({ api }: { api: AccountApi }) {
 /** How many passkeys a list holds (identity protocol section 14). */
 const MOST = 16;
 
-/** What the person knows of after a change of theirs, once the list is read again. */
-type Learned = (
-  known: readonly KnownPasskey[],
-  items: readonly Passkey[],
-) => readonly KnownPasskey[];
-
-/**
- * One change of the list: the key to the account, the signed list and the
- * hub's answer. After a lost one the same list goes again, without a touch.
- */
-function useChange(api: AccountApi, says: MessageId, learned: Learned) {
-  const { passkeys, announcer } = storesFor(api);
-  const before = useSnapshot(passkeys).meta?.list ?? null;
-  const [unsent, setUnsent] = useState<NewOpeners | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<Problem | null>(null);
-  /** Runs one step, and answers what it gave, or `null` and says why not. */
-  const during = async <T,>(run: () => Promise<Outcome<T>>): Promise<Outcome<T>> => {
-    setBusy(true);
-    setProblem(null);
-    const answer = await run().catch(
-      (): Outcome<T> => ({ ok: false, problem: { kind: "unexpected" } }),
-    );
-    setBusy(false);
-    if (!answer.ok) setProblem(answer.problem);
-    return answer;
-  };
-  const deliver = async (list: NewOpeners): Promise<Outcome<null>> => {
-    const sent = await api.passkeys.send(list);
-    // What the hub refused stays refused. After anything else it may have the list.
-    setUnsent(sent.ok || sent.problem.kind === "passkey" ? null : list);
-    await passkeys.refresh();
-    if (sent.ok) {
-      // The person did it, so the notices above the screens have nothing to tell.
-      const storage = api.knownPasskeys();
-      const known = storage.read();
-      if (known !== null) storage.write(learned(known, passkeys.getSnapshot().items));
-      announcer.say(says);
-    }
-    return sent;
-  };
-  return {
-    busy,
-    problem,
-    setProblem,
-    unsent,
-    during,
-    /** Whether the hub has the change. `take` opens the sheet, so call it straight from a press. */
-    make: (take: () => Promise<Outcome<KeyFrom>>, change: () => Omit<PasskeyChange, "before">) =>
-      during(async () => {
-        const from = await take();
-        if (!from.ok) return from;
-        const signed = await api.passkeys.sign(from.value, { ...change(), before });
-        return signed.ok ? deliver(signed.value) : signed;
-      }),
-    again: (list: NewOpeners) => during(() => deliver(list)),
-  };
-}
-
-/** A change that got no answer. */
-function Unsent({ busy, onPress }: { busy: boolean; onPress: () => void }) {
-  const intl = useIntl();
-  return (
-    <>
-      <Text>{intl.formatMessage({ id: "passkeys.unsent" })}</Text>
-      <PillButton
-        label={intl.formatMessage({ id: busy ? "passkeys.working" : "common.tryAgain" })}
-        onPress={onPress}
-        disabled={busy}
-      />
-    </>
-  );
-}
-
 /**
  * Makes another passkey, and then puts it on the list with one that opens the
  * account already. In this order nothing holds the key to the account between
  * two presses. One that never gets on the list opens nothing.
  */
-function Add({ api }: { api: AccountApi }) {
+function Add({
+  api,
+  wish,
+  canAsk,
+  onAsked,
+}: {
+  api: AccountApi;
+  wish: ReturnType<typeof useWish>;
+  /** Whether another device is there that could agree. */
+  canAsk: boolean;
+  onAsked: () => void;
+}) {
   const intl = useIntl();
   const say = (id: MessageId) => intl.formatMessage({ id });
-  const { items } = useSnapshot(storesFor(api).passkeys);
+  const { passkeys, announcer } = storesFor(api);
+  const { items } = useSnapshot(passkeys);
   const [profile, readName] = useRead(api.readProfile, false);
   const handle = profile?.ok ? profile.value?.handle : undefined;
-  const [made, setMade] = useState<NewPasskey | null>(null);
+  // The one that nobody agreed to is still in the password manager.
+  const [unanswered] = useState<NewPasskey | null>(() =>
+    wish.asked && wish.listed === null ? { id: wish.asked, secret: null } : null,
+  );
+  const [made, setMade] = useState(unanswered);
   const { busy, problem, setProblem, unsent, during, make, again } = useChange(
     api,
     "passkeys.added",
@@ -211,9 +184,13 @@ function Add({ api }: { api: AccountApi }) {
     }
   }, [unsent, made, keep]);
 
+  const forget = () => {
+    if (wish.asked !== null) wish.end();
+    keep(null);
+  };
   const drop = () => {
     close();
-    keep(null);
+    forget();
     key.drop();
     setProblem(null);
   };
@@ -228,13 +205,31 @@ function Add({ api }: { api: AccountApi }) {
     // This one never opens anything, so the next try is for another one.
     const { problem } = answer;
     const why = problem.kind === "passkey" ? problem.why : null;
-    if (why === "no_secret" || why === "unsupported") keep(null);
+    if (why === "no_secret" || why === "unsupported") forget();
+  };
+  /** The account has a passkey of this device now, however it got it. */
+  const added = () => {
+    drop();
+    wish.end();
   };
   const connect = async ({ id, secret }: NewPasskey) => {
     if (secret === null) return;
     // Its reader wipes what it gets, and a sheet that was closed leaves the rest to the next press.
     const answer = await make(key.take, () => ({ add: { id, secret: secret.slice() } }));
-    if (answer.ok) drop();
+    if (answer.ok) added();
+  };
+  const askOthers = async ({ id, secret }: NewPasskey) => {
+    if (secret === null) return;
+    key.drop();
+    // Before the answer, which can get lost.
+    wish.ask(id);
+    const asked = await during(() => api.passkeys.request({ id, secret: secret.slice() }));
+    if (!asked.ok) return;
+    await passkeys.refresh();
+    // The panel stays where the list could not be read, and needs the secret no more.
+    keep(null);
+    announcer.say("passkeys.asked");
+    onAsked();
   };
   return (
     <Panel gap="md" testID="add-passkey">
@@ -249,7 +244,7 @@ function Add({ api }: { api: AccountApi }) {
       {unsent !== null ? (
         <Unsent
           busy={busy}
-          onPress={() => void again(unsent).then((answer) => answer.ok && drop())}
+          onPress={() => void again(unsent).then((answer) => answer.ok && added())}
         />
       ) : profile !== null && !profile.ok ? (
         <>
@@ -272,28 +267,48 @@ function Add({ api }: { api: AccountApi }) {
         </>
       ) : made.secret === null ? (
         <>
-          <Text>{say("passkeys.useNewBody")}</Text>
+          <Text>{say(made === unanswered ? "passkeys.unanswered" : "passkeys.useNewBody")}</Text>
           <PillButton
             ref={button}
             label={say(busy ? "passkey.busy" : "passkeys.useNew")}
             onPress={() => void once(() => use(made))}
             disabled={busy}
           />
-          <PillButton label={say("common.cancel")} onPress={drop} disabled={busy} />
+          <PillButton
+            label={say(made === unanswered ? "passkeys.giveUp" : "common.cancel")}
+            onPress={drop}
+            disabled={busy}
+          />
         </>
       ) : (
-        <Confirm
-          question={say(key.byWords ? "passkeys.connectWordsBody" : "passkeys.connectBody")}
-          confirmLabel={say(
-            busy ? "passkeys.working" : key.byWords ? "passkeys.connectWords" : "passkeys.connect",
+        <>
+          <Confirm
+            question={say(key.byWords ? "passkeys.connectWordsBody" : "passkeys.connectBody")}
+            confirmLabel={say(
+              busy
+                ? "passkeys.working"
+                : key.byWords
+                  ? "passkeys.connectWords"
+                  : "passkeys.connect",
+            )}
+            cancelLabel={say("common.cancel")}
+            onConfirm={() => void once(() => connect(made))}
+            onCancel={drop}
+            busy={busy}
+            inScroll
+            {...key.confirm}
+          />
+          {canAsk && (
+            <>
+              <Text>{say("passkeys.askBody")}</Text>
+              <PillButton
+                label={say("passkeys.ask")}
+                onPress={() => void once(() => askOthers(made))}
+                disabled={busy}
+              />
+            </>
           )}
-          cancelLabel={say("common.cancel")}
-          onConfirm={() => void once(() => connect(made))}
-          onCancel={drop}
-          busy={busy}
-          inScroll
-          {...key.confirm}
-        />
+        </>
       )}
     </Panel>
   );

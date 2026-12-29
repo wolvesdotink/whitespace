@@ -18,6 +18,7 @@ import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { storedKnown } from "../passkeys/known";
+import { storedWish } from "../passkeys/wish";
 import {
   clearImages,
   nativeDecoder,
@@ -97,6 +98,7 @@ export function defaultEnvironment(): SessionEnvironment {
     nodes: storedNodes(values),
     dismissed: storedDismissed(values),
     knownPasskeys: storedKnown(values),
+    passkeyWish: storedWish(values),
     pushChoice: storedPushChoice(values),
     payment: storedPayment(values),
     kept: storedWords(values),

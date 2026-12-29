@@ -9,7 +9,9 @@ import {
   type StoredReplacement,
   withRecord,
 } from "./account.ts";
-import { type Session, systemClock, type WhitespaceCrypto } from "./core.ts";
+import { type Session, systemClock, type ViewerState, type WhitespaceCrypto } from "./core.ts";
+import { CryptoError } from "./errors.ts";
+import { loadViewerState, saveViewerState } from "./store.ts";
 
 /** The open account record of a signed-in device. */
 export interface Own {
@@ -59,4 +61,34 @@ export function directory(options: CreateAccountOptions): ApiClient {
     baseUrl: options.baseUrl,
     fetch: (input, init) => send(input, { ...init, cache: "reload" }),
   });
+}
+
+/** Runs `read` on the stored viewer state and stores the state after it. */
+export async function learn<T>(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  read: (viewer: ViewerState) => T,
+): Promise<T> {
+  const viewer = await storedViewer(crypto, options);
+  try {
+    const result = read(viewer);
+    await saveViewerState(options.store, viewer);
+    return result;
+  } finally {
+    viewer.dispose();
+  }
+}
+
+/** The stored viewer state, or a new one if there is none that loads. */
+export async function storedViewer(
+  crypto: WhitespaceCrypto,
+  { store, hubRootKey, clock }: CreateAccountOptions,
+): Promise<ViewerState> {
+  try {
+    const stored = await loadViewerState(crypto, store, hubRootKey, clock);
+    if (stored !== null) return stored;
+  } catch (error: unknown) {
+    if (!(error instanceof CryptoError)) throw error;
+  }
+  return crypto.createViewerState(hubRootKey, clock);
 }

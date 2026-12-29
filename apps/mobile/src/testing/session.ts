@@ -8,6 +8,7 @@ import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { storedKnown } from "../passkeys/known";
+import { storedWish } from "../passkeys/wish";
 import { storedPushChoice } from "../push/push";
 import { SessionController, type SessionState } from "../session/controller";
 import type { DeviceValue } from "../session/deviceValue";
@@ -32,6 +33,7 @@ export type TestDevice = Pick<
   | "nodes"
   | "dismissed"
   | "knownPasskeys"
+  | "passkeyWish"
   | "pushChoice"
   | "payment"
 > & { readonly kept: DeviceValue<Kept> };
@@ -49,6 +51,7 @@ export function newDevice(): TestDevice {
     nodes: storedNodes(memoryStorage()),
     dismissed: storedDismissed(memoryStorage()),
     knownPasskeys: storedKnown(memoryStorage()),
+    passkeyWish: storedWish(memoryStorage()),
     pushChoice: storedPushChoice(memoryStorage()),
     payment: storedPayment(memoryStorage()),
     kept: storedWords(memoryStorage()),

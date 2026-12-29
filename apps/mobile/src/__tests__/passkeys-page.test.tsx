@@ -3,7 +3,7 @@
 // packages/crypto/test/openers.hub.test.ts.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { act, fireEvent, screen } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { createIntl } from "react-intl";
 import { Text } from "react-native";
 import type { Device } from "../devices/devices";
@@ -11,7 +11,7 @@ import { PasskeysScreen } from "../passkeys/PasskeysScreen";
 import { dayOf, type NewPasskey, PASSKEYS_PATH, type Passkey } from "../passkeys/passkeys";
 import type { Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
-import { memoryApi, profileOf, refused } from "../testing/memoryApi";
+import { memoryApi, profileOf, refused, requestFrom, type World } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -29,14 +29,20 @@ const passkey = (id: string, more: Partial<Passkey> = {}): Passkey => ({
 const phone = passkey("phone");
 const key = passkey("security key");
 
-async function open(passkeys: Passkey[], devices: Device[] = [own], names: Outcome<never>[] = []) {
-  const memory = memoryApi({ passkeys, devices });
+async function open(
+  passkeys: Passkey[],
+  devices: Device[] = [own],
+  names: Outcome<never>[] = [],
+  world: Partial<World> = {},
+) {
+  const memory = memoryApi({ passkeys, devices, ...world });
   const { api } = memory;
   const profile = {
     ...profileOf("own", "quill", "Quill"),
     ...{ updated_at: AT, removed_fields: [], held_handles: [] },
   };
-  memory.queue("readProfile", ...names, { ok: true, value: profile });
+  const reads = jest.spyOn(api, "readProfile").mockResolvedValue({ ok: true, value: profile });
+  for (const name of names) reads.mockResolvedValueOnce(name);
   await renderScreens(
     api,
     {
@@ -45,7 +51,9 @@ async function open(passkeys: Passkey[], devices: Device[] = [own], names: Outco
     },
     PASSKEYS_PATH,
   );
-  expect(await screen.findAllByTestId("passkey")).toHaveLength(passkeys.length);
+  if (passkeys.length > 0) {
+    expect(await screen.findAllByTestId("passkey")).toHaveLength(passkeys.length);
+  }
   /** What the page did, without its reads. */
   const did = () => memory.requests.filter((one) => /^(make|sign|send)/.test(one));
   return { ...memory, did };
@@ -90,6 +98,8 @@ describe("another passkey", () => {
     expect(screen.getByText(en["passkeys.single"])).toBeOnTheScreen();
     await press("passkeys.add");
     expect(did()).toEqual(["make a passkey for quill beside phone"]);
+    // Nobody else is there to ask.
+    expect(screen.queryByRole("button", { name: en["passkeys.ask"] })).toBeNull();
     await press("passkeys.connect");
     expect(await announced("passkeys.added")).toBeOnTheScreen();
     expect(did().slice(1)).toEqual(["sign with a passkey", "send add"]);
@@ -178,6 +188,166 @@ describe("another passkey", () => {
     expect(screen.getAllByTestId("passkey")).toHaveLength(2);
     await press("passkeys.connect");
     expect(await announced("passkeys.added")).toBeOnTheScreen();
+  });
+});
+
+describe("a passkey for a device that has none at hand", () => {
+  const tablet: Device = { ...own, id: "tablet", own: false, signedInAt: AT + DAY };
+  const made = new Uint8Array([9]);
+
+  it("waits for another device, and is used once after the yes", async () => {
+    const memory = await open([phone], [own, tablet]);
+    const { api, world } = memory;
+    api.knownPasskeys().write([phone]);
+    await press("passkeys.add");
+    await press("passkeys.ask");
+    expect(await screen.findByText(en["passkeys.askedTitle"])).toBeOnTheScreen();
+    expect(memory.requests).toContain("ask for a passkey");
+    expect(screen.queryByRole("button", { name: en["passkeys.add"] })).toBeNull();
+
+    world.passkeyRequests = [];
+    world.passkeys = [phone, passkey("mine", { credentialId: made, opened: false })];
+    await press("passkeys.lookAgain");
+    expect(await screen.findByText(en["passkeys.readyTitle"])).toBeOnTheScreen();
+    const use = jest.spyOn(api.passkeys, "use");
+    const opens = jest.spyOn(api, "withRootKey").mockResolvedValue({ ok: true, value: null });
+    await press("passkeys.useNew");
+    expect(await announced("passkeys.opens")).toBeOnTheScreen();
+    expect(use).toHaveBeenCalledWith([expect.objectContaining({ id: "mine" })]);
+    expect(opens).toHaveBeenCalledTimes(1);
+    expect(api.knownPasskeys().read()).toEqual([
+      { id: "phone", name: "phone" },
+      { id: "mine", name: "mine" },
+    ]);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: en["passkeys.add"] })).toBeEnabled(),
+    );
+  });
+
+  it("asks again with the same passkey if nobody agreed, or gives it up", async () => {
+    const memory = await open([phone], [own, tablet]);
+    const use = jest.spyOn(memory.api.passkeys, "use");
+    memory.queue("requestPasskey", refused({ kind: "unreachable" }));
+    await press("passkeys.add");
+    await press("passkeys.ask");
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    // Its answer can get lost, and then the others ask all the same.
+    expect(memory.api.passkeyWish().read()).toEqual([9]);
+    await press("passkeys.ask");
+    await press("passkeys.takeBack");
+    expect(await screen.findByText(en["passkeys.unanswered"])).toBeOnTheScreen();
+    await press("passkeys.useNew");
+    expect(use).toHaveBeenCalledWith([{ credentialId: made }]);
+    await press("passkeys.ask");
+    await press("passkeys.takeBack");
+    await press("passkeys.giveUp");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: en["passkeys.add"] })).toBeEnabled(),
+    );
+    expect(memory.api.passkeyWish().read()).toBeNull();
+    expect(memory.requests.filter((one) => /ask/.test(one))).toEqual([
+      "ask for a passkey",
+      "ask for a passkey",
+      "end what own asks",
+      "ask for a passkey",
+      "end what own asks",
+    ]);
+  });
+
+  it("is forgotten if its provider has no secret for it any more", async () => {
+    const memory = await open([phone], [own, tablet]);
+    await press("passkeys.add");
+    await press("passkeys.ask");
+    await press("passkeys.takeBack");
+    memory.queue("usePasskey", refused({ kind: "passkey", why: "no_secret" }));
+    await press("passkeys.useNew");
+    expect(await screen.findByText(en["passkey.error.no_secret"])).toBeOnTheScreen();
+    expect(memory.api.passkeyWish().read()).toBeNull();
+    expect(screen.getByRole("button", { name: en["passkeys.add"] })).toBeEnabled();
+  });
+
+  it("is forgotten by a cancel after a request that failed", async () => {
+    const memory = await open([phone], [own, tablet]);
+    memory.queue("requestPasskey", refused({ kind: "unreachable" }));
+    await press("passkeys.add");
+    await press("passkeys.ask");
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    await press("common.cancel");
+    expect(memory.api.passkeyWish().read()).toBeNull();
+  });
+
+  it("leaves no secret in memory once the others ask, also where the list cannot be read", async () => {
+    const memory = await open([phone], [own, tablet]);
+    const secret = new Uint8Array(32).fill(1);
+    memory.queue("makePasskey", { ok: true, value: { id: made, secret } });
+    await press("passkeys.add");
+    await screen.findByRole("button", { name: en["passkeys.ask"] });
+    memory.queue("readPasskeys", refused({ kind: "unreachable" }));
+    await press("passkeys.ask");
+    expect(await announced("passkeys.asked")).toBeOnTheScreen();
+    expect(secret).toEqual(new Uint8Array(32));
+  });
+
+  describe("on the other device", () => {
+    const wanting = { passkeyRequests: [requestFrom(tablet, made)] };
+    const asked = () => screen.queryByTestId("passkey-request");
+
+    it("asks the person, and a passkey says yes, also after a lost answer", async () => {
+      const memory = await open([phone], [own, tablet], [], wanting);
+      memory.api.knownPasskeys().write([phone]);
+      memory.queue("sendPasskeys", refused({ kind: "unreachable" }));
+      expect(asked()).toHaveTextContent(
+        /Your device of January 16, 2027, .* wants a passkey, which it calls “.*Laptop.*”\./,
+      );
+      await press("passkeys.agreeWith");
+      expect(await screen.findByText(en["passkeys.unsent"])).toBeOnTheScreen();
+      await press("common.tryAgain");
+      expect(await announced("passkeys.added")).toBeOnTheScreen();
+      expect(memory.did()).toEqual([
+        "sign with a passkey",
+        "send add for tablet",
+        "send add for tablet",
+      ]);
+      expect(asked()).toBeNull();
+      expect(memory.api.knownPasskeys().read()).toHaveLength(2);
+    });
+
+    it("says that a passkey has no name, and calls it nothing else", async () => {
+      const nameless = { ...requestFrom(tablet, made), name: "\u200b" };
+      await open([phone], [own, tablet], [], { passkeyRequests: [nameless] });
+      expect(asked()).toHaveTextContent(/wants a passkey and gives it no name\./);
+    });
+
+    it("takes a no", async () => {
+      const memory = await open([phone], [own, tablet], [], wanting);
+      await press("passkeys.refuse");
+      expect(await announced("passkeys.refused")).toBeOnTheScreen();
+      expect(memory.requests).toContain("end what tablet asks");
+      expect(memory.did()).toEqual([]);
+      expect(asked()).toBeNull();
+    });
+
+    it("needs a yes alone where the device still holds the key to the account", async () => {
+      const memory = await open([], [own, tablet], [], { ...wanting, holdsRootKey: true });
+      await press("passkeys.agree");
+      expect(await announced("passkeys.added")).toBeOnTheScreen();
+      expect(memory.did()).toEqual(["sign with the key here", "send add for tablet"]);
+    });
+
+    it("asks for the passkey where there is one, also while the device holds the key", async () => {
+      await open([phone], [own, tablet], [], { ...wanting, holdsRootKey: true });
+      expect(screen.getByRole("button", { name: en["passkeys.agreeWith"] })).toBeEnabled();
+      expect(screen.queryByRole("button", { name: en["passkeys.agree"] })).toBeNull();
+    });
+
+    it("offers no no on a device that is new, which cannot say it", async () => {
+      const { api } = await open([phone], [{ ...own, newUntil: AT + DAY }, tablet], [], wanting);
+      expect(screen.getByText(en["passkeys.refuseElsewhere"])).toBeOnTheScreen();
+      expect(screen.queryByRole("button", { name: en["passkeys.refuse"] })).toBeNull();
+      await press("passkeys.later");
+      expect(asked()).toBeNull();
+      expect(api.dismissedStorage().read()).toEqual(["wants:tablet:passkey of tablet"]);
+    });
   });
 });
 
