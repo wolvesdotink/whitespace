@@ -22,6 +22,7 @@ function story(id: string, account: string): Story {
     account,
     content: { kind: "text", text: `The words of ${id}.` },
     language: "en",
+    cameBackAt: null,
     paidPartnership: false,
     mentioned: null,
     publishedAt: NOW - 600,

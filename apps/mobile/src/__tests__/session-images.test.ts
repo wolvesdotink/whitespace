@@ -696,3 +696,22 @@ describe("the hub's preview of a photo on somebody's own computer", () => {
     expect(gone).toMatchObject({ shown: false, sent: [open] });
   });
 });
+
+// What the reads answer to who does not say so: packages/crypto/test/recovery.test.ts.
+it("reads comments and stories as an app that shows who came back by mail", async () => {
+  const said: unknown[] = [];
+  const read = async ({ cameBack }: { readonly cameBack?: "shown" }) => {
+    said.push(cameBack);
+    throw new Error("no hub");
+  };
+  const { api } = await signedIn(OTHER, {
+    ...{ readPostComments: read, readHiddenComments: read },
+    ...{ readAccountStories: read, readProjectStories: read },
+  });
+  const { signal } = new AbortController();
+  await api.readComments("01".repeat(33), null, signal);
+  await api.readHiddenComments("01".repeat(33), null, signal);
+  await api.readStories(AUTHOR, signal);
+  await api.readProjectStories(OTHER, true, signal);
+  expect(said).toEqual(["shown", "shown", "shown", "shown"]);
+});

@@ -31,6 +31,7 @@ const own = (content: StoryContent, more: Partial<Story> = {}): Story => ({
   account: OWN,
   content,
   language: "en",
+  cameBackAt: null,
   paidPartnership: false,
   mentioned: null,
   publishedAt: NOW - 60,

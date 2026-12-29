@@ -25,7 +25,13 @@ const SENT = Date.UTC(2027, 0, 15) / 1000;
 
 const AT = unixSecondsFromMillis(1000);
 const TOLD: VerifiedStory = {
-  ...{ storyIdText: "3", accountText: MIRA, language: null, paidPartnership: false },
+  ...{
+    storyIdText: "3",
+    accountText: MIRA,
+    language: null,
+    paidPartnership: false,
+    cameBackAt: null,
+  },
   ...{ createdAt: AT, receivedAt: AT, publishedAt: AT, expiresAt: AT },
   ...{ content: { kind: "text", text: "Now." }, words: null, mentioned: null, hasMention: false },
 };
@@ -369,6 +375,7 @@ it.each([
   // The post itself names the organisation it is by.
   const post = { id: "2", kind: "text", author: MIRA, parts: [], language: null } as const;
   const signature = {
+    cameBackAt: null,
     paidPartnership: false,
     publishedAt: 1,
     envelope: "signed",

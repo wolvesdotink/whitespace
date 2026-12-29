@@ -65,6 +65,7 @@ function german(publishedAt: number, author = OWN): Post {
     author,
     parts,
     language: "de",
+    cameBackAt: null,
     paidPartnership: true,
     publishedAt,
   };
@@ -557,6 +558,7 @@ describe("the page", () => {
       { kind: "image", image: photo("c1", 1, "A red door.") },
     ],
     language: "en",
+    cameBackAt: null,
     paidPartnership: false,
     publishedAt: DECIDED - 60,
   };

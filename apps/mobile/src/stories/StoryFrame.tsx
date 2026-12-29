@@ -1,10 +1,19 @@
-import { PillButton, SurfaceProvider, Text, textPostLayout, useTheme } from "@whitespace/ui";
+import {
+  type LinkTarget,
+  PillButton,
+  SurfaceProvider,
+  Text,
+  textPostLayout,
+  useTheme,
+} from "@whitespace/ui";
 import { type ComponentProps, useRef, useState, useSyncExternalStore } from "react";
 import { useIntl } from "react-intl";
 import { type GestureResponderEvent, Platform, Pressable, ScrollView, View } from "react-native";
 import { useSwipe } from "../components/swipe";
 import { AdvertisingLabel } from "../page/AdvertisingLabel";
 import { type Advertised, advertisingOf } from "../page/advertising";
+import { cameBackLine, marksOf, type Signed } from "../page/cameBack";
+import { MarkLine } from "../page/MarkLine";
 import { useNodeQuestion } from "../page/NodeQuestion";
 import { PostPhoto, useWanted } from "../page/PostImages";
 import { RecordingPlayer, type RecordingPlayerProps } from "../player/RecordingPlayer";
@@ -29,7 +38,7 @@ export const VIDEO_HEIGHT = 560;
  * text in the layout a text post of its length gets. An image story shows
  * its picture filling the frame, drawn as a post's picture is, with the
  * caption above the frame. A video story shows its video that way, with the
- * controls below it, and `drive` says whether it plays. What marks a story as advertising stands above
+ * controls below it, and `drive` says whether it plays. What marks a story as advertising, and its author as one with a new key, stands above
  * the frame of each, so no picture lies behind it and no long text scrolls
  * it away, and begins the frame's name. With `onStep`, a tap on the end half goes on,
  * on the start half back; the viewer's buttons do the same for a keyboard
@@ -47,7 +56,8 @@ export function StoryFrame({
   content,
   caption,
   label,
-  advertised,
+  marks,
+  authorPage,
   onStep,
   onClose,
   scrolled = false,
@@ -59,7 +69,10 @@ export function StoryFrame({
   content: StoryContent;
   caption: string;
   label: string;
-  advertised: Advertised;
+  /** What its reader has to know of it. */
+  marks: Advertised & Signed;
+  /** Where the line of an author with a new key leads. */
+  authorPage?: LinkTarget | undefined;
   onStep?: (step: 1 | -1) => void;
   onClose?: () => void;
   scrolled?: boolean;
@@ -70,7 +83,9 @@ export function StoryFrame({
 }) {
   const intl = useIntl();
   const theme = useTheme();
-  const advertising = advertisingOf(advertised, intl);
+  const advertising = advertisingOf(marks, intl);
+  const cameBack = cameBackLine(marks, intl);
+  const said = marksOf(marks, intl);
   const width = useRef(0);
   // What the screen leaves for the frame.
   const [space, setSpace] = useState<{ width: number; height: number } | null>(null);
@@ -223,9 +238,12 @@ export function StoryFrame({
       {advertising !== null && (
         <AdvertisingLabel
           text={advertising}
-          payer={advertised.paidBy?.id}
+          payer={marks.paidBy?.id}
           testID={`${testID}-advertising`}
         />
+      )}
+      {cameBack !== null && (
+        <MarkLine text={cameBack} page={authorPage} testID={`${testID}-came-back`} />
       )}
       {!scrolled && about}
       <View
@@ -242,7 +260,7 @@ export function StoryFrame({
       >
         <View
           role="region"
-          aria-label={advertising === null ? label : `${advertising}, ${label}`}
+          aria-label={said === null ? label : `${said}, ${label}`}
           testID={testID}
           style={{
             height:

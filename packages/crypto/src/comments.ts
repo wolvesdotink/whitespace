@@ -355,7 +355,12 @@ export async function setCommentsFrom(options: {
   return answer.ok ? { ok: true } : { ok: false, error: answer.error };
 }
 
-type PostPageOptions = PageOptions & { readonly viewer: ViewerState; readonly postId: string };
+type PostPageOptions = PageOptions & {
+  readonly viewer: ViewerState;
+  readonly postId: string;
+  /** As for `verifyComments`. */
+  readonly cameBack?: "shown";
+};
 
 /** Verifies a page of a post's comments, public or hidden, as `readPostComments` says. */
 async function verifyPostPage(
@@ -417,6 +422,8 @@ export async function verifyComments(options: {
   readonly directory: Schemas["CommentDirectory"];
   readonly entries: readonly Schemas["PublishedComment"][];
   readonly signal?: AbortSignal;
+  /** Said by whoever shows `cameBackAt` with each comment (`ViewerState.verifyComment`). */
+  readonly cameBack?: "shown";
 }): Promise<
   | {
       readonly ok: true;
@@ -447,12 +454,13 @@ export async function verifyComments(options: {
     // Decoded inside the check: standings that do not decode fail the
     // comments, not the page.
     standings ??= options.directory.key_standings.map(fromBase64);
-    const comment = viewer.verifyComment({
+    const input = {
       record: fromBase64(entry.record),
       comment: fromBase64(entry.comment),
       standings,
       requestedPost,
-    });
+    };
+    const comment = viewer.verifyComment(input, options.cameBack);
     if (comment.commentIdText !== entry.comment_id) throw new Error("another comment id");
     return Object.freeze({
       comment,

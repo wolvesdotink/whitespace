@@ -467,6 +467,7 @@ function storyOf(account: string, ago: number): Story {
     account,
     content: { kind: "text", text: "A story." },
     language: "en",
+    cameBackAt: null,
     paidPartnership: false,
     mentioned: null,
     publishedAt,

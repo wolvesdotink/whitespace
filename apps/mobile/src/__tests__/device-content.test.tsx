@@ -179,6 +179,7 @@ describe("what the hub lists", () => {
     author: OWN,
     parts: [{ kind: "text", text: "Hello." }],
     language: null,
+    cameBackAt: null,
     paidPartnership: false,
     publishedAt: AT,
     ...more,

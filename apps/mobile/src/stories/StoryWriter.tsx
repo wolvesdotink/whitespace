@@ -300,7 +300,8 @@ export function StoryWriter({
                 image: { ...preview.image, altText: constructText(draft.altText) },
               }
         }
-        advertised={{
+        marks={{
+          cameBackAt: null,
           paidPartnership: draft.paidPartnership || part?.isPaid === true,
           ...(draft.partnership !== null && { paidBy: { name: draft.partnership.name } }),
         }}

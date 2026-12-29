@@ -46,6 +46,7 @@ import type { PagePicture } from "../state/pictures";
 import { AdvertisingLabel } from "./AdvertisingLabel";
 import { controlBeside, feedMove } from "./feedKeys";
 import { useLatest } from "./LikeControl";
+import { MarkLine } from "./MarkLine";
 import { PageAvatar } from "./PageAvatar";
 import { PostImages } from "./PostImages";
 import { UnsupportedCard } from "./UnsupportedCard";
@@ -73,6 +74,8 @@ export type TimelineItem =
       readonly advertising?: string;
       /** The organisation that `advertising` names, whose page it leads to. */
       readonly payer?: string;
+      /** That its author got a new key by email, which leads to the page of `byline`, or null. */
+      readonly cameBack: string | null;
       readonly byline?: TimelineByline;
       /** The post's own controls, such as its menu, at the end of its header. */
       readonly menu?: ReactElement;
@@ -91,6 +94,8 @@ export type TimelineItem =
       readonly advertising?: string;
       /** The organisation that `advertising` names, whose page it leads to. */
       readonly payer?: string;
+      /** That its author got a new key by email, which leads to the page of `byline`, or null. */
+      readonly cameBack: string | null;
       readonly byline?: TimelineByline;
       readonly menu?: ReactElement;
       readonly below?: ReactElement;
@@ -240,8 +245,8 @@ const NearContext = createContext<Pick<Nearness, "subscribe" | "has">>(new Nearn
 const NAME_LENGTH = 80;
 
 /**
- * An entry's name for screen readers: its author, that it is advertising and
- * the start of its text, or else what its video or recording is called, as
+ * An entry's name for screen readers: its author, that it is advertising, that
+ * the author got a new key by email and the start of its text, or else what its video or recording is called, as
  * far as it shows them, and that a part of it cannot be shown.
  */
 function nameOf(item: TimelineItem): string | undefined {
@@ -265,13 +270,13 @@ function nameOf(item: TimelineItem): string | undefined {
 }
 
 function named(
-  { byline, advertising }: Pick<HeaderItem, "byline" | "advertising">,
+  { byline, advertising, cameBack }: Pick<HeaderItem, "byline" | "advertising" | "cameBack">,
   text: string | undefined,
   missing?: string,
 ): string | undefined {
   const start = text === undefined ? undefined : excerptOf(text, NAME_LENGTH);
-  const parts = [byline?.name, advertising, start, missing];
-  const name = parts.filter((part) => part !== undefined && part !== "").join(", ");
+  const parts = [byline?.name, advertising, cameBack, start, missing];
+  const name = parts.filter((part) => part != null && part !== "").join(", ");
   return name === "" ? undefined : name;
 }
 
@@ -705,11 +710,11 @@ export function SinglePost({
 
 type HeaderItem = Pick<
   Extract<TimelineItem, { kind: "text" }>,
-  "byline" | "advertising" | "payer" | "date" | "menu"
+  "byline" | "advertising" | "payer" | "cameBack" | "date" | "menu"
 >;
 
 /**
- * The author, what marks the post as advertising, the date and the post's own
+ * The author, what a reader has to know of them and of the post, the date and the post's own
  * controls, above its content.
  */
 function PostHeader({ item }: { item: HeaderItem }) {
@@ -728,6 +733,9 @@ function PostHeader({ item }: { item: HeaderItem }) {
         <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           {item.advertising !== undefined && (
             <AdvertisingLabel text={item.advertising} payer={item.payer} testID="advertising" />
+          )}
+          {item.cameBack !== null && (
+            <MarkLine text={item.cameBack} page={item.byline?.open} testID="came-back" />
           )}
           <Text variant="caption" tone="muted" testID="post-date">
             {item.date}

@@ -43,6 +43,25 @@ export function rootKeyChange(crypto: WhitespaceCrypto): string {
   });
   return toBase64Url(change);
 }
+/**
+ * What the hub serves of the same author after they came back by mail: the
+ * change to that root key, when it was signed, the page with what they
+ * published before, and the one with what their new device published.
+ */
+export const CAME_BACK = {
+  change: b64(fixture.came_back.recovery),
+  at: SIGNED_AT - 300,
+  before: () => signedPage({ standings: [b64(fixture.came_back.ended_standing)] }),
+  after: () => {
+    const { post, post_id, record, standing } = fixture.came_back.published;
+    const page = signedPage({ standings: [b64(standing)] });
+    const posts = page.posts.map((shown) => ({
+      ...shown,
+      ...{ post: b64(post), post_id, publication: b64(record) },
+    }));
+    return { ...page, posts };
+  },
+};
 /** The id of the fixture's post signed by a revoked device key. */
 export const REVOKED_POST_ID = fixture.revoked.post_id;
 /** The text of the fixture's post. */

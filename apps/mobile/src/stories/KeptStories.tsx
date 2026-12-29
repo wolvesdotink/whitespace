@@ -211,7 +211,7 @@ function KeptStoryEntry({
         <StoryFrame
           store={keptImages}
           content={contentOf(story, archive)}
-          advertised={story}
+          marks={{ ...story, cameBackAt: null }}
           caption={date}
           label={intl.formatMessage({ id: "keptStories.of" }, { date })}
           testID="kept-frame"

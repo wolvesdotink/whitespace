@@ -90,6 +90,7 @@ function runApproved(world: World, content: VerifiedStory["content"]) {
   const approved: VerifiedStory = {
     storyIdText: APPROVED,
     accountText: "",
+    cameBackAt: null,
     ...{ createdAt: unixSeconds(1), receivedAt: unixSeconds(1), publishedAt: unixSeconds(1) },
     expiresAt: unixSeconds(1),
     language: "en",

@@ -27,6 +27,7 @@ import {
 } from "../testing/session";
 import {
   AUTHOR,
+  CAME_BACK,
   HUB_ROOT_KEY,
   IMAGE_ALT,
   IMAGE_POST_ID,
@@ -162,6 +163,39 @@ describe("posts of other accounts", () => {
     hub.pages.set("feed", signedPage());
     const verified = { ok: true, value: { posts: [{ kind: "text", author: AUTHOR }] } };
     expect(await api.readFeed(null)).toMatchObject(verified);
+  });
+
+  it("carry the day on which the author came back by mail, as does their page", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, SUCCESSOR_STATEMENT);
+    hub.rootKeyChanges.set(AUTHOR, [CAME_BACK.change]);
+    const marked = [{ kind: "text", author: AUTHOR, cameBackAt: CAME_BACK.at }];
+    for (const page of [CAME_BACK.before(), CAME_BACK.after()]) {
+      hub.pages.set("feed", page);
+      expect(await api.readFeed(null)).toMatchObject({ ok: true, value: { posts: marked } });
+    }
+    expect(await api.readCameBack(AUTHOR)).toBe(CAME_BACK.at);
+  });
+
+  it("leave the drafts of an author who came back by mail unverified", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, SUCCESSOR_STATEMENT);
+    hub.rootKeyChanges.set(AUTHOR, [CAME_BACK.change]);
+    const { posts, directory } = CAME_BACK.after();
+    hub.pages.set("feed", CAME_BACK.after());
+    // Reading it takes the new root key.
+    const marked = { posts: [{ kind: "text", cameBackAt: CAME_BACK.at }] };
+    expect(await api.readFeed(null)).toMatchObject({ ok: true, value: marked });
+    const { post, post_id: draft } = posts[0] ?? {};
+    hub.queue("GET /collaborations/requests/{account}/drafts/{post_id}", {
+      status: 200,
+      body: { post, submitted_at: SIGNED_AT, directory, delisted: [], derivations: [] },
+    });
+    const read = { request: "1f".repeat(16), draft: draft ?? "", author: AUTHOR };
+    expect(await api.collaborations.of(null).readDraft(read)).toMatchObject({
+      ok: true,
+      value: { kind: "unverified" },
+    });
   });
 
   it("take no other post for the one that was asked for", async () => {

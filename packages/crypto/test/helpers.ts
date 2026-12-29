@@ -36,6 +36,12 @@ interface FixtureJson {
   account_phrase: string;
   successor_phrase: string;
   successor_statement: string;
+  came_back: {
+    recovery: string;
+    ended_standing: string;
+    published: PublishedJson;
+    terms_signature: string;
+  };
   receiving_key: string;
   opener_request: string;
   active: PublishedJson;
@@ -108,6 +114,17 @@ export interface Fixture {
   successorPhrase: string;
   /** The hub's statement once the root key after it has taken over. */
   successorStatement: Uint8Array;
+  /** What the hub serves after the account came back by mail with that root key. */
+  cameBack: {
+    /** The way back, the only change of the root key, signed 300 seconds before `now`. */
+    recovery: Uint8Array;
+    /** The standing of the device that signed `active`, which the way back ended. */
+    endedStanding: Uint8Array;
+    /** A post by the device that the new root key certified. */
+    published: Published;
+    /** The signature of that device under `terms`. */
+    termsSignature: Uint8Array;
+  };
   /** The receiving key envelope of the device that signed `active`. */
   receivingKey: Uint8Array;
   /** The request of the same device for the key file of 32 bytes 2, named "two". */
@@ -157,6 +174,12 @@ export function loadFixture(): Fixture {
     accountPhrase: json.account_phrase,
     successorPhrase: json.successor_phrase,
     successorStatement: fromHex(json.successor_statement),
+    cameBack: {
+      recovery: fromHex(json.came_back.recovery),
+      endedStanding: fromHex(json.came_back.ended_standing),
+      published: published(json.came_back.published),
+      termsSignature: fromHex(json.came_back.terms_signature),
+    },
     receivingKey: fromHex(json.receiving_key),
     openerRequest: fromHex(json.opener_request),
     active: published(json.active),

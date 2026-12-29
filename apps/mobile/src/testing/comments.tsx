@@ -24,7 +24,7 @@ export const HOME = "home screen";
 export const OWN_POST = `01${"0".repeat(63)}2`;
 
 export function comment(id: string, writer: string, text: string): PostComment {
-  return { id, writer, text, language: "en", receivedAt: 1_800_000_000 };
+  return { id, writer, text, language: "en", cameBackAt: null, receivedAt: 1_800_000_000 };
 }
 
 export function world() {

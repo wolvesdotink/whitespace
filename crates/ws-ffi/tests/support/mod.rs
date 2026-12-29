@@ -11,15 +11,17 @@
 use core::num::{NonZeroU16, NonZeroU32};
 
 use serde_json::{Value, json};
-use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
+use ws_crypto::{ContentHash, SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_protocol::directory::{
     HubKeyCertificate, HubKeyRole, HubKeyState, KeyStanding, ProviderEntry, Revocation,
     RootKeyStatement, SignedKeyStanding,
 };
 use ws_protocol::figures::FiguresRecord;
 use ws_protocol::identity::{
-    Audience, DeviceCertificate, DeviceRevocation, Opener, OpenerKind, OpenerRequest,
-    SignedDeviceCertificate, SignedDeviceRevocation, SignedReceivingKey,
+    Audience, DeviceCertificate, DeviceRevocation, DeviceState, Opener, OpenerKind, OpenerRequest,
+    RecoveryAddress, RecoveryConsent, RootKeyChangeFields, RootKeyRecovery,
+    SignedDeviceCertificate, SignedDeviceRevocation, SignedReceivingKey, SignedRecoveryConsent,
+    SignedRootKeyRecovery,
 };
 use ws_protocol::post::{
     AspectRatio, AudioBlock, Block, ImageBlock, KeyStatus, LanguageTag, Post, Publication,
@@ -126,6 +128,19 @@ pub struct PublishedStory {
     pub image_original: String,
 }
 
+/// What the hub serves once the account came back by mail 300 seconds before
+/// [`NOW`]: its root key is then the successor.
+pub struct CameBack {
+    /// The way back, the only change of the root key.
+    pub recovery: Vec<u8>,
+    /// The standing of the device that signed `active`, which the way back ended.
+    pub ended_standing: Vec<u8>,
+    /// A post by the device that the new root key certified.
+    pub published: Published,
+    /// The signature of that device under the fixture's terms.
+    pub terms_signature: Vec<u8>,
+}
+
 /// Everything the fixture holds.
 pub struct Fixture {
     pub hub_root_key: Vec<u8>,
@@ -160,6 +175,7 @@ pub struct Fixture {
     /// device key in good standing.
     pub terms: Vec<u8>,
     pub terms_signature: Vec<u8>,
+    pub came_back: CameBack,
     /// The likes and views of `active`, signed by the hub media key.
     pub figures_record: Vec<u8>,
     /// As `image_story`, with a manifest that expires at `NOW` plus 600
@@ -171,6 +187,8 @@ pub struct Fixture {
 pub const ACCOUNT_ROOT: u8 = 0xb1;
 const SUCCESSOR: u8 = 0xb4;
 const LAST_ROOT: u8 = 0xb5;
+/// The device that the successor certified.
+const NEW_DEVICE: u8 = 0xb6;
 
 /// The seeded keys every fixture signs with.
 struct Keys {
@@ -245,9 +263,8 @@ impl Keys {
         )
     }
 
-    fn certificate(&self, now: u64, device: &SigningKey) -> SignedDeviceCertificate {
-        let c =
-            DeviceCertificate::new(self.account, device.verifying_key(), at(now, -3_000)).unwrap();
+    fn certificate(&self, issued: UnixTime, device: &SigningKey) -> SignedDeviceCertificate {
+        let c = DeviceCertificate::new(self.account, device.verifying_key(), issued).unwrap();
         let bytes = envelope(
             StructureType::DeviceCertificate,
             &c.to_payload_bytes().unwrap(),
@@ -262,11 +279,23 @@ impl Keys {
         device: &SigningKey,
         revocation: Option<(UnixTime, Revocation)>,
     ) -> Vec<u8> {
+        self.standing_since(now, -3_000, device, revocation)
+    }
+
+    /// As [`standing`](Self::standing), certified `issued` seconds from `now`
+    /// and recorded 100 seconds later.
+    fn standing_since(
+        &self,
+        now: u64,
+        issued: i64,
+        device: &SigningKey,
+        revocation: Option<(UnixTime, Revocation)>,
+    ) -> Vec<u8> {
         let answer = KeyStanding::new(
             self.account,
             at(now, -60),
-            at(now, -2_900),
-            self.certificate(now, device),
+            at(now, issued + 100),
+            self.certificate(at(now, issued), device),
             revocation,
         )
         .unwrap();
@@ -277,6 +306,69 @@ impl Keys {
         );
         SignedKeyStanding::from_bytes(&bytes).unwrap();
         bytes
+    }
+
+    /// The way back of the account to `successor`, and what followed.
+    fn came_back(&self, now: u64, successor: SigningKey, terms: &Terms) -> CameBack {
+        let audience = Audience::of(self.hub_root.verifying_key());
+        let consent = RecoveryConsent::new(
+            audience,
+            self.account,
+            1,
+            RecoveryAddress::WayBack(ContentHash::of(b"an address of nobody")),
+            at(now, -2_000),
+        )
+        .unwrap();
+        let consent = envelope(
+            StructureType::RecoveryConsent,
+            &consent.to_payload_bytes().unwrap(),
+            &self.account_root,
+        );
+        let fields = RootKeyChangeFields {
+            audience,
+            account: self.account,
+            previous_change: None,
+            signed_at: at(now, -300),
+            devices: vec![(KeyId::of(self.device.verifying_key()), DeviceState::Ended)],
+            extensions: Vec::new(),
+        };
+        let signed = RootKeyRecovery::sign(
+            fields,
+            self.account_root.verifying_key(),
+            SignedRecoveryConsent::from_bytes(&consent).unwrap(),
+            &successor,
+        )
+        .unwrap();
+        // The same payload, signed without the random bytes.
+        let payload = ENVELOPE_MAGIC.len() + 2 + 32 + 4;
+        let len = u32::from_be_bytes(signed.as_bytes()[payload - 4..payload].try_into().unwrap());
+        let payload = &signed.as_bytes()[payload..payload + len as usize];
+        let recovery = envelope(StructureType::RootKeyRecovery, payload, &successor);
+        let ended =
+            Revocation::RootKeyRecovery(SignedRootKeyRecovery::from_bytes(&recovery).unwrap());
+        let device = key(SignatureAlgorithm::MlDsa65, NEW_DEVICE);
+        let now_with = Self {
+            account_root: successor,
+            ..Self::new()
+        };
+        let signature =
+            TermsSignature::new(self.account, Side::First, at(now, -100), terms.clone());
+        CameBack {
+            recovery,
+            ended_standing: self.standing(now, &self.device, Some((at(now, -290), ended))),
+            published: now_with.publish(
+                now,
+                &device,
+                "Back with a new key.",
+                [-140, -130, -120],
+                now_with.standing_since(now, -280, &device, None),
+            ),
+            terms_signature: envelope(
+                StructureType::TermsSignature,
+                &signature.to_payload_bytes().unwrap(),
+                &device,
+            ),
+        }
     }
 
     /// A post of `text` by `device`, created, received and published at
@@ -717,14 +809,16 @@ impl Fixture {
         );
         let opener_request = OpenerRequest::new(audience, k.account, entry.unwrap(), at(NOW, 0));
 
+        let successor_statement = k.statement_naming(successor.verifying_key(), NOW);
         Self {
             hub_root_key,
+            came_back: k.came_back(NOW, successor, &terms),
             hub_key_certificates: k.hub_key_certificates(NOW),
             account: k.account,
             account_root_key: k.account_root.verifying_key().as_bytes().to_vec(),
             root_key_statement: k.root_key_statement(NOW),
             successor_root_key: stored_root_key(SUCCESSOR),
-            successor_statement: k.statement_naming(successor.verifying_key(), NOW),
+            successor_statement,
             last_root_key: stored_root_key(LAST_ROOT),
             last_statement: k.statement_naming(last.verifying_key(), NOW),
             receiving_key: envelope(
@@ -778,6 +872,12 @@ impl Fixture {
             },
             "terms": hex(&self.terms),
             "terms_signature": hex(&self.terms_signature),
+            "came_back": {
+                "recovery": hex(&self.came_back.recovery),
+                "ended_standing": hex(&self.came_back.ended_standing),
+                "published": published(&self.came_back.published),
+                "terms_signature": hex(&self.came_back.terms_signature),
+            },
             "figures_record": hex(&self.figures_record),
             "provider": provider_json(),
             "boundary": boundary.to_json(),
@@ -1186,7 +1286,7 @@ impl CommentAnswers {
             k.account,
             at(now, 0),
             at(now, -2_900),
-            k.certificate(now, device),
+            k.certificate(at(now, -3_000), device),
             revocation,
         )
         .unwrap();

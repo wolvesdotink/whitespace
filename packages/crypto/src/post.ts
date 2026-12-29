@@ -38,6 +38,8 @@ export async function readPost(options: {
   readonly viewer: ViewerState;
   readonly postId: string;
   readonly signal?: AbortSignal;
+  /** Said by whoever shows `cameBackAt` with the post (`ViewerState.verifyPost`). */
+  readonly cameBack?: "shown";
 }): Promise<PostRead> {
   const { client, postId } = options;
   const signal = options.signal === undefined ? {} : { signal: options.signal };
@@ -73,6 +75,8 @@ export async function verifyGivenPost(options: {
     readonly delisted: readonly string[];
   };
   readonly signal?: AbortSignal;
+  /** Said by whoever shows `cameBackAt` with the post (`ViewerState.verifyPost`). */
+  readonly cameBack?: "shown";
 }): Promise<PostRead> {
   const { client, viewer, postId, given } = options;
   addCertificates(viewer, given.directory.hub_key_certificates);
@@ -83,14 +87,15 @@ export async function verifyGivenPost(options: {
     if (error?.kind === "network") return { kind: "failed", error };
     return await checkWithPins(client, viewer, options.signal, (failed): PostRead => {
       try {
-        const post = viewer.verifyPost({
+        const input = {
           record: fromBase64(given.record),
           post: fromBase64(given.post),
           ...(given.manifest != null && { manifest: fromBase64(given.manifest) }),
           standings: given.directory.key_standings.map(fromBase64),
           requestedPost: fromHex(postId),
           requestedAccount: fromHex(author),
-        });
+        };
+        const post = viewer.verifyPost(input, options.cameBack);
         return { kind: "verified", post, delisted: given.delisted };
       } catch (failure: unknown) {
         failed(author, failure);

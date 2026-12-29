@@ -207,6 +207,8 @@ export function sharedDraftsApi(hub: ApiClient, session: SharedFiles): SharedDra
         id: `${draft}/${version}`,
         kind: "text",
         author: organisation,
+        // Nobody signed it.
+        cameBackAt: null,
         parts: [
           ...(shown === null ? [] : [{ kind: "recording", recording: shown } as const]),
           ...photos,

@@ -104,9 +104,9 @@ export function useShown(store: LikeStore, ids: readonly string[]): void {
  * Takes a post that the hub no longer publishes off `list`. Where the list
  * is in view, the focused control left with it, and focus goes to `start`.
  */
-export function useDropGone<T extends { readonly id: string }>(
+export function useDropGone<T extends { readonly id: string }, M>(
   likes: LikeStore,
-  list: PagedList<T>,
+  list: PagedList<T, M>,
   shown: boolean,
   start: RefObject<FocusTarget | null>,
 ): void {

@@ -59,6 +59,7 @@ const post = (id: string, text = BODY): TextItem => ({
   kind: "text",
   text,
   date: "10 Dec 2026",
+  cameBack: null,
   byline: { name: RTL_NAME },
 });
 

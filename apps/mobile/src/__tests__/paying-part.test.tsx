@@ -41,7 +41,14 @@ const LAST_DAY = 20_834;
 const waiting = { id: "draft-1", submitted_at: 1_800_000_000, answer_by: 4_000_000_000 };
 
 const shows: DraftRead = {
-  ...{ id: "draft-1", kind: "text", author: MIRA, language: null, paidPartnership: true },
+  ...{
+    id: "draft-1",
+    kind: "text",
+    author: MIRA,
+    language: null,
+    paidPartnership: true,
+    cameBackAt: null,
+  },
   ...{ publishedAt: 1_800_000_000, envelope: "signed", playable: true, held: null },
   parts: [{ kind: "text", text: "Half past two." }],
 };

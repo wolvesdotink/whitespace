@@ -252,6 +252,8 @@ export async function readAccountStories(options: {
    * own, and which one `viewer` had pinned then.
    */
   readonly refused?: Refused;
+  /** Said by whoever shows `cameBackAt` with each story (`ViewerState.verifyStory`). */
+  readonly cameBack?: "shown";
 }): Promise<StoryList> {
   const signal = options.signal !== undefined && { signal: options.signal };
   const answer = await options.client.get("/stories/by-account/{account}", {
@@ -311,6 +313,7 @@ export async function readProjectStories(options: {
   readonly member: boolean;
   readonly signal?: AbortSignal;
   readonly refused?: Refused;
+  readonly cameBack?: "shown";
 }): Promise<StoryList> {
   const { client, project } = options;
   const signal = options.signal !== undefined && { signal: options.signal };
@@ -338,6 +341,7 @@ async function checkPage(
     readonly viewer: ViewerState;
     readonly signal?: AbortSignal;
     readonly refused?: Refused;
+    readonly cameBack?: "shown";
   },
   list: StoryPage,
   authorOf: (entry: StoryPage["stories"][number]) => string | null,
@@ -354,9 +358,9 @@ async function checkPage(
   const refused = new Map<string, Uint8Array | null>();
   const checked = await checkWithPins(client, viewer, options.signal, (wrong) => {
     refused.clear();
-    return checkStories(viewer, authors, list, (author, error) => {
+    return checkStories(viewer, options.cameBack, authors, list, (author, error) => {
       if (error instanceof CryptoError && error.code === "wrong_signer")
-        refused.set(author, viewer.pinnedRootKey(fromHex(author)));
+        refused.set(author, viewer.rootKeyPin(fromHex(author)));
       wrong(author, error);
     });
   });
@@ -367,6 +371,7 @@ async function checkPage(
 /** `authors` has the account that each story of `list` has to be of, in its order. */
 function checkStories(
   viewer: ViewerState,
+  cameBack: "shown" | undefined,
   authors: readonly (string | null)[],
   list: StoryPage,
   wrong: (author: string, error: unknown) => void,
@@ -392,7 +397,10 @@ function checkStories(
         ...(entry.mention != null && { mention: fromBase64(entry.mention) }),
       };
       const manifest = entry.manifest == null ? undefined : fromBase64(entry.manifest);
-      const story = viewer.verifyStory({ ...input, ...(manifest !== undefined && { manifest }) });
+      const story = viewer.verifyStory(
+        { ...input, ...(manifest !== undefined && { manifest }) },
+        cameBack,
+      );
       if (story.storyIdText !== entry.story_id) throw new Error("another story id");
       const { content } = story;
       const originals =

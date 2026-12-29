@@ -200,7 +200,7 @@ test("terms are shown, signed and verified from the same bytes", () => {
     side: "first" as const,
     receivedAt: f.now,
   };
-  expect(state.verifyTerms(given)).toEqual({ signedAt, forItself: true });
+  expect(state.verifyTerms(given)).toEqual({ signedAt, forItself: true, cameBackAt: null });
   for (const [change, code] of [
     [{ side: "second" }, "terms_mismatch"],
     [{ terms: f.active.post }, "terms_mismatch"],

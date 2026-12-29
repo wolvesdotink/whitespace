@@ -29,6 +29,7 @@ function story(id: string, text: string, ago: number): Story {
     account: B,
     content: { kind: "text", text },
     language: "en",
+    cameBackAt: null,
     paidPartnership: false,
     mentioned: null,
     publishedAt,

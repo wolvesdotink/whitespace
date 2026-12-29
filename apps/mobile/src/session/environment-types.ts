@@ -68,6 +68,7 @@ export type CryptoCore = Pick<
   | "pinAccounts"
   | "pinFirstContact"
   | "checkWithPins"
+  | "readCameBack"
   | "saveViewerState"
   | "unixSeconds"
   | "unixSecondsFromMillis"

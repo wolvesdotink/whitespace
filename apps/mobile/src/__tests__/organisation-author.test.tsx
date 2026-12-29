@@ -82,6 +82,7 @@ const hub = (members: StoredOrganisation["members"] = []) =>
             account: NORTH,
             content: { kind: "text" as const, text: "The ink is dry." },
             language: "en",
+            cameBackAt: null,
             paidPartnership: false,
             mentioned: null,
             publishedAt: NOW - 60,

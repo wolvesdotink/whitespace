@@ -38,7 +38,7 @@ const PUBLIC_AT = NOW - 3600;
 
 const story = (id: string, account: string, ago: number): Story => ({
   ...{ id, account, content: { kind: "text", text: `Text of ${id}.` }, language: "en" },
-  ...{ paidPartnership: false, mentioned: null },
+  ...{ paidPartnership: false, cameBackAt: null, mentioned: null },
   publishedAt: NOW - ago,
   expiresAt: NOW - ago + 86_400,
 });
@@ -236,6 +236,19 @@ it("offers a member whom the organisation only named to take off no story of its
   await press(en["stories.next"]);
   expect(screen.getByTestId("story-author")).not.toHaveTextContent(by("Mira"));
   expect(button(takeOff)).toBeNull();
+});
+
+it("announces of one that was taken off that it is advertising", async () => {
+  const memory = hub("contributor");
+  const off = { ...story("s3", OWN, 60), takenOff: true, paidPartnership: true } as const;
+  memory.world.stories.set(ID, [story("s2", OWN, 600), off]);
+  await view(memory);
+  const said = jest.spyOn(storesFor(memory.api).announcer, "say");
+  await press(en["stories.next"]);
+  expect(said).toHaveBeenCalledWith("stories.project.shownOffAdvertising", {
+    ago: "1 minute ago",
+    label: en["advertising.label"],
+  });
 });
 
 it("tells its author that one was taken off, and shares it no more", async () => {
