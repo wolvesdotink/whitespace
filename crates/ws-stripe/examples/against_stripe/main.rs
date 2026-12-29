@@ -39,11 +39,16 @@ const BACK: &str = "https://example.org/";
 const COUNTRY: &str = "DE";
 
 /// The open points that a run can show: a name for the code, and the point.
-const POINTS: [(&str, &str); 22] = [
+const POINTS: [(&str, &str); 25] = [
     ("form", "Stripe's form makes an account that can receive"),
     (
         "bank",
         "The form lets an account correct its bank, which gets another id",
+    ),
+    ("login", "The account's own login does so too"),
+    (
+        "by hand",
+        "That login neither starts a payout nor changes when payouts go",
     ),
     ("declined", "A declined card leaves the page open"),
     (
@@ -64,6 +69,7 @@ const POINTS: [(&str, &str); 22] = [
         "again",
         "A transfer taken back frees its charge for another",
     ),
+    ("named", "A payout goes to the bank account that it names"),
     ("least", "The least amount of a payout in euros"),
     (
         "below",
@@ -101,10 +107,14 @@ const POINTS: [(&str, &str); 22] = [
 ];
 
 /// The open points that no run can show, and what can.
-const OUT_OF_REACH: [(&str, &str); 6] = [
+const OUT_OF_REACH: [(&str, &str); 7] = [
     (
         "The login of a former owner can be ended",
         "no call does it. Ask Stripe before support opens to organisations",
+    ),
+    (
+        "Staff can pause the payouts of one account in Stripe's dashboard",
+        "Stripe does not hold them back for a test account. Try it on a live one of your own",
     ),
     (
         "A charge with a lost dispute below it takes a transfer of the rest",
@@ -194,6 +204,17 @@ impl Page {
         self.found.insert(point, (is_shown, what.into()));
     }
 
+    /// Whether a change of the bank shows by its id.
+    fn put_bank(&mut self, point: &'static str, before: &Option<String>, after: &Option<String>) {
+        let is_new = after.is_some() && before != after;
+        let what = if is_new {
+            "it has another id"
+        } else {
+            "it has the id it had"
+        };
+        self.put(point, is_new, what);
+    }
+
     /// Keeps why a part stopped, so the parts after it still run.
     fn reached<T>(&mut self, part: &str, done: Result<T, Error>) -> Option<T> {
         done.map_err(|err| self.stops.push(format!("{part} stopped: {err}")))
@@ -259,17 +280,31 @@ impl Run {
     }
 
     async fn bank(&self, id: &ConnectedAccountId, page: &mut Page) -> Result<(), Error> {
-        let before = self.stripe.read_connected_account(id).await?.bank;
+        let first = self.stripe.read_connected_account(id).await?.bank;
         self.form(id, "Change the bank account to another test IBAN")
             .await?;
-        let after = self.stripe.read_connected_account(id).await?.bank;
-        let is_new = after.is_some() && before != after;
-        let what = if is_new {
-            "it has another id"
-        } else {
-            "it has the id it had"
-        };
-        page.put("bank", is_new, what);
+        let second = self.stripe.read_connected_account(id).await?.bank;
+        page.put_bank("bank", &first, &second);
+
+        // The hub's wait for a new bank holds only if every payout is its own.
+        let path = format!("/v1/accounts/{}", id.as_str());
+        let login = format!("{path}/login_links");
+        let login = self.plain(Method::POST, &login, &[]).await?;
+        let login = text(&login, "url")?;
+        ask(&format!(
+            "Open the recipient's login. Change the bank account to a third test IBAN:\n{login}"
+        ))?;
+        let third = self.stripe.read_connected_account(id).await?.bank;
+        page.put_bank("login", &second, &third);
+        let found = answer(
+            "Look there for a button that pays out now, and for a setting of when payouts go. \
+             Try each you find.\nIs there one of them? Type yes or no, then press Enter. ",
+        )?;
+        let account = self.plain(Method::GET, &path, &[]).await?;
+        let interval = &account["settings"]["payouts"]["schedule"]["interval"];
+        let is_closed = found == "no" && interval == "manual";
+        let what = format!("one of them is there: {found}. The schedule is {interval}");
+        page.put("by hand", is_closed, what);
         Ok(())
     }
 
@@ -369,10 +404,16 @@ async fn until<T>(
 
 /// Waits for the person at the terminal.
 fn ask(what: &str) -> Result<(), Error> {
-    print!("\n{what}\nThen press Enter. ");
+    answer(&format!("{what}\nThen press Enter. ")).map(drop)
+}
+
+/// What the person at the terminal typed.
+fn answer(what: &str) -> Result<String, Error> {
+    print!("\n{what}");
     std::io::stdout().flush()?;
-    std::io::stdin().read_line(&mut String::new())?;
-    Ok(())
+    let mut typed = String::new();
+    std::io::stdin().read_line(&mut typed)?;
+    Ok(typed.trim().to_lowercase())
 }
 
 fn state(of: &Checkout) -> &'static str {

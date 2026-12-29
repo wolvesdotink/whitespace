@@ -150,7 +150,10 @@ async fn an_event_the_ledger_does_not_need_is_done(pool: PgPool) {
     let site = Site::start(pool).await;
     let connected = BalanceOwner::Connected(site.connected.clone());
     let platform = BalanceOwner::Platform;
-    let payout = site.provider.create_payout(&platform, &eur(500), "p").await;
+    let payout = site
+        .provider
+        .create_payout(&platform, None, &eur(500), "p")
+        .await;
     let payout_id = payout.unwrap().id;
     let failed = site.provider.move_payout(&payout_id, PayoutStatus::Failed);
     failed.unwrap();

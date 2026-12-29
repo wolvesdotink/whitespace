@@ -4,7 +4,6 @@ import { useMemo } from "react";
 import { useIntl } from "react-intl";
 import { Linking, Platform, View } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { DEVICES_PATH } from "../devices/devices";
 import { useSnapshot } from "../state/accountStores";
 import type { PushStore, PushTexts } from "./push";
 
@@ -16,7 +15,7 @@ export function usePushTexts(): PushTexts {
       signIn: {
         title: intl.formatMessage({ id: "push.title" }),
         body: intl.formatMessage({ id: "push.body" }),
-        opens: DEVICES_PATH,
+        opens: "/inbox",
       },
       news: {
         title: intl.formatMessage({ id: "push.newsTitle" }),

@@ -25,7 +25,7 @@ test.use({
   messages: true,
 });
 
-test("a browser that turned pushes on shows one for a sign-in elsewhere, and it leads to the devices", async ({
+test("a browser that turned pushes on shows one for a sign-in elsewhere, and it leads to what is new", async ({
   page,
   context,
   newContext,
@@ -100,13 +100,12 @@ test("a browser that turned pushes on shows one for a sign-in elsewhere, and it 
     const waitUntil = (done: Promise<unknown>) => done.catch(() => {});
     dispatchEvent(Object.assign(new Event("notificationclick"), { notification, waitUntil }));
   });
-  await expect(page).toHaveURL("/signed-in-devices");
-  await expect(page.getByTestId("device")).toHaveCount(2);
+  await expect(page).toHaveURL("/inbox");
   await expect(page.getByTestId("account-notice")).toBeVisible();
-  await check("devices after a sign-in elsewhere");
+  await check("what is new after a sign-in elsewhere");
   // Without an open page the worker opens this address in a new one.
   await page.reload();
-  await expect(page.getByTestId("device")).toHaveCount(2);
+  await expect(page.getByTestId("account-notice")).toBeVisible();
   await page.getByRole("button", { name: text("devices.dismiss") }).click();
   await expect(page.getByTestId("account-notice")).toHaveCount(0);
 

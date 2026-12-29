@@ -217,7 +217,10 @@ async fn a_reversal_the_hub_gave_up_is_asked_for_again_or_let_go(pool: PgPool) {
     for (action, goes_back) in [("reverse_transfer", 1), ("close_case", 0)] {
         let payment = site.charged().await;
         site.work(DUE).await;
-        let payout = site.provider.create_payout(&payee, &eur(300), action).await;
+        let payout = site
+            .provider
+            .create_payout(&payee, Some("ba_1"), &eur(300), action)
+            .await;
         act(&site.pool, payment.id, "refund").await;
         site.work(DUE + DAY).await;
         site.work(DUE + 2 * DAY).await;
@@ -249,7 +252,10 @@ async fn what_staff_let_go_is_asked_for_again_after_a_win_and_another_loss(pool:
     let payee = BalanceOwner::Connected(site.connected.clone());
     let payment = site.charged().await;
     site.work(DUE).await;
-    let payout = site.provider.create_payout(&payee, &eur(300), "p").await;
+    let payout = site
+        .provider
+        .create_payout(&payee, Some("ba_1"), &eur(300), "p")
+        .await;
     let ends = async |id: &DisputeId, end, day| {
         site.provider.end_dispute(id, end).unwrap();
         let read = site.provider.read_dispute(id).await.unwrap();

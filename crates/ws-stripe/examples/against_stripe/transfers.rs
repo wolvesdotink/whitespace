@@ -60,7 +60,9 @@ impl Run {
             }
             page.put("least", false, format!("{least} cents: {}", said(&payout)));
         }
-        self.payout(&owner, cents(3_000 - paid_out), "rest").await?;
+        let rest = self.payout(&owner, cents(3_000 - paid_out), "rest").await;
+        page.put("named", rest.is_ok(), said(&rest));
+        rest?;
         let key = self.name("below");
         let taken = self
             .stripe
@@ -191,7 +193,12 @@ impl Run {
         name: &str,
     ) -> Result<Payout, ProviderError> {
         let key = self.name(&format!("payout {name}"));
-        self.stripe.create_payout(owner, &amount, &key).await
+        let bank = match owner {
+            BalanceOwner::Connected(id) => self.stripe.read_connected_account(id).await?.bank,
+            BalanceOwner::Platform => None,
+        };
+        let bank = bank.as_deref();
+        self.stripe.create_payout(owner, bank, &amount, &key).await
     }
 
     async fn available(&self, owner: &BalanceOwner) -> Result<i64, ProviderError> {

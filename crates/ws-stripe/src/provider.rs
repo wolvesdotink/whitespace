@@ -144,10 +144,11 @@ impl PaymentProvider for Stripe {
     fn create_payout<'a>(
         &'a self,
         owner: &'a BalanceOwner,
+        bank: Option<&'a str>,
         amount: &'a Money,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, Payout> {
-        Box::pin(self.create_payout(owner, amount, idempotency_key))
+        Box::pin(self.create_payout(owner, bank, amount, idempotency_key))
     }
 
     fn read_payout<'a>(

@@ -281,6 +281,11 @@ impl Module for Payments {
                 "page_goals",
                 include_str!("../migrations/0027_page_goals.sql"),
             ),
+            Migration::new(
+                28,
+                "payout_bank",
+                include_str!("../migrations/0028_payout_bank.sql"),
+            ),
         ]
     }
 

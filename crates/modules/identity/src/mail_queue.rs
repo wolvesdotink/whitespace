@@ -144,7 +144,16 @@ struct Claimed {
     tries: i32,
 }
 
-type Row = (Vec<u8>, String, Option<Vec<u8>>, Vec<u8>, Vec<u8>, i64, i32);
+type Row = (
+    Vec<u8>,
+    String,
+    Option<Vec<u8>>,
+    Vec<u8>,
+    Vec<u8>,
+    i64,
+    i32,
+    Option<i64>,
+);
 
 /// Sends the next mail, if one is due. Says whether to look for another.
 pub(crate) async fn send_next(state: &AppState, env: &Env) -> Result<bool, Failure> {
@@ -159,7 +168,7 @@ pub(crate) async fn send_next(state: &AppState, env: &Env) -> Result<bool, Failu
         "UPDATE identity.mails SET tries = tries + 1, next_try_at = $2
          WHERE id = (SELECT id FROM identity.mails WHERE next_try_at <= $1 AND ends_at > $1
                      ORDER BY kind = 'code', next_try_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-         RETURNING id, kind, code, bound_to, sealed, happened_at, tries",
+         RETURNING id, kind, code, bound_to, sealed, happened_at, tries, opens_at",
     )
     .bind(to_db(clock.as_secs())?)
     .bind(to_db(clock.as_secs().saturating_add(CLAIM_SECS))?)
@@ -268,7 +277,7 @@ async fn count(
 /// address heard today that it opens no way back, or the ceiling is reached.
 async fn write(
     conn: &mut PgConnection,
-    (id, kind, code, bound_to, sealed, happened_at, tries): Row,
+    (id, kind, code, bound_to, sealed, happened_at, tries, opens_at): Row,
     (key, app): (&EmailKey, Option<&AppUrl>),
     per_day: MailsPerDay,
     clock: UnixTime,
@@ -356,6 +365,14 @@ async fn write(
             Notice::WayBackStopped => Message::WayBackStopped(when),
             Notice::WayBackLapsed => Message::WayBackLapsed(when),
             Notice::WayBackDone => Message::WayBackDone(when),
+            Notice::PayoutBank | Notice::OrganisationPayoutBank => {
+                let opens = opens_at.ok_or(Failure::Internal("a mail without its time"))?;
+                Message::PayoutBank {
+                    found: when,
+                    opens: at(opens)?,
+                    of_organisation: notice == Notice::OrganisationPayoutBank,
+                }
+            }
         };
         (notice.kind(), words(message, language))
     };

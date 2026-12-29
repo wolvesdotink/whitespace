@@ -2,16 +2,19 @@
 //! device finds again, and what is gone. `crates/modules/identity` has the
 //! rules of the way itself.
 
+use crate::activity::Pushes;
 use crate::common;
-use crate::organisation_accounts::{Till, with_modules};
+use crate::organisation_accounts::{Till, join, of_org, told, with_modules};
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::devices::{Device, hex, request};
-use common::organisations::{b64, key_id};
+use common::organisations::{b64, key_id, path};
 use common::reports::{id, removed, text};
 use common::{Reply, run_outbox};
 use serde_json::{Value, json};
@@ -46,6 +49,7 @@ struct Hub {
     till: Till,
     worker: AppState,
     mails: mpsc::UnboundedReceiver<String>,
+    pushes: Pushes,
 }
 
 fn registry() -> ModuleRegistry {
@@ -64,14 +68,18 @@ fn worked(reply: &Reply) -> Value {
 impl Hub {
     async fn open(pool: PgPool) -> Self {
         let (mut till, _) = Till::open(pool).await;
-        till.site.setup.app = with_modules(&registry(), &till.state, &till.service);
+        let pushes = Pushes::default();
+        let state = till.state.clone().with_push_provider(pushes.clone());
+        till.site.setup.app = with_modules(&registry(), &state, &till.service);
         let (sender, mails) = mpsc::unbounded_channel();
         let worker = till.worker.clone().with_mail_sender(Mailbox(sender));
         let worker = worker.with_extension(AppUrl("https://app.example".to_owned()));
+        let worker = worker.with_push_provider(pushes.clone());
         Self {
             till,
             worker,
             mails,
+            pushes,
         }
     }
 
@@ -82,7 +90,8 @@ impl Hub {
         let task = tasks.find(|task| task.name() == "send_mails").unwrap();
         let stop = CancellationToken::new();
         let sending = tokio::spawn(task.run(self.worker.clone(), stop.clone()));
-        let mail = self.mails.recv().await.unwrap();
+        let mail = tokio::time::timeout(Duration::from_secs(20), self.mails.recv()).await;
+        let mail = mail.expect("no mail came").unwrap();
         stop.cancel();
         sending.await.unwrap();
         mail
@@ -131,6 +140,16 @@ impl Hub {
         let says = RecoveryConsent::new(setup.audience, by.account, number, address, setup.now());
         let says = says.unwrap().sign(&by.root).unwrap();
         json!({"consent": b64(says.as_bytes()), "salt": b64(&salt)})
+    }
+
+    /// `MIRA` is the address of `by`.
+    async fn takes_the_address(&mut self, by: &Device) {
+        let wanted = json!({"address": MIRA, "language": "en"});
+        self.send(by, "POST", "/identity/email/codes", &wanted)
+            .await;
+        let mut address = self.consent(by, 1);
+        address["code"] = self.code().await.into();
+        self.send(by, "PUT", "/identity/email", &address).await;
     }
 
     /// The device `new`, which holds another root key than `old`, takes the
@@ -185,12 +204,7 @@ async fn whoever_comes_back_by_mail_has_their_name_and_money_and_no_old_backup(p
     // Whoever is signed out cannot look the name up.
     let closed = json!({"readers": "signed_in"});
     hub.send(&old, "PUT", "/identity/readers", &closed).await;
-    let wanted = json!({"address": MIRA, "language": "en"});
-    hub.send(&old, "POST", "/identity/email/codes", &wanted)
-        .await;
-    let mut address = hub.consent(&old, 1);
-    address["code"] = hub.code().await.into();
-    hub.send(&old, "PUT", "/identity/email", &address).await;
+    hub.takes_the_address(&old).await;
 
     // They give each month, and are owed what somebody gave them.
     hub.pays(&old, "0a", true).await;
@@ -211,6 +225,7 @@ async fn whoever_comes_back_by_mail_has_their_name_and_money_and_no_old_backup(p
     hub.send(&old, "PUT", "/media/backups", &backup).await;
 
     // Every device is gone. The mailbox is not.
+    let wanted = json!({"address": MIRA, "language": "en"});
     hub.unsigned("/identity/email-requests", &wanted).await;
     let code = hub.code().await;
     let proof = json!({"address": MIRA, "code": code});
@@ -269,4 +284,59 @@ async fn whoever_comes_back_by_mail_has_their_name_and_money_and_no_old_backup(p
         let read = hub.till.site.setup.call(&new, "GET", &path).await;
         assert_eq!(read.status, status);
     }
+}
+
+/// Whoever has the login at the payment provider can have changed the bank.
+#[sqlx::test(migrations = false)]
+async fn every_owner_hears_of_another_bank_on_each_device_and_by_mail(pool: PgPool) {
+    let mut hub = Hub::open(pool.clone()).await;
+    let mira = hub.till.site.setup.device().await;
+    let noor = hub.till.site.setup.device().await;
+    for by in [&mira, &noor] {
+        hub.takes_the_address(by).await;
+    }
+    let (site, org) = (&hub.till.site, &hub.till.org);
+    for by in [&mira, &noor] {
+        join(&site.setup, &site.owner, by, &path(org), "owner").await;
+    }
+    run_outbox(&pool).await;
+    for (n, device) in [&mira, &site.owner, &site.reporter].into_iter().enumerate() {
+        let target = json!({"kind": "web", "endpoint": format!("https://push.example/{n}")});
+        hub.send(device, "PUT", "/notifications/push", &target)
+            .await;
+    }
+    hub.till.work(0).await;
+    run_outbox(&pool).await;
+    ws_notifications::wake_due(&hub.worker).await.unwrap();
+    assert_eq!(hub.pushes.0.load(Ordering::Relaxed), 2);
+    let list = "/notifications/mine";
+    let of_org_bank = json!({"kind": "organisation_payout_bank_changed", "organisation": id(org)});
+    for owner in [&mira, &site.owner] {
+        let told = told(site, owner, list).await;
+        assert!(told.contains(&of_org_bank.to_string()), "{told:?}");
+    }
+    let payouts = site.own(&mira, &of_org("/payments/payouts", org)).await;
+    let bank = &payouts["bank"];
+    let days = bank["opens_at"].as_i64().unwrap() - bank["since"].as_i64().unwrap();
+    assert_eq!(days, 14 * 24 * 60 * 60);
+    for _ in [&mira, &noor] {
+        let mail = hub.mail().await;
+        assert!(mail.contains("an organisation that you own"), "{mail}");
+    }
+
+    // Their own money is their own business.
+    let set_up = hub.till.set_up(&mira, "/payments/onboarding", false).await;
+    worked(&set_up);
+    hub.till.enable().await;
+    hub.till.work(0).await;
+    run_outbox(&pool).await;
+    let own = json!({"kind": "payout_bank_changed"}).to_string();
+    let site = &hub.till.site;
+    assert!(told(site, &mira, list).await.contains(&own));
+    assert!(!told(site, &site.owner, list).await.contains(&own));
+    let mail = hub.mail().await;
+    assert!(
+        mail.contains("The money for a Whitespace account"),
+        "{mail}"
+    );
 }

@@ -107,6 +107,7 @@ const PARTNERSHIP_ENDED: &str = "partnership_ended";
 /// each.
 const PAYOUT_FAILED: &str = "organisation_payout_failed";
 const LOGIN_OPEN: &str = "organisation_login_open";
+const PAYOUT_BANK: &str = "organisation_payout_bank_changed";
 
 /// The kind of a post that staff chose for a collection. None may go unread, since
 /// its author can leave the collection, and no other account causes one.
@@ -119,7 +120,7 @@ const STORY_OFF_PROJECT: &str = "story_off_project";
 
 /// The kinds under the bound for decisions that a list leaves out once what
 /// they say has ended, or for whoever may not read of it.
-const ENDING: [&str; 30] = [
+const ENDING: [&str; 31] = [
     ORGANISATION_ROLE,
     PROJECT_ROLE,
     PASSED_ON,
@@ -149,6 +150,7 @@ const ENDING: [&str; 30] = [
     PART_LIVE,
     PAYOUT_FAILED,
     LOGIN_OPEN,
+    PAYOUT_BANK,
     COLLECTED,
 ];
 
@@ -262,6 +264,8 @@ pub(crate) enum Subject {
     MonthlyCommissionChanged([u8; 16]),
     /// The bank returned the payout with this id.
     PayoutFailed([u8; 16]),
+    /// The money of the account goes to another bank account. The id is its own.
+    PayoutBankChanged([u8; 16]),
     /// A new device of a member got a key of the organisation with this id.
     KeyShared([u8; 16]),
     /// Somebody else changed the account's role in the organisation with this id.
@@ -284,6 +288,9 @@ pub(crate) enum Subject {
     /// Somebody stopped owning the organisation with this id, which the account
     /// owned then, and may still have a login at the payment provider.
     OrganisationLoginOpen([u8; 16]),
+    /// The money of the organisation with this id, which the account owned then,
+    /// goes to another bank account.
+    OrganisationPayoutBankChanged([u8; 16]),
     /// The request to work together with this id asks the account.
     CollaborationRequested([u8; 16]),
     /// The other side accepted the account's request with this id.
@@ -393,6 +400,7 @@ impl Subject {
             Self::MonthlyTermsChanged(_) => "monthly_terms_changed",
             Self::MonthlyCommissionChanged(_) => "monthly_commission_changed",
             Self::PayoutFailed(_) => "payout_failed",
+            Self::PayoutBankChanged(_) => "payout_bank_changed",
             Self::KeyShared(_) => KEY_SHARED,
             Self::OrganisationRoleChanged(_) => ORGANISATION_ROLE,
             Self::ProjectRoleChanged(_) => PROJECT_ROLE,
@@ -402,6 +410,7 @@ impl Subject {
             Self::OrganisationKeyReplaced(_) => "organisation_key_replaced",
             Self::OrganisationPayoutFailed(_) => PAYOUT_FAILED,
             Self::OrganisationLoginOpen(_) => LOGIN_OPEN,
+            Self::OrganisationPayoutBankChanged(_) => PAYOUT_BANK,
             Self::CollaborationRequested(_) => "collaboration_requested",
             Self::CollaborationAccepted(_) => ACCEPTED,
             Self::TermsWritten(_) => WRITTEN,
@@ -468,6 +477,7 @@ impl Subject {
             | Self::MonthlyTermsChanged(id)
             | Self::MonthlyCommissionChanged(id)
             | Self::PayoutFailed(id)
+            | Self::PayoutBankChanged(id)
             | Self::KeyShared(id)
             | Self::OrganisationRoleChanged(id)
             | Self::ProjectRoleChanged(id)
@@ -477,6 +487,7 @@ impl Subject {
             | Self::OrganisationKeyReplaced(id)
             | Self::OrganisationPayoutFailed(id)
             | Self::OrganisationLoginOpen(id)
+            | Self::OrganisationPayoutBankChanged(id)
             | Self::CollaborationRequested(id)
             | Self::CollaborationAccepted(id)
             | Self::TermsWritten(id)
@@ -555,6 +566,7 @@ impl Subject {
             "monthly_terms_changed" => Self::MonthlyTermsChanged,
             "monthly_commission_changed" => Self::MonthlyCommissionChanged,
             "payout_failed" => Self::PayoutFailed,
+            "payout_bank_changed" => Self::PayoutBankChanged,
             KEY_SHARED => Self::KeyShared,
             ORGANISATION_ROLE => Self::OrganisationRoleChanged,
             PROJECT_ROLE => Self::ProjectRoleChanged,
@@ -564,6 +576,7 @@ impl Subject {
             "organisation_key_replaced" => Self::OrganisationKeyReplaced,
             PAYOUT_FAILED => Self::OrganisationPayoutFailed,
             LOGIN_OPEN => Self::OrganisationLoginOpen,
+            PAYOUT_BANK => Self::OrganisationPayoutBankChanged,
             "collaboration_requested" => Self::CollaborationRequested,
             ACCEPTED => Self::CollaborationAccepted,
             WRITTEN => Self::TermsWritten,
@@ -648,7 +661,8 @@ fn stored(rows: Vec<Row>) -> Result<Vec<Stored>, Failure> {
 /// another new device gets a key or its website lacks the code or is taken over
 /// again, the one of a post that is taken off the same page again, the one of
 /// a share that waits for a yes once more, the one of a role that changes again
-/// or of a project that gets another owner once more, and those
+/// or of a project that gets another owner once more, the one of a bank account for
+/// payouts that changes again, and those
 /// of a request for later terms and signatures, or when the account is added to
 /// its thread again. Then removes what is beyond the bounds, [`ACTIVITY_KEPT`] and
 /// [`KEPT`]. A redelivery changes
@@ -727,7 +741,8 @@ async fn add_on(
                           'project_passed_on',
                           'monthly_charge_failed', 'monthly_terms_changed',
                           'monthly_commission_changed', 'key_shared', 'organisation_payout_failed',
-                          'organisation_login_open', 'terms_written',
+                          'organisation_login_open', 'payout_bank_changed',
+                          'organisation_payout_bank_changed', 'terms_written',
                           'terms_signed', 'draft_submitted', 'draft_approved',
                           'draft_changes_asked', 'draft_answer_due', 'thread_offered',
                           'part_paid', 'part_returned', 'part_objected',

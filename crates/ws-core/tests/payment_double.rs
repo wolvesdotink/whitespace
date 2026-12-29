@@ -118,7 +118,11 @@ async fn the_double_refuses_what_a_provider_refuses() {
     let unsettled = p.complete_checkout(&completed).unwrap();
     let expired = open_checkout(&p).await;
     p.expire_checkout(&expired).await.unwrap();
-    let returned = p.create_payout(&Platform, &eur(1), "po").await.unwrap().id;
+    let returned = p
+        .create_payout(&Platform, None, &eur(1), "po")
+        .await
+        .unwrap()
+        .id;
     p.move_payout(&returned, PayoutStatus::Failed).unwrap();
 
     let zero = "the amount is zero";
@@ -170,19 +174,26 @@ async fn the_double_refuses_what_a_provider_refuses() {
         ),
         (
             "a payout of zero",
-            p.create_payout(&Platform, &eur(0), "a").await.err(),
+            p.create_payout(&Platform, None, &eur(0), "a").await.err(),
             refused(zero),
         ),
         (
             "a payout from an account that is not enabled",
-            p.create_payout(&Connected(pending), &eur(1), "a1")
+            p.create_payout(&Connected(pending), Some("ba_1"), &eur(1), "a1")
                 .await
                 .err(),
             refused(closed),
         ),
         (
+            "a payout to a bank that is not there any more",
+            p.create_payout(&Connected(to.clone()), Some("ba_0"), &eur(1), "a3")
+                .await
+                .err(),
+            refused("the account has no such bank"),
+        ),
+        (
             "a payout in a currency without a balance",
-            p.create_payout(&Platform, &usd(1), "a2").await.err(),
+            p.create_payout(&Platform, None, &usd(1), "a2").await.err(),
             refused(low),
         ),
         (
@@ -325,7 +336,11 @@ async fn make(p: &InMemoryProvider, call: &Call, key: &str) -> Result<String, Pr
             .id
             .to_string(),
         Call::Refund(charge) => p.create_refund(charge, key).await?.id.to_string(),
-        Call::Payout(owner, amount) => p.create_payout(owner, amount, key).await?.id.to_string(),
+        Call::Payout(owner, amount) => {
+            let bank = matches!(owner, Connected(_)).then_some("ba_1");
+            let payout = p.create_payout(owner, bank, amount, key).await?;
+            payout.id.to_string()
+        }
     };
     Ok(id)
 }

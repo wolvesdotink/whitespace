@@ -482,6 +482,18 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     [`/organisation-money/${CASE}`],
   ],
   [
+    "another bank account for payouts",
+    { kind: "payout_bank_changed" },
+    "notifications.payoutBankChanged",
+    ["/receive-money"],
+  ],
+  [
+    "another one of an organisation",
+    { kind: "organisation_payout_bank_changed", organisation: CASE },
+    "notifications.organisationPayoutBankChanged",
+    [`/organisation-money/${CASE}`],
+  ],
+  [
     "a former owner who may still have the login",
     { kind: "organisation_login_open", organisation: CASE },
     "notifications.organisationLoginOpen",

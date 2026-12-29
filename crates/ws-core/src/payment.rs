@@ -555,10 +555,14 @@ pub trait PaymentProvider: Any + Send + Sync + 'static {
         created_after: i64,
     ) -> ProviderFuture<'a, Vec<BalanceTransaction>>;
     /// Pays `amount` out of the balance of `owner` to its bank. The provider
-    /// refuses more than the available balance.
+    /// refuses more than the available balance. For a connected account `bank`
+    /// is the [`ConnectedAccount::bank`] that the caller read, so that a change
+    /// after that read sends nothing elsewhere: the provider refuses one that
+    /// is not there any more. The platform names none.
     fn create_payout<'a>(
         &'a self,
         owner: &'a BalanceOwner,
+        bank: Option<&'a str>,
         amount: &'a Money,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, Payout>;

@@ -507,6 +507,29 @@ impl Event for PayoutFailed {
     }
 }
 
+/// `payments.payout_bank_changed`: the money of a person or an organisation
+/// goes to another bank account than before, or to a first one. The payments
+/// module publishes it in the transaction that begins the wait before a payout
+/// there. Who has the login at the payment provider can have changed it, so
+/// they or every owner learn of it on each device and by mail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PayoutBankChanged {
+    /// The account whose money it is, as 32 lowercase hex digits.
+    pub recipient: String,
+    /// When the hub found that bank account, in Unix seconds.
+    pub since: u64,
+    /// Before this time nothing goes there, in Unix seconds.
+    pub opens_at: u64,
+}
+
+impl Event for PayoutBankChanged {
+    const TOPIC: &'static str = "payments.payout_bank_changed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.recipient).into_iter().collect()
+    }
+}
+
 /// `payments.share_offered`: the owner of `project` offers `account`, a member,
 /// a share of its money that waits for their yes. The payments module publishes
 /// it in the transaction that declares the share, and none for one that waited

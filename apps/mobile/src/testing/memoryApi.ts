@@ -939,7 +939,7 @@ export function memoryApi(
       readPayouts: async () =>
         (await queued<Payouts>("readPayouts")) ?? {
           ok: true,
-          value: { next: null, enough: 2500, payouts: [] },
+          value: { next: null, enough: 2500, bank: null, payouts: [] },
         },
       startReceiving: async (country) => {
         requests.push(`POST /payments/onboarding ${country}`);

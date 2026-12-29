@@ -480,7 +480,7 @@ it.each([
   };
   const { push } = storesFor(api);
   await push.check({
-    signIn: { title: "", body: "", opens: "/signed-in-devices" },
+    signIn: { title: "", body: "", opens: "/inbox" },
     news: { title: "", body: "", opens: "/inbox" },
   });
   await renderScreens(api, { index: () => <PushControl push={push} /> });
@@ -490,7 +490,7 @@ it.each([
 });
 
 it.each([
-  ["the devices", "off", false, false, "/signed-in-devices"],
+  ["what is new, for an account that is told of warnings alone", "off", false, false, "/inbox"],
   ["what is new, for an account that is told of news", "as_it_happens", false, false, "/inbox"],
   ["the messages, for one that is told of them", "off", true, true, "/your-messages"],
   ["what is new, for one that is told of both", "as_it_happens", true, true, "/inbox"],
@@ -515,7 +515,6 @@ it.each([
     const page = () => <AccountNotices api={api} onShown={() => {}} onStopped={onStopped} />;
     await renderScreens(api, {
       index: page,
-      "signed-in-devices": page,
       inbox: page,
       "your-messages": page,
     });

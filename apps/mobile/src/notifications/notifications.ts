@@ -196,8 +196,8 @@ type EntryWords = {
 
 /**
  * The words of one kind, with the members of it this version knows: `kind`
- * and one id, or those of which `id` names the one for the links. A link that
- * needs the id gets it, with the reader's account, or for a person with the member that
+ * alone, or with one id, or those of which `id` names the one for the links.
+ * A link that needs the id gets it, with the reader's account, or for a person with the member that
  * `organisation` names in its place.
  * `since` names the member that holds the day of the sentence, and `role` reads
  * the member of that name.
@@ -704,6 +704,22 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
     },
   ],
   [
+    "payout_bank_changed",
+    {
+      members: new Set(["kind"]),
+      sentence: "notifications.payoutBankChanged",
+      links: [{ label: "money.receive.title", href: RECEIVE_PATH }],
+    },
+  ],
+  [
+    "organisation_payout_bank_changed",
+    {
+      members: new Set(["kind", "organisation"]),
+      sentence: "notifications.organisationPayoutBankChanged",
+      links: [{ label: "money.receive.title", href: (id) => organisationMoneyHref(id) }],
+    },
+  ],
+  [
     "organisation_login_open",
     {
       members: new Set(["kind", "organisation"]),
@@ -970,13 +986,15 @@ export function notificationSentence(
       ? words.members.has(member) && member !== words.since
       : member === words.id,
   )?.[1];
+  // A kind that names nothing is about the reader.
+  const named = words.members.size === 1 ? account : id;
   const by = voice || words.organisation === undefined ? account : values.get(words.organisation);
-  if (typeof id !== "string" || id === "" || typeof by !== "string") return UNKNOWN;
+  if (typeof named !== "string" || named === "" || typeof by !== "string") return UNKNOWN;
   const said = voice ? words.voice : words;
   if (said === undefined) return UNKNOWN;
   const links = said.links.map(({ label, href }) => ({
     label,
-    href: typeof href === "function" ? href(id, by) : href,
+    href: typeof href === "function" ? href(named, by) : href,
   }));
   return {
     sentence: said.sentence,

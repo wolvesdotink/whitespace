@@ -14,7 +14,7 @@ import type { AccountApi, Outcome } from "../session/controller";
 import { memoryApi } from "../testing/memoryApi";
 
 const TEXTS: PushTexts = {
-  signIn: { title: "sign-in", body: "b", opens: "/signed-in-devices" },
+  signIn: { title: "sign-in", body: "b", opens: "/inbox" },
   news: { title: "news", body: "b", opens: "/inbox" },
 };
 const LOST = { ok: false, problem: { kind: "unreachable" } } as const;

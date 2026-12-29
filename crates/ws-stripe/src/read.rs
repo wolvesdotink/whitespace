@@ -1,5 +1,6 @@
 //! The calls that read. Each names its page under `docs.stripe.com/api/`.
 
+use tokio::time::Instant;
 use ws_core::{
     BalanceOwner, BalanceTransaction, Charge, ChargeId, Checkout, CheckoutId, ConnectedAccount,
     ConnectedAccountId, Currency, Dispute, DisputeId, Payout, PayoutId, ProviderError, Refund,
@@ -8,8 +9,8 @@ use ws_core::{
 
 use crate::act::SESSIONS;
 use crate::model::{
-    SentAccount, SentBalance, SentCharge, SentCheckout, SentDispute, SentMovement, SentPayout,
-    SentRefund, SentReversal, SentTransfer,
+    SentAccount, SentBalance, SentBank, SentCharge, SentCheckout, SentDispute, SentMovement,
+    SentPayout, SentRefund, SentReversal, SentTransfer,
 };
 use crate::{Stripe, in_time, on, same, word};
 
@@ -22,8 +23,9 @@ impl Stripe {
         id: &ConnectedAccountId,
     ) -> Result<ConnectedAccount, ProviderError> {
         let path = format!("/v1/accounts/{}", word(id.as_str())?);
-        let account: SentAccount = self.get(&path, None, in_time()).await?;
-        let account = account.read();
+        let deadline = in_time();
+        let account: SentAccount = self.get(&path, None, deadline).await?;
+        let account = self.with_banks(account, deadline).await?;
         same(account.id == *id, account)
     }
 
@@ -34,8 +36,29 @@ impl Stripe {
         created_after: i64,
     ) -> Result<Vec<ConnectedAccount>, ProviderError> {
         let path = format!("/v1/accounts?created[gt]={created_after}&limit=100");
-        let accounts: Vec<SentAccount> = self.list(&path, None, in_time()).await?;
-        Ok(accounts.into_iter().map(SentAccount::read).collect())
+        let deadline = in_time();
+        let mut accounts = Vec::new();
+        for sent in self.list(&path, None, deadline).await? {
+            accounts.push(self.with_banks(sent, deadline).await?);
+        }
+        Ok(accounts)
+    }
+
+    /// Reads `account` with all its bank accounts
+    /// (`external_accounts/list`): the account names only the first ones.
+    async fn with_banks(
+        &self,
+        mut account: SentAccount,
+        deadline: Instant,
+    ) -> Result<ConnectedAccount, ProviderError> {
+        if let Some(banks) = &mut account.external_accounts
+            && banks.has_more
+        {
+            let id = word(&account.id)?;
+            let path = format!("/v1/accounts/{id}/external_accounts?limit=100");
+            banks.data = self.list::<SentBank>(&path, None, deadline).await?;
+        }
+        Ok(account.read())
     }
 
     /// Reads a Checkout session (`checkout/sessions/retrieve`), and gives the

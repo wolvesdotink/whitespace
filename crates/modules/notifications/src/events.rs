@@ -15,12 +15,12 @@ use ws_core::{
     DecisionTakenBack, Delivery, DeviceRevoked, Event, ExportError, ExportFuture, ExportSink,
     Followed, FormerOwnerLogin, HandlerError, KeyShared, MarkedAsAd, MessagesWarned, MonthlyChange,
     MonthlySupportChanged, OrganisationDeleted, OrganisationKeyChanged, OrganisationRemoved,
-    OrganisationRoleChanged, PageKind, PartLive, PayoutFailed, PictureRemoved, PostAreaRemoved,
-    PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectChange,
-    ProjectChanged, ProjectNamed, ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved,
-    RemovalFell, ReportDecided, RequestRemoved, ShareOffered, StoryEnded, StoryMentionChanged,
-    StoryRemoved, Subscription, SupportReceived, SupportWentBack, SuspensionEnded, TakenOffPage,
-    WebsiteTaken, WebsiteUnproven, parse_hex,
+    OrganisationRoleChanged, PageKind, PartLive, PayoutBankChanged, PayoutFailed, PictureRemoved,
+    PostAreaRemoved, PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved,
+    ProjectAnnounced, ProjectChange, ProjectChanged, ProjectNamed, ProjectPartExpected,
+    ProjectPlaceOffered, ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, ShareOffered,
+    StoryEnded, StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
+    SuspensionEnded, TakenOffPage, WebsiteTaken, WebsiteUnproven, parse_hex,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -272,6 +272,13 @@ impl Notice for PayoutFailed {
     }
 }
 
+impl Notice for PayoutBankChanged {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let account = account(&self.recipient)?;
+        Some((account, Subject::PayoutBankChanged(*account.as_bytes())))
+    }
+}
+
 impl Notice for ShareOffered {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let project = parse_hex(self.project.as_bytes())?;
@@ -508,6 +515,7 @@ async fn told(
 ) -> Result<Vec<(AccountId, Subject)>, Failure> {
     let of_owners = match subject {
         Subject::PayoutFailed(_) => Subject::OrganisationPayoutFailed(*account.as_bytes()),
+        Subject::PayoutBankChanged(id) => Subject::OrganisationPayoutBankChanged(id),
         Subject::OrganisationLoginOpen(_) => subject,
         _ => return Ok(vec![(account, subject)]),
     };
@@ -583,6 +591,26 @@ pub(crate) fn wake_on_organisation_key() -> Subscription {
             push::mark(state.pool(), &account, None)
                 .await
                 .map_err(|err| handler_error(&err.into()))
+        },
+    )
+}
+
+/// The handler of `payments.payout_bank_changed`: marks every device of the
+/// recipient, or of each owner of an organisation, to be woken, as for a
+/// sign-in. No device is left out, for the reason above.
+pub(crate) fn wake_on_payout_bank() -> Subscription {
+    Subscription::new(
+        "wake_for_payout_bank",
+        |state: AppState, delivery: Delivery<PayoutBankChanged>| async move {
+            let notice = delivery.event.notice();
+            let (account, subject) = notice.ok_or("the event names no account")?;
+            let told = told(&state, account, subject).await;
+            for (account, _) in told.map_err(|failure| handler_error(&failure))? {
+                push::mark(state.pool(), &account, None)
+                    .await
+                    .map_err(|err| handler_error(&err.into()))?;
+            }
+            Ok(())
         },
     )
 }

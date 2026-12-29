@@ -19435,7 +19435,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `removal_fell`, `decision_taken_back`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,\n`post_off_organisation`, `post_off_project`, `story_off_project`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_role_changed`, `project_passed_on`, `project_archived`,\n`organisation_role_changed`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `part_live`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_live` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nshare, the role or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `removal_fell`, `decision_taken_back`, `data_given`, `payout_failed`, `payout_bank_changed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,\n`post_off_organisation`, `post_off_project`, `story_off_project`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_role_changed`, `project_passed_on`, `project_archived`,\n`organisation_role_changed`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `part_live`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_live` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nshare, the role or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -39532,6 +39532,21 @@
           },
           {
             "type": "object",
+            "description": "The provider has another bank account for the caller's money than before,\nor a first one. Whoever has the login at the payment provider can have\nchanged it. `GET /payments/payouts` says from when on money can go\nthere.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "payout_bank_changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "A new device of a member got a key of an organisation that the caller\nowns or is an admin of. `GET /identity/receiving-keys` lists the devices\nwith the keys they have and since when each is there.",
             "required": [
               "organisation",
@@ -39602,6 +39617,26 @@
                 "type": "string",
                 "enum": [
                   "organisation_payout_failed"
+                ]
+              },
+              "organisation": {
+                "type": "string",
+                "description": "The organisation's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "As `payout_bank_changed`, for the money of an organisation that the\ncaller owns.",
+            "required": [
+              "organisation",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "organisation_payout_bank_changed"
                 ]
               },
               "organisation": {
@@ -48966,7 +49001,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "When it leaves at the latest, in Unix seconds. `null` while something\nhas to change first."
+            "description": "When it leaves at the latest, in Unix seconds, or for `new_bank` the\ntime before which it does not. `null` while something has to change\nfirst."
           },
           "wait": {
             "$ref": "#/components/schemas/PayoutWait"
@@ -51110,14 +51145,43 @@
           }
         }
       },
+      "PayoutBank": {
+        "type": "object",
+        "required": [
+          "since",
+          "opens_at"
+        ],
+        "properties": {
+          "opens_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "since": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "PayoutList": {
         "type": "object",
         "description": "What leaves the caller's account at the provider for their bank.",
         "required": [
           "enough",
+          "bank",
           "payouts"
         ],
         "properties": {
+          "bank": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PayoutBank",
+                "description": "Since when the hub knows the bank account that money goes to now, and\nfrom when on money can go there, 14 days later, in Unix seconds. `null`\nuntil the provider has one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "enough": {
             "type": "integer",
             "format": "int32",
@@ -51192,6 +51256,7 @@
           "held",
           "small",
           "bank",
+          "new_bank",
           "account"
         ]
       },

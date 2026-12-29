@@ -239,6 +239,9 @@ pub(crate) enum PayoutWait {
     /// The bank returned the last payout. The recipient has to correct the
     /// bank details at the provider.
     Bank,
+    /// The provider has another bank account for the recipient than before, or
+    /// a first one, and no money goes there in the first 14 days.
+    NewBank,
     /// The provider pays nothing out of the recipient's account now.
     Account,
 }

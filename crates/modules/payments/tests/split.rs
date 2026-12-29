@@ -48,8 +48,9 @@ impl Hub {
             let set = money.provider.set_account_status(connected, enabled);
             set.unwrap();
             let person = site.person(seed).await;
-            let add = "INSERT INTO payments.payees (account, connected_account, state) \
-                       VALUES ($1, $2, 'enabled')";
+            let add = "INSERT INTO payments.payees \
+                           (account, connected_account, bank, bank_since, state) \
+                       VALUES ($1, $2, 'ba_1', 0, 'enabled')";
             let add = sqlx::query(add).bind(person.as_bytes().to_vec());
             let add = add.bind(connected.as_str()).execute(&site.pool);
             add.await.unwrap();
@@ -479,7 +480,9 @@ async fn a_year_says_what_came_in_was_kept_went_back_and_was_sent(pool: PgPool) 
     hub.money.work(LAST_DAY + 7 * DAY).await;
     let bank = BalanceOwner::Connected(hub.accounts[3].clone());
     let provider = &hub.money.provider;
-    let payout = provider.create_payout(&bank, &eur(845), "payout").await;
+    let payout = provider
+        .create_payout(&bank, Some("ba_1"), &eur(845), "payout")
+        .await;
     payout.unwrap();
     for charge in &lost {
         hub.lose(charge, 1000, LAST_DAY + 8 * DAY).await;
@@ -581,7 +584,9 @@ async fn who_cannot_give_a_part_back_does_not_keep_others_from_theirs(pool: PgPo
     assert_eq!(hub.got(paid.id).await, [423, 253, 0, 0]);
     let bank = BalanceOwner::Connected(hub.accounts[1].clone());
     let provider = &hub.money.provider;
-    let payout = provider.create_payout(&bank, &eur(253), "payout").await;
+    let payout = provider
+        .create_payout(&bank, Some("ba_1"), &eur(253), "payout")
+        .await;
     payout.unwrap();
     hub.lose(&paid.charge, 400, 8 * DAY).await;
     hub.money.work(8 * DAY).await;

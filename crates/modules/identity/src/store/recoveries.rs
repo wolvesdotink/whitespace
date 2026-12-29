@@ -77,15 +77,21 @@ pub(crate) fn over() -> Failure {
 
 /// Holds the row of `account` until `tx` ends.
 pub(super) async fn lock_account(tx: &mut Tx, account: &AccountId) -> Result<(), Failure> {
+    if is_locked(tx, account).await? {
+        Ok(())
+    } else {
+        Err(missing_account(tx, account).await?)
+    }
+}
+
+/// The lock of [`lock_account`], or `false` if there is no such account.
+pub(super) async fn is_locked(tx: &mut Tx, account: &AccountId) -> Result<bool, Failure> {
     let known: Option<i32> =
         sqlx::query_scalar("SELECT 1 FROM identity.accounts WHERE account = $1 FOR NO KEY UPDATE")
             .bind(&account.as_bytes()[..])
             .fetch_optional(&mut **tx)
             .await?;
-    match known {
-        Some(_) => Ok(()),
-        None => Err(missing_account(tx, account).await?),
-    }
+    Ok(known.is_some())
 }
 
 /// The attempt that the hub holds for `account`, also one whose time is over.

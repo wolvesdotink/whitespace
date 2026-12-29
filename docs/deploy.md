@@ -505,6 +505,16 @@ Every hour the hub compares its own record of money with the payment provider, a
 | `the ledger was not compared with the provider for more than a day` | Look at the worker's journal: `journalctl -u ws@worker`. The provider does not answer, or refuses the hub's key. The key also needs the right to list balance transactions |
 | `nobody can tell whether the payments add up` | The database does not answer the script. Lines posted before stay until it does |
 
+## When somebody writes about a bank account they did not set
+
+Money of a recipient goes to their bank account at the payment provider. When the hub finds another one there, no money goes to it for 14 days, and the mail about it asks a person who did not set it to write to you before that day. The mail about a deleted account asks the same. No hub takes payments yet, so none of these can come before one does.
+
+1. **Find the account at the provider,** by the name or the email address that it has there. The hub knows neither. Its transfers have the hub's id of the payment as their group (`transfer_group`).
+2. **Hold it back in the admin app:** Payments, that payment, "Hold back the recipient's money". The staff log keeps it with your reason. It works for an account that was deleted here too. Take a payment to the person or organisation itself: the hold of one to a project keeps the project's money and leaves what its members have already.
+3. **Find out who is right.** The provider checked the identity of the account's owner, so ask it to. Then the right bank account goes in, and waits 14 days too.
+4. **Decide before the 87th day after the oldest payment in the account.** On that day the hold ends, and everything in the account goes to the bank account that stands there. The payment is in the list under Payments from the 80th day on. Let the money go if the right bank account is in, or refund it to whoever paid.
+5. **If you cannot decide by then, pause the account's payouts** at the provider, at the account itself. This is the second choice: Stripe's pages say that a pause stops payouts that we start too, but nobody has tried it, and a test account cannot show it. So look on the 87th day whether the money is still there. The staff log does not have the pause, so write down who did it and why. The provider wants money gone within 90 days of its payment, so ask it what to do with money that stays longer.
+
 ## Change the franking key
 
 The key tags each encrypted message, so that a receiver can report it. No date asks for a new one. [Changing the franking key](../README.md#changing-the-franking-key) in the README says what each key does. The keys before the current one stay in `franking.retired`, one on each line: without them nobody can report the messages of their time.

@@ -26,7 +26,8 @@ async fn part(site: &Site) -> Paid {
     let charge = site.provider.read_charge(&payment.charge).await.unwrap();
     site.see(Seen::Charge(charge), 0).await;
     store(site, payment.id).await;
-    let connect = "UPDATE payments.payees SET connected_account = $1 WHERE account IS NOT NULL AND payee IN ( \
+    let connect = "UPDATE payments.payees SET connected_account = $1, bank = 'ba_1', bank_since = 0 \
+                   WHERE account IS NOT NULL AND payee IN ( \
                        SELECT payee FROM payments.payments)";
     let connect = sqlx::query(connect).bind(site.connected.as_str());
     connect.execute(&site.pool).await.unwrap();
@@ -188,7 +189,7 @@ async fn a_page_that_ran_out_unheard_ends_at_the_next_look(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn what_is_done_on_the_last_day_leaves_for_the_bank_at_once(pool: PgPool) {
-    let site = Site::start(pool).await;
+    let site = Site::start(pool.clone()).await;
     let payment = part(&site).await;
     assert!(!to(&site, &payment, Done, DAY).await, "nothing is public");
     let last = 83 * DAY - 1;
@@ -219,6 +220,9 @@ async fn what_is_done_on_the_last_day_leaves_for_the_bank_at_once(pool: PgPool) 
     pay_out(&site, 85 * DAY).await;
     assert_eq!(staff(&site, &payment, 87 * DAY - 1).await, [""; 0]);
     assert_eq!(staff(&site, &payment, 87 * DAY).await, ["waits_for_payout"]);
+    // Held back, it leaves on that day, so staff see it a week before.
+    assert_eq!(act(&pool, payment.id, "suspend_transfers").await.0, 200);
+    assert_eq!(staff(&site, &payment, 80 * DAY).await, ["waits_for_payout"]);
 }
 
 #[sqlx::test(migrations = false)]

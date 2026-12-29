@@ -1126,7 +1126,7 @@ async fn case(site: &Site, case_id: &str) -> Value {
 }
 
 /// What the notifications in the list at `path` point to, in no order.
-async fn told(site: &Site, by: &Device, path: &str) -> Vec<String> {
+pub(crate) async fn told(site: &Site, by: &Device, path: &str) -> Vec<String> {
     let list = site.own(by, path).await["notifications"].clone();
     let list = list.as_array().unwrap().iter();
     let mut told: Vec<_> = list.map(|entry| entry["about"].to_string()).collect();
@@ -6331,7 +6331,11 @@ async fn whoever_owns_an_organisation_now_reads_its_money_and_hears_of_its_bank(
             .contains(&login.to_string())
     );
 
+    // The hub finds the bank with its first look, and then 14 days pass.
     till.work(8 * ONE_DAY).await;
+    let waits = site.own(&next, &till.of_org(PAYOUTS)).await;
+    assert_eq!(waits["next"]["wait"], "new_bank", "{waits}");
+    till.work(22 * ONE_DAY).await;
     let payouts = site.own(&next, &till.of_org(PAYOUTS)).await["payouts"].clone();
     assert_eq!(payouts[0]["amount"], 2950, "{payouts}");
     let bank = BalanceOwner::Connected(account);
@@ -6343,23 +6347,31 @@ async fn whoever_owns_an_organisation_now_reads_its_money_and_hears_of_its_bank(
         .remove(0);
     let failed = till.provider.move_payout(&payout.id, PayoutStatus::Failed);
     failed.unwrap();
-    till.work(9 * ONE_DAY).await;
+    till.work(23 * ONE_DAY).await;
     site.run_outbox().await;
-    let returned = json!({"kind": "organisation_payout_failed", "organisation": id(&till.org)});
-    let returned = returned.to_string();
-    assert!(told(site, &next, NOTIFICATIONS).await.contains(&returned));
+    let money = [
+        "organisation_payout_bank_changed",
+        "organisation_payout_failed",
+    ];
+    let money = money.map(|kind| json!({"kind": kind, "organisation": id(&till.org)}).to_string());
+    let reads = told(site, &next, NOTIFICATIONS).await;
+    assert!(money.iter().all(|about| reads.contains(about)), "{reads:?}");
     let editors = till.of_org(NOTIFICATIONS);
     for list in [NOTIFICATIONS, &editors] {
         let told = told(site, owner, list).await;
         assert!(
-            told.iter().all(|about| !about.contains("payout_failed")),
+            told.iter().all(|about| !about.contains("payout_")),
             "{told:?}"
         );
     }
     // Who hands it over later reads of it no more.
     tell(setup, &next, "PUT", &own, &json!({"role": "owner"})).await;
     tell(setup, &next, "PUT", &members, &json!({"role": "editor"})).await;
-    assert!(!told(site, &next, NOTIFICATIONS).await.contains(&returned));
+    let reads = told(site, &next, NOTIFICATIONS).await;
+    assert!(
+        money.iter().all(|about| !reads.contains(about)),
+        "{reads:?}"
+    );
     not_acting(&setup.call(&next, "GET", &years).await);
 }
 
@@ -8020,7 +8032,10 @@ async fn an_owner_pays_for_a_part_once_and_the_money_waits(pool: PgPool) {
         [Value::Null; 0]
     );
     site.run_outbox().await;
-    assert_eq!(told(site, &site.reporter, NOTIFICATIONS).await, [""; 0]);
+    assert_eq!(
+        told(site, &site.reporter, NOTIFICATIONS).await,
+        [r#"{"kind":"payout_bank_changed"}"#]
+    );
 }
 
 #[sqlx::test(migrations = false)]

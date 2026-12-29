@@ -193,21 +193,27 @@ impl Stripe {
         same(is_same, reversal)
     }
 
-    /// Pays `amount` out of the balance of `owner` to its bank
+    /// Pays `amount` out of the balance of `owner` to `bank`, or for the
+    /// platform to the one that Stripe has for the currency
     /// (`payouts/create`).
     pub async fn create_payout(
         &self,
         owner: &BalanceOwner,
+        bank: Option<&str>,
         amount: &Money,
         idempotency_key: &str,
     ) -> Result<Payout, ProviderError> {
-        let form = self::amount(*amount);
+        let mut form = self::amount(*amount);
+        if let Some(bank) = bank {
+            form = form.with("destination", bank);
+        }
         let key = Some(idempotency_key);
         let sent: SentPayout = self
             .post("/v1/payouts", on(owner), form, key, in_time())
             .await?;
+        let is_there = bank.is_none() || sent.destination.as_deref() == bank;
         let payout = sent.read()?;
-        same(payout.amount == *amount, payout)
+        same(is_there && payout.amount == *amount, payout)
     }
 }
 

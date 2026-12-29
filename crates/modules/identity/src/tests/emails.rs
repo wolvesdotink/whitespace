@@ -14,9 +14,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{AppState, CancellationToken, Mail, MailError, MailFuture, MailSender, TaskExit};
 use ws_crypto::SigningKey;
-use ws_protocol::UnixTime;
 use ws_protocol::identity::{RecoveryAddress, RecoveryConsent, recovery_address_hash};
 use ws_protocol::limits::NEW_DEVICE_SECS;
+use ws_protocol::{AccountId, UnixTime};
 
 use super::common::{
     Account, Hub, Reply, b64, deletion, device_key, hex, key_id, revocation, root_key,
@@ -25,7 +25,7 @@ use super::{Gate, Gates};
 use crate::email_key::{Address, EmailKey, Language};
 use crate::env::Env;
 use crate::mail_queue::{AppUrl, MailsPerDay, delete_expired, run, send_next};
-use crate::store::emails::{DAY, HOUR};
+use crate::store::emails::{DAY, HOUR, Notice, tell_of_payout_bank};
 
 pub(super) const MIRA: &str = "Mira.North@mail.example";
 pub(super) const OTHER: &str = "mira@other.example";
@@ -488,6 +488,38 @@ async fn the_mailbox_hears_of_a_new_device_a_new_root_key_and_the_end(pool: PgPo
     assert_eq!(subjects(&letters), ["Dein Konto wurde gelöscht"]);
     assert_eq!(letters[0].to, MIRA);
     assert_eq!(post.rows("mails").await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_mailbox_hears_of_another_bank_and_until_when_nothing_goes_there(pool: PgPool) {
+    let post = Post::open(pool.clone()).await;
+    let (mira, other) = (
+        post.hub.create_account().await,
+        post.hub.create_account().await,
+    );
+    let nobody = AccountId::from_bytes([0xaa; 16]);
+    post.give(&mira, MIRA).await;
+    // 21 February and 7 March 2026, 09:06, whenever the mail is written.
+    let times = (UnixTime::from_secs(1_771_664_760), 1_772_874_360);
+    for (notice, subject) in [
+        (Notice::PayoutBank, "Dein Geld geht an ein neues Bankkonto"),
+        (
+            Notice::OrganisationPayoutBank,
+            "Deine Organisation hat ein neues Bankkonto für Geld",
+        ),
+    ] {
+        // One without an address and one that is gone keep it from nobody.
+        let told = [nobody, other.id, mira.id];
+        let told = tell_of_payout_bank(&pool, &post.env, &told, notice, times);
+        told.await.unwrap();
+        let letters = post.deliver().await;
+        assert_eq!(subjects(&letters), [subject]);
+        let until = "Vor dem 7. März 2026 um 09:06 Uhr UTC geht kein Geld dorthin.";
+        assert!(letters[0].text.contains(until), "{}", letters[0].text);
+        let found = "Whitespace hat es am 21. Februar 2026 um 09:06 Uhr UTC";
+        assert!(letters[0].text.contains(found), "{}", letters[0].text);
+        assert_eq!(letters[0].to, MIRA);
+    }
 }
 
 #[sqlx::test(migrations = false)]
