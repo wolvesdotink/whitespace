@@ -83,6 +83,7 @@ export function EmailScreen({ api, holdsKey }: { api: AccountApi; holdsKey: bool
   }, [changes]);
   const changed = async (byAnother?: true) => {
     setOvertaken(byAnother === true);
+    if (byAnother === undefined) storesFor(api).replacement.addressRead();
     await again();
     onChanged();
   };

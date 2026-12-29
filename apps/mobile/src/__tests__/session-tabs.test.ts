@@ -185,6 +185,7 @@ describe("two tabs that do not hear each other", () => {
     await a.create();
     a.finishOnboarding();
     a.putPhraseOff();
+    a.finishOnboarding();
     const x = accountOf(a);
     const b = await tab(device, hub);
     const aSignedOut = a.signOut();

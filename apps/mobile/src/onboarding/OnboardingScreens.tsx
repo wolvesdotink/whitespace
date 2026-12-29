@@ -7,6 +7,7 @@ import { Platform, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
+import { EmailStep } from "../email/EmailStep";
 import { LegalLinks } from "../legal/LegalLinks";
 import { type LegalDocument, legalHref, MINIMUM_AGE } from "../legal/routes";
 import { type LegalState, type LegalText, useLegalText } from "../legal/useLegalText";
@@ -70,6 +71,16 @@ export function Onboarding({ state, actions }: { state: SessionState; actions: A
         />
       );
     case "signed_in":
+      if (state.step === "address") {
+        return (
+          <EmailStep
+            key={state.record}
+            api={state.api}
+            holdsKey={state.phraseDue}
+            onDone={() => actions.finishOnboarding()}
+          />
+        );
+      }
       return state.step === "recovery" ? (
         <KeepAccount
           key={state.record}

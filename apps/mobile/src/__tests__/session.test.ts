@@ -281,6 +281,9 @@ describe("creating an account", () => {
     controller.finishOnboarding();
     expect(signedIn(controller.getState()).step).toBe("recovery");
     controller.putPhraseOff();
+    // A reload would ask for the address again, but not for the profile.
+    expect(signedIn(controller.getState()).step).toBe("address");
+    controller.finishOnboarding();
     expect(signedIn(controller.getState()).step).toBe("done");
     // The next start asks for the phrase again, and the step outlives it.
     const again = await start(device, hub);
@@ -695,6 +698,7 @@ describe("signing out", () => {
     await controller.create();
     controller.finishOnboarding();
     controller.putPhraseOff();
+    controller.finishOnboarding();
     return { device, hub, controller, state: signedIn(controller.getState()) };
   }
 

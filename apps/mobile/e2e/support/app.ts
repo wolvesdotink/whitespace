@@ -122,12 +122,18 @@ export async function shownPhrase(page: Page): Promise<string> {
  * which ends onboarding on the home tab. Returns the phrase.
  */
 export async function confirmRecovery(page: Page, locale: Locale = "en"): Promise<string> {
+  const phrase = await writeWordsDown(page, locale);
+  await expectTabs(page, locale);
+  return phrase;
+}
+
+/** The same, up to what comes after the words. */
+export async function writeWordsDown(page: Page, locale: Locale = "en"): Promise<string> {
   await page.getByRole("button", { name: text("recovery.show", undefined, locale) }).click();
   const phrase = await shownPhrase(page);
   await page.getByRole("button", { name: text("recovery.written", undefined, locale) }).click();
   await page.getByTestId("phrase").fill(phrase);
   await page.getByRole("button", { name: text("recovery.finish", undefined, locale) }).click();
-  await expectTabs(page, locale);
   return phrase;
 }
 
