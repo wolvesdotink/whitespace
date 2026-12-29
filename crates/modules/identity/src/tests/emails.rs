@@ -461,7 +461,7 @@ async fn the_mailbox_hears_of_a_new_device_a_new_root_key_and_the_end(pool: PgPo
         subjects(&letters),
         [
             "Ein neues Gerät hat sich angemeldet",
-            "Deine Wörter zur Wiederherstellung wurden ersetzt"
+            "Dein Konto hat einen neuen Schlüssel"
         ]
     );
 
