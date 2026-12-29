@@ -40,6 +40,7 @@ import { UnloadGuard } from "../compose/UnloadGuard";
 import { COSTS_PATH } from "../costs/routes";
 import { AccountNotices } from "../devices/AccountNotices";
 import { type Stopped, StoppedDevice } from "../devices/StoppedDevice";
+import { WAY_BACK_OFFERED } from "../email/offered";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { FREE_SOFTWARE_PATH, LEGAL_PATH, TRANSPARENCY_PATH } from "../legal/routes";
 import { MESSAGES_OFFERED } from "../messages/offered";
@@ -765,6 +766,12 @@ function Routes({
         <Stack.Screen
           name="sign-in-with-device"
           options={{ title: intl.formatMessage({ id: "approval.useTitle" }) }}
+        />
+      </Stack.Protected>
+      <Stack.Protected guard={empty && WAY_BACK_OFFERED} redirectTo="welcome">
+        <Stack.Screen
+          name="way-back"
+          options={{ title: intl.formatMessage({ id: "wayBack.title" }) }}
         />
       </Stack.Protected>
       <Stack.Protected guard={withPhrase}>

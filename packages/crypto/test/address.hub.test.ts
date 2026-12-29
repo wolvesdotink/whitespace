@@ -4,11 +4,13 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ApiProblem, type FetchFunction } from "@whitespace/api-client";
+import { ApiProblem, createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
+  beginWayBack,
   blockDevice,
   createAccount,
   finalizeAccount,
+  forgetWayBack,
   loadCrypto,
   loadRootKey,
   loadSession,
@@ -16,6 +18,7 @@ import {
   openRootKey,
   prepareReplacement,
   readAddress,
+  readWayBack,
   replaceRootKey,
   resumeReplacement,
   type SecretStore,
@@ -25,6 +28,7 @@ import {
   signInWithPhrase,
   toHex,
   type WhitespaceCrypto,
+  waysBack,
 } from "../src/index.ts";
 import { clientOf } from "./accounts.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
@@ -101,12 +105,17 @@ async function codeFor(store: SecretStore, address: string): Promise<string> {
   const body = { address, language: "en" as const };
   const asked = await clientOf(hub, session).post("/identity/email/codes", { body });
   expect(asked).toMatchObject({ ok: true });
+  return mailed(address, /\b\d{8}\b/);
+}
+
+/** What `pattern` finds in the last mail to `address`, once it does. */
+async function mailed(address: string, pattern: RegExp): Promise<string> {
   for (;;) {
     try {
       const lines = readFileSync(mails, "utf8").split("\n").filter(Boolean);
       const mail = lines.map((line) => JSON.parse(line)).findLast(({ to }) => to === address);
-      const code = /\b\d{8}\b/.exec(mail?.text ?? "")?.[0];
-      if (code !== undefined) return code;
+      const found = pattern.exec(mail?.text ?? "")?.[0];
+      if (found !== undefined) return found;
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -330,3 +339,95 @@ test("no other device can use up what the owner needs to take the address along"
     hub = shared;
   }
 });
+
+test("a device that knows nothing begins a way back, and the link in the mail stops it", async () => {
+  const [{ store: owner, phrase }, address] = [await newAccount(), "way.back@mail.example"];
+  await give(owner, phrase, address, true);
+  const session = await loadSession(crypto, owner, hub.rootKey);
+  const account = session?.accountText ?? "";
+  const store = new MemorySecretStore();
+  const anybody = createApiClient({ baseUrl: hub.url });
+  const body = { address, language: "en" as const };
+  expect(await anybody.post("/identity/email-requests", { body })).toMatchObject({ ok: true });
+  const code = await mailed(address, /(?<=get back into the account: )\d{8}/);
+  const begin = (typed: string, fetch?: FetchFunction) =>
+    beginWayBack(crypto, {
+      ...settings(store, fetch),
+      account,
+      handle: "mira",
+      address,
+      code: typed,
+    });
+
+  // A refusal leaves no key behind.
+  const wrong = await begin(code === "00000000" ? "00000001" : "00000000");
+  expect(!wrong.ok && wrong.error instanceof ApiProblem && wrong.error.read().code).toBe(
+    "email_code_wrong",
+  );
+  expect(await waysBack(store)).toEqual([]);
+
+  // The hub took it and the answer got lost: the same key goes on.
+  const lost: FetchFunction = async (input, init) => {
+    await fetch(input, init);
+    throw new TypeError("connection reset");
+  };
+  expect(await begin(code, lost)).toMatchObject({ ok: false });
+  expect(await waysBack(store)).toEqual([{ account, handle: "mira", times: null }]);
+  const begun = await begin(code);
+  if (!begun.ok) throw begun.error;
+  const { startedAt, opensAt, endsAt } = begun.times;
+  expect([opensAt - startedAt, endsAt - opensAt]).toEqual([14 * 86_400, 30 * 86_400]);
+  const own = { ...settings(store), account };
+  expect(await readWayBack(crypto, own)).toEqual(begun);
+  expect(await waysBack(store)).toEqual([{ account, handle: "mira", times: begun.times }]);
+
+  const token = await mailed(address, /(?<=\/stop#)\S+/);
+  expect(await anybody.post("/identity/recovery-links/stop", { body: { token } })).toMatchObject({
+    ok: true,
+  });
+  // The key stays until the person gives it up.
+  expect(await readWayBack(crypto, own)).toEqual({ ok: true, times: null });
+  expect(await waysBack(store)).toHaveLength(1);
+  await forgetWayBack(store, account);
+  expect(await store.get("way-back")).toBeNull();
+});
+
+test.each(["before", "after"])(
+  "a refusal in another tab, %s the hub took the key, leaves the key",
+  async (order) => {
+    const [{ store: owner, phrase }, address] = [await newAccount(), `tabs.${order}@mail.example`];
+    await give(owner, phrase, address, true);
+    const account = (await loadSession(crypto, owner, hub.rootKey))?.accountText ?? "";
+    const store = new MemorySecretStore();
+    const body = { address, language: "en" as const };
+    await createApiClient({ baseUrl: hub.url }).post("/identity/email-requests", { body });
+    const code = await mailed(address, /(?<=get back into the account: )\d{8}/);
+    const begin = (typed: string, fetch: FetchFunction) => {
+      const options = { ...settings(store, fetch), account, handle: null, address, code: typed };
+      return beginWayBack(crypto, options);
+    };
+    let [refused, taken] = [() => {}, () => {}];
+    const isRefused = new Promise<void>((resolve) => {
+      refused = resolve;
+    });
+    const isTaken = new Promise<void>((resolve) => {
+      taken = resolve;
+    });
+    const wrong = begin(code === "00000000" ? "00000001" : "00000000", async (input, init) => {
+      const answer = await fetch(input, init);
+      refused();
+      if (order === "after") await isTaken;
+      return answer;
+    });
+    const right = begin(code, async (input, init) => {
+      await isRefused;
+      const answer = await fetch(input, init);
+      if (order === "before") await wrong;
+      return answer;
+    });
+    expect(await right).toMatchObject({ ok: true });
+    taken();
+    expect(await wrong).toMatchObject({ ok: false });
+    expect(await readWayBack(crypto, { ...settings(store), account })).toEqual(await right);
+  },
+);

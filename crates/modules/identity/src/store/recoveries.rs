@@ -150,10 +150,13 @@ pub(crate) async fn read(
 }
 
 /// The accounts of `address`, for the code that went there. The code still
-/// holds afterwards: the person chooses one of them with it.
+/// holds afterwards: the person chooses one of them with it. With `sends_links`
+/// the address hears of each attempt that runs once more, for which the code is
+/// used: so the limit of the codes is the limit of these mails.
 pub(crate) async fn accounts_of(
     pool: &PgPool,
     (address, code): (&Address, &str),
+    sends_links: bool,
     key: &EmailKey,
     env: &Env,
 ) -> Result<Vec<Reachable>, Failure> {
@@ -179,7 +182,6 @@ pub(crate) async fn accounts_of(
     .bind(MOST_ACCOUNTS)
     .fetch_all(&mut *tx)
     .await?;
-    tx.commit().await?;
     let found = rows.into_iter().map(|(account, way_back, running)| {
         Ok(Reachable {
             account: super::account_id(&account)?,
@@ -187,7 +189,34 @@ pub(crate) async fn accounts_of(
             running,
         })
     });
-    found.collect()
+    let found = found.collect::<Result<Vec<Reachable>, Failure>>()?;
+    let runs = |found: &&Reachable| sends_links && found.running;
+    if found.iter().any(|found| runs(&found)) {
+        emails::end_unsigned(&mut tx, &search).await?;
+    }
+    tx.commit().await?;
+    // Each in a transaction of its own: whoever begins one holds the account
+    // before the code.
+    for found in found.iter().filter(runs) {
+        tell_again(pool, &found.account, env).await?;
+    }
+    Ok(found)
+}
+
+/// Tells the address of `account` of the attempt that runs, if one does.
+async fn tell_again(pool: &PgPool, account: &AccountId, env: &Env) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    match lock_account(&mut tx, account).await {
+        // The account ended since.
+        Err(Failure::Refused(_)) => return Ok(()),
+        held => held?,
+    }
+    let clock = hub_clock(&mut tx, env).await?;
+    if let Some((attempt, _)) = running(&mut tx, account, clock).await? {
+        tell(&mut tx, account, attempt, clock).await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Attempts that began no later than this are over at `clock`.

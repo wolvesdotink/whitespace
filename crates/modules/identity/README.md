@@ -144,7 +144,7 @@ For a person who lost every passkey and every device ([decision 0016](../../../d
 
 | Call | What it does |
 |---|---|
-| `POST /identity/recovery-accounts` with `{"address", "code"}`, unsigned | `{"accounts": [{"account", "handle", "way_back", "running"}]}`, at most 100. The code comes from `POST /identity/email-requests` and still holds afterwards. 403 `email_code_wrong`, 409 `email_code_over` |
+| `POST /identity/recovery-accounts` with `{"address", "code"}`, unsigned | `{"accounts": [{"account", "handle", "way_back", "running"}]}`, at most 100. The code comes from `POST /identity/email-requests` and still holds afterwards. With `"send_links": true` the address gets the link once more that stops each one that runs, and the code is used if one does. 403 `email_code_wrong`, 409 `email_code_over` |
 | `PUT /identity/accounts/{account}/recovery` with `{"address", "code", "device_key"}`, signed by that new key | Begins it: 201, or 200 for a repeat. Uses the code. 409 `way_back_off` if the last consent of the root key does not allow it, or there is none, `recovery_running` if another device began one, `key_in_use`, `root_key_changes_over` after 32 root key changes |
 | `GET /identity/accounts/{account}/recovery` | `{"started_at", "opens_at", "ends_at"}`, for a device of the account and for the one that began it. From `opens_at` on, that one also gets `to_sign`: `{"consent", "address", "previous_change", "devices"}`. 404 `recovery_over` |
 | `DELETE /identity/accounts/{account}/recovery` | Stops it, from any device of the account that is not paused, also a new one. 204, also if none runs |
@@ -153,7 +153,7 @@ For a person who lost every passkey and every device ([decision 0016](../../../d
 | `POST /identity/recovery-links` with `{"token"}`, unsigned | `{"account", "handle", "recovery"}`. Programs open the links in mails, so this stops nothing |
 | `POST /identity/recovery-links/stop` with `{"token"}`, unsigned | Stops it. 404 `recovery_over` if it is over |
 
-- **One at a time,** by the primary key of `recoveries`. A second device gets `recovery_running`, and the address gets its mail again.
+- **One at a time,** by the primary key of `recoveries`. A second device gets `recovery_running`, and the address gets its mail again. Whoever only wants that mail asks with `send_links`, which begins nothing and takes no key. Rejected: a `PUT` for it, which begins one if the other ended in the meantime.
 - **The device key of the start signs what it asks later.** It is no key of the account, and every other route refuses it. The hub keeps no nonces for it, because nothing that it signs counts twice.
 - **The last step is one transaction:** the new root key, the end of every device and opener, the first device under it, the consent that keeps the way back open, and the end of the attempt. A step that is refused changes nothing but the tries of its code. Rejected: the device in a request of its own. If that one never came, the account would stand without a device, and nobody could sign anything for it.
 - **The codes of the last step have a count of their own,** and only the device that began can ask for one. So nobody who knows the address can use them up.

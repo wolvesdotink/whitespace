@@ -10352,7 +10352,7 @@
           "identity"
         ],
         "summary": "Find the accounts of an address, for the code that went there.",
-        "description": "The code goes on to hold, because the person chooses one of them with it. A\nwrong one counts as everywhere else.",
+        "description": "The code goes on to hold, because the person chooses one of them with it. A\nwrong one counts as everywhere else. `send_links` sends the link once more\nthat stops each way back that runs, and then the code is used.",
         "operationId": "recovery_accounts",
         "requestBody": {
           "content": {
@@ -45214,6 +45214,10 @@
           "code": {
             "type": "string",
             "description": "8 digits."
+          },
+          "send_links": {
+            "type": "boolean",
+            "description": "Whether the address gets the link once more that stops each way back\ninto one of its accounts. It begins none, and uses the code if one runs."
           }
         },
         "additionalProperties": false

@@ -1,10 +1,11 @@
-import { Panel, PillButton, Text } from "@whitespace/ui";
+import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { isolate } from "../i18n/isolate";
 import { useLeave } from "../people/useLeave";
 import type { Problem } from "../session/problems";
 import { type Recovery, readStopLink, stopByLink } from "./link";
@@ -35,6 +36,7 @@ export function StopScreen() {
 
 function Request({ token }: { token: string }) {
   const intl = useIntl();
+  const theme = useTheme();
   const [found, setFound] = useState<Recovery | "reading" | "stopped" | "over">("reading");
   const [problem, setProblem] = useState<Problem | null>(null);
   const [stopping, setStopping] = useState(false);
@@ -74,7 +76,7 @@ function Request({ token }: { token: string }) {
   }
   return (
     <>
-      <View ref={state} tabIndex={-1} aria-live="polite">
+      <View ref={state} tabIndex={-1} aria-live="polite" style={{ gap: theme.space.lg }}>
         <Text>
           {typeof found === "string"
             ? intl.formatMessage({ id: `stop.${found}` })
@@ -83,6 +85,11 @@ function Request({ token }: { token: string }) {
                 { began: found.started_at * 1000, opens: found.opens_at * 1000 },
               )}
         </Text>
+        {typeof found === "object" && found.handle !== null && (
+          <Text>
+            {intl.formatMessage({ id: "stop.whose" }, { handle: isolate(`@${found.handle}`) })}
+          </Text>
+        )}
       </View>
       {ended && <Text>{intl.formatMessage({ id: "stop.mailbox" })}</Text>}
       {found === "stopped" && <Text>{intl.formatMessage({ id: "stop.again" })}</Text>}

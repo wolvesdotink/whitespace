@@ -23,6 +23,7 @@ afterEach(() => {
 
 const runs = (opens_at: number) => ({
   account: "ab".repeat(16),
+  handle: "mira",
   recovery: { started_at: 1_000_000, opens_at, ends_at: opens_at + 2_592_000 },
 });
 const FAR = 9_000_000_000;
@@ -57,6 +58,7 @@ it("stops the request at the press and not before, also after an answer that got
   const sent = await open(null, runs(FAR), null, 204);
   fireEvent.press(await screen.findByText("Try again"));
   await screen.findByText(/^On January 12, 1970 .* If nobody stops it, they can have the account/);
+  expect(screen.getByText(/^This is about the account .*@mira/)).toBeOnTheScreen();
   expect(sent).toEqual(["/identity/recovery-links", "/identity/recovery-links"]);
 
   fireEvent.press(screen.getByRole("button", { name: "Stop it" }));

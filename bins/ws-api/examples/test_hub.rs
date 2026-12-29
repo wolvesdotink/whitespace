@@ -43,7 +43,8 @@
 //! `WS_TEST_HUB_MAILS` names a file. With it the hub keeps email addresses,
 //! under a key of its own, and this process hands its mails out as `ws-worker`
 //! does: it adds each to the file, one line of JSON with `to`, `subject` and
-//! `text`, so a test can read a code. No mail leaves the computer. Without it the
+//! `text`, so a test can read a code or the token of a link, which leads to
+//! `https://app.example`. No mail leaves the computer. Without it the
 //! hub takes no address, as every hub does today.
 //! `WS_TEST_HUB_WAY_BACK_OPENS=yes` counts each way back by mail as begun 14
 //! days before it was, so the device that began it can take the account at once.
@@ -584,7 +585,9 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     };
     let sends = mails.is_some();
     let state = match mails {
-        Some(file) => state.with_mail_sender(MailFile(file.into())),
+        Some(file) => state
+            .with_mail_sender(MailFile(file.into()))
+            .with_extension(ws_identity::AppUrl("https://app.example".to_owned())),
         None => state,
     };
     let review_state = state.clone();

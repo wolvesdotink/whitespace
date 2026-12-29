@@ -4,7 +4,10 @@ import { problemOf } from "../session/problems";
 import { publicHubUrl } from "../session/publicHub";
 import { timedFetch } from "../session/transport";
 
-export type Recovery = components["schemas"]["RecoveryView"];
+export type Recovery = components["schemas"]["RecoveryView"] & {
+  /** The account's. One without a profile has none. */
+  readonly handle: string | null;
+};
 
 function hub() {
   const baseUrl = publicHubUrl();
@@ -28,7 +31,7 @@ export async function readStopLink(token: string): Promise<Outcome<Recovery | nu
   const found: Partial<typeof answer.data> | null = answer.data;
   const recovery = found?.recovery;
   return Number.isFinite(recovery?.started_at) && Number.isFinite(recovery?.opens_at) && recovery
-    ? { ok: true, value: recovery }
+    ? { ok: true, value: { ...recovery, handle: found?.handle ?? null } }
     : { ok: false, problem: { kind: "server" } };
 }
 

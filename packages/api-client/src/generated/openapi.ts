@@ -2172,7 +2172,8 @@ export interface paths {
         /**
          * Find the accounts of an address, for the code that went there.
          * @description The code goes on to hold, because the person chooses one of them with it. A
-         *     wrong one counts as everywhere else.
+         *     wrong one counts as everywhere else. `send_links` sends the link once more
+         *     that stops each way back that runs, and then the code is used.
          */
         post: operations["recovery_accounts"];
         delete?: never;
@@ -11010,6 +11011,11 @@ export interface components {
             address: string;
             /** @description 8 digits. */
             code: string;
+            /**
+             * @description Whether the address gets the link once more that stops each way back
+             *     into one of its accounts. It begins none, and uses the code if one runs.
+             */
+            send_links?: boolean;
         };
         /** @description The email address of the caller's account. */
         EmailView: {

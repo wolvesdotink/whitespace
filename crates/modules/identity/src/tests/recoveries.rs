@@ -229,6 +229,36 @@ async fn a_second_device_does_not_take_the_place_of_the_first(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn whoever_was_second_gets_the_link_again_and_begins_nothing(pool: PgPool) {
+    let (post, account) = with_address(pool).await;
+    let send = async |code: &str| {
+        let body = json!({"address": MIRA, "code": code, "send_links": true});
+        post.hub.post("/identity/recovery-accounts", body).await
+    };
+    let code = post.way_back_code().await;
+    let found = send(&code).await;
+    let found = found.assert_status(StatusCode::OK);
+    assert_eq!(found["accounts"][0]["running"], false);
+    assert_eq!(post.rows("recoveries").await, 0);
+    assert!(post.deliver().await.is_empty());
+    // Nothing went out, so the code still begins one.
+    let begun = post.begin(&account, &device_key(), &code).await;
+    begun.assert_status(StatusCode::CREATED);
+    assert_eq!(subjects(&post.deliver().await), [RUNS]);
+
+    // Who only looks sends no mail and leaves the code.
+    let code = post.way_back_code().await;
+    let body = json!({"address": MIRA, "code": code});
+    let looked = post.hub.post("/identity/recovery-accounts", body).await;
+    looked.assert_status(StatusCode::OK);
+    assert!(post.deliver().await.is_empty());
+    send(&code).await.assert_status(StatusCode::OK);
+    let again = send(&code).await;
+    again.assert_refused(StatusCode::FORBIDDEN, "email_code_wrong");
+    assert_eq!(subjects(&post.deliver().await), [RUNS]);
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_code_gives_five_tries_wherever_somebody_gives_it(pool: PgPool) {
     let (post, account) = with_address(pool).await;
     let code = post.way_back_code().await;

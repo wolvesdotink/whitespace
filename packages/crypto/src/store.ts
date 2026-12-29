@@ -23,6 +23,9 @@ import type { Clock, ViewerState, WhitespaceCrypto } from "./core.ts";
  * - `recovery-consent` holds the newest statement of the account's root key
  *   about its email address that the device has seen, after the account id. It
  *   holds neither the address nor the salt of its hash.
+ * - `way-back` holds the device key of each way back by mail that this device
+ *   began, with the account, its handle and the times. It belongs to no account
+ *   of this device, so a sign-in and a sign-out leave it (see `beginWayBack`).
  * - Names that begin with `story-archive` are the app's, for the stories the
  *   person keeps on the device. This package reads and writes none of them.
  */
@@ -33,6 +36,7 @@ export type StoreName =
   | "organisation-keys"
   | "openers"
   | "recovery-consent"
+  | "way-back"
   | `story-archive${string}`;
 
 /**

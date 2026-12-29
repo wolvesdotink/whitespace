@@ -112,6 +112,10 @@ export type CryptoCore = Pick<
   | "MemoryPendingStore"
   | "Messages"
   | "OrganisationKeys"
+  | "waysBack"
+  | "beginWayBack"
+  | "readWayBack"
+  | "forgetWayBack"
 >;
 
 /** Why this build cannot hold an account. */
