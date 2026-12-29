@@ -10,6 +10,7 @@
 
 use crate::common;
 
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -298,6 +299,23 @@ async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Waits until nobody listens at `addr`. A test that starts a process gives it
+/// a copy of every open socket until the new program runs, so a listener that
+/// the server closed can take connections a moment longer.
+async fn closed(addr: std::net::SocketAddr) {
+    let refused = async {
+        while !TcpStream::connect(addr)
+            .await
+            .is_err_and(|err| err.kind() == ErrorKind::ConnectionRefused)
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(WAIT_LIMIT, refused)
+        .await
+        .unwrap_or_else(|_| panic!("the listener is still open"));
+}
+
 async fn read_all(stream: &mut TcpStream) -> String {
     let mut got = Vec::new();
     tokio::time::timeout(WAIT_LIMIT, stream.read_to_end(&mut got))
@@ -425,7 +443,7 @@ async fn a_shutdown_lets_an_upload_in_progress_finish(pool: PgPool) {
         .unwrap_or_else(|_| panic!("the server did not stop"))
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(admission.available(), 1);
-    assert!(TcpStream::connect(addr).await.is_err());
+    closed(addr).await;
 }
 
 /// Sends the headers and the first half of an upload of `bytes` with
@@ -603,7 +621,7 @@ async fn a_lost_claim_shuts_the_server_down(pool: PgPool) {
     assert_eq!(end, ws_api::ServeEnd::ClaimLost);
     assert!(token.is_cancelled());
     // No new connection, and no new provider state step.
-    assert!(TcpStream::connect(addr).await.is_err());
+    closed(addr).await;
     let refused = hosted
         .media
         .storage()
