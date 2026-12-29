@@ -21,6 +21,7 @@ import { signInWithPasskey } from "../onboarding/signInWithPasskey";
 import type { Passkey } from "../passkeys/passkeys";
 import type { AccountApi, SessionState } from "../session/controller";
 import type { Problem } from "../session/problems";
+import type { ScreenLock } from "../session/screenLock";
 import { storesFor } from "../state/accountStores";
 import { memoryApi, profileOf, refused } from "../testing/memoryApi";
 import { noMessages } from "../testing/noMessages";
@@ -74,6 +75,7 @@ function device(
     others = [] as string[],
     isNew = false,
     passkeys = null as readonly Passkey[] | null,
+    holdsRootKey = false,
     /** Who the conversation is with, or `group` for a group without a message. */
     chat = "ada" as "ada" | "group" | "none",
   } = {},
@@ -126,6 +128,7 @@ function device(
   const memory = memoryApi({
     profiles: new Map([[ADA, profileOf(ADA, "ada", "Ada")]]),
     passkeys,
+    holdsRootKey,
   });
   const openMessages = jest.fn(async () => messages);
   const api: AccountApi = {
@@ -203,6 +206,25 @@ it.each([
   expect(state().on).toBe(true);
   expect(use).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  ["a phone with passkeys", []],
+  ["a phone that can use none", null],
+])(
+  "says that the phone cannot ask who holds it, only if it holds the key: %s",
+  async (_, passkeys) => {
+    const screenLock = { isMissing: () => true } as ScreenLock;
+    for (const holds of ["yes", "no", "not read yet"]) {
+      const { api, memory } = device({}, { passkeys, holdsRootKey: holds === "yes" });
+      if (holds === "not read yet") memory.queue("readPasskeys", new Promise<never>(() => {}));
+      const { unmount } = await settings({ ...api, screenLock });
+      await button(en["messages.backup.yes"]);
+      await act(async () => {});
+      expect([holds, screen.queryByTestId("no-lock") !== null]).toEqual([holds, holds === "yes"]);
+      await unmount();
+    }
+  },
+);
 
 it("takes a no, and asks no second time", async () => {
   const { api, state } = device();

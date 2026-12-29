@@ -90,8 +90,10 @@ function Question({
   const { busy, failed, run } = useAction();
   const [title, ...body] = TEXTS[open];
   const problem = failed === "not_reachable" ? null : failed;
-  // The list of the passkeys says whether this device holds the key itself.
-  const holds = useSnapshot(storesFor(api).passkeys).meta?.holdsRootKey;
+  // Read also where this device can use no passkey: it says whether the device holds the key itself.
+  const { passkeys } = storesFor(api);
+  const holds = useSnapshot(passkeys).meta?.holdsRootKey;
+  useEffect(() => void passkeys.load(), [passkeys]);
   const start = async (from: KeyFrom | null) => {
     const answer = await store.start(from);
     if (answer === null) onAnswer?.("messages.backup.saidOn");
@@ -119,6 +121,7 @@ function Question({
           doing="messages.backup.starting"
           why="messages.backup.words"
           {...(open !== "words" && holds !== false && { without: () => start(null) })}
+          holds={open !== "words" && holds === true}
           act={async (from) => {
             const answer = await start(from);
             return answer === "needs_key" ? { kind: "unexpected" } : answer;

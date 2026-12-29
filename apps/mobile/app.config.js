@@ -37,6 +37,8 @@ const films = () => process.env.EXPO_PUBLIC_RECORDINGS === "on";
  */
 const permissions = (language) => ({
   NSPhotoLibraryUsageDescription: catalogue(language)["permission.photos"],
+  // For the question before an act with the key to the account (modules/vault).
+  NSFaceIDUsageDescription: catalogue(language)["lock.reason"],
   NSCameraUsageDescription:
     catalogue(language)[films() ? "permission.cameraAndFilm" : "permission.camera"],
   ...(films() && { NSMicrophoneUsageDescription: catalogue(language)["permission.microphone"] }),
@@ -150,6 +152,10 @@ module.exports = ({ config }) => {
     ios: {
       ...config.ios,
       ...(WS_APP_BUILD && { buildNumber: WS_APP_BUILD }),
+      infoPlist: {
+        ...config.ios?.infoPlist,
+        NSFaceIDUsageDescription: permissions("en").NSFaceIDUsageDescription,
+      },
       // `development` or `production`, by the build (modules/push/ios).
       entitlements: { "aps-environment": "$(APS_ENVIRONMENT)" },
       ...(host && { associatedDomains: [`applinks:${host}`, `webcredentials:${host}`] }),

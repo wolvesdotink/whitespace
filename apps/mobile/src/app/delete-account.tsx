@@ -12,7 +12,7 @@ export default function DeleteAccountScreen() {
     <DeleteScreen
       key={state.record}
       state={state}
-      onDelete={(from) => void actions.deleteAccount(from)}
+      onDelete={(from) => actions.deleteAccount(from)}
     />
   );
 }

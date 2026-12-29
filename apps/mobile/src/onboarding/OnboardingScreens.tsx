@@ -17,6 +17,7 @@ import { RECORDINGS_OFFERED } from "../recordings/offered";
 import type { AccountApi, Outcome, SessionController, SessionState } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import type { Ended, GoneReason } from "../session/progress";
+import type { ScreenLock } from "../session/screenLock";
 import { Confirm, useConfirmation } from "./Confirm";
 import { KeepAccount } from "./KeepAccount";
 import { KeepPhrase } from "./KeepPhrase";
@@ -98,6 +99,7 @@ export function Onboarding({ state, actions }: { state: SessionState; actions: A
           gone={state.gone}
           busy={state.busy}
           problem={state.problem}
+          lock={actions.screenLock()}
           read={() => actions.readPhrase()}
           onKept={() => actions.forgetPhrase()}
           onRemove={() => void actions.removeSignedOut()}
@@ -623,6 +625,7 @@ export function SignedOut({
   gone,
   busy,
   problem,
+  lock,
   read,
   onKept,
   onRemove,
@@ -630,6 +633,7 @@ export function SignedOut({
   gone: GoneReason | null;
   busy: boolean;
   problem: Problem | null;
+  lock?: ScreenLock | undefined;
   read: () => Promise<Outcome<readonly string[]>>;
   /** Deletes the phrase, and the record with it, once the person has it on paper. */
   onKept: () => Promise<Problem | null>;
@@ -640,7 +644,13 @@ export function SignedOut({
   const [writing, setWriting] = useState(false);
   if (writing) {
     return (
-      <KeepPhrase read={read} onKept={onKept} onLater={() => setWriting(false)} askLater={false} />
+      <KeepPhrase
+        lock={lock}
+        read={read}
+        onKept={onKept}
+        onLater={() => setWriting(false)}
+        askLater={false}
+      />
     );
   }
   // Of no use for an account that Whitespace says is deleted.

@@ -9,9 +9,11 @@ import {
   type Passkeys,
   passkeyHost,
 } from "@whitespace/crypto/passkey";
+import { DEFAULT_LOCALE, MESSAGES, resolveLocale, SUPPORTED_LOCALES } from "@whitespace/i18n";
 import { requireNativeModule } from "expo";
 import { Directory, File, Paths } from "expo-file-system";
 import { Image } from "expo-image";
+import { getLocales } from "expo-localization";
 import { Platform } from "react-native";
 import { storedDismissed } from "../devices/devices";
 import { storedFeedSeen } from "../feed/rules";
@@ -38,6 +40,7 @@ import type { ExportFile } from "./accountExport";
 import { buildHubSettings, buildWebUrl, readHubConfig } from "./config";
 import type { SessionEnvironment } from "./environment-types";
 import { localStorageProgress } from "./progress";
+import { type LockModule, phoneLock } from "./screenLock";
 import { timedFetch } from "./transport";
 
 type SaveFile = { save(name: string, mediaType: string, bytes: Uint8Array): Promise<boolean> };
@@ -78,10 +81,18 @@ function phonePasskeys(): { passkeys?: Passkeys } {
   return { passkeys: nativePasskeys(module, host) };
 }
 
+/** What the system's question says it is for, in the language of the app. */
+function lockReason(): string {
+  const preferred = getLocales().map(({ languageTag }) => languageTag);
+  const locale = resolveLocale(preferred, SUPPORTED_LOCALES, DEFAULT_LOCALE);
+  return MESSAGES[locale]["lock.reason"];
+}
+
 export function defaultEnvironment(): SessionEnvironment {
   const hub = readHubConfig(buildHubSettings());
   if (!hub.ok) return { kind: "unavailable", reason: "no_hub" };
-  const { secrets, values, messages } = deviceStore(requireNativeModule<Vault>("WhitespaceVault"));
+  const vault = requireNativeModule<Vault & LockModule>("WhitespaceVault");
+  const { secrets, values, messages } = deviceStore(vault);
   const camera = systemCamera(values);
   if (!camera.mayHold) clearImages();
   if (RECORDINGS_OFFERED) void removeCopies(phoneCode).catch(() => undefined);
@@ -104,6 +115,7 @@ export function defaultEnvironment(): SessionEnvironment {
     kept: storedWords(values),
     hub: hub.config,
     ...phonePasskeys(),
+    screenLock: phoneLock(vault, lockReason),
     fetch: timedFetch(),
     saveFile,
     decodeImage: nativeDecoder,

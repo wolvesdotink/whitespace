@@ -344,7 +344,7 @@ describe("deleting the account", () => {
         ...{ api, storageKept: null, busy: null, problem: null },
       });
       change = (next) => setState({ ...state, ...next });
-      return <DeleteScreen state={state} onDelete={() => {}} />;
+      return <DeleteScreen state={state} onDelete={async () => {}} />;
     };
     await renderScreens(api, { index });
     await fireEvent.press(await button(en["deleteAccount.delete"]));
@@ -432,7 +432,7 @@ it("names the organisations and projects that end or change hands with the accou
   memory.world.projects.set("a", project("Mural", "owner"));
   memory.world.projects.set("b", project("Choir", "admin"));
   memory.world.projects.set("c", project("Fair", "owner", true));
-  const index = () => <DeleteScreen state={state} onDelete={() => {}} />;
+  const index = () => <DeleteScreen state={state} onDelete={async () => {}} />;
   const { unmount } = await renderScreens(api, { index });
   const goes = within(screen.getByTestId("delete-goes"));
   const [loft, kiln, press, mural] = ["Loft", "Kiln", "Press", "Mural"].map(isolate);
@@ -449,7 +449,7 @@ it("names the organisations and projects that end or change hands with the accou
   memory.queue("list", lost);
   memory.queue("projects.list", lost);
   await renderScreens(api, {
-    index: () => <DeleteScreen state={{ ...state, api }} onDelete={() => {}} />,
+    index: () => <DeleteScreen state={{ ...state, api }} onDelete={async () => {}} />,
   });
   await waitFor(() => expect(memory.requests.at(-1)).toBe("GET /projects"));
   expect(screen.getByText(en["deleteAccount.organisationsRule"])).toBeOnTheScreen();

@@ -20,6 +20,7 @@ import type { ExportFile } from "./accountExport";
 import type { HubConfig } from "./config";
 import type { DeviceValue } from "./deviceValue";
 import type { Ended, ProgressStore } from "./progress";
+import type { ScreenLock } from "./screenLock";
 
 /** The functions of `@whitespace/crypto` the session layer calls. */
 export type CryptoCore = Pick<
@@ -183,6 +184,8 @@ export type SessionEnvironment =
       readonly hub: HubConfig;
       /** The passkeys of this device or browser. Without them the app offers the recovery phrase alone. */
       readonly passkeys?: Passkeys;
+      /** Asks who holds the phone before an act with the root key that it holds itself. A browser has none. */
+      readonly screenLock?: ScreenLock;
       /** Keeps the tabs of a browser apart. Left out where the app runs once, as on a phone. */
       readonly oneTab?: OneTab;
       /** The transport for every hub request, with a timeout. */

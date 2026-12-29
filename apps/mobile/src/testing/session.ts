@@ -73,6 +73,7 @@ export type EnvironmentExtras = Partial<
     | "encodePhoto"
     | "passkeys"
     | "oneTab"
+    | "screenLock"
   >
 >;
 

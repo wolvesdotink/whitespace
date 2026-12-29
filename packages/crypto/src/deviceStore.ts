@@ -14,6 +14,7 @@ import {
   writeRows,
 } from "./generated/native/index";
 import { MESSAGE, type MessageStore } from "./messageStore.ts";
+import { handedBy } from "./rootStorageKey.ts";
 import { type SecretStore, sameBytes } from "./store.ts";
 
 /** Small texts under a name, with the methods of the browser's `Storage`. */
@@ -21,11 +22,16 @@ export type DeviceValues = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 /** The Swift and Kotlin code that holds the storage keys (apps/mobile/modules/vault). */
 export interface Vault {
-  /** Hands the storage keys to the native library, and makes them on the first start. */
+  /** Hands the storage key of all but the root key to the native library, and makes it on the first start. */
   unlock(): void;
   /**
+   * Hands over the key that seals the root key, for one use of the library,
+   * and makes it if there is none. It is nowhere in memory before and after.
+   */
+  handRootKey(): void;
+  /**
    * Deletes the key that sealed the root key from the Keychain or Keystore,
-   * and unlocks with a new one. No copy of a root key sealed before opens again; the
+   * and unlocks. No copy of a root key sealed before opens again; the
    * device key and the files stay. Write the account record without its root
    * key first: a record that still holds it would read as damaged. Repeating
    * the call is safe, also without a root key.
@@ -56,6 +62,10 @@ export function deviceStore(vault: Vault): {
     if (!unlocked) vault.unlock();
     unlocked = true;
   };
+  handedBy(() => {
+    open();
+    vault.handRootKey();
+  });
   const read = (name: string): Uint8Array | null => {
     open();
     return readFile(name) ?? null;

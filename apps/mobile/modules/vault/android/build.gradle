@@ -10,6 +10,11 @@ android {
   namespace "ink.wolves.whitespace.vault"
 }
 
+dependencies {
+  // Asks for face, finger or the code of the screen, also on Android below 11.
+  implementation "androidx.biometric:biometric:1.1.0"
+}
+
 if (!file("src/main/jniLibs").exists()) {
   throw new GradleException("jniLibs is missing: run apps/mobile/scripts/build-native.sh android")
 }

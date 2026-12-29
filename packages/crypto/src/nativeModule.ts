@@ -13,6 +13,7 @@ import { errorCodes } from "./errors.ts";
 import * as native from "./generated/native/index";
 import type * as wasm from "./generated/ws_ffi.js";
 import { messenger } from "./nativeMessenger.ts";
+import { handRootStorageKey } from "./rootStorageKey.ts";
 
 /** Runs a native call. An error of the client core becomes an `Error` whose message is its code. */
 function run<T>(use: () => T): T {
@@ -201,7 +202,10 @@ function rootKey(key: native.RootKey): wasm.RootKey {
       keyId: () => key.keyId(),
       reservationBody: () => key.reservationBody(),
       phrase: () => native.writePhrase(key),
-      exportForDeviceStorage: () => run(() => native.sealRootKey(key)),
+      exportForDeviceStorage: () => {
+        handRootStorageKey();
+        return run(() => native.sealRootKey(key));
+      },
       certifyDevice: (account: Uint8Array, device: Uint8Array, at: number) =>
         run(() => key.certifyDevice(account, device, BigInt(at))),
       revokeDevice: (account: Uint8Array, id: Uint8Array, at: number) =>
@@ -978,7 +982,10 @@ class ObjectCheck extends Owned implements wasm.ObjectCheck {
 export const nativeModule: Module = {
   RootKey: {
     generate: () => rootKey(run(() => native.RootKey.generate())),
-    restore: (sealed) => rootKey(run(() => native.openRootKey(sealed))),
+    restore: (sealed) => {
+      handRootStorageKey();
+      return rootKey(run(() => native.openRootKey(sealed)));
+    },
     fromPhrase,
   },
   PhraseFault,

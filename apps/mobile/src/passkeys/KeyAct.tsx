@@ -7,7 +7,9 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { useAction } from "../messages/MessageField";
 import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
+import { LockNote } from "./LockNote";
 import { useOwnKey } from "./useOwnKey";
+import { useQuestion } from "./useQuestion";
 
 /**
  * A button for an act that takes the key to the account and changes nothing
@@ -21,6 +23,7 @@ export function KeyAct({
   why,
   held,
   without,
+  holds = false,
   act,
 }: {
   api: AccountApi;
@@ -34,6 +37,8 @@ export function KeyAct({
   held?: () => string | null;
   /** Does the act with the key that this device may still hold. `needs_key`: it holds none. */
   without?: () => Promise<Problem | "needs_key" | null>;
+  /** Whether this device is known to hold it. Until then nothing says that the phone cannot ask. */
+  holds?: boolean;
   act: (from: KeyFrom) => Promise<Problem | null>;
 }) {
   const intl = useIntl();
@@ -45,12 +50,13 @@ export function KeyAct({
   const key = useOwnKey(api, { problem, busy });
   const { gate, further, confirmLabel } = key.confirm;
   const asks = key.byWords && (open || needed);
+  const locked = useQuestion(api.screenLock?.question);
   const press = () =>
     run(async () => {
       const words = asks ? null : (held?.() ?? null);
       if (words !== null) return act(words);
       if (without !== undefined && !needed && !open) {
-        const answer = await without();
+        const answer = await locked.ask(without);
         if (answer !== "needs_key") return answer;
         setNeeded(true);
         // A sheet that comes after an answer of the store is one that Safari refuses.
@@ -79,6 +85,7 @@ export function KeyAct({
         <Text role="alert">{intl.formatMessage({ id: "passkey.onceMore" })}</Text>
       )}
       {problem !== null && !key.told && <ProblemNotice problem={problem} />}
+      {holds && !needed && !open && <LockNote lock={api.screenLock} />}
       <PillButton
         label={confirmLabel ?? intl.formatMessage({ id: says })}
         onPress={() => void press()}
