@@ -44,6 +44,11 @@ room() {
 
 # A slot is a lock that the kernel lets go when its holder ends, however it
 # ends. Waiting for one has no limit: whoever holds it is at work.
+# Only the first in the queue looks for one, and the kernel hands the queue on
+# in the order of arrival. If all looked, luck would decide, and one waited
+# for 25 minutes while others came and went.
+exec 8>"$locks/queue"
+flock 8
 while :; do
   for ((i = 1; i <= slots; i++)); do
     exec 9>"$locks/$i"
@@ -51,6 +56,7 @@ while :; do
   done
   sleep 1
 done
+exec 8>&-
 
 end=$((SECONDS + wait))
 until room; do
