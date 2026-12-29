@@ -31,7 +31,12 @@ import {
 } from "../photos/nativePhotos";
 import { nativePush } from "../push/nativePush";
 import { storedPushChoice } from "../push/push";
-import { nativeRecordings, removeCopies } from "../recordings/nativeRecordings";
+import {
+  clearPicked,
+  nativePickSmallFile,
+  nativeRecordings,
+  removeCopies,
+} from "../recordings/nativeRecordings";
 import { RECORDINGS_OFFERED } from "../recordings/offered";
 import { storedWords } from "../state/keptWords";
 import { storedNodes } from "../state/nodeChoices";
@@ -95,6 +100,7 @@ export function defaultEnvironment(): SessionEnvironment {
   const { secrets, values, messages } = deviceStore(vault);
   const camera = systemCamera(values);
   if (!camera.mayHold) clearImages();
+  clearPicked();
   if (RECORDINGS_OFFERED) void removeCopies(phoneCode).catch(() => undefined);
   return {
     kind: "available",
@@ -118,6 +124,7 @@ export function defaultEnvironment(): SessionEnvironment {
     screenLock: phoneLock(vault, lockReason),
     fetch: timedFetch(),
     saveFile,
+    pickSmallFile: (most) => nativePickSmallFile(phoneCode, most),
     decodeImage: nativeDecoder,
     pickPhotos: nativePickPhotos,
     camera: (account) => photoCamera(camera, account),

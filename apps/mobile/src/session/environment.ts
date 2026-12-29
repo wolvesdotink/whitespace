@@ -11,7 +11,7 @@ import { storedSeen } from "../notifications/seen";
 import { storedKnown } from "../passkeys/known";
 import { storedWish } from "../passkeys/wish";
 import { webCamera } from "../photos/webCamera";
-import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
+import { webPhotoEncoder, webPickPhotos, webPickSmallFile } from "../photos/webPhotos";
 import { storedPushChoice } from "../push/push";
 import { webPush } from "../push/webPush";
 import { RECORDINGS_OFFERED, VIDEO_STORIES_OFFERED } from "../recordings/offered";
@@ -62,6 +62,7 @@ export function defaultEnvironment(): SessionEnvironment {
     persist: () => askToPersist(typeof navigator === "undefined" ? undefined : navigator.storage),
     ...(typeof document !== "undefined" && {
       saveFile: download,
+      pickSmallFile: webPickSmallFile,
       decodeImage: webDecoder,
       pickPhotos: webPickPhotos,
       camera: webCamera,

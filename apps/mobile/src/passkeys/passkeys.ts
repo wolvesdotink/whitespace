@@ -1,7 +1,14 @@
 // The passkeys that open the account, as the hub lists them and this device
 // verified them (identity protocol section 21).
 
-import type { KeyFrom, NewOpeners, OpenerRequest, OwnOpener } from "@whitespace/crypto";
+import type {
+  KeyFrom,
+  NewKeyFile,
+  NewOpeners,
+  OpenedKeyFile,
+  OpenerRequest,
+  OwnOpener,
+} from "@whitespace/crypto";
 import type { OpenedPasskey, PasskeyQuestion } from "@whitespace/crypto/passkey";
 import type { IntlShape } from "react-intl";
 import { isolate } from "../i18n/isolate";
@@ -15,6 +22,9 @@ const DAY = 86_400;
 /** A day of a passkey is one in UTC, wherever the reader is. */
 export const dayOf = (intl: IntlShape, seconds: number) =>
   intl.formatDate(seconds * 1000, { dateStyle: "long", timeZone: "UTC" });
+
+/** How many passkeys and key files a list holds (identity protocol section 14). */
+export const MOST = 16;
 
 export type Passkey = {
   /** The id of its opener, 64 lowercase hex digits. */
@@ -84,13 +94,29 @@ export type MadePasskey = { readonly id: Uint8Array; readonly secret: Uint8Array
 /** What a new list changes: `before` is the one that the person saw. */
 export type PasskeyChange = {
   readonly before: string | null;
-  /** One of this device, or the one that a device asks for. */
-  readonly add?: MadePasskey | PasskeyRequest;
+  /** One of this device, a key file, or the one that a device asks for. */
+  readonly add?: MadePasskey | OpenedKeyFile | PasskeyRequest;
   /** The id of the one that goes. */
   readonly remove?: string;
 };
 
+/** The id and the name that a key file gets on the list. */
+export type SavedKeyFile = Pick<NewKeyFile, "opener" | "name">;
+
+/** Key files on this device. Both open the system's dialog at once, so call them straight from a press. */
+export type KeyFileApi = {
+  /**
+   * Makes a key and hands it to the person as a file, which begins with
+   * `notice`. `null` if they chose no place for it. Only the file has the key.
+   */
+  save(notice: string): Promise<Outcome<SavedKeyFile | null>>;
+  /** Lets the person choose a key file. Whoever takes it wipes the secret. */
+  open(): Promise<Outcome<OpenedKeyFile>>;
+};
+
 export type PasskeyApi = {
+  /** Missing where this device can save or choose no file. */
+  readonly keyFile?: KeyFileApi | undefined;
   /** Whether this device can use one. */
   readonly offered: boolean;
   /** The system's question that `use` and `make` open. Missing where `offered` is false. */

@@ -2,8 +2,8 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect } from "react";
 import { Platform } from "react-native";
 import { SignInPasskey } from "../onboarding/SignInPasskey";
-import { signInWithPasskey } from "../onboarding/signInWithPasskey";
-import { useIsAsked } from "../passkeys/useQuestion";
+import { signInWithKeyFile, signInWithPasskey } from "../onboarding/signInWithPasskey";
+import { useFileQuestion, useIsAsked } from "../passkeys/useQuestion";
 import { useLeave } from "../people/useLeave";
 import { useSession } from "../session/SessionProvider";
 
@@ -25,13 +25,20 @@ export default function SignInScreen() {
     if (actions.hasPasskeys()) void signInWithPasskey(actions);
   }, [asks, actions, router]);
   const isAsked = useIsAsked(actions.passkeyQuestion());
+  const keyFile = actions.keyFile();
+  const { choose, close } = useFileQuestion(keyFile);
+  const use = () => {
+    close();
+    void signInWithPasskey(actions);
+  };
   if (state.status !== "none") return null;
   return (
     <SignInPasskey
       busy={state.busy}
       isAsked={isAsked}
       problem={state.passkey?.problem ?? null}
-      {...(actions.hasPasskeys() && { onUse: () => void signInWithPasskey(actions) })}
+      {...(actions.hasPasskeys() && { onUse: use })}
+      {...(keyFile && { onKeyFile: () => void signInWithKeyFile(actions, choose) })}
       onBack={leave}
     />
   );

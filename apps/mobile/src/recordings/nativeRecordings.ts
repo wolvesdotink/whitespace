@@ -73,12 +73,30 @@ const pickerFolders = () =>
     pathOf(new Directory(Paths.cache, name).uri),
   );
 
+type PickedDocument = { readonly name: string; readonly blob: PhoneFile };
+
+/**
+ * Deletes what the system's choice of files copied for the app on an iPhone,
+ * if a run ended before the app read it. It can be somebody's key file.
+ */
+export function clearPicked(): void {
+  if (Platform.OS !== "ios") return;
+  try {
+    const folder = new Directory(Paths.cache, "../../tmp");
+    for (const left of folder.exists ? folder.list() : []) {
+      if (left instanceof Directory && left.name.endsWith("-Inbox")) left.delete();
+    }
+  } catch {
+    // The app starts all the same, and the next start tries again.
+  }
+}
+
 /** The copy that a picker or the camera made for the app at `uri`. */
 function pickerCopy(
   { copies }: Load,
   uri: string,
   name: string | null | undefined,
-): PickedRecording {
+): PickedDocument {
   const file = new File(uri);
   const source = pathOf(file.uri);
   const release = async () => (await copies()).removePickerCopy(source, pickerFolders());
@@ -94,7 +112,25 @@ type Opener = { open(document: string): Promise<Opened> };
 
 async function pickFile(load: Load, mimeTypes: string[]): Promise<PickedRecording | null> {
   const { result } = await File.pickFileAsync({ mimeTypes });
+  return result === null ? null : pickedDocument(load, result);
+}
+
+/** `SessionEnvironment.pickSmallFile`. A stick or a cloud app does not always know that a file is text. */
+export async function nativePickSmallFile(load: Load, most: number): Promise<Uint8Array | null> {
+  const { result } = await File.pickFileAsync({
+    mimeTypes: ["text/plain", "application/octet-stream"],
+  });
   if (result === null) return null;
+  const { blob } = await pickedDocument(load, result);
+  try {
+    return result.size > most ? new Uint8Array() : await result.bytes();
+  } finally {
+    await blob.release();
+  }
+}
+
+/** What the system's choice of files gave: a copy for the app on an iPhone, the document itself on Android. */
+async function pickedDocument(load: Load, result: File): Promise<PickedDocument> {
   if (Platform.OS === "ios") return pickerCopy(load, result.uri, null);
   const opener = requireNativeModule<Opener>("WhitespacePickedFile");
   const { name, size = 0, source = null } = await opener.open(result.uri);

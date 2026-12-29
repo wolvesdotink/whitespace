@@ -35,6 +35,7 @@ import {
 } from "./core.ts";
 import { addCertificates, decoded } from "./directory.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
+import type { OpenedKeyFile } from "./keyFile.ts";
 import { directory, learn, type Own, signedIn, signing } from "./own.ts";
 import type { OpenedPasskey } from "./passkey.ts";
 
@@ -67,8 +68,8 @@ export type NotOpened =
   | { readonly ok: false; readonly step: "closed" };
 
 export interface PasskeyOptions extends CreateAccountOptions {
-  /** What `Passkeys.open` gave. The call wipes its secret. */
-  readonly passkey: OpenedPasskey;
+  /** What `Passkeys.open` or `openKeyFile` gave. The call wipes its secret. */
+  readonly passkey: OpenedPasskey | OpenedKeyFile;
 }
 
 export type PasskeySignInResult = EnrolmentResult | NotOpened;
@@ -318,11 +319,11 @@ export interface NewOpeners {
 export interface PasskeyToAdd {
   /**
    * What `Passkeys.create` gave, with the secret of `Passkeys.open` where the
-   * creation gave none, and the account it was made for. The call wipes the
-   * secret.
+   * creation gave none, and the account it was made for. A key file has no
+   * id, and its secret is what `openKeyFile` read. The call wipes the secret.
    */
   readonly passkey: {
-    readonly id: Uint8Array;
+    readonly id: Uint8Array | null;
     readonly account: Uint8Array;
     readonly secret: Uint8Array;
   };
@@ -563,10 +564,10 @@ export type NotOwn =
 
 /**
  * What opens the account's root key for one act: the recovery phrase as the
- * person typed it, or what `Passkeys.open` just gave. The call that takes a
- * passkey wipes its secret.
+ * person typed it, or what `Passkeys.open` or `openKeyFile` just gave. The
+ * call that takes a passkey or a key file wipes its secret.
  */
-export type KeyFrom = string | OpenedPasskey;
+export type KeyFrom = string | OpenedPasskey | OpenedKeyFile;
 
 /** The root key, and the id in hex of the opener that opened it, or `null` for the phrase. */
 export type OpenedRootKey = {

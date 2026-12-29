@@ -13,6 +13,7 @@ import {
   type ProjectProblemCode,
 } from "@whitespace/api-client";
 import type {
+  KeyFrom,
   NotApproved,
   NotOpened,
   NotOwn,
@@ -433,6 +434,9 @@ export type SignInFault = "no_account" | "other_root_key" | "unverified" | "dele
  *   account, where the same means something else.
  * - `not_done`: the same at an act that needs the key to the account.
  * - `opener_ends`: it is the one that the act removes.
+ * - `not_ticked`: a new key without words, and it is not one of those that stay.
+ * - `not_chosen`: the same key once more, and it was not one of those that
+ *   stayed at the first try.
  * - `other_tab`: another tab of this browser is at the passkey right now.
  * - `list_changed`, `in_use`, `too_new`, `full`: the hub took no list with it,
  *   see `problemOfOpeners`.
@@ -449,12 +453,36 @@ export type PasskeyFault =
   | "not_done"
   | "other_account"
   | "not_chosen"
+  | "not_ticked"
   | "opener_ends"
   | "other_tab"
   | "list_changed"
   | "in_use"
   | "too_new"
   | "full";
+
+/**
+ * Why a key file does not do what the person wanted. `no_account` to
+ * `not_ticked` are what `PasskeyFault` says of a passkey, or
+ *
+ * - `dismissed`: no file was chosen.
+ * - `no_key`: the file holds no key that this version reads, or a damaged one.
+ * - `another`: it is not the file that the app just made.
+ */
+const KEY_FILE_FAULTS = [
+  "no_account",
+  "closed",
+  "unverified",
+  "other_account",
+  "opener_ends",
+  "not_chosen",
+  "not_ticked",
+  "dismissed",
+  "no_key",
+  "another",
+] as const;
+
+export type KeyFileFault = (typeof KEY_FILE_FAULTS)[number];
 
 /**
  * Why nobody was signed in with the help of another device: the results of
@@ -528,6 +556,7 @@ export type Problem =
   /** Newer words replaced these ones, at `at` in seconds since the Unix epoch. */
   | { readonly kind: "phrase_replaced" | "phrase_recovered"; readonly at: number }
   | { readonly kind: "passkey"; readonly why: PasskeyFault }
+  | { readonly kind: "key_file"; readonly why: KeyFileFault }
   /** Why a device let no other one in, or was not let in itself. */
   | { readonly kind: "approval"; readonly why: ApprovalFault }
   /** The hub deleted the account. */
@@ -1172,6 +1201,13 @@ export function problemOfOpening(result: NotOpened): Problem {
   return result.step === "read" ? problemOf(result.error) : { kind: "passkey", why: result.step };
 }
 
+/** `problem` of what `from` was to open, which speaks of a key file if it was one. */
+export function problemWith(from: KeyFrom | null, problem: Problem): Problem {
+  if (from === null || typeof from === "string" || !("name" in from)) return problem;
+  const why = KEY_FILE_FAULTS.find((fault) => problem.kind === "passkey" && problem.why === fault);
+  return why === undefined ? problem : { kind: "key_file", why };
+}
+
 /** What the hub says of a list of passkeys, and what else can go wrong with a signed request. */
 export function problemOfOpeners(error: ApiError): Problem {
   if (error.kind === "problem") {
@@ -1327,6 +1363,8 @@ export function messageOf(problem: Problem): {
       return { id: `signIn.error.${problem.why}` };
     case "passkey":
       return { id: `passkey.error.${problem.why}` };
+    case "key_file":
+      return { id: `keyFile.error.${problem.why}` };
     case "approval":
       return { id: `approval.error.${problem.why}` };
     case "account_deleted":

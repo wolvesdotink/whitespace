@@ -14,14 +14,16 @@ export type ConfirmProps = {
   cancelLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
-  /** A second way to say yes, which goes further than the first. */
-  further?: {
+  /** Other ways to say yes, such as one that goes further than the first. */
+  further?: readonly {
     readonly label: string;
     readonly onPress: () => void;
     /** Whether it can be pressed while the first one runs. */
     readonly whileBusy?: boolean;
-  };
+  }[];
   busy?: boolean;
+  /** Whether the person can cancel while it runs, since nothing is done yet. */
+  mayCancel?: boolean;
   /** Why the last answer did not do it, above the question that stays open. */
   refused?: ReactNode;
   /**
@@ -54,6 +56,7 @@ export function Confirm({
   onCancel,
   further,
   busy = false,
+  mayCancel = false,
   refused,
   gate,
   inScroll = false,
@@ -95,19 +98,20 @@ export function Confirm({
       </ScrollView>
       {gate?.field}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-        <PillButton label={cancelLabel} onPress={onCancel} disabled={busy} />
+        <PillButton label={cancelLabel} onPress={onCancel} disabled={busy && !mayCancel} />
         <PillButton
           label={confirmLabel}
           onPress={onConfirm}
           disabled={busy || gate?.ready === false}
         />
-        {further && (
+        {further?.map(({ label, onPress, whileBusy }) => (
           <PillButton
-            label={further.label}
-            onPress={further.onPress}
-            disabled={busy && further.whileBusy !== true}
+            key={label}
+            label={label}
+            onPress={onPress}
+            disabled={busy && whileBusy !== true}
           />
-        )}
+        ))}
       </View>
     </View>
   );

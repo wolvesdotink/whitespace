@@ -10,7 +10,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import type { Problem } from "../session/problems";
 
 /**
- * The ways into an account: a passkey, another device or the 24 words. Where
+ * The ways into an account: a passkey, another device, the 24 words or a key file. Where
  * this device can use passkeys, the button that leads here opened the system's
  * sheet already, so the page shows behind it, and says after it why nobody is
  * signed in and what else there is. The other ways stay open meanwhile.
@@ -22,6 +22,7 @@ export function SignInPasskey({
   isAsked,
   problem,
   onUse,
+  onKeyFile,
   onBack,
 }: {
   busy: boolean;
@@ -30,6 +31,8 @@ export function SignInPasskey({
   problem: Problem | null;
   /** Left out where this device cannot use a passkey. */
   onUse?: () => void;
+  /** Lets the person choose a key file. Left out where this device can choose none. */
+  onKeyFile?: () => void;
   onBack: () => void;
 }) {
   const intl = useIntl();
@@ -76,6 +79,13 @@ export function SignInPasskey({
           {...linkTo("/sign-in-with-phrase")}
           disabled={isOff}
         />
+        {onKeyFile && (
+          <PillButton
+            label={say(isOff ? "signIn.busy" : "keyFile.signIn")}
+            onPress={onKeyFile}
+            disabled={isOff}
+          />
+        )}
         {onUse && Platform.OS === "web" && <Text>{say("passkey.signIn.phone")}</Text>}
       </Panel>
     </ActionScreen>

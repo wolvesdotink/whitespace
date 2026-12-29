@@ -135,6 +135,26 @@ describe("keeping the storage", () => {
   });
 });
 
+it("reads a small file that the person chooses, and never one that is too large", async () => {
+  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+  mockSettings = { url: "/", rootKey: hubRootKey };
+  const environment = defaultEnvironment();
+  if (environment.kind !== "available") throw new Error("expected an environment");
+  const arrayBuffer = jest.fn(async () => new Uint8Array([1, 2]).buffer);
+  const choose = (event: string, files: object[]) => {
+    const picked = environment.pickSmallFile?.(10);
+    const input = document.querySelector("input[type=file]");
+    if (input === null) throw new Error("no dialog");
+    Object.defineProperty(input, "files", { value: files });
+    input.dispatchEvent(new Event(event));
+    return picked;
+  };
+  expect(await choose("change", [{ size: 11, arrayBuffer }])).toEqual(new Uint8Array());
+  expect(arrayBuffer).not.toHaveBeenCalled();
+  expect(await choose("change", [{ size: 10, arrayBuffer }])).toEqual(new Uint8Array([1, 2]));
+  expect(await choose("cancel", [])).toBeNull();
+});
+
 describe("the channel between tabs", () => {
   it("reaches the other tab and not the one that posted", async () => {
     const { BroadcastChannel: NodeChannel } =

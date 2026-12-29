@@ -8,6 +8,7 @@
 
 import type { ApiError } from "@whitespace/api-client";
 import {
+  type KeyFrom,
   type MediaStoryResumable,
   MemoryPendingStore,
   MemorySecretStore,
@@ -62,7 +63,13 @@ import { storedSeen } from "../notifications/seen";
 import type { SharedDraftsApi } from "../organisations/drafts";
 import { edits } from "../organisations/voiceMenu";
 import { storedKnown } from "../passkeys/known";
-import type { NewPasskey, Passkey, PasskeyList, PasskeyRequest } from "../passkeys/passkeys";
+import type {
+  KeyFileApi,
+  NewPasskey,
+  Passkey,
+  PasskeyList,
+  PasskeyRequest,
+} from "../passkeys/passkeys";
 import { storedWish } from "../passkeys/wish";
 import type { PostRecording } from "../player/read";
 import { type News, NO_PUSH, storedPushChoice } from "../push/push";
@@ -520,6 +527,8 @@ export function imagePost(
   };
 }
 
+const nameOf = (from: Exclude<KeyFrom, string>) => ("name" in from ? from.name : "a passkey");
+
 /** What `device` asks: that the passkey `credentialId` opens the account. */
 export const requestFrom = (
   { id, own, signedInAt }: Pick<Device, "id" | "own" | "signedInAt">,
@@ -553,6 +562,7 @@ export function memoryApi(
     readonly archive?: SecretStore;
     readonly decodeImage?: AccountApi["decodeImage"];
     readonly saveFile?: AccountApi["saveFile"];
+    readonly keyFile?: KeyFileApi;
   } = {},
 ) {
   const pageSize = options.pageSize ?? 20;
@@ -1995,6 +2005,7 @@ export function memoryApi(
     passkeys: {
       offered: world.passkeys !== undefined && world.passkeys !== null,
       question: sheet.question,
+      keyFile: options.keyFile,
       read: async () =>
         queued<PasskeyList>("readPasskeys") ?? {
           ok: true,
@@ -2023,10 +2034,16 @@ export function memoryApi(
       },
       // The list names what it changes, and `send` does that.
       sign: async (from, { add, remove }) => {
-        const by = from === null ? "the key here" : typeof from === "string" ? from : "a passkey";
+        const by = from === null ? "the key here" : typeof from === "string" ? from : nameOf(from);
         requests.push(`sign with ${by}`);
         const openers =
-          add === undefined ? `remove ${remove}` : "sent" in add ? `add for ${add.device}` : "add";
+          add === undefined
+            ? `remove ${remove}`
+            : "sent" in add
+              ? `add for ${add.device}`
+              : "name" in add
+                ? `add file ${add.opener}`
+                : "add";
         return queued<NewOpeners>("signPasskeys") ?? { ok: true, value: { openers, shares: [] } };
       },
       send: async ({ openers }) => {
@@ -2037,14 +2054,16 @@ export function memoryApi(
         const asks = state.passkeyRequests;
         const asked = asks.find(({ device }) => openers === `add for ${device}`);
         state.passkeyRequests = asks.filter((one) => one !== asked);
+        const file = openers.startsWith("add file ") ? openers.slice(9) : null;
         const added: Passkey = {
-          ...{ id: asked?.id ?? "new", name: asked?.name ?? "new" },
-          credentialId: asked?.sent.opener.credentialId ?? new Uint8Array([9]),
+          ...{ id: asked?.id ?? file ?? "new", name: asked?.name ?? "new" },
+          credentialId:
+            file === null ? (asked?.sent.opener.credentialId ?? new Uint8Array([9])) : null,
           ...{ madeAt: state.time, opened: false },
           ...{ takenAt: state.time, takenBy: state.devices.find(({ own }) => own)?.id ?? null },
         };
         state.passkeys =
-          openers === "add" || asked !== undefined
+          openers === "add" || file !== null || asked !== undefined
             ? [...all, added]
             : all.filter(({ id }) => openers !== `remove ${id}`);
         return { ok: true, value: null };
@@ -2063,7 +2082,7 @@ export function memoryApi(
       },
     },
     blockDevice: async (id, from) => {
-      requests.push(`block ${id} with ${typeof from === "string" ? from : "a passkey"}`);
+      requests.push(`block ${id} with ${typeof from === "string" ? from : nameOf(from)}`);
       const refused = queued<number | null>("blockDevice");
       if (refused !== undefined) return refused;
       const until = state.time + 86_400;

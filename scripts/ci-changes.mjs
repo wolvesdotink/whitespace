@@ -100,6 +100,7 @@ const JS_READ_RUST = [
   "crates/ws-protocol/src/post/block.rs",
   "crates/ws-protocol/tests/vectors/collaborations-v1.json",
   "crates/ws-protocol/tests/vectors/connection-v1.json",
+  "crates/ws-protocol/tests/vectors/identity-openers-v1.json",
   "crates/modules/payments/README.md",
   "crates/ws-video/tests/fixtures/",
   "crates/ws-imaging/tests/fixtures/",

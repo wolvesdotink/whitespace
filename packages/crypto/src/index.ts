@@ -162,6 +162,13 @@ export {
   type VerifiedImage,
 } from "./download.ts";
 export { CryptoError, type ErrorCode, errorCodes, isErrorCode } from "./errors.ts";
+export {
+  KEY_FILE_MAX_BYTES,
+  type NewKeyFile,
+  newKeyFile,
+  type OpenedKeyFile,
+  openKeyFile,
+} from "./keyFile.ts";
 export { loadCrypto } from "./load.ts";
 export type {
   BackupHalt,

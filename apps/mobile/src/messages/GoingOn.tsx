@@ -240,7 +240,7 @@ export function LeaveQuestion({
       question={intl.formatMessage({ id: "messages.leaveWhich" }, { others, own })}
       confirmLabel={intl.formatMessage({ id: "messages.leaveThis" })}
       cancelLabel={cancelLabel}
-      further={all}
+      further={[all]}
       onConfirm={() => onLeave(true)}
     />
   );

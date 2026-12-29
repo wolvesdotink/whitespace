@@ -124,6 +124,23 @@ it("does not say that the old words count while it cannot read what became of a 
   expect(await replacement.resume()).toMatchObject({ kind: "problem" });
 });
 
+it.each([
+  ["does not stay", "opener_ends", "not_ticked"],
+  ["did not stay at the first try", "not_chosen", "not_chosen"],
+] as const)("says of a key file that it %s, and wipes it", async (_, step, why) => {
+  const { state } = await signedInDevice({
+    loadCore: async () => ({
+      ...core,
+      replaceRootKey: async () => ({ ok: false, step }),
+    }),
+  });
+  const from = { opener: "f0", name: "f0.txt", account: null, secret: new Uint8Array([7]) };
+  expect(
+    await state.api.replacement.replace({ from, fresh: null, keep: [], keepPasskeys: [] }),
+  ).toEqual({ kind: "problem", problem: { kind: "key_file", why } });
+  expect(from.secret).toEqual(new Uint8Array(1));
+});
+
 describe("deleting the account", () => {
   it("ends signed out with the reason, keeps the root key, forgets the opened stories, and stays so after a restart", async () => {
     const { device, hub, controller, state } = await signedInDevice();
