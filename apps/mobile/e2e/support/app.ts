@@ -94,10 +94,10 @@ export async function expectWelcome(page: Page, locale: Locale = "en"): Promise<
   ).toBeVisible();
 }
 
-/** From the welcome screen: creates the account and waits for the recovery screen. */
+/** From the welcome screen: creates the account and waits for the profile step's form. */
 export async function createAccount(page: Page, locale: Locale = "en"): Promise<void> {
   await page.getByRole("button", { name: text("welcome.create", undefined, locale) }).click();
-  await expect(page.getByTestId("recovery"), "the recovery screen did not open").toBeVisible({
+  await expect(page.getByTestId("profile-handle"), "the profile form did not show").toBeVisible({
     timeout: 30_000,
   });
 }
@@ -111,8 +111,8 @@ export async function shownPhrase(page: Page): Promise<string> {
 }
 
 /**
- * On the recovery screen: keeps the phrase as a person with a note does and
- * goes on to the profile step's form. Returns the phrase.
+ * On the recovery screen: keeps the phrase as a person with a note does,
+ * which ends onboarding on the home tab. Returns the phrase.
  */
 export async function confirmRecovery(page: Page, locale: Locale = "en"): Promise<string> {
   await page.getByRole("button", { name: text("recovery.show", undefined, locale) }).click();
@@ -120,7 +120,7 @@ export async function confirmRecovery(page: Page, locale: Locale = "en"): Promis
   await page.getByRole("button", { name: text("recovery.written", undefined, locale) }).click();
   await page.getByTestId("phrase").fill(phrase);
   await page.getByRole("button", { name: text("recovery.finish", undefined, locale) }).click();
-  await expect(page.getByTestId("profile-handle"), "the profile form did not show").toBeVisible();
+  await expectTabs(page, locale);
   return phrase;
 }
 
@@ -131,7 +131,11 @@ export async function putPhraseOff(page: Page): Promise<void> {
   await expect(page.getByTestId("recovery"), "the recovery screen stays").toHaveCount(0);
 }
 
-/** On the profile step: fills in the handle and the name and saves. Ends on the home tab. */
+/**
+ * On the profile step: fills in the handle and the name and saves. Ends on the
+ * recovery screen, since the stacks serve the app on an address in numbers,
+ * where a browser has no passkeys (`specs/passkey-account.e2e.ts` has them).
+ */
 export async function chooseProfile(
   page: Page,
   profile: Profile,
@@ -140,7 +144,7 @@ export async function chooseProfile(
   await page.getByTestId("profile-handle").fill(profile.handle);
   await page.getByTestId("profile-name").fill(profile.name);
   await page.getByRole("button", { name: text("profileSetup.save", undefined, locale) }).click();
-  await expectTabs(page, locale);
+  await expect(page.getByTestId("recovery"), "the recovery screen did not open").toBeVisible();
 }
 
 /** The tab bar shows, so onboarding is over. */
@@ -159,8 +163,8 @@ export async function signedInAccount(page: Page, profile = newProfile()): Promi
   await openApp(page);
   await expectWelcome(page);
   await createAccount(page);
-  await confirmRecovery(page);
   await chooseProfile(page, profile);
+  await confirmRecovery(page);
   return profile;
 }
 

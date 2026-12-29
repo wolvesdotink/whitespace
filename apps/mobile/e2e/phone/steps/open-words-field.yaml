@@ -1,5 +1,9 @@
 appId: ink.wolves.whitespace
 ---
 - tapOn: ${welcome_signIn}
+- runFlow:
+    file: words-instead.yaml
+    env:
+      INSTEAD: ${passkey_signIn_words}
 - tapOn:
     id: phrase

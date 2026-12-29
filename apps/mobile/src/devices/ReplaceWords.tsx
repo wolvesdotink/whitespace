@@ -1,27 +1,39 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Checkbox, List, Panel, PillButton, Text } from "@whitespace/ui";
-import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ComponentRef,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
-import { type FocusTarget, focus } from "../components/focus";
+import { type FocusTarget, focus, refocus } from "../components/focus";
+import { ProblemNotice } from "../components/ProblemNotice";
 import { useSystemBack } from "../components/systemBack";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { KeepPhrase } from "../onboarding/KeepPhrase";
 import { PhraseField } from "../onboarding/PhraseField";
+import { dayOf, namedOr, PASSKEYS_PATH, type Passkey } from "../passkeys/passkeys";
+import { useOneAtATime, useQuestion } from "../passkeys/useQuestion";
 import type { AccountApi } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
-import { DEVICES_PATH, SHOWN } from "./devices";
+import { DevicePanel } from "./DevicesScreen";
+import { DEVICES_PATH, type Device, SHOWN } from "./devices";
 import { ReplacementOutcome } from "./ReplacementOutcome";
 import type { NotSent, Ready } from "./replacement";
 
 type Form = {
-  readonly step: "old" | "devices" | "new";
+  readonly step: "old" | "devices" | "new" | "touch";
   readonly old: string;
-  /** The ids of the devices the person ticked. */
+  /** The ids of the devices and passkeys the person ticked. */
   readonly keep: readonly string[];
   /** Outside the step `new`, these are on the person's paper. */
   readonly fresh: string;
@@ -29,16 +41,32 @@ type Form = {
 const EMPTY: Form = { step: "old", old: "", keep: [], fresh: "" };
 
 /**
- * Replaces the 24 words: the old ones, the devices that stay, the new ones
- * written down and typed back, and only then the change is sent. The words
- * are in this component's memory alone, so closing it before that leaves
- * everything as it was. What became of a change that was sent is in the
- * store, and every screen says it.
+ * Makes a new key for the account. The person sees every device and passkey
+ * and ticks what stays, and then one of these passkeys makes the key, of which
+ * nobody sees anything. Where the account has no passkey, this device cannot
+ * use one or the person asks for it, the key comes with 24 words: what stays,
+ * the new ones written down and typed back, and only then the change is sent.
+ * That takes the old words or any passkey of today, also one that goes: who
+ * has a single one, and no words, must be able to leave it behind. The words are in this component's memory alone, so
+ * closing it before that leaves everything as it was. What became of a change
+ * that was sent is in the store, and every screen says it.
+ *
+ * `without` names devices that somebody else signed in on. They go, or, while
+ * this device is too new for a new key, the person blocks them here.
  */
-export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => void }) {
+export function ReplaceWords({
+  api,
+  leave,
+  without = [],
+}: {
+  api: AccountApi;
+  leave: () => void;
+  without?: readonly string[];
+}) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const { replacement: store } = storesFor(api);
+  const { replacement: store, devices: listed, passkeys: opening } = storesFor(api);
+  const known = useSnapshot(listed).meta?.devices ?? [];
   const { said } = useSnapshot(store);
   const [ready, setReady] = useState<Ready | null>(null);
   const [notSent, setNotSent] = useState<NotSent | null>(null);
@@ -51,9 +79,18 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
    * every answer that the store has, which then shows, whatever it is.
    */
   const [again, setAgain] = useState(said?.kind === "refused");
+  const [asksWords, setAsksWords] = useState(false);
+  const [typesOld, setTypesOld] = useState(false);
   const [busy, setBusy] = useState(false);
   const change = (next: Partial<Form>) => setForm((form) => ({ ...form, ...next }));
   const say = (id: MessageId) => intl.formatMessage({ id });
+  const passkeys = ready?.passkeys ?? [];
+  const usable = passkeys.filter((one) => one.credentialId !== null);
+  const canTouch = api.passkeys.offered && usable.length > 0;
+  // A refused change goes again with the key that it had.
+  const byPasskey = again ? said?.byPasskey === true : !asksWords && canTouch;
+  /** A passkey opens the old key for a new one with words. */
+  const touchesOld = !byPasskey && canTouch && !typesOld && ready?.held !== true;
 
   // Once the person read what became of a change, the page is done.
   const told = useRef(false);
@@ -75,10 +112,21 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
     setReady({ ...answer, devices: others });
   }, [store]);
   useEffect(() => void open(), [open]);
+  // Somebody creates another passkey on its own page, and this one waits below.
+  const { items } = useSnapshot(opening);
+  const seen = useRef(items);
+  useEffect(() => {
+    if (seen.current === items) return;
+    seen.current = items;
+    const isSame = items.map(({ id }) => id).join() === ready?.passkeys.map(({ id }) => id).join();
+    if (!isSame && step === "devices" && fresh === "" && !busy && said === null) void open();
+  }, [items, ready, step, fresh, busy, said, open]);
 
   const start = () => {
     told.current = false;
     setAgain(said?.kind === "refused");
+    setAsksWords(false);
+    setTypesOld(false);
     setForm(EMPTY);
     void open();
   };
@@ -87,11 +135,42 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
     setMistakes((count) => count + 1);
     change({ step: wrong.which });
   };
-  const send = async () => {
-    if (ready === null || busy) return;
+  const asking = useQuestion(api.passkeys.question);
+  const isOff = busy && !asking.isAsked;
+  /** The person went back while the sheet was open, which closes it. */
+  const stopped = useRef(false);
+  // A browser takes the focus from a button that is off, and a closed sheet leaves it there.
+  const touch = useRef<ComponentRef<typeof PillButton>>(null);
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy) refocus(touch.current);
+    wasBusy.current = busy;
+  }, [busy]);
+  const once = useOneAtATime();
+  const send = (loseBackups = false) => once(() => sendNow(loseBackups));
+  const sendNow = async (loseBackups: boolean) => {
+    if (ready === null) return;
     setBusy(true);
-    const kept = ready.devices.filter(({ id }) => keep.includes(id));
-    const answer = await store.replace({ old: ready.held ? null : old, fresh, keep: kept });
+    stopped.current = false;
+    const isKept = ({ id }: Device | Passkey) => keep.includes(id);
+    const kept = {
+      keep: ready.devices.filter(isKept),
+      keepPasskeys: passkeys.filter(isKept),
+      loseBackups,
+    };
+    let answer: NotSent | null;
+    if (byPasskey || touchesOld) {
+      // The new key goes to one that stays. The old one opens with any.
+      const among = byPasskey ? kept.keepPasskeys : usable;
+      const used = await asking.ask(() => api.passkeys.use(among));
+      // Everything stands as before the press, also the question whether to stop.
+      if (!used.ok && stopped.current) return setBusy(false);
+      answer = used.ok
+        ? await store.replace({ from: used.value, fresh: byPasskey ? null : fresh, ...kept })
+        : { kind: "problem", problem: used.problem };
+    } else {
+      answer = await store.replace({ from: ready.held ? null : old, fresh, ...kept });
+    }
     setBusy(false);
     if (answer?.kind === "words") return mistake(answer);
     setNotSent(answer);
@@ -99,15 +178,17 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
     setAgain(false);
     setForm(EMPTY);
   };
-  const toNew = () => {
-    if (fresh !== "") return void send();
+  const finish = async () => (touchesOld ? change({ step: "touch" }) : send());
+  const toNew = async () => {
+    if (fresh !== "") return finish();
     change({ step: "new", ...(!again && { fresh: api.replacement.fresh() }) });
   };
   const checkOld = async () => {
+    if (byPasskey || touchesOld) return change({ step: "devices" });
     const wrong = ready?.held === true ? null : await api.replacement.check(old);
     if (wrong !== null) return mistake({ kind: "words", which: "old", problem: wrong });
     setNotSent(null);
-    if (ready?.devices.length === 0) toNew();
+    if (ready?.devices.length === 0 && passkeys.length === 0) await toNew();
     else change({ step: "devices" });
   };
 
@@ -116,14 +197,19 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
   const written =
     fresh !== "" && !again && said === null && !keeping && notSent?.kind !== "words_used";
   const { confirming, ask, cancel, trigger } = useConfirmation(written ? notSent : undefined);
-  const stop = written ? ask : leave;
+  const stop = () => {
+    // Its answer would still make the new key.
+    stopped.current = true;
+    asking.close();
+    (written ? ask : leave)();
+  };
   // On a blocked device the steps are no page of their own.
   const leaveAnyway = useSystemBack(() => {
-    if (!busy) (confirming ? cancel : stop)();
-  }, busy || written);
+    if (!isOff) (confirming ? cancel : stop)();
+  }, isOff || written);
   const back = {
     back: stop,
-    backDisabled: busy,
+    backDisabled: isOff,
     heading: trigger,
     question: confirming && (
       <Confirm
@@ -132,7 +218,7 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
         cancelLabel={say("common.cancel")}
         onConfirm={() => leaveAnyway(leave)}
         onCancel={cancel}
-        busy={busy}
+        busy={isOff}
       />
     ),
   };
@@ -143,12 +229,22 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
       </Step>
     );
   }
-  if (notSent !== null && notSent.kind !== "words") {
+  // The sheet was closed, or the passkey was another one: the choice stands, and so does the button.
+  const isTouch =
+    (step === "devices" || step === "touch") &&
+    notSent?.kind === "problem" &&
+    notSent.problem.kind === "passkey";
+  const sending = say(asking.isAsked ? "passkey.busy" : "replace.sending");
+  if (notSent !== null && notSent.kind !== "words" && !isTouch) {
     const texts: Record<typeof notSent.kind, MessageId[]> = {
       too_new: ["replace.tooNewHelp"],
       too_many: ["replace.tooMany"],
-      list_changed: ["replace.listChanged"],
+      list_changed: [
+        "replace.listChanged",
+        ...(byPasskey ? [] : (["replace.listChangedWords"] as const)),
+      ],
       words_used: ["replace.wordsUsed"],
+      backups_lost: ["replace.backupsLost"],
       problem: [],
     };
     const problem = notSent.kind === "problem" ? messageOf(notSent.problem) : null;
@@ -162,7 +258,7 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
           !again && <Text>{say("replace.nothingChanged")}</Text>
         )}
         {(again || (fresh !== "" && notSent.kind !== "words_used")) && (
-          <Text>{say("replace.waiting")}</Text>
+          <Text>{say(byPasskey ? "replace.waitingPasskey" : "replace.waiting")}</Text>
         )}
         {problem !== null && (
           <Text role="alert">{intl.formatMessage({ id: problem.id }, problem.values)}</Text>
@@ -170,6 +266,18 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
         {texts[notSent.kind].map((id) => (
           <Text key={id}>{say(id)}</Text>
         ))}
+        {notSent.kind === "too_new" &&
+          known
+            .filter(({ id }) => without.includes(id))
+            .map((device) => (
+              <DevicePanel
+                key={device.id}
+                device={device}
+                own={known.find(({ own }) => own)}
+                api={api}
+                asked={without.length === 1}
+              />
+            ))}
         {(notSent.kind === "too_new" || notSent.kind === "too_many") && (
           <PillButton label={say("devices.title")} {...linkTo(DEVICES_PATH)} />
         )}
@@ -192,10 +300,18 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
             }}
           />
         )}
+        {notSent.kind === "backups_lost" && (
+          <PillButton
+            label={busy ? sending : say("replace.loseBackups")}
+            onPress={() => void send(true)}
+            disabled={busy}
+          />
+        )}
         {notSent.kind === "problem" && (
           <PillButton
-            label={say(busy ? "replace.sending" : "common.tryAgain")}
+            label={busy ? sending : say("common.tryAgain")}
             onPress={() => void (ready !== null ? send() : open())}
+            disabled={busy}
           />
         )}
       </Step>
@@ -228,30 +344,116 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
       disabled={disabled}
     />
   );
+  const byTouch = (disabled = false) => (
+    <PillButton
+      ref={touch}
+      variant="primary"
+      label={busy ? sending : say("replace.withPasskey")}
+      onPress={() => void send()}
+      disabled={busy || disabled}
+    />
+  );
+  const refusal = notSent !== null && "problem" in notSent && !busy && (
+    <ProblemNotice problem={notSent.problem} />
+  );
   switch (step) {
     case "old": {
-      const points = ["pointDevices", "pointRead", "pointStays", "pointPaper"] as const;
+      const types = !byPasskey && !touchesOld && !ready.held;
+      const points = ["pointDevices", "pointRead", "pointStays"] as const;
+      const withPaper = byPasskey ? points : ([...points, "pointPaper"] as const);
       return (
         <Step
           key={step}
           title={say("replace.title")}
           moved={again}
           {...back}
-          actions={next(checkOld, !ready.held && old.trim() === "")}
+          actions={
+            <>
+              {byPasskey && !again && (
+                <PillButton label={say("replace.useWords")} onPress={() => setAsksWords(true)} />
+              )}
+              {touchesOld && (
+                <PillButton label={say("replace.typeInstead")} onPress={() => setTypesOld(true)} />
+              )}
+              {next(checkOld, types && old.trim() === "")}
+            </>
+          }
         >
-          <Text>{say(again ? "replace.refusedHelp" : "replace.body")}</Text>
-          {!again && <List items={points.map((id) => say(`replace.${id}`))} />}
-          <Text>{say(ready.held ? "replace.held" : "replace.typeOld")}</Text>
-          {!ready.held && field(old, (typed) => change({ old: typed }))}
+          <Text>
+            {say(
+              again
+                ? byPasskey
+                  ? "replace.refusedPasskeyHelp"
+                  : "replace.refusedHelp"
+                : byPasskey
+                  ? "replace.bodyPasskey"
+                  : "replace.body",
+            )}
+          </Text>
+          {!again && <List items={withPaper.map((id) => say(`replace.${id}`))} />}
+          {!byPasskey && ready.held && <Text>{say("replace.held")}</Text>}
+          {touchesOld && <Text>{say("replace.touchOld")}</Text>}
+          {types && <Text>{say("replace.typeOld")}</Text>}
+          {types && field(old, (typed) => change({ old: typed }))}
         </Step>
       );
     }
-    case "devices":
+    case "devices": {
+      const tick = (id: string) => ({
+        checked: keep.includes(id),
+        onChange: (on: boolean) =>
+          change({ keep: on ? [...keep, id] : keep.filter((one) => one !== id) }),
+        disabled: busy,
+      });
+      const [gone, others] = [true, false].map((goes) =>
+        ready.devices.filter(({ id }) => without.includes(id) === goes),
+      );
       return (
-        <Step key={step} title={say("replace.devicesTitle")} moved {...back} actions={next(toNew)}>
+        <Step
+          key={step}
+          title={say(passkeys.length > 0 ? "replace.chooseTitle" : "replace.devicesTitle")}
+          moved
+          {...back}
+          actions={byPasskey ? byTouch(!usable.some(({ id }) => keep.includes(id))) : next(toNew)}
+        >
+          {refusal}
+          {passkeys.length > 0 && (
+            <>
+              <Text variant="title" level={2}>
+                {say("replace.passkeysTitle")}
+              </Text>
+              <Text>{say(byPasskey ? "replace.passkeysBody" : "replace.passkeysWords")}</Text>
+              {passkeys.map(({ id, name, madeAt, opened }) => (
+                <Checkbox
+                  key={id}
+                  testID="keep-passkey"
+                  label={intl.formatMessage(
+                    { id: "replace.passkey" },
+                    { name: namedOr(name, say("passkeys.noName")), date: dayOf(intl, madeAt) },
+                  )}
+                  {...(!opened && { hint: say("replace.passkeyUnused") })}
+                  {...tick(id)}
+                />
+              ))}
+              {byPasskey && usable.length === 1 && (
+                <>
+                  <Text>{say("replace.single")}</Text>
+                  <PillButton label={say("passkeys.add")} {...linkTo(PASSKEYS_PATH)} />
+                </>
+              )}
+              <Text variant="title" level={2}>
+                {say("replace.devicesTitle")}
+              </Text>
+            </>
+          )}
+          {gone?.map(({ id, signedInAt }) => (
+            <Text key={id}>
+              {intl.formatMessage({ id: "replace.goes" }, { date: dateOf(signedInAt) })}
+            </Text>
+          ))}
           <Text>{say("replace.devicesBody")}</Text>
           <Checkbox label={say("replace.thisDevice")} checked disabled onChange={() => {}} />
-          {ready.devices.slice(0, shown).map(({ id, signedInAt, pausedUntil, newUntil }) => (
+          {others?.slice(0, shown).map(({ id, signedInAt, pausedUntil, newUntil }) => (
             <Checkbox
               key={id}
               testID="keep-device"
@@ -259,16 +461,15 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
               {...(pausedUntil !== null
                 ? { hint: say("replace.devicePaused") }
                 : newUntil !== null && { hint: say("replace.deviceNew") })}
-              checked={keep.includes(id)}
-              onChange={(on) => change({ keep: on ? [...keep, id] : keep.filter((k) => k !== id) })}
-              disabled={busy}
+              {...tick(id)}
             />
           ))}
-          {ready.devices.length > shown && (
+          {(others?.length ?? 0) > shown && (
             <PillButton label={say("devices.more")} onPress={() => setShown(shown + SHOWN)} />
           )}
         </Step>
       );
+    }
     case "new":
       return again ? (
         <Step
@@ -276,21 +477,29 @@ export function ReplaceWords({ api, leave }: { api: AccountApi; leave: () => voi
           title={say("replace.typeNew")}
           moved
           {...back}
-          actions={next(send, fresh.trim() === "")}
+          actions={next(finish, fresh.trim() === "")}
         >
           {field(fresh, (typed) => change({ fresh: typed }))}
         </Step>
       ) : (
         <KeepPhrase
           replaces
+          {...(touchesOld && { finish: "replace.check" })}
           read={async () => ({ ok: true, value: fresh.split(" ") })}
           onKept={async (): Promise<Problem | null> => {
-            await send();
+            await finish();
             return null;
           }}
           onLater={leave}
           askLater
         />
+      );
+    case "touch":
+      return (
+        <Step key={step} title={say("replace.touchTitle")} moved {...back} actions={byTouch()}>
+          {refusal}
+          <Text>{say("replace.touchBody")}</Text>
+        </Step>
       );
   }
 }

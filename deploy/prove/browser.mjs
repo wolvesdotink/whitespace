@@ -1,7 +1,8 @@
 // Opens both web apps through the proxy in Chromium. The admin app draws its
-// first screen; in the app a person signs up with the link INVITATION and
-// posts a photo, which takes the WebAssembly core, the photo worker, uploads
-// and blob images. Nothing may break either content security policy.
+// first screen; in the app a person signs up with the link INVITATION, keeps
+// the account with a passkey and posts a photo, which takes the WebAssembly
+// core, the photo worker, uploads and blob images. Nothing may break either
+// content security policy.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -35,13 +36,25 @@ const admin = await open("https://admin.example.org/");
 assert.deepEqual(admin.refused, []);
 
 const { page, refused } = await open(process.env.INVITATION);
+// Stands in for the finger or face of the person: Chromium answers each passkey sheet by itself.
+const devtools = await page.context().newCDPSession(page);
+await devtools.send("WebAuthn.enable");
+await devtools.send("WebAuthn.addVirtualAuthenticator", {
+  options: {
+    protocol: "ctap2",
+    ctap2Version: "ctap2_1",
+    transport: "internal",
+    hasResidentKey: true,
+    hasUserVerification: true,
+    hasPrf: true,
+    isUserVerified: true,
+  },
+});
 const press = (role, id) => page.getByRole(role, { name: text[id], exact: true }).click();
 await press("button", "welcome.create");
-await press("button", "recovery.later");
-await press("button", "recovery.confirmGoOn");
 await page.getByTestId("profile-handle").fill("carol_example");
 await page.getByTestId("profile-name").fill("Carol");
-await press("button", "profileSetup.save");
+await press("button", "profileSetup.savePasskey");
 await press("tab", "tabs.create");
 const picked = page.waitForEvent("filechooser");
 await page.getByTestId("compose-add-photos").click();

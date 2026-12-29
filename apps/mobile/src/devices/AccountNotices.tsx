@@ -1,12 +1,14 @@
 import { Panel, PillButton, SurfaceProvider, Text, useTheme } from "@whitespace/ui";
 import { usePathname, useRouter } from "expo-router";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { AppState, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { legalHref } from "../legal/routes";
 import { VOICES_OFFERED } from "../members/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { changesSince, type KnownPasskey, knownOf, without } from "../passkeys/known";
+import { namedOr, PASSKEYS_PATH } from "../passkeys/passkeys";
 import { PushControl, usePushTexts } from "../push/PushControl";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -21,11 +23,11 @@ import type { Stopped } from "./StoppedDevice";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Above every screen: what happened to the account's keys, until the person
- * dismisses it, that the terms changed, until the person dismisses that
+ * Above every screen: what happened to the account's keys and passkeys, until
+ * the person dismisses it, that the terms changed, until the person dismisses that
  * version, what the end of the app cut off, and otherwise the offer of a push.
- * It sends a waiting replacement of the words again, reads the devices and the
- * replacements, fetches what the device needs to post as an organisation, and
+ * It sends a waiting replacement of the words again, reads the devices, the
+ * passkeys and the replacements, fetches what the device needs to post as an organisation, and
  * checks the push, when the app starts, when it comes to the front, once a day
  * and when the worker says so.
  * `onStopped` hears whether the hub still takes this device's requests.
@@ -44,7 +46,7 @@ export function AccountNotices({
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
-  const { devices, push, replacement, kept, newNotifications } = storesFor(api);
+  const { devices, passkeys, push, replacement, kept, newNotifications } = storesFor(api);
   const cutOff = useSnapshot(kept).length > 0;
   const { meta, first } = useSnapshot(devices);
   const { said, seen: replacements } = useSnapshot(replacement);
@@ -62,6 +64,27 @@ export function AccountNotices({
   const someone = replacements === null ? null : someoneElse(replacements);
 
   const own = all?.find((device) => device.own);
+  const listed = useSnapshot(passkeys);
+  const knownPasskeys = api.knownPasskeys();
+  // Kept here too, for a storage that keeps nothing.
+  const [knownHere, setKnownHere] = useState<readonly KnownPasskey[] | null>(null);
+  const known = knownPasskeys.read() ?? knownHere;
+  const isRead = listed.first.kind === "ready";
+  const since = isRead ? changesSince(known, listed.items) : NOTHING;
+  // The person chose what stays with a new key, so nothing about it is news.
+  const chosen = said?.kind === "replaced";
+  const news = said === null && pathname !== PASSKEYS_PATH ? since : NOTHING;
+  const hasNews = hasChanged(news);
+  const know = (now: readonly KnownPasskey[]) => {
+    knownPasskeys.write(now);
+    setKnownHere(now);
+  };
+  // What there is at the first look is no news.
+  const learns = isRead && (known === null || (chosen && hasChanged(since)));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each list, also if the storage keeps nothing.
+  useEffect(() => {
+    if (learns) know(knownOf(listed.items));
+  }, [learns, listed.items]);
   const pausedUntil = own?.pausedUntil ?? null;
   const newUntil = own?.newUntil;
   const replaces = newUntil === null;
@@ -83,6 +106,7 @@ export function AccountNotices({
   useEffect(() => {
     const look = () => {
       void devices.refresh();
+      void passkeys.refresh();
       void replacement.look();
       if (VOICES_OFFERED) void api.voice.receiveAll();
     };
@@ -115,7 +139,7 @@ export function AccountNotices({
       clearInterval(daily);
       stop();
     };
-  }, [api, devices, newNotifications, push, replacement, router, texts]);
+  }, [api, devices, passkeys, newNotifications, push, replacement, router, texts]);
   // The list of devices says the same, with the way to block one.
   const reminder =
     someone !== null &&
@@ -127,13 +151,22 @@ export function AccountNotices({
   const shown =
     !stopped &&
     pathname !== REPLACE_PATH &&
-    (said !== null || notices.length > 0 || terms.length > 0 || reminder || cutOff || offered);
+    (said !== null ||
+      notices.length > 0 ||
+      hasNews ||
+      terms.length > 0 ||
+      reminder ||
+      cutOff ||
+      offered);
   // Before paint, or the screen below would jump.
   useLayoutEffect(() => {
     onShown(shown);
     return () => onShown(false);
   }, [shown, onShown]);
   if (!shown) return null;
+  /** What the person knows of once they read one of the two sentences. */
+  const told = (how: "came" | "went") =>
+    how === "came" ? [...(known ?? []), ...news.came] : without(known ?? [], news.went);
   const dismiss = (ids: readonly string[]) => {
     const all = [...new Set([...dismissed, ...ids])];
     storage.write(all);
@@ -169,23 +202,86 @@ export function AccountNotices({
               wasSomeoneElse={() => {
                 // Which words they have is not read yet, so the notice stays.
                 if (someone !== null) dismiss([...notice.ids, someone]);
-                if (replaces) return router.navigate(REPLACE_PATH);
-                const [device] = notice.ids;
-                const one = notice.kind === "signed_in" && notice.ids.length === 1;
-                router.navigate(one ? `${DEVICES_PATH}?block=${device}` : DEVICES_PATH);
+                // It is one page, whether this device can make the new key already or not yet.
+                const without = notice.kind === "signed_in" ? notice.ids.join() : "";
+                router.navigate(
+                  without === "" ? REPLACE_PATH : `${REPLACE_PATH}?without=${without}`,
+                );
               }}
             />
           ))}
+          {(["came", "went"] as const).map(
+            (how) =>
+              news[how].length > 0 && (
+                <PasskeyNotice
+                  key={how}
+                  how={how}
+                  passkeys={news[how]}
+                  dismiss={() => know(told(how))}
+                  wasSomeoneElse={() => {
+                    // As above: without the reminder the notice stays.
+                    if (someone !== null) {
+                      know(told(how));
+                      dismiss([someone]);
+                    }
+                    router.navigate(REPLACE_PATH);
+                  }}
+                />
+              ),
+          )}
           {terms.length > 0 && <TermsNotice dismiss={() => dismiss(terms)} />}
           <CutOffNotices kept={kept} />
-          {said === null && notices.length === 0 && terms.length === 0 && !reminder && !cutOff && (
-            <Panel testID="push-offer">
-              <PushControl push={push} offer />
-            </Panel>
-          )}
+          {said === null &&
+            notices.length === 0 &&
+            !hasNews &&
+            terms.length === 0 &&
+            !reminder &&
+            !cutOff && (
+              <Panel testID="push-offer">
+                <PushControl push={push} offer />
+              </Panel>
+            )}
         </View>
       </View>
     </SurfaceProvider>
+  );
+}
+
+const NOTHING: ReturnType<typeof changesSince> = { came: [], went: [] };
+
+const hasChanged = ({ came, went }: ReturnType<typeof changesSince>) =>
+  came.length + went.length > 0;
+
+/**
+ * Passkeys that came or went, and not by this device. Each opens the whole
+ * account, so somebody else's is a reason for a new key.
+ */
+function PasskeyNotice({
+  how,
+  passkeys,
+  dismiss,
+  wasSomeoneElse,
+}: {
+  how: "came" | "went";
+  passkeys: readonly KnownPasskey[];
+  dismiss: () => void;
+  wasSomeoneElse: () => void;
+}) {
+  const intl = useIntl();
+  const linkTo = useLinkTo();
+  const none = intl.formatMessage({ id: "passkeys.noName" });
+  const names = intl.formatList(passkeys.map(({ name }) => namedOr(name, none)));
+  return (
+    <NoticePanel
+      sentence={intl.formatMessage({ id: `passkeys.${how}` }, { times: passkeys.length, names })}
+    >
+      <PillButton label={intl.formatMessage({ id: "devices.dismiss" })} onPress={dismiss} />
+      <PillButton label={intl.formatMessage({ id: "passkeys.title" })} {...linkTo(PASSKEYS_PATH)} />
+      <PillButton
+        label={intl.formatMessage({ id: "devices.someoneElse" })}
+        onPress={wasSomeoneElse}
+      />
+    </NoticePanel>
   );
 }
 
@@ -205,8 +301,36 @@ function Notice({
   wasSomeoneElse: () => void;
 }) {
   const intl = useIntl();
-  const theme = useTheme();
   const values = { times: ids.length, date: dateOf(at) };
+  return (
+    <NoticePanel
+      sentence={intl.formatMessage({ id: SENTENCES[kind] }, values)}
+      {...(kind === "replaced" && {
+        help: intl.formatMessage({ id: "devices.wordsReplacedHelp" }),
+      })}
+    >
+      <PillButton label={intl.formatMessage({ id: "devices.dismiss" })} onPress={dismiss} />
+      {kind !== "replaced" && (
+        <PillButton
+          label={intl.formatMessage({ id: "devices.someoneElse" })}
+          onPress={wasSomeoneElse}
+        />
+      )}
+    </NoticePanel>
+  );
+}
+
+/** A sentence, and the buttons that answer it. */
+function NoticePanel({
+  sentence,
+  help,
+  children,
+}: {
+  sentence: string;
+  help?: string;
+  children: ReactNode;
+}) {
+  const theme = useTheme();
   return (
     <Panel testID="account-notice" padding="lg">
       <View
@@ -221,21 +345,13 @@ function Notice({
           // The buttons stand beside the sentence where it keeps a readable width.
           style={{ flexGrow: 1, flexShrink: 1, flexBasis: 200, gap: theme.space.sm }}
         >
-          <Text role="alert">{intl.formatMessage({ id: SENTENCES[kind] }, values)}</Text>
-          {kind === "replaced" && (
-            <Text>{intl.formatMessage({ id: "devices.wordsReplacedHelp" })}</Text>
-          )}
+          <Text role="alert">{sentence}</Text>
+          {help !== undefined && <Text>{help}</Text>}
         </View>
         <View
           style={{ flexDirection: "row", flexShrink: 1, flexWrap: "wrap", gap: theme.space.sm }}
         >
-          <PillButton label={intl.formatMessage({ id: "devices.dismiss" })} onPress={dismiss} />
-          {kind !== "replaced" && (
-            <PillButton
-              label={intl.formatMessage({ id: "devices.someoneElse" })}
-              onPress={wasSomeoneElse}
-            />
-          )}
+          {children}
         </View>
       </View>
     </Panel>

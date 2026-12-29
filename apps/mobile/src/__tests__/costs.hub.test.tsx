@@ -105,9 +105,6 @@ it("shows a signed-in device the months the hub serves, read without its account
   await renderRouter(ROUTES, { initialUrl: "/", wrapper });
   jest.useRealTimers();
   await fireEvent.press(await button(en["welcome.create"]));
-  await heading(en["recovery.title"]);
-  await typePhrase(en);
-  await fireEvent.press(screen.getByRole("button", { name: en["recovery.finish"] }));
   await heading(en["profileSetup.title"]);
   await fireEvent.changeText(
     await screen.findByLabelText(en["profileForm.handle"], {}, WAIT),
@@ -115,6 +112,9 @@ it("shows a signed-in device the months the hub serves, read without its account
   );
   await fireEvent.changeText(screen.getByLabelText(en["profileForm.name"]), "Cost Reader");
   await fireEvent.press(screen.getByRole("button", { name: en["profileSetup.save"] }));
+  await heading(en["recovery.title"]);
+  await typePhrase(en);
+  await fireEvent.press(screen.getByRole("button", { name: en["recovery.finish"] }));
   await heading(en["feed.emptyTitle"]);
   await fireEvent.press(await button(/^Profile, tab/));
   await fireEvent.press(await button(en["ownProfile.account"]));

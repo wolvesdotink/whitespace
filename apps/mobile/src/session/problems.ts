@@ -12,7 +12,15 @@ import {
   type PaymentProblemCode,
   type ProjectProblemCode,
 } from "@whitespace/api-client";
-import type { PhraseFault, SignInResult } from "@whitespace/crypto";
+import type {
+  NotOpened,
+  NotOwn,
+  OpenerEnds,
+  OpenRootKeyResult,
+  PhraseFault,
+  SignInResult,
+} from "@whitespace/crypto";
+import type { PasskeyFailure } from "@whitespace/crypto/passkey";
 import type { MessageId } from "@whitespace/i18n";
 import { Platform } from "react-native";
 import type { PhotoFault } from "../compose/refusals";
@@ -417,6 +425,36 @@ export function pageRefusal(problem: Problem): OrganisationRefusal | ProjectRefu
 
 export type SignInFault = "no_account" | "other_root_key" | "unverified" | "deleted" | "refused";
 
+/**
+ * Why a passkey does not do what the person wanted: what `Passkeys` answers, or
+ *
+ * - `no_account`, `closed`, `unverified`: at a sign-in, as `signInWithPasskey`
+ *   names them.
+ * - `not_opening`, `not_fitting`, `other_account`: on a device that holds the
+ *   account, where the same means something else.
+ * - `not_done`: the same at an act that needs the key to the account.
+ * - `opener_ends`: it is the one that the act removes.
+ * - `other_tab`: another tab of this browser is at the passkey right now.
+ * - `list_changed`, `in_use`, `too_new`, `full`: the hub took no list with it,
+ *   see `problemOfOpeners`.
+ */
+export type PasskeyFault =
+  | PasskeyFailure["reason"]
+  | "no_account"
+  | "closed"
+  | "unverified"
+  | "not_opening"
+  | "not_fitting"
+  | "not_done"
+  | "other_account"
+  | "not_chosen"
+  | "opener_ends"
+  | "other_tab"
+  | "list_changed"
+  | "in_use"
+  | "too_new"
+  | "full";
+
 export type Problem =
   /** No answer: offline, a dropped connection or a timeout. */
   | { readonly kind: "unreachable" }
@@ -476,6 +514,7 @@ export type Problem =
   | { readonly kind: "sign_in"; readonly why: SignInFault }
   /** Newer words replaced these ones, at `at` in seconds since the Unix epoch. */
   | { readonly kind: "phrase_replaced"; readonly at: number }
+  | { readonly kind: "passkey"; readonly why: PasskeyFault }
   /** The hub deleted the account. */
   | { readonly kind: "account_deleted" }
   /**
@@ -1105,6 +1144,52 @@ export function problemOfSignIn(
   }
 }
 
+/** Why the system's sheet gave nothing. */
+export const problemOfPasskey = ({ reason }: PasskeyFailure): Problem => ({
+  kind: "passkey",
+  why: reason,
+});
+
+/** Why a passkey signed nobody in. */
+export function problemOfOpening(result: NotOpened): Problem {
+  return result.step === "read" ? problemOf(result.error) : { kind: "passkey", why: result.step };
+}
+
+/** What the hub says of a list of passkeys, and what else can go wrong with a signed request. */
+export function problemOfOpeners(error: ApiError): Problem {
+  if (error.kind === "problem") {
+    // Another device or tab changed the list since it was read.
+    if (error.is("broken_chain") || error.is("opener_not_found")) {
+      return { kind: "passkey", why: "list_changed" };
+    }
+    if (error.is("opener_in_use")) return { kind: "passkey", why: "in_use" };
+    if (error.is("device_too_new")) return { kind: "passkey", why: "too_new" };
+    if (error.is("over_limit")) return { kind: "passkey", why: "full" };
+  }
+  return problemOf(error, "signed");
+}
+
+/** Why the words or a passkey do not open the account of this device for an act. Nothing was done. */
+export function problemOfOwnKey(
+  result: NotOwn | OpenerEnds | Exclude<OpenRootKeyResult, { readonly ok: true }>,
+): Problem {
+  switch (result.step) {
+    case "phrase":
+    case "other_root_key":
+      return problemOfSignIn(result);
+    case "read":
+      return problemOfOpeners(result.error);
+    case "unverified":
+      return { kind: "passkey", why: "not_done" };
+    case "closed":
+    case "other_account":
+    case "opener_ends":
+      return { kind: "passkey", why: result.step };
+    case "not_signed_in":
+      return { kind: "unexpected" };
+  }
+}
+
 /** What an error from a search means. */
 export function searchProblemOf(error: ApiError): Problem {
   if (error.kind === "problem" && error.status === 400) {
@@ -1201,6 +1286,8 @@ export function messageOf(problem: Problem): {
       return { id: "signIn.error.replaced", values: { date: new Date(problem.at * 1000) } };
     case "sign_in":
       return { id: `signIn.error.${problem.why}` };
+    case "passkey":
+      return { id: `passkey.error.${problem.why}` };
     case "account_deleted":
       return { id: "problem.accountDeleted" };
     case "account_closed":

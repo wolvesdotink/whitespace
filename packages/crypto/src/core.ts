@@ -1389,20 +1389,6 @@ export class RootKey {
     return call(() => this.#key.openBackup(sealed, deviceKey, account, time));
   }
 
-  /**
-   * @internal Seals an index that `openBackup` opens to `backupKey`, that of
-   * the phrase that takes the place of this one. The device's signature stays.
-   */
-  resealBackup(
-    sealed: Uint8Array,
-    deviceKey: Uint8Array,
-    account: Uint8Array,
-    now: UnixSeconds,
-    backupKey: Uint8Array,
-  ): Uint8Array {
-    return call(() => this.#key.resealBackup(sealed, deviceKey, account, now, backupKey));
-  }
-
   /** Disposal frees the underlying handle, after which operations that require it fail. */
   dispose(): void {
     this.#key.free();

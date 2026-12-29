@@ -13,6 +13,7 @@ import { ConversationStore } from "../messages/store";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
 import type { OrganisationEntry } from "../organisations/api";
+import { type Passkey, type PasskeyList, passkeyList } from "../passkeys/passkeys";
 import { PushStore } from "../push/push";
 import type { ReportDraft } from "../report/report";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
@@ -178,6 +179,8 @@ export type AccountStores = {
   readonly newNotificationsOf: (organisation: string) => NewNotifications;
   /** The devices that signed in to the account. */
   readonly devices: PagedList<Device, DeviceList>;
+  /** The passkeys that open the account. */
+  readonly passkeys: PagedList<Passkey, PasskeyList>;
   /** What became of a replacement of the recovery words. */
   readonly replacement: ReplacementStore;
   /** Whether the hub wakes this browser. */
@@ -335,6 +338,7 @@ export function storesFor(api: AccountApi): AccountStores {
   const organisations = new PagedList((cursor) => api.organisations.list(cursor));
   const marks = new Map<string, NewNotifications>();
   const devices = devicesList(api);
+  const passkeys = passkeyList(api);
   const made: AccountStores = {
     feed,
     ownPosts,
@@ -386,7 +390,10 @@ export function storesFor(api: AccountApi): AccountStores {
       return mark;
     },
     devices,
-    replacement: new ReplacementStore(api, () => void devices.refresh()),
+    passkeys,
+    replacement: new ReplacementStore(api, async () => {
+      await Promise.all([devices.refresh(), passkeys.refresh()]);
+    }),
     push: new PushStore(api),
     conversations: new ConversationStore(api, (accounts, known) => bylinesOf(api, accounts, known)),
   };

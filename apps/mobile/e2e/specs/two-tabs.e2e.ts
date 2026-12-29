@@ -23,11 +23,11 @@ test("two tabs of one browser follow each other without a reload", async ({ cont
   // The second tab learns of the account over the channel and leaves the
   // welcome screen for the same step.
   await expect(second.getByTestId("welcome")).toHaveCount(0);
-  await expect(second.getByTestId("recovery")).toBeVisible();
+  await expect(second.getByTestId("profile-handle")).toBeVisible();
   await shoot(second, "second tab after creation");
 
-  await confirmRecovery(first);
   await chooseProfile(first, newProfile());
+  await confirmRecovery(first);
   await openProfile(first);
   await openAccount(first);
   await signOut(first);

@@ -14,6 +14,7 @@ import { storedFeedSeen } from "../feed/rules";
 import { FREE_SOFTWARE_PATH, legalHref, TRANSPARENCY_PATH } from "../legal/routes";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
+import { storedKnown } from "../passkeys/known";
 import { storedPushChoice } from "../push/push";
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
@@ -52,6 +53,7 @@ const loading: SessionEnvironment = {
   feedSeen: storedFeedSeen(undefined),
   nodes: storedNodes(undefined),
   dismissed: storedDismissed(undefined),
+  knownPasskeys: storedKnown(undefined),
   pushChoice: storedPushChoice(undefined),
   payment: storedPayment(undefined),
   hub: {

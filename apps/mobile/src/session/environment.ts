@@ -1,12 +1,14 @@
 // The session environment of the web build: the WebAssembly client core,
 // IndexedDB for the keys and the hub named by the build.
 
+import { browserPasskeys, type Passkeys, passkeyHost } from "@whitespace/crypto/passkey";
 import { webDecoder } from "@whitespace/crypto/web-decoder";
 import { download } from "@whitespace/ui";
 import { storedDismissed } from "../devices/devices";
 import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
+import { storedKnown } from "../passkeys/known";
 import { webCamera } from "../photos/webCamera";
 import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
 import { storedPushChoice } from "../push/push";
@@ -15,8 +17,8 @@ import { RECORDINGS_OFFERED, VIDEO_STORIES_OFFERED } from "../recordings/offered
 import { removeCopies, webRecordings } from "../recordings/webRecordings";
 import { storedNodes } from "../state/nodeChoices";
 import { storedOpened } from "../stories/opened";
-import { buildHubSettings, readHubConfig } from "./config";
-import type { SessionChannel, SessionEnvironment } from "./environment-types";
+import { buildHubSettings, buildWebUrl, readHubConfig } from "./config";
+import type { OneTab, SessionChannel, SessionEnvironment } from "./environment-types";
 import { IndexedDbMessageStore } from "./indexedDbMessages";
 import { IndexedDbSecretStore } from "./indexedDbStore";
 import { isReason, localStorageProgress, memoryProgress } from "./progress";
@@ -48,9 +50,11 @@ export function defaultEnvironment(): SessionEnvironment {
     feedSeen: storedFeedSeen(storage),
     nodes: storedNodes(storage),
     dismissed: storedDismissed(storage),
+    knownPasskeys: storedKnown(storage),
     pushChoice: storedPushChoice(storage),
     payment: storedPayment(storage),
     hub: hub.config,
+    ...pagePasskeys(),
     fetch: timedFetch(),
     ...(typeof location !== "undefined" && { reload: () => location.reload() }),
     persist: () => askToPersist(typeof navigator === "undefined" ? undefined : navigator.storage),
@@ -87,6 +91,31 @@ export async function askToPersist(
     return null;
   }
 }
+
+/**
+ * None where the browser would refuse each one: without WebAuthn, or on another
+ * host than theirs. A browser with WebAuthn and without locks is older than
+ * the secret of a passkey.
+ */
+function pagePasskeys(): { passkeys?: Passkeys; oneTab?: OneTab } {
+  if (typeof PublicKeyCredential === "undefined" || typeof location === "undefined") return {};
+  if (typeof navigator === "undefined" || typeof navigator.locks?.request !== "function") return {};
+  const host = passkeyHost(buildWebUrl());
+  const here = location.hostname;
+  return here === host || here.endsWith(`.${host}`)
+    ? { passkeys: browserPasskeys(host), oneTab }
+    : {};
+}
+
+/** The browser gives the lock back when a tab closes or crashes. */
+const oneTab: OneTab = () =>
+  new Promise((resolve, reject) => {
+    navigator.locks
+      .request("whitespace.passkey", { ifAvailable: true }, (lock) =>
+        lock === null ? resolve(null) : new Promise<void>((free) => resolve(free)),
+      )
+      .catch(reject);
+  });
 
 /** A `BroadcastChannel` between the tabs of this origin, where the browser has one. */
 export function broadcastChannel(): (SessionChannel & { close(): void }) | undefined {

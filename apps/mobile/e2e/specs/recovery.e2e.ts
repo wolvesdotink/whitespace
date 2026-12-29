@@ -35,6 +35,7 @@ test("the words written down in one browser open the same account in another", a
   const profile = newProfile();
   await openApp(page);
   await createAccount(page);
+  await chooseProfile(page, profile);
   await page.getByRole("button", { name: text("recovery.show") }).click();
   await shoot(page, "recovery words");
   await page.getByRole("button", { name: text("recovery.written") }).click();
@@ -46,7 +47,6 @@ test("the words written down in one browser open the same account in another", a
   await page.getByRole("button", { name: text("recovery.again") }).click();
   await page.getByRole("button", { name: text("recovery.hide") }).click();
   const phrase = await confirmRecovery(page);
-  await chooseProfile(page, profile);
 
   const other = await (await newContext()).newPage();
   await openApp(other);

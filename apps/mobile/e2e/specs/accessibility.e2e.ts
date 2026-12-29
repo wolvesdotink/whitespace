@@ -27,6 +27,9 @@ test("every screen of the account flow passes axe in light and dark @desktop", a
   await expectWelcome(page);
   await check("welcome");
   await createAccount(page);
+  await expect(page.getByTestId("profile-handle")).toHaveAttribute("autocomplete", "username");
+  await check("profile step");
+  await chooseProfile(page, newProfile());
   await page.getByRole("button", { name: text("recovery.show") }).click();
   await check("recovery");
   await page.getByRole("button", { name: text("recovery.written") }).click();
@@ -34,10 +37,6 @@ test("every screen of the account flow passes axe in light and dark @desktop", a
   await page.getByRole("button", { name: text("recovery.again") }).click();
   // The signed-out screen shows only while this browser holds the phrase.
   await putPhraseOff(page);
-  await expect(page.getByTestId("profile-handle")).toBeVisible();
-  await expect(page.getByTestId("profile-handle")).toHaveAttribute("autocomplete", "username");
-  await check("profile step");
-  await chooseProfile(page, newProfile());
   await check("home");
   await openProfile(page);
   await check("profile");

@@ -16,21 +16,21 @@ export default function ProfileScreen() {
       <OwnProfileScreen
         key={state.api.account}
         api={state.api}
-        {...(state.phraseDue && { reminder: <PhraseReminder /> })}
+        {...(state.phraseDue && !state.passkeySaved && { reminder: <WayBackReminder /> })}
       />
     );
   return <AccountNeeded icon="user" />;
 }
 
-/** Stays until the person wrote down their recovery phrase. */
-function PhraseReminder() {
+/** Stays until the account has a passkey, or the person wrote down their recovery phrase. */
+function WayBackReminder() {
   const intl = useIntl();
   const linkTo = useLinkTo();
   return (
     <Panel gap="md" testID="phrase-reminder">
       <Text>{intl.formatMessage({ id: "account.phraseDue" })}</Text>
       <PillButton
-        label={intl.formatMessage({ id: "account.phraseWrite" })}
+        label={intl.formatMessage({ id: "account.keep" })}
         {...linkTo("/recovery-phrase")}
       />
     </Panel>

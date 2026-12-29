@@ -19,7 +19,9 @@ test("signing out on the account screen leaves nothing of the account in the bro
   await signedInAccount(page);
   await openProfile(page);
   await openAccount(page);
-  await expect(page.getByRole("heading", { name: text("account.title") })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: text("account.title"), exact: true }),
+  ).toBeVisible();
   await shoot(page, "account");
   await page.getByRole("button", { name: text("account.signOut") }).click();
   await expect(page.getByTestId("confirm-question")).toContainText(text("account.confirm"));

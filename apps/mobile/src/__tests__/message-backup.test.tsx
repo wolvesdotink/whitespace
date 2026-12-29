@@ -3,7 +3,7 @@
 // back, on a made-up backup.
 // What a backup holds is tested in packages/crypto.
 
-import type { BackupHalt, Restored } from "@whitespace/crypto";
+import type { BackupHalt, KeyFrom, Restored } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
@@ -15,6 +15,7 @@ import { BackupScreen } from "../messages/BackupScreen";
 import { ConversationScreen } from "../messages/ConversationScreen";
 import { ConversationsScreen } from "../messages/ConversationsScreen";
 import { MESSAGES_PATH } from "../messages/routes";
+import { signInWithPasskey } from "../onboarding/signInWithPasskey";
 import type { AccountApi, SessionState } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
@@ -256,7 +257,7 @@ const unreachable: Came = { ok: false, problem: { kind: "unreachable" } };
  */
 async function signIn(...answers: (Came | Promise<Came>)[]) {
   const { api, openMessages } = device({ answered: true }, { others: ["a"] });
-  const typed: string[] = [];
+  const typed: KeyFrom[] = [];
   const back: AccountApi = {
     ...api,
     newestBackup: async () => ({ ok: true, value: AT }),
@@ -299,6 +300,18 @@ it("brings the messages back after a sign-in with the words, and says up to when
   expect(await screen.findByText(/^Messages up to Jan 15, 2027.* are back/)).toBeOnTheScreen();
   expect(screen.getByText(en["messages.restore.earlier"])).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+  await press(en["devices.dismiss"]);
+  expect(screen.queryByTestId("restore")).toBeNull();
+});
+
+it("says after a sign-in with a passkey that the messages of the other devices are not here", async () => {
+  const { api, openMessages } = device();
+  mockSession.state = signedIn(api);
+  const actions = { signInWithPasskey: async () => {}, getState: () => mockSession.state };
+  await signInWithPasskey(actions);
+  expect(openMessages).not.toHaveBeenCalled();
+  await renderScreens(api, { index: () => <ConversationsScreen api={api} /> });
+  expect(await screen.findByText(en["messages.restore.leftBehind"])).toBeOnTheScreen();
   await press(en["devices.dismiss"]);
   expect(screen.queryByTestId("restore")).toBeNull();
 });

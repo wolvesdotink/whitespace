@@ -17,7 +17,7 @@ import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 import { stored } from "../support/storage";
 
-test("creating an account leads through recovery and the profile step to the tabs, and survives a reload", async ({
+test("creating an account leads through the profile step and recovery to the tabs, and survives a reload", async ({
   page,
   shoot,
 }) => {
@@ -25,11 +25,11 @@ test("creating an account leads through recovery and the profile step to the tab
   await openApp(page);
   await expectWelcome(page);
   await createAccount(page);
-  await expect(page.getByRole("heading", { name: text("recovery.title") })).toBeVisible();
-  await confirmRecovery(page);
   await expect(page.getByRole("heading", { name: text("profileSetup.title") })).toBeVisible();
   await shoot(page, "profile step");
   await chooseProfile(page, profile);
+  await expect(page.getByRole("heading", { name: text("recovery.title") })).toBeVisible();
+  await confirmRecovery(page);
   await shoot(page, "home");
   await openProfile(page);
   await expectProfileHeader(page, profile);

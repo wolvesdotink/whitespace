@@ -74,9 +74,9 @@ export type AccountState = "pending" | "acknowledged" | "finalized" | "signed_ou
  * Where the account's root key is (identity protocol section 6.2):
  *
  * - `held`: in the record, on the device that created the account, until
- *   the person has confirmed that they kept the phrase. `loadRootKey`
- *   returns it.
- * - `phrase_only`: the person's recovery phrase is the only copy. The
+ *   the person has confirmed that they kept the phrase, or a passkey opened
+ *   the account (`provePasskey`). `loadRootKey` returns it.
+ * - `phrase_only`: only the person's recovery phrase or passkey gives it. The
  *   record holds the public half, and `openRootKey` opens the root key from
  *   the phrase.
  */
@@ -219,7 +219,7 @@ export interface SignInOptions extends CreateAccountOptions {
 export type HubAnswer = { readonly ok: true } | { readonly ok: false; readonly error: ApiError };
 
 /** The results after the request that enrols the device was built. */
-type EnrolmentResult = Exclude<CreateAccountResult, { readonly step: "reservation" }>;
+export type EnrolmentResult = Exclude<CreateAccountResult, { readonly step: "reservation" }>;
 
 /** With any of the results below `EnrolmentResult`, the device sent no enrolment and stored nothing. */
 export type SignInResult =
@@ -511,7 +511,7 @@ export async function checkSlotFree(store: SecretStore): Promise<void> {
  * the record: with the root key and a new account's body if `place` is
  * `held`, and else with its public half and a further device's body.
  */
-async function claim(
+export async function claim(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
   rootKey: RootKey,
@@ -560,7 +560,7 @@ async function claim(
  * Sends the enrolment of the held record. It wipes the record's parts, and
  * releases the session unless the result hands it out.
  */
-async function enrol(
+export async function enrol(
   options: CreateAccountOptions,
   held: Held,
   firstAttempt: boolean,
@@ -766,8 +766,8 @@ export async function markSignedOut(
 
 /**
  * Deletes the root key from the record that `record` names, once the person
- * has confirmed that they kept the phrase. From then on the phrase is the
- * only copy. Returns the `phrase_only` record, also when the root key was
+ * has confirmed that they kept the phrase, or a passkey opened the account.
+ * From then on this device has no copy. Returns the `phrase_only` record, also when the root key was
  * gone before, so a repeated call and one from another tab end the same way.
  * A `signed_out` record holds nothing else, so it goes, and the result is
  * `removed`.
@@ -1460,6 +1460,17 @@ export interface StoredReplacement {
   readonly signed_at: number;
   /** The new root key's statement of the key for backups, base64url, and the hash of that key. */
   readonly backup: { readonly statement: string; readonly recipient: string };
+  /** The keys of the backups so far, sealed for the new root key, base64url (section 21.8). */
+  readonly earlier_backups: string;
+  /** What the account's openers get, if it has any. The copies are sealed to them. */
+  readonly openers?: {
+    readonly list: string;
+    readonly shares: readonly string[];
+    /** The new root key's public half, base64url, with which an opener opens its copy. */
+    readonly root_key: string;
+  };
+  /** Nobody has a phrase of the new root key, so an opener alone opens the account. */
+  readonly only_openers?: true;
 }
 
 export interface Parsed {
@@ -1569,7 +1580,22 @@ function isReplacement(value: unknown): value is StoredReplacement {
     "statement" in value.backup &&
     typeof value.backup.statement === "string" &&
     "recipient" in value.backup &&
-    typeof value.backup.recipient === "string"
+    typeof value.backup.recipient === "string" &&
+    (!("openers" in value) || isSealed(value.openers))
+  );
+}
+
+function isSealed(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "list" in value &&
+    typeof value.list === "string" &&
+    "root_key" in value &&
+    typeof value.root_key === "string" &&
+    "shares" in value &&
+    Array.isArray(value.shares) &&
+    value.shares.every((share: unknown) => typeof share === "string")
   );
 }
 

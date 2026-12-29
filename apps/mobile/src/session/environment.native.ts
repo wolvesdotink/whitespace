@@ -3,6 +3,12 @@
 // (modules/vault), and the phone's own picker, decoder and file dialog.
 
 import { deviceStore, type Vault } from "@whitespace/crypto/device-store";
+import {
+  nativePasskeys,
+  type PasskeyModule,
+  type Passkeys,
+  passkeyHost,
+} from "@whitespace/crypto/passkey";
 import { requireNativeModule } from "expo";
 import { Directory, File, Paths } from "expo-file-system";
 import { Image } from "expo-image";
@@ -11,6 +17,7 @@ import { storedDismissed } from "../devices/devices";
 import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
+import { storedKnown } from "../passkeys/known";
 import {
   clearImages,
   nativeDecoder,
@@ -27,7 +34,7 @@ import { storedWords } from "../state/keptWords";
 import { storedNodes } from "../state/nodeChoices";
 import { storedOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
-import { buildHubSettings, readHubConfig } from "./config";
+import { buildHubSettings, buildWebUrl, readHubConfig } from "./config";
 import type { SessionEnvironment } from "./environment-types";
 import { localStorageProgress } from "./progress";
 import { timedFetch } from "./transport";
@@ -62,6 +69,14 @@ function emptyCaches(): void {
   }
 }
 
+/** None in a build for `localhost`: a phone gives an app the passkeys of a host that names it alone. */
+function phonePasskeys(): { passkeys?: Passkeys } {
+  const host = passkeyHost(buildWebUrl());
+  if (host === "localhost") return {};
+  const module = requireNativeModule<PasskeyModule>("WhitespacePasskey");
+  return { passkeys: nativePasskeys(module, host) };
+}
+
 export function defaultEnvironment(): SessionEnvironment {
   const hub = readHubConfig(buildHubSettings());
   if (!hub.ok) return { kind: "unavailable", reason: "no_hub" };
@@ -81,10 +96,12 @@ export function defaultEnvironment(): SessionEnvironment {
     feedSeen: storedFeedSeen(values),
     nodes: storedNodes(values),
     dismissed: storedDismissed(values),
+    knownPasskeys: storedKnown(values),
     pushChoice: storedPushChoice(values),
     payment: storedPayment(values),
     kept: storedWords(values),
     hub: hub.config,
+    ...phonePasskeys(),
     fetch: timedFetch(),
     saveFile,
     decodeImage: nativeDecoder,

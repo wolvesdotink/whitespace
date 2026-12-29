@@ -92,7 +92,7 @@ test("the export downloads one checked file and keeps nothing in the browser", a
     text("notifications.title"),
     text("account.devicesTitle"),
     text("account.deviceTitle"),
-    text("recovery.title"),
+    text("account.keepTitle"),
     text("readers.title"),
     text("collections.mine.title"),
     text("keptStories.title"),
@@ -167,8 +167,8 @@ test("the deletion asks for the handle, then signs out every tab and keeps the r
   const profile = newProfile();
   await openApp(page);
   await createAccount(page);
-  await putPhraseOff(page);
   await chooseProfile(page, profile);
+  await putPhraseOff(page);
   const other = await page.context().newPage();
   await openApp(other);
   await putPhraseOff(other);
@@ -264,17 +264,17 @@ test.describe("in German", () => {
     const profile = newProfile();
     await openApp(page);
     await createAccount(page, de);
-    await confirmRecovery(page, de);
     // The profile step offers the account screen before there is a profile.
     await page.getByRole("button", { name: text("account.title", undefined, de) }).click();
     await expect(page.getByTestId("account")).toBeVisible();
     // The page of the devices, where the words are replaced, comes with the profile.
-    await expect(page.getByText(text("account.phraseKept", undefined, de))).toBeVisible();
+    await expect(page.getByText(text("account.phraseDue", undefined, de))).toBeVisible();
     await expect(page.getByText(text("account.phraseSeen", undefined, de))).toHaveCount(0);
     await expectNoHorizontalOverflow(page, "account in German");
     await shoot(page, "account in German");
     await page.getByRole("button", { name: text("common.back", undefined, de) }).click();
     await chooseProfile(page, profile, de);
+    await confirmRecovery(page, de);
     await openProfile(page, de);
     await page.getByRole("button", { name: text("ownProfile.account", undefined, de) }).click();
     await expect(page.getByText(text("account.phraseSeen", undefined, de))).toBeVisible();

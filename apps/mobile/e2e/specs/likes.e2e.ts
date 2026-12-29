@@ -209,8 +209,8 @@ test.describe("likes in German", () => {
     await openApp(page);
     await expectWelcome(page, de);
     await createAccount(page, de);
-    await confirmRecovery(page, de);
     await chooseProfile(page, profile, de);
+    await confirmRecovery(page, de);
   }
 
   test("the like control and the author's list read in German and fit 360 wide", async ({

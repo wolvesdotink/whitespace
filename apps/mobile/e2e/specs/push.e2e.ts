@@ -55,8 +55,8 @@ test("a browser that turned pushes on shows one for a sign-in elsewhere, and it 
   const profile = newProfile();
   await openApp(page);
   await createAccount(page);
-  const phrase = await confirmRecovery(page);
   await chooseProfile(page, profile);
+  const phrase = await confirmRecovery(page);
   await expect(page.getByTestId("push-offer")).toBeVisible();
   await check("offer of a push");
 

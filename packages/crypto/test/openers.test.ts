@@ -163,8 +163,9 @@ test("a new root key goes to the openers that stay, and one of them signs in wit
 const id = new Uint8Array([7]);
 const phone = nativePasskeys(
   {
-    create: async () => ({ id, account: null, secret: third }),
-    open: async () => ({ id, account: f.account, secret: third }),
+    create: async () => ({ id, account: null, secret: third.slice() }),
+    open: async () => ({ id, account: f.account, secret: third.slice() }),
+    close: () => {},
   },
   "app.example",
 );

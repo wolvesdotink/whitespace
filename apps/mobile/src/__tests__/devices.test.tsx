@@ -1,20 +1,22 @@
 // The notices about the account's keys: what each is about, that it stays
 // until the person dismisses it on this device, and the block of a device.
 
+import type { OpenedPasskey } from "@whitespace/crypto/passkey";
 import { MESSAGES } from "@whitespace/i18n";
-import { useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { AppState, Linking, Text } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
 import { DevicesScreen } from "../devices/DevicesScreen";
 import { blockableFrom, type Device, noticesOf } from "../devices/devices";
+import { ReplaceWords } from "../devices/ReplaceWords";
 import { useRead } from "../money/useRead";
 import { PushControl } from "../push/PushControl";
 import { NO_PUSH, type PushMessage } from "../push/push";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { type Page, PagedList } from "../state/pagedList";
-import { memoryApi, refused } from "../testing/memoryApi";
+import { deferred, memoryApi, refused } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
 import { renderScreens } from "../testing/screens";
 
@@ -32,6 +34,16 @@ const device = (id: string, signedInAt: number, more: Partial<Device> = {}): Dev
   ...more,
 });
 const own = device("own", AT, { own: true });
+
+const passkey = {
+  id: "p",
+  credentialId: new Uint8Array([7]),
+  name: "iPhone",
+  madeAt: AT,
+  opened: true,
+  takenAt: AT,
+  takenBy: null,
+};
 
 const onStopped = jest.fn();
 
@@ -96,9 +108,7 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
   memory.world.devices.push(device("a", AT + DAY));
   await toFront();
   expect(
-    screen.getByText(
-      "Someone signed in to your account with your recovery words on January 16, 2027.",
-    ),
+    screen.getByText("Someone signed in to your account on January 16, 2027."),
   ).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: en["devices.dismiss"] }));
   expect(screen.queryByTestId("account-notice")).toBeNull();
@@ -107,7 +117,7 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
   // The next start, with one more sign-in, tells only of that one.
   memory.world.devices.push(device("b", AT + 2 * DAY));
   await renderScreens(memory.api, routes);
-  expect(await screen.findByText(/recovery words on January 17, 2027\.$/)).toBeOnTheScreen();
+  expect(await screen.findByText(/^Someone signed in .* on January 17, 2027\.$/)).toBeOnTheScreen();
 });
 
 it("says that the terms changed, with the way to them, until each version is dismissed", async () => {
@@ -144,20 +154,18 @@ it("someone else's device is blocked with the words, and the app says so until n
   const notices = () => (
     <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />
   );
+  // The page of the new key, which this device cannot make yet.
+  memory.api.replacement.prepare = async () => ({ kind: "too_new", until: AT + 14 * DAY });
   const page = () => {
-    const { block } = useLocalSearchParams<{ block: string }>();
+    const { without } = useLocalSearchParams<{ without: string }>();
     return (
       <>
         {notices()}
-        <DevicesScreen api={memory.api} block={block} />
+        <ReplaceWords api={memory.api} leave={() => {}} without={without?.split(",") ?? []} />
       </>
     );
   };
-  const routes = {
-    index: notices,
-    "signed-in-devices": page,
-    "new-recovery-words": () => <Text>replacing</Text>,
-  };
+  const routes = { index: notices, "new-recovery-words": page };
   const { unmount } = await renderScreens(memory.api, routes);
   await fireEvent.press(await screen.findByRole("button", { name: en["devices.someoneElse"] }));
   expect(await screen.findByText(en["devices.blockConfirm"])).toBeOnTheScreen();
@@ -180,12 +188,105 @@ it("someone else's device is blocked with the words, and the app says so until n
   memory.world.devices = memory.world.devices.map((d) => ({ ...d, newUntil: null }));
   await toFront();
   await fireEvent.press(screen.getByRole("link", { name: en["replace.title"] }));
-  expect(await screen.findByText("replacing")).toBeOnTheScreen();
+  expect(screen).toHavePathname("/new-recovery-words");
   await next.unmount();
   memory.world.replacements = { kept: [AT + DAY], endedAt: null };
   await renderScreens(memory.api, routes);
-  expect(await screen.findByText(/^Your recovery words were replaced on/)).toBeOnTheScreen();
+  expect(await screen.findByText(/^Your account got a new key on/)).toBeOnTheScreen();
   expect(screen.queryByTestId("someone-else")).toBeNull();
+});
+
+it("a device is blocked with a passkey, or with the words by who asks for them", async () => {
+  const memory = memoryApi({ devices: [own, device("a", AT + 1)], passkeys: [passkey] });
+  const { api } = memory;
+  const use = jest.spyOn(api.passkeys, "use");
+  await renderScreens(api, { index: () => <DevicesScreen api={api} /> });
+  await fireEvent.press(await screen.findByRole("button", { name: en["devices.block"] }));
+  expect(screen.queryByTestId("phrase")).toBeNull();
+  const touch = () => screen.getByRole("button", { name: en["devices.blockPasskey"] });
+  memory.queue("usePasskey", refused({ kind: "passkey", why: "dismissed" }));
+  await fireEvent.press(touch());
+  expect(await screen.findByText(en["passkey.error.dismissed"])).toBeOnTheScreen();
+  expect(memory.requests.filter((sent) => sent.startsWith("block"))).toEqual([]);
+
+  // The words are for somebody whose passkey is somewhere else.
+  await fireEvent.press(screen.getByRole("button", { name: en["passkey.words"] }));
+  expect(await screen.findByTestId("phrase")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["common.cancel"] }));
+  await fireEvent.press(await screen.findByRole("button", { name: en["devices.block"] }));
+  await fireEvent.press(touch());
+  expect(await screen.findByText(/^Blocked, and signed out for good from/)).toBeOnTheScreen();
+  expect(use).toHaveBeenLastCalledWith([passkey]);
+  expect(memory.requests).toContain("block a with a passkey");
+});
+
+it.each([
+  ["the words are asked for", null],
+  ["the page is left", () => router.replace("/account")],
+  // The page stays in its place under the one that came.
+  ["another page came over this one", () => router.push("/account")],
+])("a passkey that comes after %s blocks nothing", async (_, leave) => {
+  const memory = memoryApi({ devices: [own, device("a", AT + 1)], passkeys: [passkey] });
+  const { api } = memory;
+  const late = deferred<Outcome<OpenedPasskey>>();
+  memory.queue("usePasskey", late.promise);
+  await renderScreens(api, {
+    _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+    index: () => <DevicesScreen api={api} />,
+    account: () => null,
+  });
+  await fireEvent.press(await screen.findByRole("button", { name: en["devices.block"] }));
+  await fireEvent.press(screen.getByRole("button", { name: en["devices.blockPasskey"] }));
+  expect(screen.getByRole("button", { name: en["passkey.busy"] })).toBeDisabled();
+  if (leave !== null) await act(leave);
+  else await fireEvent.press(screen.getByRole("button", { name: en["passkey.words"] }));
+  const used = {
+    ok: true,
+    id: new Uint8Array(),
+    account: null,
+    secret: new Uint8Array(32),
+  } as const;
+  await act(async () => late.resolve({ ok: true, value: used }));
+  if (leave === null) {
+    expect(screen.getByTestId("phrase")).toBeEnabled();
+    expect(screen.queryByText(en["passkey.error.dismissed"])).toBeNull();
+  }
+  expect(memory.requests.filter((sent) => sent.startsWith("block"))).toEqual([]);
+});
+
+it.each([
+  // The sheet offers what there is, and the account decides.
+  ["while the list of passkeys is still being read", new Promise<never>(() => {}), null],
+  [
+    "after the list could not be read, which it tries again",
+    refused({ kind: "unreachable" }),
+    [passkey],
+  ],
+])("a passkey blocks a device also %s", async (_, answer, among) => {
+  const memory = memoryApi({ devices: [own, device("a", AT + 1)], passkeys: [passkey] });
+  const { api } = memory;
+  memory.queue("readPasskeys", answer);
+  const read = storesFor(api).passkeys.load();
+  if (among !== null) await read;
+  const use = jest.spyOn(api.passkeys, "use");
+  await renderScreens(api, { index: () => <DevicesScreen api={api} /> });
+  await fireEvent.press(await screen.findByRole("button", { name: en["devices.block"] }));
+  await fireEvent.press(screen.getByRole("button", { name: en["devices.blockPasskey"] }));
+  expect(await screen.findByText(/^Blocked, and signed out for good from/)).toBeOnTheScreen();
+  expect(use).toHaveBeenLastCalledWith(among);
+});
+
+it("two presses at once open one sheet", async () => {
+  const memory = memoryApi({ devices: [own, device("a", AT + 1)], passkeys: [passkey] });
+  const { api } = memory;
+  const use = jest.spyOn(api.passkeys, "use");
+  await renderScreens(api, { index: () => <DevicesScreen api={api} /> });
+  await fireEvent.press(await screen.findByRole("button", { name: en["devices.block"] }));
+  const touch = screen.getByRole("button", { name: en["devices.blockPasskey"] });
+  // The page draws nothing between the two.
+  await act(async () => void (await Promise.all([fireEvent.press(touch), fireEvent.press(touch)])));
+  expect(await screen.findByText(/^Blocked, and signed out for good from/)).toBeOnTheScreen();
+  expect(use).toHaveBeenCalledTimes(1);
 });
 
 it.each([
@@ -205,10 +306,11 @@ it("keeps a notice that the person answers before the replacements are read", as
   memory.world.replacements = { kept: [AT - DAY], endedAt: null };
   memory.queue("readReplacements", refused({ kind: "unreachable" }));
   const page = () => <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />;
-  await renderScreens(memory.api, { index: page, "signed-in-devices": page });
+  await renderScreens(memory.api, { index: page, "new-recovery-words": () => null });
   const answer = async () =>
     fireEvent.press(await screen.findByRole("button", { name: en["devices.someoneElse"] }));
   await answer();
+  await act(() => router.back());
   await toFront();
   await answer();
   // The older replacement did not take the words from them.
@@ -418,3 +520,91 @@ it.each([
     expect(await screen.findByTestId("account-notice")).toBeOnTheScreen();
   },
 );
+
+describe("the notices of the passkeys", () => {
+  // The hub says that this device sent it, which nobody signed.
+  const key = { ...passkey, id: "k", name: "Security key", takenBy: "own" };
+  const alerts = () => screen.queryAllByTestId("account-notice");
+
+  /** `unread`: what every read of the replacements gives in place of them. */
+  async function start(storage = memoryStorage(), unread?: Outcome<never>) {
+    const memory = memoryApi({ devices: [own], passkeys: [passkey] }, { storage });
+    if (unread !== undefined) memory.api.readReplacements = async () => unread;
+    const page = () => <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />;
+    const routes = { index: page, "new-recovery-words": () => null, passkeys: () => null };
+    const { unmount } = await renderScreens(memory.api, routes);
+    return { memory, unmount, storage };
+  }
+
+  it("tell of one that came and one that went, until the person dismisses it for good", async () => {
+    const { memory, unmount, storage } = await start();
+    // What was there at the first look is no news.
+    expect(alerts()).toHaveLength(0);
+    memory.world.passkeys = [key];
+    await toFront();
+    expect(
+      await screen.findByText(/^A new passkey opens your account: .*Security key/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/^A passkey does not open your account any more: .*iPhone/),
+    ).toBeVisible();
+    for (const how of [1, 0]) {
+      await fireEvent.press((await screen.findAllByText(en["devices.dismiss"]))[0] as never);
+      expect(alerts()).toHaveLength(how);
+    }
+    expect(alerts()).toHaveLength(0);
+    await unmount();
+    const again = memoryApi({ devices: [own], passkeys: [key] }, { storage });
+    await renderScreens(again.api, {
+      index: () => <AccountNotices api={again.api} onShown={() => {}} onStopped={onStopped} />,
+    });
+    await screen.findByTestId("push-offer").catch(() => null);
+    expect(alerts()).toHaveLength(0);
+  });
+
+  it("lead to a new key for the account if somebody else added it", async () => {
+    const { memory } = await start();
+    memory.world.passkeys = [passkey, key];
+    await toFront();
+    await fireEvent.press(await screen.findByRole("button", { name: en["devices.someoneElse"] }));
+    expect(screen).toHavePathname("/new-recovery-words");
+    expect(memory.api.knownPasskeys().read()).toEqual([
+      { id: "p", name: "iPhone" },
+      { id: "k", name: "Security key" },
+    ]);
+  });
+
+  it("stay until the app knows whom to remind of, if somebody else added it", async () => {
+    const { memory } = await start(memoryStorage(), refused({ kind: "unreachable" }));
+    memory.world.passkeys = [passkey, key];
+    await toFront();
+    await fireEvent.press(await screen.findByRole("button", { name: en["devices.someoneElse"] }));
+    expect(screen).toHavePathname("/new-recovery-words");
+    expect(memory.api.knownPasskeys().read()).toEqual([{ id: "p", name: "iPhone" }]);
+  });
+
+  it.each([
+    [
+      "now",
+      async ({ api }: ReturnType<typeof memoryApi>) => {
+        const change = { from: "old", fresh: null, keep: [], keepPasskeys: [key] };
+        await act(() => storesFor(api).replacement.replace(change));
+      },
+    ],
+    [
+      "and that an earlier start had sent",
+      async ({ api }: ReturnType<typeof memoryApi>) => {
+        api.replacement.resume = async () => ({ kind: "replaced", at: AT, byPasskey: true });
+        await act(() => storesFor(api).replacement.look());
+        api.replacement.resume = async () => null;
+      },
+    ],
+  ])("say nothing of those that a new key left out which this device made %s", async (_, make) => {
+    const { memory } = await start();
+    memory.world.passkeys = [key];
+    await make(memory);
+    await fireEvent.press(await screen.findByRole("button", { name: en["replace.done"] }));
+    await toFront();
+    expect(alerts()).toHaveLength(0);
+  });
+});

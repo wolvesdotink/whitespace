@@ -26,7 +26,17 @@ test("every screen from onboarding to signing out works with the keyboard alone,
   await tabTo(page, exact(text("welcome.create")));
   await shoot(page, "welcome focus");
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("recovery")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("profile-handle")).toBeVisible({ timeout: 30_000 });
+
+  await walkScreen(page, "profile step");
+  await tabTo(page, exact(text("profileForm.handle")));
+  await page.keyboard.type(profile.handle);
+  await tabTo(page, exact(text("profileForm.name")));
+  await page.keyboard.type(profile.name);
+  await shoot(page, "profile step focus");
+  await tabTo(page, exact(text("profileSetup.save")));
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("recovery")).toBeVisible();
 
   await walkScreen(page, "recovery");
   await tabTo(page, exact(text("recovery.later")));
@@ -49,16 +59,6 @@ test("every screen from onboarding to signing out works with the keyboard alone,
   await page.keyboard.type(phrase);
   await walkScreen(page, "recovery check");
   await tabTo(page, exact(text("recovery.finish")));
-  await page.keyboard.press("Enter");
-  await expect(page.getByTestId("profile-handle")).toBeVisible();
-
-  await walkScreen(page, "profile step");
-  await tabTo(page, exact(text("profileForm.handle")));
-  await page.keyboard.type(profile.handle);
-  await tabTo(page, exact(text("profileForm.name")));
-  await page.keyboard.type(profile.name);
-  await shoot(page, "profile step focus");
-  await tabTo(page, exact(text("profileSetup.save")));
   await page.keyboard.press("Enter");
   await expectTabs(page);
 

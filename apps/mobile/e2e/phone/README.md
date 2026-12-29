@@ -54,6 +54,7 @@ The app is a release build for the hub at port 20080 of the phone itself, which 
 ## What they do not show
 
 - `adb` tells Android that the app may open the links of the web address. On a phone, Android asks the web server for that (`assetlinks.json`), and no flow checks the answer.
+- No flow makes or uses a passkey. The phone has Google's keeper of passkeys and no Google account, so Android only offers to use another device, and no web server at the address of the build names the app. The flows close what Android shows and go on to the 24 words.
 - The camera is the emulator's, with a drawn scene.
 - Maestro and `adb` put text into a field without the keys of the keyboard. So a flow checks what the keyboard is told of the field, and not what a keyboard does with it.
 - The flows cannot say what happens on a phone where the app's own view for the words fails.

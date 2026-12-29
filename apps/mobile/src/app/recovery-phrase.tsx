@@ -1,24 +1,24 @@
-import { KeepPhrase } from "../onboarding/KeepPhrase";
+import { KeepAccount } from "../onboarding/KeepAccount";
 import { useLeave } from "../people/useLeave";
 import { useSession } from "../session/SessionProvider";
 
 /**
- * The recovery phrase after onboarding, for a person who put it off. The
- * page is open only while this device still has the phrase, so it closes
- * by itself once the person kept it.
+ * A passkey or the recovery phrase after onboarding, for a person who put both
+ * off. The page is open only while this device holds the root key, so it closes
+ * by itself once it does not.
  */
 export default function RecoveryPhraseScreen() {
   const { state, actions } = useSession();
   const leave = useLeave("/account");
   if (state.status !== "signed_in") return null;
   return (
-    <KeepPhrase
+    <KeepAccount
       key={state.record}
-      read={() => actions.readPhrase()}
+      actions={actions}
       storageKept={state.storageKept}
-      onKept={() => actions.forgetPhrase()}
-      onLater={leave}
       askLater={false}
+      onLater={leave}
+      onDone={leave}
     />
   );
 }
