@@ -1,0 +1,4 @@
+# TRIAL ONLY.
+appId: ink.wolves.whitespace
+---
+- tapOn: ${passkey_signIn_words}

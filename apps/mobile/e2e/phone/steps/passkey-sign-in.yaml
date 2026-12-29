@@ -1,0 +1,8 @@
+# TRIAL ONLY.
+appId: ink.wolves.whitespace
+---
+- runFlow: install.yaml
+- extendedWaitUntil:
+    visible: ${welcome_signIn}
+    timeout: 30000
+- tapOn: ${welcome_signIn}
