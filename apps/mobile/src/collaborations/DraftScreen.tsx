@@ -1,4 +1,4 @@
-import { Panel, PillButton, Text, TextField } from "@whitespace/ui";
+import { type LinkTarget, Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import {
   type ReactNode,
   useCallback,
@@ -37,7 +37,7 @@ import { dateOf } from "../statements/sentences";
 import { PREVIEW_HEIGHT, StoryFrame, VIDEO_HEIGHT } from "../stories/StoryFrame";
 import { StoryMention } from "../stories/StoryMention";
 import { OpenMainKeys } from "../voice/OpenMainKeys";
-import { ActsFor, SignersGone } from "./ActsFor";
+import { ActsFor, SignersCameBack, SignersGone } from "./ActsFor";
 import type { ApprovedDraft, DraftRead, PartDraft } from "./api";
 import { DraftState } from "./PartsScreen";
 import { isApproved, mayObject, type PartShown, type PartsShown, readParts } from "./parts";
@@ -258,6 +258,7 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
     <>
       {shown.own !== null && <ActsFor name={shown.own} />}
       {now.isUnproven && <SignersGone {...{ request, organisation }} read={now} />}
+      <SignersCameBack read={now} />
       <Panel testID="draft-part">
         <PartWords {...{ part, payment, who }} />
       </Panel>
@@ -279,7 +280,7 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
       {read?.kind === "unverified" && (
         <OpenMainKeys api={api} after={read} only={of.author} means="mainKey.openDraft" />
       )}
-      {story !== null && <StoryShown {...{ api, story }} />}
+      {story !== null && <StoryShown {...{ api, story }} authorPage={byline?.open} />}
       {mentioned !== null && (
         <StoryMention
           key={name.tries}
@@ -529,9 +530,11 @@ function Answer({
 /** A draft of a story, in the frame in which it runs, with all of its words below. */
 function StoryShown({
   api,
+  authorPage,
   story: { content, shows },
 }: {
   api: AccountApi;
+  authorPage: LinkTarget | undefined;
   story: Extract<DraftRead, { kind: "story" }>;
 }) {
   const intl = useIntl();
@@ -544,6 +547,7 @@ function StoryShown({
           {...{ content, caption }}
           label={caption}
           marks={shows}
+          authorPage={authorPage}
           store={storesFor(api).images}
           testID="draft-story"
         />

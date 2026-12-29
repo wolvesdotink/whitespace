@@ -1,7 +1,7 @@
 // Working together as an organisation: whom its admin asks and answers for,
 // and what the other side reads of it.
 
-import type { TermsRead, TermsVersion } from "@whitespace/crypto";
+import { type TermsRead, type TermsVersion, unixSecondsFromMillis } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { useLocalSearchParams } from "expo-router";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
@@ -269,6 +269,7 @@ function terms(second: string, of: Partial<TermsVersion>, read: Partial<TermsRea
     },
     signatures: { first: "verified", second: "missing" },
     signers: { first: NOA, second: null },
+    cameBackAt: { first: null, second: null },
     ...of,
   };
   const shown: TermsRead = {
@@ -284,11 +285,16 @@ function terms(second: string, of: Partial<TermsVersion>, read: Partial<TermsRea
 }
 
 it("says who signed for an organisation, and that only the hub says that they may", async () => {
-  const memory = hub("admin", { terms: terms(OWN, {}) });
+  const cameBackAt = { first: unixSecondsFromMillis(Date.UTC(2027, 2, 3, 12)), second: null };
+  const memory = hub("admin", { terms: terms(OWN, { cameBackAt }) });
   await open(memory.api, `/request-terms/${REQUEST}`);
   const state = await screen.findByTestId("terms-state");
   expect(state).toHaveTextContent(/Lantern Film.*\(organisation\) signed this version\./);
   expect(state).toHaveTextContent(/Noa.*@.*noa.* signed for the organisation\..*only from/);
+  // Below that line, and of the person: no organisation comes back by mail.
+  expect(state).toHaveTextContent(
+    /only from Whitespace\.[^.]*Noa[^.]*, who signed for [^.]*Lantern Film[^.]*, got a new key by email on March 3, 2027\./,
+  );
   expect(screen.queryByTestId("acts-for")).toBeNull();
 });
 

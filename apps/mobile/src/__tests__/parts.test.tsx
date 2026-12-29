@@ -98,6 +98,7 @@ function hub(
         bytes: new Uint8Array(),
         signatures: { first: "verified", second: isUnproven ? "gone" : "verified" },
         signers: { first: MIRA, second: OWN },
+        cameBackAt: { first: null, second: null },
       },
     ],
     holds: isUnproven ? null : number,
@@ -660,6 +661,18 @@ const tells = (author: string, mentioned: string | null): DraftRead => ({
 });
 const at = unixSecondsFromMillis;
 const story = { kind: "story" } as const;
+
+it("says on the draft of a story that its author got a new key by email, and leads to them", async () => {
+  const draft = tells(MIRA, null);
+  if (draft.kind !== "story") throw new Error("no story");
+  const cameBackAt = unixSecondsFromMillis(Date.UTC(2027, 2, 3, 12));
+  const shows = { ...draft.shows, cameBackAt };
+  const hers = part("The way home.", { ...story, by: "first" });
+  await openDraft(hub([[hers, [waiting]]], { drafts: [{ ...draft, shows }] }));
+  const line = await screen.findByRole("link", { name: "New key by email on Mar 3, 2027" });
+  await fireEvent.press(line);
+  expect(screen).toHavePathname("/u/mira");
+});
 
 it("shows the draft of a story with whom it mentions, before and after it ran", async () => {
   const own = part("The loft at night.", story);

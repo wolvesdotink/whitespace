@@ -10,6 +10,7 @@ import {
   type OrganisationKey,
   type Session,
   systemClock,
+  type UnixSeconds,
   unixSeconds,
   type ViewerState,
   type WhitespaceCrypto,
@@ -84,6 +85,12 @@ export interface KeyMember {
    * another code, or nothing. The own account is confirmed for both.
    */
   readonly confirmed: KeyKind | "other_code" | "no";
+  /**
+   * The date of the member's way back by mail, which gave them another code,
+   * while readers have to be told of it, or `null`. Say it before the person
+   * lets them in.
+   */
+  readonly cameBackAt: UnixSeconds | null;
   readonly devices: readonly KeyDevice[];
 }
 
@@ -909,12 +916,13 @@ export class OrganisationKeys {
     });
     return this.#verifying([...members.keys()], (viewer) =>
       [...members].map(([account, devices]): KeyMember => {
-        const rootKey = viewer.pinnedRootKey(fromHex(account));
+        const rootKey = comparedKey(viewer, account);
         const code = rootKey === null ? null : compareCode(crypto, rootKey);
         const own = account === session.accountText;
         const known = own && code !== null ? { code, kind: "root" as const } : confirmed[account];
         const state = known === undefined ? "no" : known.code === code ? known.kind : "other_code";
-        return { account, owner: owners.has(account), code, confirmed: state, devices };
+        const cameBackAt = viewer.cameBackAt(fromHex(account));
+        return { account, owner: owners.has(account), code, confirmed: state, cameBackAt, devices };
       }),
     );
   }
@@ -955,7 +963,7 @@ export class OrganisationKeys {
               await this.#client.get("/directory/key-standings/{key_id}", { path }),
             );
             const sealed = await checkWithPins(this.#client, viewer, undefined, (failed) => {
-              const rootKey = viewer.pinnedRootKey(fromHex(account));
+              const rootKey = comparedKey(viewer, account);
               const code = rootKey === null ? null : compareCode(crypto, rootKey);
               const known = confirmed[account];
               const covered = known?.code === code && (kind === "voice" || known.kind === "root");
@@ -1133,6 +1141,16 @@ export class OrganisationKeys {
       if (await store.replace("organisation-keys", before, bytes)) return next;
     }
   }
+}
+
+/**
+ * The root key whose code a person compares with a member. Also that of one who
+ * came back by mail: `members` hands out the date with it, and `share` takes it
+ * only once the person confirmed its code.
+ */
+function comparedKey(viewer: ViewerState, account: string): Uint8Array | null {
+  const id = fromHex(account);
+  return viewer.wayBackOf(id)?.rootKey ?? viewer.pinnedRootKey(id);
 }
 
 /**

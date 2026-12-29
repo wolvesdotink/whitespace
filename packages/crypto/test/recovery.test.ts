@@ -282,46 +282,6 @@ describe("who reads somebody that came back by mail", () => {
         expect.objectContaining(refused),
       );
     });
-
-    test("no code of a member of an organisation, and no place for their devices", async () => {
-      const organisation = "0c".repeat(16);
-      const account = toHex(f.account);
-      const id = "0d".repeat(32);
-      const listed = { account, owner: false, key_id: id, recorded_at: f.now };
-      const answers: Record<string, object> = {
-        "/identity/receiving-keys": { devices: [{ ...listed, receiving_key: "", shares: [] }] },
-        [`/directory/key-standings/${id}`]: { answer: "" },
-        "/directory/hub-keys": { certificates: f.hubKeyCertificates.map(toBase64Url) },
-      };
-      const sent: string[] = [];
-      const keys = new OrganisationKeys({
-        crypto,
-        store: new MemorySecretStore(),
-        clientOf: () =>
-          createApiClient({
-            baseUrl: "https://hub.test",
-            signer: () => "c2ln",
-            fetch: async (url, init) => {
-              const { pathname } = new URL(String(url));
-              sent.push(`${init?.method} ${pathname}`);
-              const answer = answers[pathname];
-              return answer === undefined ? problem(404, "not_found") : Response.json(answer);
-            },
-          }),
-        session: crypto.generateSession(new Uint8Array(16).fill(14), f.hubRootKey),
-        hubRootKey: f.hubRootKey,
-        viewer: taken,
-      });
-      // The device keeps the keys it makes, although this hub does not take them.
-      await expect(keys.setUp(organisation)).rejects.toThrow();
-      const code = compareCode(crypto, successor.verifyingKey);
-      await keys.confirm(organisation, account, code, "voice");
-      const [member] = await keys.members(organisation);
-      expect(member).toMatchObject({ code: null, confirmed: "other_code" });
-      sent.length = 0;
-      expect(await keys.share(organisation, "voice", member?.devices ?? [])).toBe("unconfirmed");
-      expect(sent.filter((request) => request.startsWith("PUT"))).toEqual([]);
-    });
   });
 
   test("lets no device of the person into a conversation, also after a post took the root key", async () => {
@@ -332,6 +292,61 @@ describe("who reads somebody that came back by mail", () => {
     expect(await hub.post(viewer)).toMatchObject({ kind: "verified" });
     await expect(hub.standings(viewer)).rejects.toMatchObject(refused);
   });
+});
+
+test("a member of an organisation who came back has another code and the date with it, and their devices get no key before somebody compared that code", async () => {
+  const organisation = "0c".repeat(16);
+  const account = toHex(f.account);
+  const id = toHex(f.active.deviceKeyId);
+  const listed = { account, owner: false, key_id: id, recorded_at: f.now };
+  const device = { ...listed, receiving_key: toBase64Url(f.receivingKey), shares: [] };
+  const answers: Record<string, object> = {
+    "/identity/receiving-keys": { devices: [device] },
+    "/directory/hub-keys": { certificates: f.hubKeyCertificates.map(toBase64Url) },
+    [`/directory/accounts/${account}/root-key`]: { statement: toBase64Url(f.rootKeyStatement) },
+    [`/directory/key-standings/${id}`]: { answer: toBase64Url(f.active.standing) },
+  };
+  const client = createApiClient({
+    baseUrl: "https://hub.test",
+    signer: () => "c2ln",
+    fetch: async (url) => {
+      const { pathname } = new URL(String(url));
+      if (pathname === `/identity/key-shares/${id}`) return new Response(null, { status: 204 });
+      const answer = answers[pathname];
+      return answer === undefined ? problem(404, "not_found") : Response.json(answer);
+    },
+  });
+  const keys = new OrganisationKeys({
+    crypto,
+    store: new MemorySecretStore(),
+    clientOf: () => client,
+    session: crypto.generateSession(new Uint8Array(16).fill(14), f.hubRootKey),
+    hubRootKey: f.hubRootKey,
+    viewer: async () => crypto.createViewerState(f.hubRootKey, () => f.now),
+  });
+  // The device keeps the keys it makes, although this hub does not take them.
+  await expect(keys.setUp(organisation)).rejects.toThrow();
+  const share = async () => {
+    const [member] = await keys.members(organisation);
+    return keys.share(organisation, "voice", member?.devices ?? []);
+  };
+  const before = compareCode(crypto, f.accountRootKey);
+  await keys.confirm(organisation, account, before, "voice");
+  expect(await keys.members(organisation)).toMatchObject([
+    { code: before, confirmed: "voice", cameBackAt: null },
+  ]);
+  expect(await share()).toBe("shared");
+
+  answers[`/directory/accounts/${account}/root-key`] = afterRecovery();
+  answers[`/directory/key-standings/${id}`] = { answer: toBase64Url(f.cameBack.endedStanding) };
+  const code = compareCode(crypto, successor.verifyingKey);
+  expect(await keys.members(organisation)).toMatchObject([
+    { code, confirmed: "other_code", cameBackAt: f.now },
+  ]);
+  expect(await share()).toBe("unconfirmed");
+  // From here on the new root key decides, which did not certify the device from before.
+  await keys.confirm(organisation, account, code, "voice");
+  await expect(share()).rejects.toMatchObject({ code: "wrong_signer" });
 });
 
 /** What a viewer state verifies without saying so, and why nobody misses it. */

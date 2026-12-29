@@ -195,12 +195,25 @@ export function usePostUnder(
     if (postId === null) return;
     return readContent(
       hub,
-      ({ client, viewer, signal }) => readPost({ client, viewer, postId, signal }),
+      ({ client, viewer, signal }) =>
+        readPost({ client, viewer, postId, signal, cameBack: "shown" }),
       (shown, open, load) => setState({ shown, open, load }),
       staff.readingPasses,
     );
   }, [staff, hub, postId]);
   return state;
+}
+
+/**
+ * What everybody who reads something of an account is told for 90 days after it
+ * got a new key by email, or nothing.
+ */
+export function CameBack({ content }: { content: { readonly cameBackAt: number | null } }) {
+  const t = useText();
+  const intl = useIntl();
+  const { cameBackAt } = content;
+  if (cameBackAt === null) return null;
+  return <Text>{t("case.came_back", { date: when(intl, cameBackAt) })}</Text>;
 }
 
 /** What plays the videos and recordings of a post, or the video of a story. */
@@ -268,6 +281,7 @@ export function ReportedPost({
           </Text>
         )}
         {author !== null && <Text>{t("case.author", { author })}</Text>}
+        {post?.kind === "verified" && <CameBack content={post.post} />}
         {post === null && <Text>{t("loading")}</Text>}
         {notice !== null && (
           <Notice
@@ -550,6 +564,7 @@ export function ReportedComment({
         {shown === null && <Text>{t("loading")}</Text>}
         {shown?.kind === "text" && (
           <>
+            <CameBack content={shown.comment.comment} />
             <Quoted label={t("case.comment_text")} text={shown.comment.comment.text} />
             {shown.comment.publishedAt > 0 && (
               <Text>
@@ -606,6 +621,7 @@ export function ReportedStory({
         {shown === null && <Text>{t("loading")}</Text>}
         {shown?.kind === "story" && (
           <>
+            <CameBack content={shown.story} />
             <Text>
               {t("case.story_times", {
                 published: when(intl, shown.story.publishedAt),

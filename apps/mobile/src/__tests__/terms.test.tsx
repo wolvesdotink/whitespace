@@ -1,7 +1,13 @@
 // The terms of an accepted request: what the screen says of the words, of
 // what changed, of who signed and of which version holds.
 
-import type { CollaborationTerms, TermsPart, TermsRead, TermsVersion } from "@whitespace/crypto";
+import {
+  type CollaborationTerms,
+  type TermsPart,
+  type TermsRead,
+  type TermsVersion,
+  unixSecondsFromMillis,
+} from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { Text } from "react-native";
@@ -57,6 +63,7 @@ function version(
     terms: changes && { ...TERMS, number, ...changes },
     signatures: NOBODY,
     signers: { first: null, second: null },
+    cameBackAt: { first: null, second: null },
     ...of,
   };
 }
@@ -356,6 +363,16 @@ it("does not call a signature true that this device could not confirm", async ()
   expect(state()).toHaveTextContent(/You signed this version\./);
   expect(state()).toHaveTextContent(/Mira.* but your device cannot confirm it\. Do not rely on it/);
   expect(state()).toHaveTextContent(new RegExp(en["collaborations.terms.holdsNothing"]));
+});
+
+it("says beside a signature that its account got a new key by email, and the terms hold", async () => {
+  const cameBackAt = { first: unixSecondsFromMillis(Date.UTC(2027, 2, 3, 12)), second: null };
+  await open(hub([version(1, {}, { signatures: BOTH, cameBackAt })], { holds: 1 }));
+  expect(state()).toHaveTextContent(
+    /Mira[^.]* signed this version\.[^.]*Mira[^.]* got a new key by email on March 3, 2027\./,
+  );
+  expect(screen.getAllByText(/got a new key by email/)).toHaveLength(1);
+  expect(state()).toHaveTextContent(new RegExp(en["collaborations.terms.holds"]));
 });
 
 it("says of a deleted account what only the hub says, and not whether the terms hold", async () => {

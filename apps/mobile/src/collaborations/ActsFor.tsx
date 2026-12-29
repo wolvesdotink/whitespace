@@ -1,3 +1,4 @@
+import type { TermsSide, TermsVersion } from "@whitespace/crypto";
 import { PillButton, Text } from "@whitespace/ui";
 import { useCallback } from "react";
 import { useIntl } from "react-intl";
@@ -8,9 +9,9 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { BylineView } from "../page/Timeline";
 import { personByline } from "../people/PeopleList";
 import type { AccountApi } from "../session/controller";
-import type { PartsShown } from "./parts";
+import { type PartsShown, SIDES } from "./parts";
 import { termsHref } from "./routes";
-import { type Shown, whoOf } from "./TermsScreen";
+import { personLine, type Shown, whoOf } from "./TermsScreen";
 
 /** Says for whom a page acts, so that nobody answers or signs for the wrong side. */
 export function ActsFor({ name }: { name: string }) {
@@ -47,6 +48,46 @@ export function WithOther({ shown: { own, other, removed } }: { shown: Shown }) 
       {removed && <Text>{intl.formatMessage({ id: "collaborations.removed" })}</Text>}
     </>
   );
+}
+
+/**
+ * Says that whoever signed the terms for the side `of` got a new key by email.
+ * An organisation has no such way back, so the sentence names the person.
+ */
+export function SignerCameBack({
+  shown,
+  signed: { signers, cameBackAt },
+  of,
+}: {
+  shown: Shown;
+  signed: Pick<TermsVersion, "signers" | "cameBackAt">;
+  of: TermsSide;
+}) {
+  const intl = useIntl();
+  const at = cameBackAt[of];
+  if (at === null) return null;
+  const date = new Date(at * 1000);
+  const nameOf = whoOf(shown, intl, "collaborations.terms.nobody");
+  const side = nameOf(of) ?? isolate(shown.own ?? "");
+  if (!shown.organisations[of])
+    return (
+      <Text>{intl.formatMessage({ id: "collaborations.cameBack.side" }, { who: side, date })}</Text>
+    );
+  const byline = shown.signers.get(signers[of] ?? "") ?? { kind: "unknown" };
+  return (
+    <Text>
+      {intl.formatMessage(
+        { id: "collaborations.cameBack.signer" },
+        { person: personLine(byline, intl), organisation: side, date },
+      )}
+    </Text>
+  );
+}
+
+/** The same for both sides of the terms that hold, on every page that acts on them. */
+export function SignersCameBack({ read: { shown, signed } }: { read: PartsShown }) {
+  if (signed === null) return null;
+  return SIDES.map((of) => <SignerCameBack key={of} {...{ shown, signed, of }} />);
 }
 
 /**

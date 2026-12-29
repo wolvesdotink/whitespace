@@ -71,6 +71,12 @@ export type PartsShown = {
   readonly isUnproven: boolean;
   /** The sides whose signature of them nobody can check, because the account that signed is deleted. */
   readonly signersGone: readonly TermsSide[];
+  /**
+   * Who signed that version for each side, and the date of the signer's way back
+   * by mail while readers have to be told of it. `null` while none holds. Every
+   * page that acts on the terms draws `SignersCameBack`.
+   */
+  readonly signed: Pick<TermsVersion, "signers" | "cameBackAt"> | null;
   /** Whether the hub is open for paid work. */
   readonly isOpen: boolean;
   /** In how many days a draft is answered. */
@@ -81,7 +87,7 @@ export type PartsShown = {
   readonly partnership: PartnershipShown | null;
 };
 
-const SIDES = ["first", "second"] as const;
+export const SIDES = ["first", "second"] as const;
 const otherOf = (side: TermsSide) => (side === "first" ? "second" : "first");
 
 /** The version that stands on the hub's word for the reader's own organisation, if it is newer than what holds. */
@@ -114,7 +120,8 @@ export async function readParts(
     const { side, versions } = read.value;
     const unproven = unprovenOf(read.value);
     const holds = unproven ?? read.value.holds;
-    const { signatures, terms = null } = versions.find(({ number }) => number === holds) ?? {};
+    const held = versions.find(({ number }) => number === holds) ?? null;
+    const terms = held?.terms ?? null;
     const agreed = versions.find(({ number }) => number === stand.value.holds);
     if (agreed?.signatures.first === "gone" && agreed.signatures.second === "gone")
       return { ok: false, problem: { kind: "collaboration", code: "signers_gone" } };
@@ -168,7 +175,8 @@ export async function readParts(
         shown: read.value,
         holds,
         isUnproven: unproven !== null,
-        signersGone: SIDES.filter((of) => signatures?.[of] === "gone"),
+        signersGone: SIDES.filter((of) => held?.signatures[of] === "gone"),
+        signed: held,
         isOpen: stand.value.paid_work_open,
         answerDays: terms?.answerDays ?? 0,
         parts,

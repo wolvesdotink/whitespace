@@ -15,7 +15,7 @@ import { useLatest } from "../page/LikeControl";
 import { commentsHref } from "../people/routes";
 import type { AccountApi, Outcome } from "../session/controller";
 import { dateOf } from "../statements/sentences";
-import { SignersGone, WithOther } from "./ActsFor";
+import { SignersCameBack, SignersGone, WithOther } from "./ActsFor";
 import type { PartnershipMonth } from "./api";
 import { ObjectionOfPart } from "./ObjectionOfPart";
 import { PayerSetUp } from "./PayerSetUp";
@@ -208,6 +208,7 @@ export function PartnershipPage({
       </Text>
       <WithOther shown={shown} />
       <SignersGone {...{ read, request, organisation }} />
+      <SignersCameBack read={read} />
       <View
         ref={top}
         tabIndex={-1}

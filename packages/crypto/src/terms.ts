@@ -42,6 +42,12 @@ export interface TermsVersion {
   readonly signatures: Readonly<Record<TermsSide, TermsSignatureState>>;
   /** The account of whoever signed for each side, hex. For a person it is the side's own. */
   readonly signers: Readonly<Record<TermsSide, string | null>>;
+  /**
+   * For a side whose signature verified, the date of its signer's way back by
+   * mail as `VerifiedTermsSignature` has it, also for one from before: only the
+   * hub says when it received a signature. Show it with the signature.
+   */
+  readonly cameBackAt: Readonly<Record<TermsSide, UnixSeconds | null>>;
 }
 
 /** Where the terms of a request stand, for one of its sides. */
@@ -150,6 +156,7 @@ export async function readTermsOf(options: {
     readable.map(({ served, bytes, terms }): TermsVersion => {
       const signerOf = (of: TermsSide) =>
         served.signatures.find((one) => one.side === of)?.account ?? null;
+      const cameBackAt: Record<TermsSide, UnixSeconds | null> = { first: null, second: null };
       const stateOf = (of: TermsSide): TermsSignatureState => {
         const given = served.signatures.find((one) => one.side === of);
         if (given === undefined) return "missing";
@@ -163,15 +170,18 @@ export async function readTermsOf(options: {
             ? "gone"
             : "failed";
         try {
-          const { forItself } = viewer.verifyTerms({
+          const input = {
             signature: fromBase64(given.signature),
             standings: known,
             account: fromHex(given.account),
             terms: bytes,
             side: of,
             receivedAt: unixSeconds(given.received_at),
-          });
-          return forItself !== organisations[of] && terms !== null ? "verified" : "failed";
+          };
+          const verified = viewer.verifyTerms(input, "shown");
+          if (verified.forItself === organisations[of] || terms === null) return "failed";
+          cameBackAt[of] = verified.cameBackAt;
+          return "verified";
         } catch (error: unknown) {
           failed(given.account, error);
           return "failed";
@@ -186,6 +196,7 @@ export async function readTermsOf(options: {
         bytes,
         signatures: { first: stateOf("first"), second: stateOf("second") },
         signers: { first: signerOf("first"), second: signerOf("second") },
+        cameBackAt,
       };
     }),
   );

@@ -360,7 +360,7 @@ function MemberAccess({
   letIn: (member: KeyMember, kind: KeyKind, name: string) => Promise<boolean>;
 }) {
   const intl = useIntl();
-  const { confirmed, code, owner } = member;
+  const { confirmed, code, owner, cameBackAt } = member;
   const kind =
     !known(member) && without(member, "voice").length > 0
       ? "voice"
@@ -380,7 +380,16 @@ function MemberAccess({
         : ["voice.letDecide", "voice.letDecideConfirm", "voice.ownerSameCode"];
   return (
     <>
-      {confirmed === "other_code" && <Text>{say("voice.otherCode")}</Text>}
+      {cameBackAt !== null ? (
+        <Text>
+          {intl.formatMessage(
+            { id: "voice.cameBack" },
+            { name, date: new Date(cameBackAt * 1000) },
+          )}
+        </Text>
+      ) : (
+        confirmed === "other_code" && <Text>{say("voice.otherCode")}</Text>
+      )}
       {confirming ? (
         <Confirm
           question={say(question)}

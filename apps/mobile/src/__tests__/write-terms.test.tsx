@@ -53,6 +53,7 @@ const version = (
     terms,
     signatures: { first: "missing", second: "missing" },
     signers: { first: null, second: null },
+    cameBackAt: { first: null, second: null },
     ...of,
   };
 };

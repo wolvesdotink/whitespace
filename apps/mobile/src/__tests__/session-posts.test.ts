@@ -177,7 +177,7 @@ describe("posts of other accounts", () => {
     expect(await api.readCameBack(AUTHOR)).toBe(CAME_BACK.at);
   });
 
-  it("leave the drafts of an author who came back by mail unverified", async () => {
+  it("carry that day on a draft too, which the author sends for a request to work together", async () => {
     const { hub, api } = await signedIn();
     hub.rootKeys.set(AUTHOR, SUCCESSOR_STATEMENT);
     hub.rootKeyChanges.set(AUTHOR, [CAME_BACK.change]);
@@ -194,7 +194,7 @@ describe("posts of other accounts", () => {
     const read = { request: "1f".repeat(16), draft: draft ?? "", author: AUTHOR };
     expect(await api.collaborations.of(null).readDraft(read)).toMatchObject({
       ok: true,
-      value: { kind: "unverified" },
+      value: { kind: "text", cameBackAt: CAME_BACK.at },
     });
   });
 

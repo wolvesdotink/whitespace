@@ -23,7 +23,7 @@ import { ReportPageLink } from "../report/ReportLink";
 import type { AccountApi, Outcome } from "../session/controller";
 import { type Byline, bylinesOf, type Person, storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
-import { ActsFor } from "./ActsFor";
+import { ActsFor, SignerCameBack } from "./ActsFor";
 import type { TermsInput } from "./api";
 import { PayerSetUp } from "./PayerSetUp";
 import { unprovenOf } from "./parts";
@@ -319,7 +319,7 @@ export function whoOf({ side, other }: Shown, intl: IntlShape, nobody: MessageId
 const organisationLine = (name: string, intl: IntlShape) =>
   intl.formatMessage({ id: "collaborations.terms.organisation" }, { name: isolate(name) });
 
-function personLine(byline: Byline, intl: IntlShape): string {
+export function personLine(byline: Byline, intl: IntlShape): string {
   if (byline.kind !== "profile") return intl.formatMessage({ id: "people.noProfile" });
   // With the handle, which is nobody else's, also if somebody calls themselves "you".
   const values = {
@@ -482,8 +482,8 @@ const SIGNED = {
 } as const satisfies Record<string, Record<TermsSignatureState, MessageId>>;
 
 function Signatures({
-  version: { signatures, signers },
-  shown: { side, own, organisations, signers: named },
+  version,
+  shown,
   who,
   reader,
 }: {
@@ -494,6 +494,8 @@ function Signatures({
   reader: string;
 }) {
   const intl = useIntl();
+  const { signatures, signers } = version;
+  const { side, own, organisations, signers: named } = shown;
   return [side, otherSide(side)].map((of) => {
     const name = of === side && own !== null ? organisationLine(own, intl) : who(of);
     const state = signatures[of];
@@ -517,6 +519,7 @@ function Signatures({
                 )}
           </Text>
         )}
+        <SignerCameBack {...{ shown, of }} signed={version} />
       </Fragment>
     );
   });

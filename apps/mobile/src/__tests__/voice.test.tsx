@@ -1,7 +1,12 @@
 // Who may post as an organisation: what the page passes on, to whom, and
 // after which question.
 
-import type { KeyDevice, KeyKind, KeyMember } from "@whitespace/crypto";
+import {
+  type KeyDevice,
+  type KeyKind,
+  type KeyMember,
+  unixSecondsFromMillis,
+} from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import type { ComponentType } from "react";
@@ -72,6 +77,7 @@ const mira = (more: Partial<KeyMember>): KeyMember => ({
   owner: false,
   code: CODE,
   confirmed: "no",
+  cameBackAt: null,
   devices: [device(MIRA, "d", [])],
   ...more,
 });
@@ -295,6 +301,17 @@ it("lets a member in only after the person compared the code", async () => {
   ]);
   expect(calls.share).toHaveBeenLastCalledWith(ID, "voice", member.devices);
   expect(screen.queryByRole("button", { name: words("voice.letIn", MIRA_SAID) })).toBeNull();
+});
+
+it("says of a member with a new key by email since when, before the code is compared again", async () => {
+  // 3 March 2027, at noon.
+  const cameBackAt = unixSecondsFromMillis(Date.UTC(2027, 2, 3, 12));
+  await open("admin", holding(VOICE), [mira({ confirmed: "other_code", cameBackAt })]);
+  const said = `${MIRA_SAID} got a new key by email on March 3, 2027, and with it another code.`;
+  expect(await screen.findByText(said, { exact: false })).toHaveTextContent(/compare the new code/);
+  expect(screen.queryByText(words("voice.otherCode", MIRA_SAID))).toBeNull();
+  await press(words("voice.letIn", MIRA_SAID));
+  expect(await screen.findByText(words("voice.letInConfirm", MIRA_SAID))).toBeOnTheScreen();
 });
 
 it("names a further device of a member it knows before it lets that one in", async () => {

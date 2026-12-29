@@ -21,6 +21,7 @@ import {
   readCameBack,
   readPost,
   readPostComments,
+  StaffClient,
   sendComment,
   systemClock,
   toBase64Url,
@@ -172,6 +173,49 @@ async function marks(viewer: ViewerState, account: string, ids: readonly string[
   return [...found, ...stories.stories.map(({ story }) => story.cameBackAt)];
 }
 
+/** The marks that staff get with the same post, its comment and its author's one story, each with a viewer of `viewerOf`. */
+async function staffMarks(viewerOf: () => ViewerState, author: string, postId: string) {
+  const directory = createApiClient({ baseUrl: hub.url });
+  const read = async (path: string) => (await fetch(hub.url + path)).json();
+  const post = await read(`/posts/${postId}`);
+  const { comments, directory: writers } = await read(`/comments/by-post/${postId}`);
+  const { stories, directory: tellers } = await read(`/stories/by-account/${author}`);
+  // The hub keeps no case here. Each part of one is what the public read of it says.
+  const [comment, story] = [comments[0], stories[0]];
+  const parts: Record<string, object> = {
+    post: { ...post, record: post.publication },
+    comment: { ...comment, directory: writers },
+    story: { ...story, record: story.publication, directory: tellers },
+  };
+  const staff = new StaffClient({
+    baseUrl: "https://hub.test",
+    signer: crypto
+      .generateStaffKey()
+      .staffSigner({ hubRootKey: hub.rootKey, staffId: "0e".repeat(16) }),
+    fetch: async (url) => {
+      const part = /cases\/[0-9a-f]+\/(\w+)$/.exec(url)?.[1] ?? "";
+      return Response.json(part === "" ? post : { state: "shown", delisted: [], ...parts[part] });
+    },
+  });
+  const reads = () => ({
+    ...{ caseId: "9a".repeat(16), postId, author, directory },
+    viewer: viewerOf(),
+  });
+  const { comment_id: commentId } = comment;
+  const [candidate, one, said, told] = await Promise.all([
+    staff.candidate(reads()),
+    staff.casePost(reads()),
+    staff.caseComment({ ...reads(), commentId, writer: author }),
+    staff.caseStory({ ...reads(), storyId: story.story_id }),
+  ]);
+  return [
+    candidate.read.kind === "verified" && candidate.read.post.cameBackAt,
+    one.read.kind === "verified" && one.read.post.cameBackAt,
+    said.ok && said.comment?.comment.cameBackAt,
+    told.ok && told.story?.cameBackAt,
+  ];
+}
+
 test("what somebody published before and after they came back by mail reads with the mark, and nobody writes to their new device", async () => {
   const store = new MemorySecretStore();
   const old = await newAccount(crypto, hub, store);
@@ -193,9 +237,13 @@ test("what somebody published before and after they came back by mail reads with
       const all = await marks(viewer, account, [before, after]);
       expect(all).toEqual(Array(6).fill(signedAt));
     }
+    expect(await staffMarks(() => viewer, account, after)).toEqual(Array(4).fill(signedAt));
     expect(await readCameBack(client, viewer, account)).toBe(signedAt);
     expect(await readPost({ client, viewer, postId: after })).toMatchObject({ kind: "unverified" });
   }
+  // A case is often the first that staff read of an account.
+  const fresh = () => crypto.createViewerState(hub.rootKey);
+  expect(await staffMarks(fresh, account, after)).toEqual(Array(4).fill(signedAt));
 
   // The new device can be reached, so only its root key keeps the others away.
   const open = async ({ session, client }: Account, viewer: ViewerState) =>

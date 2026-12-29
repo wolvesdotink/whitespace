@@ -18,7 +18,7 @@ jest.mock("react-native-svg", () => ({}));
 jest.mock("expo-font", () => ({ useFonts: () => [true], isLoaded: () => true }));
 
 const PAYER = "0b".repeat(16);
-const LABELLED = { paidPartnership: true };
+const LABELLED = { paidPartnership: true, cameBackAt: null };
 const post = { blocks: [], ...LABELLED } as unknown as VerifiedPost;
 const read: PostRead = { kind: "verified", post, delisted: [] };
 const story = {

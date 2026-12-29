@@ -14,7 +14,7 @@ import { type AccountApi, constructText } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
-import { ActsFor } from "./ActsFor";
+import { ActsFor, SignersCameBack } from "./ActsFor";
 import { Said } from "./ObjectionOfPart";
 import { monthName } from "./PartnershipPage";
 import {
@@ -157,6 +157,7 @@ export function ObjectionScreen({ api, request, part: key, organisation }: Props
         {title}
       </Text>
       {shown.own !== null && <ActsFor name={shown.own} />}
+      <SignersCameBack read={now} />
       <Panel>
         {"month" in part ? (
           <Text variant="label">{monthName(intl, part.month)}</Text>

@@ -11,7 +11,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import { dateOf } from "../statements/sentences";
-import { SignersGone, WithOther } from "./ActsFor";
+import { SignersCameBack, SignersGone, WithOther } from "./ActsFor";
 import type { PartDraft } from "./api";
 import { FiguresOfPart } from "./FiguresOfPart";
 import { isPayable, MoneyOfPart } from "./MoneyOfPart";
@@ -92,6 +92,7 @@ export function PartsScreen({
         <>
           <WithOther shown={read.shown} />
           <SignersGone {...{ read, request, organisation }} />
+          <SignersCameBack read={read} />
           {read.holds === null && (
             <Text>{intl.formatMessage({ id: "collaborations.terms.holdsNothing" })}</Text>
           )}

@@ -415,6 +415,7 @@
   "case.decided": "Entschieden {decided} von Staff-ID {staff}.",
   "case.post": "Der gemeldete Beitrag",
   "case.author": "{author, select, none {Das verfassende Konto wurde gelöscht.} other {Verfassendes Konto: {author}}}",
+  "case.came_back": "Dieses Konto hat am {date} per E-Mail einen neuen Schlüssel bekommen. Whitespace kann nicht beweisen, dass es dieselbe Person ist.",
   "case.advertising": "{marked, select, true {{kind, select, story {Diese Story} other {Dieser Beitrag}} ist als Werbung gekennzeichnet: Alle lesen „Anzeige“ daran.} other {{kind, select, story {Diese Story} other {Dieser Beitrag}} ist nicht als Werbung gekennzeichnet: Die Kennzeichnung „Anzeige“ fehlt.}}",
   "case.paid_by": "Die Organisation {organisation} hat über Whitespace für {kind, select, story {diese Story} other {diesen Beitrag}} bezahlt. Solange ihre Seite öffentlich ist, lesen angemeldete Leute ihren Namen in der Kennzeichnung.",
   "case.has_mark": "Alle lesen außerdem daneben, dass Whitespace es für Werbung hält.",

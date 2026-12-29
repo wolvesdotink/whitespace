@@ -125,3 +125,13 @@ it("no screen shows what an account signed and leaves the line out", () => {
     });
   expect(found.sort()).toEqual(Object.keys(WITHOUT).sort());
 });
+
+it("no page acts on the terms of a collaboration and leaves out that a signer got a new key", () => {
+  const folder = join(__dirname, "../collaborations");
+  const pages = readdirSync(folder)
+    .filter((file) => file.endsWith(".tsx"))
+    .map((file) => readFileSync(join(folder, file), "utf8"))
+    .filter((text) => /\breadParts\(api\b/.test(text));
+  expect(pages.length).toBeGreaterThan(0);
+  for (const page of pages) expect(page).toContain("<SignersCameBack");
+});

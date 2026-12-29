@@ -13,7 +13,7 @@ import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 import { mentionOf } from "../stories/MentionField";
 import { StoryWriter } from "../stories/StoryWriter";
-import { ActsFor } from "./ActsFor";
+import { ActsFor, SignersCameBack } from "./ActsFor";
 import { isApproved, isLate, type PartsShown, partKey, readParts } from "./parts";
 import { partsPath } from "./routes";
 import { whoOf } from "./TermsScreen";
@@ -159,6 +159,7 @@ function Writer({
   const about = part !== undefined && (
     <>
       {shown.own !== null && <ActsFor name={shown.own} />}
+      <SignersCameBack read={read} />
       <View testID="draft-part" style={{ gap: theme.space.md }}>
         <PartWords {...{ part, payment, who }} />
       </View>
