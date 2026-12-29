@@ -475,7 +475,7 @@ async fn a_new_root_key_and_the_end_of_the_account_end_it(pool: PgPool) {
     gone.assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
 
     // The mail about the new root key says enough.
-    let expected = ["Deine Wörter zur Wiederherstellung wurden ersetzt"];
+    let expected = ["Dein Konto hat einen neuen Schlüssel"];
     assert_eq!(subjects(&post.deliver().await), expected);
 
     let other = post.hub.create_account().await;

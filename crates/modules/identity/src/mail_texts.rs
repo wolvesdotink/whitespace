@@ -196,10 +196,11 @@ fn english(message: Message<'_>) -> (&'static str, String) {
             ),
         ),
         Message::NewRootKey(when) => (
-            "Your recovery words were replaced",
+            "Your account has a new key",
             format!(
-                "The recovery words of a Whitespace account with this address were replaced on \
-                 {}. The old words no longer open the account.\n\n\
+                "A Whitespace account with this address got a new key on {}. Of what opened the \
+                 account before, only the passkeys and key files that were chosen then still do. \
+                 Devices that were not chosen are signed out.\n\n\
                  If this was you, do nothing.\n\n\
                  If it was not you, open Whitespace on a device you used before and look at the \
                  devices of your account.\n",
@@ -416,10 +417,12 @@ fn german(message: Message<'_>) -> (&'static str, String) {
             ),
         ),
         Message::NewRootKey(when) => (
-            "Deine Wörter zur Wiederherstellung wurden ersetzt",
+            "Dein Konto hat einen neuen Schlüssel",
             format!(
-                "Die Wörter zur Wiederherstellung eines Whitespace-Kontos mit dieser Adresse \
-                 wurden am {} ersetzt. Die alten Wörter öffnen das Konto nicht mehr.\n\n\
+                "Ein Whitespace-Konto mit dieser Adresse hat am {} einen neuen Schlüssel bekommen. \
+                 Von dem, was das Konto bisher geöffnet hat, öffnen es nur noch die Passkeys und \
+                 Schlüsseldateien, die dabei ausgewählt wurden. Geräte, die nicht ausgewählt \
+                 wurden, sind abgemeldet.\n\n\
                  Wenn du das warst, musst du nichts tun.\n\n\
                  Wenn nicht, öffne Whitespace auf einem Gerät, das du schon länger nutzt, und \
                  sieh dir die Geräte deines Kontos an.\n",
@@ -653,8 +656,9 @@ mod tests {
             }
             for (subject, text) in texts {
                 assert!(subjects.insert(subject), "{subject} twice");
-                for link in ["http", "www.", "://", "  "] {
-                    assert!(!text.contains(link), "{text}");
+                // A passkey or a key file opens an account without the 24 words.
+                for not in ["http", "www.", "://", "  ", " words", "Wörter"] {
+                    assert!(!text.contains(not), "{text}");
                 }
             }
         }

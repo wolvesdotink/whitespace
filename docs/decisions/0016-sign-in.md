@@ -282,6 +282,18 @@ The settings can switch the way back off, with a touch, on a device that is not 
 | Organisation's main key and its shares | On owners' devices, sealed to their device keys | Unchanged, also for an owner who lost every device: see "Losing a device". The code to compare (identity section 20.5) comes from the person's root key, so after the way back it is another one and others compare again |
 | Staff keys in the admin app | No words: a key in the browser, enrolled by an owner | Unchanged. A lost one is enrolled anew. The PRF could seal it one day, in a record of its own |
 
+**What only the words could still do on 29 December 2026** [code], read at `d48f3399aa`. Step 9 needs an answer to each:
+
+- **Keep an account that was made without passkeys.** The app leads such a sign-up straight to the words. It hides the key file as long as the device holds the root secret and nothing else opens the account. Whether a sign-up may offer one is open: the owner's answer below is "only in the settings".
+- **Remove the last opener.** The app asks for the words, because another opener is not there and nothing puts the root secret back on the device.
+- **Sign in again on a device that signed out with the only copy of the root secret.** The device keeps the secret, and can only show it as words.
+- **Make a new root key with a secret that the device holds itself.** The app hands it to the core as words.
+- **Leave the only passkey behind.** New words take its place, and it signs once more. Without them another opener has to be there first. A password manager keeps one passkey for each account, so that one lies in another manager, on a security key or in a key file.
+- **Win the account back on a paused device.** Whoever took the only passkey signs in with it and pauses the other devices at once. A paused device may still make a new root key, but add no opener first. With new words it leaves the taken passkey behind.
+- **Act on a device that is signed in when every opener is gone,** for example deleted in the password manager. The page of the way back opens only on a device without an account.
+- **Block a device, bring messages back and seal the backups anew on a device that holds the root secret itself.** These pages never use that secret. Without an opener they ask for the words.
+- **Open the root secret without the hub.** The words are the secret itself. An opener opens a copy that only the hub hands out.
+
 ## 6. Thieves, before and after
 
 | Who | Today | Afterwards | |
@@ -356,10 +368,10 @@ Nobody has an account. So there is no second path and no migration. 119 files na
 | Goes | In its place |
 |---|---|
 | `crates/ws-ffi/src/phrase.rs`, `third_party/bip39`, its licence notice, the functions in `ws-native` | Openers, key shares of kind 3 |
-| `packages/crypto/src/phrase.ts`, `backupPhrase.ts` | `openers.ts`, `passkey.ts` |
-| `onboarding/KeepPhrase`, `PhraseField`, `SignIn`, `heldWords`, `devices/ReplaceWords` and their pages | The screens of sections 1 to 4 |
+| Of `packages/crypto/src/phrase.ts` and `backupPhrase.ts` the parts with words, about a quarter | `openers.ts`, `passkey.ts`. The rest stays under other names: the change of the root key, blocking a device, the list of devices and sealing the backups anew |
+| `onboarding/KeepPhrase`, `PhraseField`, `SignIn`, `heldWords` and their pages, and of `devices/ReplaceWords` the parts with paper | The screens of sections 1 to 4. The page for a new root key by a passkey or a key file stays |
+| `POST /identity/account-lookups`, which only the words use | Nothing |
 | About 100 sentences about the words in each language | Fewer new ones. No "PRF", "WebAuthn" or "root key" in any of them |
-| The mail about a new root key in `mail_texts.rs` of the identity module, which names the recovery words | The same news without them |
 | Phone flows `sign-up`, `sign-in` and the steps that type words | The same with the double, and later sign-in by approval |
 | Part 4 and question 4 of `docs/crypto-review.md` | Openers and the way back. This is the part to review most carefully |
 
@@ -382,17 +394,19 @@ Two authors: **C** for core and hub, **S** for the screens and native code. Each
 | 10 | C | Consent and recovery in protocol and directory | 600 | 1 |
 | 7 | C | Hub: mail sender, queue, address with codes, limits and the consent | 750 | 4, 10 |
 | 8 | S | Address, in three parts. First the core, where the consent goes into the root key change of step 6. Then the page in the settings with its texts. Then the question after the sign-up and the notice after a change of the root key. Until step 12 the app signs for notices only | 1,230 | 6, 7 |
-| 9 | S | **The words go,** with core, screens, texts and flows. Identity 6 anew. Not before a passkey has opened an account on a real iPhone and a real Android phone | 200, minus 3,000 | 3, 6, 6a, 8, 15b |
+| 9 | S | **The words go,** with core, screens, texts and flows. Identity 6 anew. Not before a passkey has opened an account on a real iPhone and a real Android phone | 200, minus 3,000 | 3, 6, 6a, 8, 12, 15b |
 | 11 | C | Hub: the 14 days. 11a: beginning, stopping, the notices. 11b: finishing. It takes the certificate of the new device in the same transaction as the recovery, or an account could stand without a device and never come back again | 650 | 7 |
-| 12 | S | First the page behind the link of the mails. Then the way back, the mark on the profile and in short beside each post, comment and story, the question in conversations and on the page of an organisation's members, where a member who came back gets no key before a yes. What an old device of the account says after a way back. The switch for the way back, on for a new address and off only once an opener has opened its copy. Whoever gave an address before is asked once. The page of the address says what it is for, and before somebody removes one that opens the way back, that this goes too. The last passkey may go in exchange for an address with the way back on | 850 | 9, 11 |
+| 12 | S | First the page behind the link of the mails. Then the way back, the mark on the profile and in short beside each post, comment and story, the question in conversations and on the page of an organisation's members, where a member who came back gets no key before a yes. What an old device of the account says after a way back. The switch for the way back, on for a new address and off only once an opener has opened its copy. Whoever gave an address before is asked once. The page of the address says what it is for, and before somebody removes one that opens the way back, that this goes too. The last passkey may go in exchange for an address with the way back on | 850 | 8, 11 |
 | 13 | C | Approval: box at the hub, core, decoder for QR codes | 650 | 1 |
-| 14 | S | Approval: screens on both sides, the opener request and its question | 600 | 9, 13 |
+| 14 | S | Approval: screens on both sides, the opener request and its question | 600 | 6, 13 |
 | 15 | S | Key file, as identity section 21.9 defines it: settings, sign-in and each question that blocks, deletes, adds or removes | 300 | 6 |
 | 15b | S | The key file on the page for a new root key, beside the passkey. Without it somebody whose only way in is a key file could never replace a stolen key | 50 | 15 |
 | 16 | C | Plan, crypto review, 0009, texts for law, stores and operation | texts | 12, 14, 15 |
 | 17 | S | The page "Keep your key off your phone", see below. Before the opening | 250 | 15b |
 
-Side by side: 1 with 2 and 3, 4 with 3, 10 and 7 with 5 to 6a, 11 with 8 and 9, 13 with 12. Nobody may sign up in public before step 12: until then, somebody without a passkey has an address that does not bring them back.
+Side by side: 1 with 2 and 3, 4 with 3, 10 and 7 with 5 to 6a, 11 with 8, 13 with 12. Nobody may sign up in public before step 12: until then, somebody without a passkey has an address that does not bring them back.
+
+**Why step 9 waits for step 12.** Without the words, a person without a passkey has an address, and it brings them back only once the way back is there. Until 29 December 2026 the table had it the other way round. Rejected: step 9 first. A sign-up could then end with an account that only one device opens.
 
 **Why the switch and the exchange wait for step 12.** While the way back does not exist, a switch for it would promise something that is not there, and somebody who gave their last passkey away for an address would have no way in at all. For the exchange the device also has to take the root key back into its record, because the hub then has no opener that holds it. Rejected: to sign for the way back from step 8 on and to say so later. The statement would then allow something that the person never read about.
 
