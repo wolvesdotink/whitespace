@@ -24,8 +24,9 @@ import {
 import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 import {
   type Opener,
+  type OpenerEntry,
   type PhraseFault,
-  type RootKey,
+  RootKey,
   type Session,
   systemClock,
   type UnixSeconds,
@@ -51,6 +52,7 @@ import {
   type OwnOpeners,
   openerOf,
   openOwn,
+  type PasskeyToAdd,
   verifiedOpeners,
 } from "./openers.ts";
 import { directory, learn, type Own, signedIn, signing, storedViewer } from "./own.ts";
@@ -94,16 +96,24 @@ export type PreparationResult =
     };
 
 export interface ReplaceRootKeyOptions extends CreateAccountOptions {
-  /** What opens the root key that goes. */
-  readonly from: KeyFrom;
+  /** What opens the root key that goes, or that key itself where the device holds it. The call disposes it. */
+  readonly from: KeyFrom | RootKey;
   /**
    * The phrase that takes over: of a new `RootKey`, once the person
    * confirmed that they wrote it down. While the record is `replacing`, the
    * same one again, typed from their paper. `null` for a root key that nobody
-   * sees: then `from` is a passkey or a key file, one of those that stay, and
-   * it shows that it opens the new root key before anything is stored or sent.
+   * sees: then `add`, or without it `from`, is a passkey or a key file that
+   * opens the new root key before anything is stored or sent.
    */
   readonly newPhrase: string | null;
+  /**
+   * A new passkey or key file that comes with a root key that nobody sees. It
+   * is the way to an opener for a device that is paused, whose lists the hub
+   * refuses, and with it `from` need not stay. The secret is the one of
+   * `Passkeys.open` or `openKeyFile`: what came with the creation of a passkey
+   * shows nothing. The call wipes it.
+   */
+  readonly add?: PasskeyToAdd;
   /**
    * The other devices that stay signed in, as `prepareReplacement` gave them
    * and the person saw them. Every other device ends.
@@ -159,10 +169,14 @@ export type ReplaceRootKeyResult =
   | ReplacementResult
   | NotReady
   | Exclude<NotOwn, { readonly step: "read" | "unverified" | "not_signed_in" }>
-  /** The passkey is not one of those that stay, so nothing shows that one of them opens the account. */
+  /** The passkey is not one of those that stay, and none is new, so nothing shows that one of them opens the account. */
   | { readonly ok: false; readonly step: "opener_ends" }
-  /** The change that waits is not sealed to this passkey, which another one it named still opens. */
+  /** What `add` holds is on the list already, so it is nothing new: whoever took it has the new root key too. */
+  | { readonly ok: false; readonly step: "opener_known" }
+  /** The change that waits is not sealed to `add`, or without it to `from`. Only what it is sealed to goes on. */
   | { readonly ok: false; readonly step: "not_chosen" }
+  /** The change that waits brings a new opener, and this call has no `add`. That one would be lost unseen. */
+  | { readonly ok: false; readonly step: "opener_left_out" }
   /** The text is no recovery phrase. */
   | {
       readonly ok: false;
@@ -325,6 +339,9 @@ const replacementsOf = (
  *
  * # Throws
  *
+ * `CryptoError` if `add` cannot open the new root key or comes with a new
+ * phrase. Nothing was stored.
+ *
  * `AccountRecordChangedError` if another tab replaced the phrase, stored a
  * change to another new phrase or signed this one later. Nothing was sent.
  */
@@ -332,15 +349,28 @@ export async function replaceRootKey(
   crypto: WhitespaceCrypto,
   options: ReplaceRootKeyOptions,
 ): Promise<ReplaceRootKeyResult> {
-  // The caller's secret goes at once, whatever becomes of the change.
-  const opener = typeof options.from === "string" ? null : openerOf(crypto, options.from.secret);
-  const keys: RootKey[] = [];
+  const { from, add } = options;
+  const keys = from instanceof RootKey ? [from] : [];
+  const openers: Openers = { from: null, add: null };
   try {
-    return await signedIn(crypto, options, (own) => replace(crypto, options, own, opener, keys));
+    // The caller's secrets go at once, whatever becomes of the change.
+    if (typeof from !== "string" && !(from instanceof RootKey)) {
+      openers.from = openerOf(crypto, from.secret);
+    }
+    if (add !== undefined) openers.add = openerOf(crypto, add.passkey.secret);
+    return await signedIn(crypto, options, (own) => replace(crypto, options, own, openers, keys));
   } finally {
-    opener?.dispose();
+    add?.passkey.secret.fill(0);
+    openers.from?.dispose();
+    openers.add?.dispose();
     for (const key of keys) key.dispose();
   }
+}
+
+/** The one that opens the old root key, and the new one that comes with the change. */
+interface Openers {
+  from: Opener | null;
+  add: Opener | null;
 }
 
 /** `keys` takes the root keys that it opens, which its caller disposes. */
@@ -348,7 +378,7 @@ async function replace(
   crypto: WhitespaceCrypto,
   options: ReplaceRootKeyOptions,
   own: Own,
-  opener: Opener | null,
+  openers: Openers,
   keys: RootKey[],
 ): Promise<ReplaceRootKeyResult> {
   const ready = await prepare(crypto, options, own);
@@ -362,7 +392,7 @@ async function replace(
     const backups = await reseal(crypto, options, own.session, [null, typed.rootKey]);
     return { ok: true, ...became, backups };
   }
-  const signed = await sign(crypto, options, own, ready, opener, keys);
+  const signed = await sign(crypto, options, own, ready, openers, keys);
   if ("ok" in signed) return signed;
   await storeChange(crypto, options, own, signed);
   let result = await submit(crypto, options, own, signed);
@@ -681,8 +711,8 @@ async function bothKeys(
   crypto: WhitespaceCrypto,
   { from, newPhrase, ...options }: ReplaceRootKeyOptions,
   own: Own,
-  { seen }: Ready,
-  opener: Opener | null,
+  { seen, openers: listed }: Ready,
+  openers: Openers,
   keys: RootKey[],
 ): Promise<readonly [RootKey, RootKey] | NotSigned> {
   const read = (which: "old" | "new", phrase: string): RootKey | NotSigned => {
@@ -695,12 +725,17 @@ async function bothKeys(
     return right ? reading.rootKey : { ok: false, step: "other_root_key", which };
   };
   let old: RootKey;
-  if (typeof from === "string" || opener === null) {
+  if (from instanceof RootKey) {
+    if (!sameBytes(from.verifyingKey, seen.current)) {
+      return { ok: false, step: "other_root_key", which: "old" };
+    }
+    old = from;
+  } else if (typeof from === "string" || openers.from === null) {
     const typed = read("old", typeof from === "string" ? from : "");
     if ("ok" in typed) return typed;
     old = typed;
   } else {
-    const opened = await openOwn(crypto, { ...options, passkey: from }, own, opener);
+    const opened = await openOwn(crypto, { ...options, passkey: from }, own, openers.from);
     if ("step" in opened) return opened;
     keys.push(opened.rootKey);
     old = opened.rootKey;
@@ -709,12 +744,19 @@ async function bothKeys(
     const typed = read("new", newPhrase);
     return "ok" in typed ? typed : [old, typed];
   }
-  if (opener === null) throw new CryptoError("invalid_input");
   // Whichever of two changes the hub records, the same new root key holds.
+  // So what the person holds afterwards has to be sealed in both of them.
+  const stored = own.replacement;
+  const opened = stored?.openers?.opened;
+  const isListed = listed.openers.some(({ id }) => toHex(id) === opened);
+  if (openers.add === null && opened !== undefined && !isListed) {
+    return { ok: false, step: "opener_left_out" };
+  }
+  const by = openers.add ?? openers.from;
   const fresh =
-    own.replacement === null
+    stored === null
       ? crypto.generateRootKey()
-      : sealedIn(own.replacement.openers, own.session.account, opener);
+      : by && sealedIn(stored.openers, own.session.account, by);
   if (fresh === null) return { ok: false, step: "not_chosen" };
   keys.push(fresh);
   return [old, fresh];
@@ -742,17 +784,30 @@ async function sign(
   options: ReplaceRootKeyOptions,
   own: Own,
   ready: Ready,
-  opener: Opener | null,
+  openers: Openers,
   keys: RootKey[],
 ): Promise<StoredReplacement | NotSigned> {
   const { seen, devices } = ready;
   const stays = new Set(options.keepOpeners);
   const known = ready.openers.openers.filter(({ id }) => stays.has(toHex(id)));
   if (known.length !== stays.size) return { ok: false, step: "list_mismatch" };
-  if (options.newPhrase === null && !(opener && stays.has(toHex(opener.id)))) {
-    return { ok: false, step: "opener_ends" };
+  // No device stores a new root key that nobody sees, so one of its openers has to open it first.
+  let proves: Opener | null = null;
+  if (options.newPhrase === null) {
+    proves = openers.add ?? openers.from;
+    const stay = openers.add !== null || (proves && stays.has(toHex(proves.id)));
+    if (!proves || !stay) return { ok: false, step: "opener_ends" };
+  } else if (openers.add !== null) throw new CryptoError("invalid_input");
+  // Another tab can have put another account here while the sheet was open.
+  const { add } = options;
+  const given = openers.add && toHex(openers.add.id);
+  if (ready.openers.openers.some(({ id }) => toHex(id) === given)) {
+    return { ok: false, step: "opener_known" };
   }
-  const both = await bothKeys(crypto, options, own, ready, opener, keys);
+  if (add && !sameBytes(add.passkey.account, own.session.account)) {
+    return { ok: false, step: "not_signed_in" };
+  }
+  const both = await bothKeys(crypto, options, own, ready, openers, keys);
   if ("ok" in both) return both;
   const [rootKey, newRootKey] = both;
 
@@ -817,11 +872,13 @@ async function sign(
     backupKeys.dispose();
   }
   const { list } = ready.openers;
-  const openers = list && sealedTo(crypto, options, own, list, newRootKey, signedAt);
-  if (openers && "ok" in openers) return openers;
-  // No device stores the new root key, so a passkey has to open it first.
-  if (options.newPhrase === null) {
-    const copy = opener && openers && sealedIn(openers, own.session.account, opener);
+  const sealed =
+    list === null && openers.add === null
+      ? null
+      : sealedTo(crypto, options, own, list, newRootKey, openers.add, signedAt);
+  if (sealed && "ok" in sealed) return sealed;
+  if (proves !== null) {
+    const copy = sealed && sealedIn(sealed, own.session.account, proves);
     if (!copy) throw new CryptoError("unexpected");
     copy.dispose();
   }
@@ -831,34 +888,48 @@ async function sign(
     signed_at: signedAt,
     backup: { statement, recipient: keyHash(crypto, newRootKey.backupKey) },
     earlier_backups: toBase64Url(earlierBackups),
-    ...(openers && { openers }),
+    ...(sealed && { openers: { ...sealed, ...(proves && { opened: toHex(proves.id) }) } }),
     ...(options.newPhrase === null && { only_openers: true }),
     ...address,
   };
 }
 
-/** The first list of openers of the new root key, with a copy of it for each that stays. */
+/** The first list of openers of the new root key, with a copy of it for each that stays and for `added`, the one of `options.add`. */
 function sealedTo(
   crypto: WhitespaceCrypto,
   options: ReplaceRootKeyOptions,
   own: Own,
-  list: string,
+  list: string | null,
   newRootKey: RootKey,
+  added: Opener | null,
   signedAt: UnixSeconds,
 ): NonNullable<StoredReplacement["openers"]> | NotVerified {
   const before = verifiedOpeners(crypto, options, own, list);
   if ("ok" in before) return before;
+  const { add: named } = options;
+  let add: OpenerEntry | null = null;
   try {
+    if (added !== null && named !== undefined) {
+      add = added.entry({
+        account: own.session.account,
+        hubRootKey: options.hubRootKey,
+        rootKey: newRootKey.verifyingKey,
+        credentialId: named.passkey.id,
+        name: named.name,
+        madeAt: signedAt,
+      });
+    }
     const keep = before.openers
       .map(({ id }) => id)
       .filter((id) => options.keepOpeners.includes(toHex(id)));
-    const { envelope, shares } = newRootKey.signOpeners({ before, keep, add: null, signedAt });
+    const { envelope, shares } = newRootKey.signOpeners({ before, keep, add, signedAt });
     return {
       list: toBase64Url(envelope),
       shares: shares.map(({ share }) => toBase64Url(share)),
       root_key: toBase64Url(newRootKey.verifyingKey),
     };
   } finally {
+    add?.dispose();
     before.dispose();
   }
 }
@@ -906,6 +977,7 @@ async function submit(
       body: {
         change,
         ...(openers && { openers: { openers: openers.list, shares: [...openers.shares] } }),
+        ...(openers?.opened !== undefined && { opened: openers.opened }),
         // With the change, so that the other devices back up again at once.
         backup_key: backup.statement,
         earlier_backups,

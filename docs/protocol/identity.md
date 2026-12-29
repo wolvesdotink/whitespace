@@ -328,12 +328,20 @@ If the hub refuses the change, for example with `revoked` because a device to ke
 **By an opener.** Where the account has openers (section 21), one of them can take the place of both phrases:
 
 - Step 1 also reads and verifies the list of openers. Step 3 shows each with its name and day, and none is selected. The device seals the new root secret to those that the person selects, and signs the first list of the new root key (section 21.6). So does a change to a new phrase.
-- In step 2 the person uses an opener. It MUST be one that stays.
-- Step 4 shows nothing, and step 5 asks nobody whose the new root key is. Before the write, the opener MUST open its copy of the new root secret, and that MUST be the new root key. The record then holds the envelope, the statement, the list and the sealed copies, and no secret. The change, the statement, the list and the copies go to the hub in one request (section 9.6).
-- After a refusal the person uses an opener that the stored change kept. It gives the old root secret through the hub's list, and the new one through the stored copy.
+- In step 2 the person uses an opener, or the device takes the root key that it holds.
+- The change can bring a new opener, made for the new root key. The device MUST refuse one whose id is on the list already: a password manager can hand out the passkey that somebody took. Without a new one, the opener of step 2 MUST be one that stays.
+- Step 4 shows nothing, and step 5 asks nobody whose the new root key is. Before the write, the new opener, or without one that of step 2, MUST open its copy of the new root secret, and that MUST be the new root key. A new passkey does it with the secret of a use, not with the one of its creation. The request names it as the one that opened its copy (section 21.6). The record then holds the envelope, the statement, the list and the sealed copies, and no secret of the new root key. The change, the statement, the list and the copies go to the hub in one request (section 9.6).
+- After a refusal the person uses an opener that the stored change kept or brought. One that it kept gives the old root secret through the hub's list, and the new one through the stored copy. If the change brought a new opener, the next one MUST bring the same: the hub may have recorded either of the two, and an opener that is in one of them alone may open nothing.
 - An opener that stays opens the account before and after the change, so there is no paper to keep and none to destroy. A phrase that the account had opens nothing afterwards.
 
-Rejected: an opener that does not stay, after which nothing has shown that one of those that stay opens the account.
+| Interrupted | What holds | What the device does at its next start |
+|---|---|---|
+| before the write of step 5 | the old root key. A new opener opens nothing | nothing is stored. A root key that it held is still there |
+| after it, before the hub recorded the change | the old root key | sends the stored request again |
+| after the hub recorded it, before step 7 | the new root key, for the openers of the new list | sends again, gets the recorded result, does step 7, which deletes a root key that it held |
+| for more than a day | the old root key | drops the envelope. A new opener opens nothing |
+
+Rejected: an opener that does not stay as the only one the person uses, after which nothing has shown that one of the new list opens the account. Rejected: a list with the new opener before the change. A paused device cannot send one, and its entry would name the root key that somebody else may have.
 
 So at every moment one of the two papers holds, unless another device replaced the words too, and the person has confirmed both. The person can also type a phrase to ask whether it is the account's: the app compares it with the pinned root key and sends nothing. A device that signs in with a phrase whose root key the changes show as replaced says so at step 3 of section 6.3.
 

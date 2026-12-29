@@ -13,14 +13,18 @@ import {
   loadRootKey,
   loadSession,
   MemorySecretStore,
+  newKeyFile,
   type OpenersChange,
+  openKeyFile,
   openRootKeyFrom,
   prepareReplacement,
   provePasskey,
+  type RootKey,
   readAccountRecord,
   readOpeners,
   replaceRootKey,
   requestPasskey,
+  resumeReplacement,
   type SecretStore,
   StoreOccupiedError,
   sendOpeners,
@@ -30,6 +34,7 @@ import {
   signPasskey,
   systemClock,
   toHex,
+  unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
 import type { OpenedPasskey } from "../src/passkey.ts";
@@ -453,6 +458,294 @@ describe("a new root key", () => {
     expect(await replaceRootKey(crypto, { ...options, ...alone })).toMatchObject({ ok: true });
     expect(await signsIn(last)).toBe("signed in");
     expect(await signsIn(passkeys)).toBe("closed");
+  });
+});
+
+describe("a new root key with an opener of its own", () => {
+  /** A key file that no account knows. Each call reads the file again. */
+  function keyFile() {
+    const { bytes } = newKeyFile(crypto, "Keep this file.");
+    return () => {
+      const read = openKeyFile(crypto, bytes);
+      if (read === null) throw new Error("no key in the file");
+      return read;
+    };
+  }
+  type KeyFile = ReturnType<typeof keyFile>;
+
+  /** The file as what comes with the change of `account`. */
+  const adding = (file: KeyFile, account: Uint8Array) => {
+    const { secret, name } = file();
+    return { passkey: { id: null, account, secret }, name };
+  };
+
+  async function signsIn(passkey: OpenedPasskey | ReturnType<KeyFile>) {
+    const store = new MemorySecretStore();
+    const result = await signInWithPasskey(crypto, { ...settings(store), passkey });
+    if (!result.ok) return result.step;
+    await finalizeAccount(crypto, store, hub.rootKey, result.record);
+    return store;
+  }
+
+  async function held(store: SecretStore) {
+    const rootKey = await loadRootKey(crypto, store);
+    if (rootKey === null) throw new Error("the device holds no root key");
+    return rootKey;
+  }
+
+  /** Blocks the device of `store` from the new one of `by`, which only pauses it. */
+  async function pauses(by: SecretStore, rootKey: RootKey, store: SecretStore) {
+    const session = await loadSession(crypto, store, hub.rootKey);
+    const device = toHex(session?.deviceKeyId ?? new Uint8Array());
+    expect(await blockDevice(crypto, { ...settings(by), rootKey, device })).toMatchObject({
+      dueAt: expect.any(Number),
+    });
+    rootKey.dispose();
+  }
+
+  const alone = { newPhrase: null, keep: [], keepOpeners: [] };
+  const paused = (answer: { ok: boolean; step?: string; error?: unknown }) =>
+    answer.error instanceof ApiProblem && answer.error.is("device_paused");
+  const onChange =
+    (instead: FetchFunction): FetchFunction =>
+    (url, init) =>
+      (url.endsWith("/root-key-changes") ? instead : fetch)(url, init);
+
+  test("wins the account back on a paused device whose only passkey somebody took", async () => {
+    const { store, account, passkeys } = await withPasskey();
+    const proven = { ...settings(store), passkey: await used(passkeys) };
+    expect(await provePasskey(crypto, proven)).toMatchObject(done);
+    const thief = await signsIn(await used(passkeys));
+    if (typeof thief === "string") throw new Error(thief);
+    const taken = await openRootKeyFrom(crypto, settings(thief), await used(passkeys));
+    if (!taken.ok) throw new Error(taken.step);
+    await pauses(thief, taken.rootKey, store);
+
+    const file = keyFile();
+    // A list of its own the hub does not take from a paused device.
+    const read = await readOpeners(crypto, settings(store));
+    const mine = await openRootKeyFrom(crypto, settings(store), await used(passkeys));
+    if (!read.ok || !mine.ok) throw new Error("a paused device reads its openers");
+    const added = await signOpeners(crypto, {
+      ...settings(store),
+      ...{ rootKey: mine.rootKey, openedBy: mine.opener, before: read.list, remove: [] },
+      add: adding(file, account),
+    });
+    mine.rootKey.dispose();
+    if (!added.ok) throw new Error(added.step);
+    const refused = await sendOpeners(crypto, { ...settings(store), list: added.list });
+    expect(paused(refused)).toBe(true);
+
+    const [from, add] = [await used(passkeys), adding(file, account)];
+    expect(await replaceRootKey(crypto, { ...settings(store), ...alone, from, add })).toMatchObject(
+      { ok: true, only_openers: true },
+    );
+    expect([from.secret, add.passkey.secret]).toEqual([new Uint8Array(32), new Uint8Array(32)]);
+    expect(await readOpeners(crypto, settings(store))).toMatchObject({
+      openers: [{ name: file().name, opened: true }],
+    });
+    expect(await signsIn(await used(passkeys))).toBe("closed");
+    expect(await signsIn(file())).toBeInstanceOf(MemorySecretStore);
+    expect(await readOpeners(crypto, settings(thief))).toMatchObject({ ok: false });
+  });
+
+  test("takes the place of the one that a paused device holds itself", async () => {
+    const { store, account } = await newAccount();
+    // Somebody copied the root key out of the device.
+    const thief = new MemorySecretStore();
+    const copied = (await held(store)).phrase();
+    const signedIn = await signInWithPhrase(crypto, { ...settings(thief), phrase: copied });
+    if (!signedIn.ok) throw new Error(signedIn.step);
+    await finalizeAccount(crypto, thief, hub.rootKey, signedIn.record);
+    await pauses(thief, await held(store), store);
+
+    const change = { ...settings(store), ...alone };
+    const none = { ...change, from: await held(store) };
+    expect(await replaceRootKey(crypto, none)).toEqual({ ok: false, step: "opener_ends" });
+    const other = { ...change, from: await held((await newAccount()).store) };
+    const file = keyFile();
+    expect(await replaceRootKey(crypto, { ...other, add: adding(file, account) })).toEqual({
+      ...{ ok: false, step: "other_root_key", which: "old" },
+    });
+    expect(await holdsRootKey(store)).toBe(true);
+
+    const from = await held(store);
+    const result = await replaceRootKey(crypto, { ...change, from, add: adding(file, account) });
+    expect(result).toMatchObject({ ok: true, only_openers: true });
+    expect(() => from.phrase()).toThrow();
+    expect(await holdsRootKey(store)).toBe(false);
+    expect(await signsIn(file())).toBeInstanceOf(MemorySecretStore);
+  });
+
+  test("does nothing before its opener opened it", async () => {
+    const { store, account } = await newAccount();
+    const passkeys = memoryPasskeys();
+    const made = await passkeys.create({ account, name: "alice", existing: [] });
+    if (!made.ok || made.secret === null) throw new Error("no passkey");
+    let sent = 0;
+    const counting = onChange((url, init) => {
+      sent += 1;
+      return fetch(url, init);
+    });
+    const change = { ...settings(store, counting), ...alone };
+    const { id, secret } = made;
+    const untried = { passkey: { id, account, secret }, name: "one" };
+    const tooEarly = { ...change, from: await held(store), add: untried };
+    await expect(replaceRootKey(crypto, tooEarly)).rejects.toThrow();
+    // The app ends right before the change is stored.
+    const full: SecretStore = {
+      get: (name) => store.get(name),
+      set: (name, value) => store.set(name, value),
+      delete: (name) => store.delete(name),
+      replace: async (name, before, after) => {
+        if (name === "account") throw new Error("full");
+        return store.replace(name, before, after);
+      },
+    };
+    const { id: usedId, secret: usedSecret } = await used(passkeys);
+    const tried = { passkey: { id: usedId, account, secret: usedSecret }, name: "one" };
+    const cut = { ...change, store: full, from: await held(store), add: tried };
+    await expect(replaceRootKey(crypto, cut)).rejects.toThrow("full");
+
+    expect(sent).toBe(0);
+    expect(await readAccountRecord(store)).toMatchObject({ rootKey: "held", replacing: false });
+    expect(await signsIn(await used(passkeys))).toBe("closed");
+  });
+
+  test.each(["request", "answer"])("goes on at the next start after a lost %s", async (what) => {
+    const { store, account } = await newAccount();
+    const file = keyFile();
+    const cut = onChange(async (url, init) => {
+      if (what === "answer") expect((await fetch(url, init)).status).toBe(201);
+      return lost();
+    });
+    // Nor does the directory answer any more.
+    let isCut = false;
+    const offline: FetchFunction = (url, init) => {
+      isCut ||= url.endsWith("/root-key-changes");
+      return isCut && !url.endsWith("/root-key-changes") ? lost() : cut(url, init);
+    };
+    const change = { ...settings(store, offline), ...alone, from: await held(store) };
+    const waits = await replaceRootKey(crypto, { ...change, add: adding(file, account) });
+    expect(waits).toMatchObject({ step: "waiting", only_openers: true });
+    // The old one still lies on the device, and the new one nowhere but sealed.
+    expect(await readAccountRecord(store)).toMatchObject({ rootKey: "held", replacing: true });
+    expect(await signsIn(file())).toEqual(
+      what === "answer" ? expect.any(MemorySecretStore) : "no_account",
+    );
+
+    expect(await resumeReplacement(crypto, settings(store))).toMatchObject({
+      ...{ ok: true, only_openers: true },
+    });
+    expect(await holdsRootKey(store)).toBe(false);
+    expect(await readOpeners(crypto, settings(store))).toMatchObject({
+      openers: [{ opened: true }],
+    });
+    expect(await signsIn(file())).toBeInstanceOf(MemorySecretStore);
+  });
+
+  test("leaves the old one in place once the hub can no longer take it", async () => {
+    const { store, account } = await newAccount();
+    const file = keyFile();
+    // The clock is right until the last read before the change is signed.
+    let behind = 0;
+    let isCut = false;
+    const late: FetchFunction = (url, init) => {
+      if (url.includes("/key-standings/")) behind = 86_710;
+      isCut ||= url.endsWith("/root-key-changes");
+      return isCut ? lost() : fetch(url, init);
+    };
+    const clock = () => unixSeconds(systemClock() - behind);
+    const change = { ...settings(store, late), ...alone, clock, from: await held(store) };
+    const waits = await replaceRootKey(crypto, { ...change, add: adding(file, account) });
+    expect(waits).toMatchObject({ step: "waiting" });
+    expect(await resumeReplacement(crypto, settings(store))).toMatchObject({ step: "expired" });
+    expect(await readAccountRecord(store)).toMatchObject({ rootKey: "held", replacing: false });
+    expect(await signsIn(file())).toBe("no_account");
+  });
+
+  test("does not take an opener for new that the account has", async () => {
+    const { store, account, passkeys } = await withPasskey();
+    const { id, secret } = await used(passkeys);
+    const known = { passkey: { id, account, secret }, name: "again" };
+    const change = { ...settings(store), ...alone, from: await held(store), add: known };
+    expect(await replaceRootKey(crypto, change)).toEqual({ ok: false, step: "opener_known" });
+    expect(await readAccountRecord(store)).toMatchObject({ rootKey: "held", replacing: false });
+  });
+
+  test("is signed again with its opener after a refusal, and with no other alone", async () => {
+    const { store, account } = await newAccount();
+    const [file, second] = [keyFile(), keyFile()];
+    const refusing = onChange(async () => Response.json({ code: "revoked" }, { status: 409 }));
+    const change = async (add: KeyFile, fetch?: FetchFunction) =>
+      replaceRootKey(crypto, {
+        ...{ ...settings(store, fetch), ...alone },
+        ...{ from: await held(store), add: adding(add, account) },
+      });
+    expect(await change(file, refusing)).toMatchObject({ step: "waiting" });
+    expect(await change(second)).toEqual({ ok: false, step: "not_chosen" });
+    expect(await change(file)).toMatchObject({ ok: true });
+    expect(await signsIn(second())).toBe("no_account");
+    expect(await signsIn(file())).toBeInstanceOf(MemorySecretStore);
+  });
+
+  async function onlyId(store: SecretStore): Promise<string> {
+    const read = await readOpeners(crypto, settings(store));
+    if (!read.ok || read.openers[0] === undefined) throw new Error("no opener on the list");
+    return toHex(read.openers[0].id);
+  }
+
+  /** A hub that says no to a change, and takes it right before the next one after all. */
+  function late(): FetchFunction {
+    let first: (() => Promise<Response>) | null = null;
+    return onChange(async (url, init) => {
+      if (first === null) {
+        first = () => fetch(url, init);
+        return Response.json({ code: "revoked" }, { status: 409 });
+      }
+      expect((await first()).status).toBe(201);
+      return fetch(url, init);
+    });
+  }
+
+  test("brings no other opener after a refusal, or that one might open nothing", async () => {
+    const { store, account, passkeys } = await withPasskey();
+    const id = await onlyId(store);
+    const options = { ...settings(store, late()), ...alone };
+    const kept = { ...options, keepOpeners: [id] };
+    expect(await replaceRootKey(crypto, { ...kept, from: await used(passkeys) })).toMatchObject({
+      step: "waiting",
+    });
+    const file = keyFile();
+    const another = { ...options, from: await used(passkeys), add: adding(file, account) };
+    expect(await replaceRootKey(crypto, another)).toEqual({ ok: false, step: "not_chosen" });
+    expect(await replaceRootKey(crypto, { ...kept, from: await used(passkeys) })).toMatchObject({
+      ok: true,
+    });
+    expect(await signsIn(await used(passkeys))).toBeInstanceOf(MemorySecretStore);
+  });
+
+  test("does not leave out the opener that the refused change brought", async () => {
+    const { store, account, passkeys } = await withPasskey();
+    const id = await onlyId(store);
+    const refusing = onChange(async () => Response.json({ code: "revoked" }, { status: 409 }));
+    const kept = { ...settings(store), ...alone, keepOpeners: [id] };
+    const file = keyFile();
+    const both = async () => ({
+      ...{ ...kept, from: await used(passkeys), add: adding(file, account) },
+    });
+    const refused = await replaceRootKey(crypto, {
+      ...(await both()),
+      ...settings(store, refusing),
+    });
+    expect(refused).toMatchObject({ step: "waiting" });
+    expect(await replaceRootKey(crypto, { ...kept, from: await used(passkeys) })).toEqual({
+      ...{ ok: false, step: "opener_left_out" },
+    });
+    expect(await replaceRootKey(crypto, await both())).toMatchObject({ ok: true });
+    for (const opener of [await used(passkeys), file()]) {
+      expect(await signsIn(opener)).toBeInstanceOf(MemorySecretStore);
+    }
   });
 });
 

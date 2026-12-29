@@ -142,7 +142,10 @@ function meaningOf(
     case "other_account":
       return { kind: "problem", problem: problemOfOwnKey(result) };
     case "not_chosen":
+    case "opener_left_out":
       return { kind: "problem", problem: { kind: "passkey", why: "not_chosen" } };
+    case "opener_known":
+      return { kind: "problem", problem: { kind: "passkey", why: "already_there" } };
     case "opener_ends":
       return { kind: "problem", problem: { kind: "passkey", why: "not_ticked" } };
     case "not_signed_in":
