@@ -11,8 +11,7 @@ import { expect, namedUrl, test } from "../fixtures";
 import { appDir } from "../harness/paths";
 import {
   appReady,
-  chooseProfile,
-  confirmRecovery,
+  confirmWith,
   createAccount,
   expectProfileHeader,
   expectTabs,
@@ -21,7 +20,8 @@ import {
   openAccount,
   openApp,
   openProfile,
-  openWords,
+  secondBrowser,
+  signUp,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
@@ -296,18 +296,10 @@ test("a browser without a passkey asks another one for its own, which then opens
   const press = (on: Page, id: Parameters<typeof text>[0]) =>
     on.getByRole("button", { name: text(id), exact: true }).click();
   // On an address in numbers, where a browser has no passkeys and takes the words.
-  await openApp(page);
-  await createAccount(page);
-  await chooseProfile(page, newProfile());
-  const phrase = await confirmRecovery(page);
+  const way = await signUp(page, newProfile());
 
   const url = namedUrl(stack);
-  const other = await (await newContext()).newPage();
-  await openApp(other, url);
-  await openWords(other);
-  await other.getByTestId("phrase").fill(phrase);
-  await press(other, "signIn.submit");
-  await expectTabs(other);
+  const other = await secondBrowser(newContext, way, url);
   const passkeys = new URL("/passkeys", url).href;
   await openApp(other, passkeys);
   await authenticator(other);
@@ -326,8 +318,7 @@ test("a browser without a passkey asks another one for its own, which then opens
   await page.getByRole("link", { name: text("passkeys.answer") }).click();
   await expect(page.getByTestId("passkey-request")).toBeVisible();
   await check(page, "question for a passkey");
-  await page.getByTestId("phrase").fill(phrase);
-  await press(page, "passkeys.agree");
+  await confirmWith(page, way, () => press(page, "passkeys.agree"));
   await expect(page.getByTestId("passkey")).toHaveCount(1);
   await expect(page.getByTestId("passkey-request")).toHaveCount(0);
 

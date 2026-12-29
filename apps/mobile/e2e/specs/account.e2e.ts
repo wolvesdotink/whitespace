@@ -2,11 +2,11 @@ import { expect, test } from "../fixtures";
 import {
   appReady,
   chooseProfile,
-  confirmRecovery,
   createAccount,
   expectProfileHeader,
   expectTabs,
   expectWelcome,
+  keepWayIn,
   newProfile,
   openAccount,
   openApp,
@@ -29,7 +29,8 @@ test("creating an account leads through the profile step and recovery to the tab
   await shoot(page, "profile step");
   await chooseProfile(page, profile);
   await expect(page.getByRole("heading", { name: text("recovery.title") })).toBeVisible();
-  await confirmRecovery(page);
+  await keepWayIn(page);
+  await expectTabs(page);
   await shoot(page, "home");
   await openProfile(page);
   await expectProfileHeader(page, profile);

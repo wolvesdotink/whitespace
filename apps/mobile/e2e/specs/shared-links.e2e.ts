@@ -4,14 +4,7 @@
 
 import type { Request } from "@playwright/test";
 import { expect, test } from "../fixtures";
-import {
-  chooseProfile,
-  confirmRecovery,
-  createAccount,
-  newProfile,
-  openApp,
-  writePost,
-} from "../support/app";
+import { newProfile, openApp, signInWith, signUp, writePost } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { hubAccountOf, hubPostIds } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
@@ -27,10 +20,7 @@ test("a shared page and a shared post open without an account", async ({
 }) => {
   const author = await (await newContext()).newPage();
   const profile = newProfile("Ada Author");
-  await openApp(author);
-  await createAccount(author);
-  await chooseProfile(author, profile);
-  const phrase = await confirmRecovery(author);
+  const way = await signUp(author, profile);
   await writePost(author, "Low tide at seven.");
   const account = await hubAccountOf(stack.hubUrl, profile.handle);
   const [post = ""] = await hubPostIds(stack.hubUrl, account);
@@ -69,9 +59,7 @@ test("a shared page and a shared post open without an account", async ({
   await openApp(page, `/post-comments/${post}`);
 
   await page.getByRole("link", { name: "sign in", exact: true }).click();
-  await page.getByRole("link", { name: text("passkey.signIn.words") }).click();
-  await page.getByTestId("phrase").fill(phrase);
-  await page.getByRole("button", { name: text("signIn.submit") }).click();
+  await signInWith(page, way);
   await expect(page.getByTestId("comment-writer")).toBeVisible();
   await expect(page.getByText("Low tide at seven.")).toBeVisible();
   await expect(page).toHaveURL(`/post-comments/${post}`);

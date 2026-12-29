@@ -6,8 +6,9 @@ import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import {
+  chooseFile,
   chooseProfile,
-  confirmRecovery,
+  confirmWith,
   createAccount,
   expectProfileHeader,
   expectTabs,
@@ -15,6 +16,8 @@ import {
   openApp,
   openProfile,
   putPhraseOff,
+  secondBrowser,
+  signUp,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
@@ -22,13 +25,6 @@ import { text } from "../support/messages";
 
 const press = (page: Page, id: Parameters<typeof text>[0]) =>
   page.getByRole("button", { name: text(id), exact: true }).click();
-
-/** Chooses `path` in the dialog that the button `id` opens. */
-async function choose(page: Page, id: Parameters<typeof text>[0], path: string) {
-  const dialog = page.waitForEvent("filechooser");
-  await press(page, id);
-  await (await dialog).setFiles(path);
-}
 
 /** Looks at a page in both widths, and walks it. */
 const checks =
@@ -64,7 +60,7 @@ test("a key file is the first way into an account, also where the app ended befo
   const saved = page.waitForEvent("download");
   await press(page, "keyFile.make");
   const path = await (await saved).path();
-  await choose(page, "keyFile.choose", path);
+  await chooseFile(page, "keyFile.choose", path);
   await expect(page.getByText(text("keyFile.connectFirstBody"))).toBeVisible();
   await check(page, "first key file to add");
 
@@ -80,17 +76,13 @@ test("a key file is the first way into an account, also where the app ended befo
   const heading = page.getByRole("heading", { name: text("keyFile.check.title") });
   await expect(heading).toBeVisible();
   await check(page, "key file asked for at the start");
-  await choose(page, "keyFile.choose", path);
+  await chooseFile(page, "keyFile.choose", path);
   await expectTabs(page);
 
   // The browser holds no key any more, so it asks for nothing and shows no words.
   await openApp(page, "/account");
   await expect(page.getByText(text("account.phraseKept"))).toBeVisible();
-  const other = await (await newContext()).newPage();
-  await openApp(other);
-  await other.getByRole("link", { name: text("welcome.signIn") }).click();
-  await choose(other, "keyFile.signIn", path);
-  await expectTabs(other);
+  const other = await secondBrowser(newContext, { keyFile: path });
   await openProfile(other);
   await expectProfileHeader(other, profile);
 });
@@ -102,10 +94,7 @@ test("a key file signs in a browser that knows nothing, until another one remove
 }) => {
   const check = checks(shoot);
   const profile = newProfile();
-  await openApp(page);
-  await createAccount(page);
-  await chooseProfile(page, profile);
-  const phrase = await confirmRecovery(page);
+  const way = await signUp(page, profile);
   await openApp(page, "/passkeys");
   await expect(page.getByText(text("keyFile.risk"))).toBeVisible();
   await check(page, "key file offered");
@@ -119,11 +108,10 @@ test("a key file signs in a browser that knows nothing, until another one remove
   expect(written).toContain(text("keyFile.notice"));
   expect(written).not.toContain(profile.handle);
   await check(page, "key file to read back");
-  await choose(page, "keyFile.choose", path);
+  await chooseFile(page, "keyFile.choose", path);
   await expect(page.getByText(text("keyFile.connectWordsBody"))).toBeVisible();
   await check(page, "key file to add");
-  await page.getByTestId("phrase").fill(phrase);
-  await press(page, "keyFile.connect");
+  await confirmWith(page, way, () => press(page, "keyFile.connect"));
   const listed = page.getByTestId("passkey");
   await expect(listed).toHaveCount(1);
   await expect(listed).toContainText(download.suggestedFilename());
@@ -133,7 +121,7 @@ test("a key file signs in a browser that knows nothing, until another one remove
   await page.getByRole("link", { name: text("away.title") }).click();
   await page.getByRole("checkbox", { name: download.suggestedFilename() }).click();
   await check(page, "key off the phone");
-  await choose(page, "away.tryFile", path);
+  await chooseFile(page, "away.tryFile", path);
   await expect(page.getByRole("button", { name: text("away.tryFile") })).toBeHidden();
   await expect(page.getByText(text("away.newNotYet"))).toBeVisible();
   await openApp(page, "/passkeys");
@@ -146,7 +134,7 @@ test("a key file signs in a browser that knows nothing, until another one remove
   };
   const other = await signIn();
   await check(other, "ways to sign in");
-  await choose(other, "keyFile.signIn", path);
+  await chooseFile(other, "keyFile.signIn", path);
   await expectTabs(other);
   await openProfile(other);
   await expectProfileHeader(other, profile);
@@ -158,7 +146,7 @@ test("a key file signs in a browser that knows nothing, until another one remove
   await press(page, "replace.next");
   await page.getByTestId("keep-passkey").click();
   await check(page, "key file that makes a new key");
-  await choose(page, "replace.withKeyFile", path);
+  await chooseFile(page, "replace.withKeyFile", path);
   await expect(page.getByText(text("replace.replacedPasskeyHelp"))).toBeVisible();
   await press(page, "replace.done");
   // The way back is under way after the press, and would end the next one.
@@ -170,20 +158,20 @@ test("a key file signs in a browser that knows nothing, until another one remove
   await press(page, "keyFile.make");
   const nextDownload = await savedNext;
   const next = await nextDownload.path();
-  await choose(page, "keyFile.choose", next);
+  await chooseFile(page, "keyFile.choose", next);
   await press(page, "keyFile.instead");
   await check(page, "key file that adds another one");
-  await choose(page, "keyFile.choose", path);
+  await chooseFile(page, "keyFile.choose", path);
   await expect(listed).toHaveCount(2);
   const first = listed.filter({ hasText: download.suggestedFilename() });
   await first.getByRole("button", { name: text("keyFile.remove") }).click();
   await press(page, "passkeys.nobodyElse");
   await press(page, "keyFile.instead");
-  await choose(page, "keyFile.choose", next);
+  await chooseFile(page, "keyFile.choose", next);
   await expect(listed).toHaveCount(1);
   await expect(listed).toContainText(nextDownload.suggestedFilename());
   const late = await signIn();
-  await choose(late, "keyFile.signIn", path);
+  await chooseFile(late, "keyFile.signIn", path);
   await expect(late.getByText(text("keyFile.error.no_account"))).toBeVisible();
   await check(late, "key file that opens nothing");
 });

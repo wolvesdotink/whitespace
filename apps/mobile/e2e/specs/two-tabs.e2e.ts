@@ -1,9 +1,10 @@
 import { expect, test } from "../fixtures";
 import {
   chooseProfile,
-  confirmRecovery,
   createAccount,
+  expectTabs,
   expectWelcome,
+  keepWayIn,
   newProfile,
   openAccount,
   openApp,
@@ -27,7 +28,8 @@ test("two tabs of one browser follow each other without a reload", async ({ cont
   await shoot(second, "second tab after creation");
 
   await chooseProfile(first, newProfile());
-  await confirmRecovery(first);
+  await keepWayIn(first);
+  await expectTabs(first);
   await openProfile(first);
   await openAccount(first);
   await signOut(first);

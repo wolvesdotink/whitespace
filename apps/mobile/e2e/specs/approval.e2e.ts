@@ -10,7 +10,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import {
   chooseProfile,
-  confirmRecovery,
+  confirmWith,
   createAccount,
   expectProfileHeader,
   expectTabs,
@@ -20,6 +20,7 @@ import {
   openApp,
   openProfile,
   putPhraseOff,
+  signUp,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
@@ -105,13 +106,15 @@ for (const byNew of [true, false]) {
       await expectAccessible(on, name);
     };
     const profile = newProfile();
-    await openApp(page);
-    await createAccount(page);
-    await chooseProfile(page, profile);
-    const phrase = byNew ? await confirmRecovery(page) : null;
+    const way = byNew ? await signUp(page, profile) : null;
+    if (way === null) {
+      await openApp(page);
+      await createAccount(page);
+      await chooseProfile(page, profile);
+    }
     await openApp(page, "/signed-in-devices");
     // Every start asks again for as long as this browser holds the key.
-    if (phrase === null) await putPhraseOff(page);
+    if (way === null) await putPhraseOff(page);
     await page.getByRole("link", { name: text("approval.addTitle") }).click();
     const other = await (await newContext()).newPage();
     await openNewDevice(other);
@@ -135,10 +138,12 @@ for (const byNew of [true, false]) {
     await expect(page.getByText(text("approval.question"))).toBeVisible();
     await check(page, "approval question");
     await expect(page.getByTestId("viewfinder")).toHaveCount(0);
+    const yes = () => press(page, "approval.yes");
     // Once the words were typed back at the sign-up, this browser has no key any more.
-    if (phrase === null) await expect(page.getByTestId("phrase")).toHaveCount(0);
-    else await page.getByTestId("phrase").fill(phrase);
-    await press(page, "approval.yes");
+    if (way === null) {
+      await expect(page.getByTestId("phrase")).toHaveCount(0);
+      await yes();
+    } else await confirmWith(page, way, yes);
     await expect(page.getByText(text("approval.added"))).toBeVisible();
 
     const handle = isolated(`@${profile.handle}`);
@@ -150,7 +155,7 @@ for (const byNew of [true, false]) {
     await expectProfileHeader(other, profile);
     await press(page, "approval.done");
     await expect(page.getByTestId("device")).toHaveCount(2);
-    if (phrase !== null) return;
+    if (way !== null) return;
     await press(page, "devices.block");
     await expect(page.getByTestId("confirm-question")).toContainText(text("devices.blockHere"));
     await expect(page.getByTestId("phrase")).toHaveCount(0);

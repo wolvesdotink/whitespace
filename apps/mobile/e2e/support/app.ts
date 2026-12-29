@@ -137,6 +137,71 @@ export async function writeWordsDown(page: Page, locale: Locale = "en"): Promise
   return phrase;
 }
 
+/**
+ * How a test account gets back in. A spec that is not about that keeps this in
+ * one piece and hands it to the helpers below, the only ones that know what is
+ * in it. Today it is the 24 words.
+ */
+export interface WayIn {
+  readonly words: string;
+}
+
+/** The path of a key file that is on the list of its account. */
+export interface KeyFile {
+  readonly keyFile: string;
+}
+
+/** On the recovery screen: keeps the way back in. Ends at what comes after it. */
+export async function keepWayIn(page: Page, locale: Locale = "en"): Promise<WayIn> {
+  return { words: await writeWordsDown(page, locale) };
+}
+
+/** Where a page asks for what opens the account: gives it, then `press` sends it. */
+export async function confirmWith(
+  page: Page,
+  way: WayIn,
+  press: () => Promise<void>,
+): Promise<void> {
+  await page.getByTestId("phrase").fill(way.words);
+  await press();
+}
+
+/** Chooses the file at `path` in the dialog that the button `id` opens. */
+export async function chooseFile(
+  page: Page,
+  id: Parameters<typeof text>[0],
+  path: string,
+): Promise<void> {
+  const dialog = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: text(id), exact: true }).click();
+  await (await dialog).setFiles(path);
+}
+
+/** On the page that asks how to sign in: signs in, and waits for nothing after. */
+export async function signInWith(page: Page, way: WayIn | KeyFile): Promise<void> {
+  if ("keyFile" in way) {
+    await chooseFile(page, "keyFile.signIn", way.keyFile);
+    return;
+  }
+  await page.getByRole("link", { name: text("passkey.signIn.words") }).click();
+  await page.getByTestId("phrase").fill(way.words);
+  await page.getByRole("button", { name: text("signIn.submit") }).click();
+}
+
+/** Signs in to the account of `way` in a browser that knows nothing. Ends on the home tab. */
+export async function secondBrowser(
+  newContext: () => Promise<BrowserContext>,
+  way: WayIn | KeyFile,
+  url?: string,
+): Promise<Page> {
+  const page = await (await newContext()).newPage();
+  await openApp(page, url);
+  await page.getByRole("link", { name: text("welcome.signIn") }).click();
+  await signInWith(page, way);
+  await expectTabs(page);
+  return page;
+}
+
 /** On the recovery screen: goes on without the words, so this browser keeps the root key. */
 export async function putPhraseOff(page: Page): Promise<void> {
   await page.getByRole("button", { name: text("recovery.later") }).click();
@@ -147,7 +212,7 @@ export async function putPhraseOff(page: Page): Promise<void> {
 /**
  * On the profile step: fills in the handle and the name and saves. Ends on the
  * recovery screen, since the stacks serve the app on an address in numbers,
- * where a browser has no passkeys (`specs/passkey-account.e2e.ts` has them).
+ * where a browser has no passkeys (`specs/passkey.e2e.ts` has them).
  */
 export async function chooseProfile(
   page: Page,
@@ -169,15 +234,22 @@ export async function expectTabs(page: Page, locale: Locale = "en"): Promise<voi
 }
 
 /**
- * A signed-in account with a profile, made through onboarding in `page`'s
- * browser profile. Ends on the home tab.
+ * Makes an account with `profile` through onboarding in `page`'s browser
+ * profile, and returns its way back in. Ends on the home tab.
  */
-export async function signedInAccount(page: Page, profile = newProfile()): Promise<Profile> {
+export async function signUp(page: Page, profile: Profile, locale: Locale = "en"): Promise<WayIn> {
   await openApp(page);
-  await expectWelcome(page);
-  await createAccount(page);
-  await chooseProfile(page, profile);
-  await confirmRecovery(page);
+  await expectWelcome(page, locale);
+  await createAccount(page, locale);
+  await chooseProfile(page, profile, locale);
+  const way = await keepWayIn(page, locale);
+  await expectTabs(page, locale);
+  return way;
+}
+
+/** The same for a spec that needs no way back in. Returns the profile. */
+export async function signedInAccount(page: Page, profile = newProfile()): Promise<Profile> {
+  await signUp(page, profile);
   return profile;
 }
 
