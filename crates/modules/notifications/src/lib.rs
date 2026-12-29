@@ -67,7 +67,10 @@
 //! the account, from [`ws_core::ShareOffered`]. The
 //! owners of an organisation get [`About::OrganisationPayoutFailed`] of its own, and
 //! [`About::OrganisationLoginOpen`] once somebody no longer owns it, from
-//! [`ws_core::FormerOwnerLogin`].
+//! [`ws_core::FormerOwnerLogin`]. [`About::PayoutBankChanged`] and
+//! [`About::OrganisationPayoutBankChanged`] say that the money goes to another
+//! bank account, from [`ws_core::PayoutBankChanged`], which also wakes every
+//! device.
 //! [`About::OrganisationKeyChanged`] and [`About::OrganisationKeyReplaced`] say
 //! that an organisation whose owner or admin the account is has another root key,
 //! from [`ws_core::OrganisationKeyChanged`], which also wakes its devices.
@@ -154,8 +157,8 @@ use ws_core::{
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, DataGiven,
     DecisionTakenBack, Followed, FormerOwnerLogin, KeyShared, MarkedAsAd, MessagesWarned,
     Migration, Module, MonthlySupportChanged, OrganisationDeleted, OrganisationKeyChanged,
-    OrganisationRemoved, OrganisationRoleChanged, PartLive, PayoutFailed, PictureRemoved,
-    PostAreaRemoved, PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved,
+    OrganisationRemoved, OrganisationRoleChanged, PartLive, PayoutBankChanged, PayoutFailed,
+    PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved,
     ProjectAnnounced, ProjectChanged, ProjectNamed, ProjectPartExpected, ProjectPlaceOffered,
     ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, ShareOffered, StoryEnded,
     StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
@@ -437,6 +440,11 @@ impl Module for Notifications {
                 "a decision that staff took back",
                 include_str!("../migrations/0053_decision_taken_back.sql"),
             ),
+            Migration::new(
+                54,
+                "payout_bank",
+                include_str!("../migrations/0054_payout_bank.sql"),
+            ),
         ]
     }
 
@@ -480,6 +488,7 @@ impl Module for Notifications {
             events::notify::<SupportWentBack>("notify_support_went_back"),
             events::notify::<MonthlySupportChanged>("notify_monthly_support"),
             events::notify::<PayoutFailed>("notify_payout_failed"),
+            events::notify::<PayoutBankChanged>("notify_payout_bank"),
             events::notify::<ShareOffered>("notify_share_offered"),
             events::notify::<KeyShared>("notify_key_shared"),
             events::notify::<OrganisationKeyChanged>("notify_organisation_key"),
@@ -494,6 +503,7 @@ impl Module for Notifications {
             events::follow_mention::<StoryEnded>("end_mention"),
             events::wake_on_changed_keys(),
             events::wake_on_organisation_key(),
+            events::wake_on_payout_bank(),
             events::end_target_on_revocation(),
             events::erase_on_deletion(),
         ]

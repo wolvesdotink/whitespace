@@ -51,7 +51,7 @@ A test that is not here is not useless. Most guard code that nobody broke in tho
 | `apps/mobile/e2e/specs/organisation-page.e2e.ts` | an owner sets the notice, names the website and has it checked, and a stranger reads the page | 1 local change |
 | `apps/mobile/e2e/specs/post-images.e2e.ts` | a new account that follows nobody sees the image of its own post, and its menu | 3 local changes |
 | `apps/mobile/e2e/specs/post-images.e2e.ts` | another account's posts show their images on its page and in the feed, each fetched once | 1 local change |
-| `apps/mobile/e2e/specs/push.e2e.ts` | a browser that turned pushes on shows one for a sign-in elsewhere, and it leads to the devices | 1 local change |
+| `apps/mobile/e2e/specs/push.e2e.ts` | a browser that turned pushes on shows one for a sign-in elsewhere, and it leads to what is new | 1 local change |
 | `apps/mobile/e2e/specs/rate-limit.e2e.ts` | the hub's rate limit shows the sentence with the minutes to wait | 1 local change |
 | `apps/mobile/e2e/specs/report.e2e.ts` | a person reports the story on screen, comes back to it, and reads its removal | 2 local changes |
 | `apps/mobile/e2e/specs/reports.e2e.ts` | a reporter reads what became of their report, with the redress, complains from the page, and reads the removal in its place | 1 local change |

@@ -367,7 +367,10 @@ async fn a_refused_reversal_is_tried_each_day_for_90_days(pool: PgPool) {
         let payment = site.charged().await;
         site.work(DUE).await;
         let key = format!("payout-{}", payment.id);
-        let payout = site.provider.create_payout(&payee, &eur(300), &key).await;
+        let payout = site
+            .provider
+            .create_payout(&payee, Some("ba_1"), &eur(300), &key)
+            .await;
         refund(&site, &payment, DUE).await;
         for day in days {
             if day == returned {

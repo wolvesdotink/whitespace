@@ -110,7 +110,10 @@ it.each([
     await storesFor(memory.api).devices.load();
     memory.queue("readReceiving", receiving(state));
     if (wait !== null)
-      memory.queue("readPayouts", answer({ next: { wait, at: null }, enough: 100, payouts: [] }));
+      memory.queue(
+        "readPayouts",
+        answer({ next: { wait, at: null }, enough: 100, bank: null, payouts: [] }),
+      );
     await renderScreens(memory.api, { index: () => <ReceiveScreen api={memory.api} /> });
     expect(await screen.findByTestId("new-device")).toHaveTextContent(
       /only from January 1[56], 2027.* A device you signed in on earlier may be able to do it now\.$/,
@@ -168,7 +171,7 @@ it.each([
     { id: "a", amount: 1234, made_at: Date.UTC(2027, 1, 2) / 1000, status: "failed" },
     { id: "b", amount: 2600, made_at: Date.UTC(2027, 0, 5) / 1000, status: "paid" },
   ];
-  memory.queue("readPayouts", answer({ next: { wait, at }, enough: 2500, payouts }));
+  memory.queue("readPayouts", answer({ next: { wait, at }, enough: 2500, bank: null, payouts }));
   await renderScreens(memory.api, { index: () => <ReceiveScreen api={memory.api} /> });
   const panel = await screen.findByTestId("payouts");
   expect(panel).toHaveTextContent(en[sentence].replace("{enough}", "€25.00"), { exact: false });
@@ -180,6 +183,61 @@ it.each([
   memory.queue("continueReceiving", answer(PAGE));
   await fireEvent.press(await button(en["money.toProvider"]));
   await waitFor(() => expect(opened.mock.calls).toEqual([[PAGE]]));
+});
+
+it.each([
+  ["and money that waits for it", "new_bank", "enabled", 0],
+  ["also while no money is there", null, "enabled", 0],
+  ["also while the provider checks the account", null, "in_review", 0],
+  ["also by a clock that is weeks ahead", "new_bank", "enabled", 20 * 86_400],
+] as const)("says from when on money goes to a new bank, %s", async (_, wait, state, ahead) => {
+  jest.spyOn(Date, "now").mockReturnValue((NOON + ahead) * 1000);
+  const memory = memoryApi();
+  memory.queue("readReceiving", receiving(state), receiving(state));
+  const [since, opens_at] = [NOON - 4 * 86_400, NOON + 10 * 86_400];
+  const next = wait && { wait, at: opens_at };
+  memory.queue(
+    "readPayouts",
+    answer({ next, enough: 2500, bank: { since, opens_at }, payouts: [] }),
+  );
+  await renderScreens(memory.api, { index: () => <ReceiveScreen api={memory.api} /> });
+  expect(await screen.findByTestId("new-bank")).toHaveTextContent(
+    /on January 11, 2027.* No money goes there before January 25, 2027/,
+  );
+  // That day is no last day.
+  expect(screen.queryByText(/at the latest/)).toBeNull();
+  // Whoever did not set it needs the way there, and reads what a mistake costs.
+  expect(screen.getByText(en["money.receive.checkBank"])).toBeOnTheScreen();
+  memory.queue("continueReceiving", answer(PAGE));
+  await fireEvent.press(await button(en["money.toProvider"]));
+  await waitFor(() => expect(opened.mock.calls).toEqual([[PAGE]]));
+});
+
+it("says nothing of a bank that is not new any more", async () => {
+  jest.spyOn(Date, "now").mockReturnValue(NOON * 1000);
+  const memory = memoryApi();
+  memory.queue("readReceiving", receiving("enabled"));
+  const bank = { since: 0, opens_at: NOON };
+  memory.queue("readPayouts", answer({ next: null, enough: 2500, bank, payouts: [] }));
+  await renderScreens(memory.api, { index: () => <ReceiveScreen api={memory.api} /> });
+  expect(await screen.findByTestId("payouts")).toBeOnTheScreen();
+  expect(screen.queryByTestId("new-bank")).toBeNull();
+  expect(screen.queryByRole("button", { name: en["money.toProvider"] })).toBeNull();
+});
+
+it("sends nobody to a provider that turned their account off, also with a new bank", async () => {
+  jest.spyOn(Date, "now").mockReturnValue(NOON * 1000);
+  const memory = memoryApi();
+  memory.queue("readReceiving", receiving("disabled"));
+  const [next, bank] = [
+    { wait: "account", at: null } as const,
+    { since: NOON, opens_at: NOON + 14 * 86_400 },
+  ];
+  memory.queue("readPayouts", answer({ next, enough: 2500, bank, payouts: [] }));
+  await renderScreens(memory.api, { index: () => <ReceiveScreen api={memory.api} /> });
+  expect(await screen.findByTestId("payouts")).toBeOnTheScreen();
+  expect(screen.queryByTestId("new-bank")).toBeNull();
+  expect(screen.queryByRole("button", { name: en["money.toProvider"] })).toBeNull();
 });
 
 describe("the legal notice", () => {

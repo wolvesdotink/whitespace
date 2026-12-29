@@ -379,6 +379,11 @@ pub enum About {
         /// The payout's id, 32 lowercase hex digits.
         payout: String,
     },
+    /// The provider has another bank account for the caller's money than before,
+    /// or a first one. Whoever has the login at the payment provider can have
+    /// changed it. `GET /payments/payouts` says from when on money can go
+    /// there.
+    PayoutBankChanged,
     /// A new device of a member got a key of an organisation that the caller
     /// owns or is an admin of. `GET /identity/receiving-keys` lists the devices
     /// with the keys they have and since when each is there.
@@ -405,6 +410,12 @@ pub enum About {
     /// owner has to correct the bank details at the payment provider. The
     /// payouts are at `GET /payments/payouts` for the organisation.
     OrganisationPayoutFailed {
+        /// The organisation's id, 32 lowercase hex digits.
+        organisation: String,
+    },
+    /// As `payout_bank_changed`, for the money of an organisation that the
+    /// caller owns.
+    OrganisationPayoutBankChanged {
         /// The organisation's id, 32 lowercase hex digits.
         organisation: String,
     },
@@ -810,6 +821,12 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::OrganisationPayoutFailed(organisation) => About::OrganisationPayoutFailed {
             organisation: hex(&organisation),
         },
+        Subject::PayoutBankChanged(_) => About::PayoutBankChanged,
+        Subject::OrganisationPayoutBankChanged(organisation) => {
+            About::OrganisationPayoutBankChanged {
+                organisation: hex(&organisation),
+            }
+        }
         Subject::OrganisationLoginOpen(organisation) => About::OrganisationLoginOpen {
             organisation: hex(&organisation),
         },
@@ -950,7 +967,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `project_removed`, `request_removed`,
 /// `picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
-/// `suspension_ended`, `removal_fell`, `decision_taken_back`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,
+/// `suspension_ended`, `removal_fell`, `decision_taken_back`, `data_given`, `payout_failed`, `payout_bank_changed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,
 /// `post_off_organisation`, `post_off_project`, `story_off_project`,
 /// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,

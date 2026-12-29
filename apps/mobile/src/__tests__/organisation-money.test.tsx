@@ -177,7 +177,7 @@ it("asks the hub about the organisation, says that its owner may act, and tells 
     { state: null, countries: [], takes_support: false },
     { url: PAGE },
     { url: PAGE },
-    { next: null, enough: 2500, payouts: [] },
+    { next: null, enough: 2500, bank: null, payouts: [] },
     { payments: [] },
     { years: [] },
     NOTHING_RAISED,

@@ -401,7 +401,9 @@ async fn an_account_receives_once_stripe_checked_it_and_pays_out() {
         ),
     ];
     let banks = json!({"object": "list", "has_more": false, "data": [
-        {"id": "ba_old", "default_for_currency": false}, {"id": "ba_new", "default_for_currency": true}]});
+        {"id": "ba_gbp", "currency": "gbp", "default_for_currency": true},
+        {"id": "ba_old", "currency": "eur", "default_for_currency": false},
+        {"id": "ba_new", "currency": "eur", "default_for_currency": true}]});
     for (n, (change, status)) in cases.into_iter().enumerate() {
         let sent = account(&|sent| {
             sent["external_accounts"] = banks.clone();
@@ -420,6 +422,34 @@ async fn an_account_receives_once_stripe_checked_it_and_pays_out() {
             Ok(expected),
             "{n}"
         );
+    }
+}
+
+#[tokio::test]
+async fn the_bank_is_the_one_for_euros_on_whatever_page_it_stands() {
+    let bank = |id: &str, currency: &str| json!({"id": id, "currency": currency, "default_for_currency": true});
+    let account = |has_more: bool| {
+        let sent = example("account", |sent| {
+            sent["external_accounts"] = list(vec![bank("ba_gbp", "gbp")], has_more);
+        });
+        body(200, &sent)
+    };
+    let stub = Stub::new(vec![
+        account(false),
+        account(true),
+        body(200, &list(vec![bank("ba_gbp", "gbp")], true)),
+        body(200, &list(vec![bank("ba_eur", "eur")], false)),
+    ])
+    .await;
+    let id = ConnectedAccountId::new("acct_1Nv0FGQ9RKHgCVdK".to_owned());
+    for expected in [None, Some("ba_eur")] {
+        let read = stub.stripe.read_connected_account(&id).await.unwrap();
+        assert_eq!(read.bank.as_deref(), expected);
+    }
+    let asked = stub.asked().await;
+    let of = "/v1/accounts/acct_1Nv0FGQ9RKHgCVdK/external_accounts?limit=100";
+    for (asked, page) in asked[2..].iter().zip(["", "&starting_after=ba_gbp"]) {
+        assert_eq!(asked.line, format!("GET {of}{page}"));
     }
 }
 
@@ -619,22 +649,36 @@ async fn a_reversal_takes_back_what_was_asked_for() {
 
 #[tokio::test]
 async fn a_payout_leaves_the_balance_of_its_owner() {
-    let sent = || body(200, &example("payout", |_| {}));
-    let stub = Stub::new(vec![sent(), sent(), sent()]).await;
+    let to = |bank: &'static str| {
+        let sent = example("payout", |sent| sent["destination"] = json!(bank));
+        body(200, &sent)
+    };
+    let stub = Stub::new(vec![to("ba_1"), to("ba_1"), to("ba_1"), to("ba_2")]).await;
     let owner = BalanceOwner::Connected(ConnectedAccountId::new("acct_1".to_owned()));
     let usd = |amount| Money::new(amount, Currency::Usd);
-    let made = stub.stripe.create_payout(&owner, &usd(1100), "key-1").await;
+    let made = stub
+        .stripe
+        .create_payout(&owner, Some("ba_1"), &usd(1100), "key-1")
+        .await;
     assert_eq!(made.unwrap().status, PayoutStatus::InTransit);
     let made = stub
         .stripe
-        .create_payout(&PLATFORM, &usd(1100), "key-2")
+        .create_payout(&PLATFORM, None, &usd(1100), "key-2")
         .await;
     assert!(made.is_ok());
-    let made = stub.stripe.create_payout(&owner, &usd(1099), "key-3").await;
-    assert!(matches!(made, Err(ProviderError::Transient(_))));
+    // It is another sum, or goes to another bank account.
+    for amount in [1099, 1100] {
+        let made = stub
+            .stripe
+            .create_payout(&owner, Some("ba_1"), &usd(amount), "key-3")
+            .await;
+        assert!(matches!(made, Err(ProviderError::Transient(_))));
+    }
     let asked = stub.asked().await;
     assert_eq!(asked[0].line, "POST /v1/payouts");
-    assert_eq!(asked[0].body, "amount=1100&currency=usd");
+    let body = "amount=1100&currency=usd&destination=ba_1";
+    assert_eq!(asked[0].body, body);
+    assert_eq!(asked[1].body, "amount=1100&currency=usd");
     assert!(asked[0].head.contains("\r\nstripe-account: acct_1\r\n"));
     assert!(asked[0].head.contains("\r\nidempotency-key: key-1\r\n"));
     assert!(!asked[1].head.contains("stripe-account"));

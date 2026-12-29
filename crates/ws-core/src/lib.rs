@@ -216,7 +216,7 @@ pub use activity::{
     CommentDecided, CommentPublished, Followed, FormerOwnerLogin, HeldRequest, KeyShared,
     MemberChanged, MonthlyChange, MonthlySupportChanged, OfferedShares, OpenInvitations,
     OrganisationDeleted, OrganisationKeyChanged, OrganisationRoleChanged, OwnerLeft, PartLive,
-    PayoutFailed, ProjectAnnounced, ProjectChange, ProjectChanged, ProjectNamed,
+    PayoutBankChanged, PayoutFailed, ProjectAnnounced, ProjectChange, ProjectChanged, ProjectNamed,
     ProjectPartExpected, ProjectPlace, ProjectPlaceOffered, ProjectPlaces, ReportedRequest,
     RequestPlace, RequestTermsWords, RequestWords, ShareOffered, ShareOffers, SupportReceived,
     SupportWentBack, ThreadPeople, ThreadPeopleChanged, WebsiteTaken, WebsiteUnproven,

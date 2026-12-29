@@ -347,7 +347,7 @@ impl Site {
         self.move_balance(BalanceTransactionKind::NegativeBalance, 1);
         self.move_balance(BalanceTransactionKind::Fee, 1);
         let (platform, key, amount) = (BalanceOwner::Platform, self.key(), eur(500));
-        let payout = self.provider.create_payout(&platform, &amount, &key);
+        let payout = self.provider.create_payout(&platform, None, &amount, &key);
         let left = payout.await.unwrap();
         let failed = PayoutStatus::Failed;
         self.provider.move_payout(&left.id, failed).unwrap();
@@ -636,7 +636,10 @@ impl<'a> Story<'a> {
                 if held > 0 {
                     let key = self.site.key();
                     let amount = eur(held.unsigned_abs());
-                    let payout = self.site.provider.create_payout(&connected, &amount, &key);
+                    let payout =
+                        self.site
+                            .provider
+                            .create_payout(&connected, Some("ba_1"), &amount, &key);
                     self.payout = Some(payout.await.unwrap().id);
                 }
             }

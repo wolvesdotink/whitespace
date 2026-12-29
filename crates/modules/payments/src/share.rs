@@ -80,7 +80,7 @@ pub async fn share_step(
     {
         let key = format!("platform-payout-{month}");
         let amount = Money::new(share, CURRENCY);
-        match ask(provider.create_payout(owner, &amount, &key)).await {
+        match ask(provider.create_payout(owner, None, &amount, &key)).await {
             Ok(payout) => {
                 apply_platform_payout(pool, None, &payout, now).await?;
             }

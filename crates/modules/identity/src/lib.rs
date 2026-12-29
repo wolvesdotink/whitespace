@@ -199,6 +199,7 @@ mod invitations;
 mod mail_queue;
 mod mail_texts;
 mod openers;
+mod payout_bank;
 mod readers;
 mod recovery;
 mod recovery_finish;
@@ -220,7 +221,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AccountExport, AppState, CancellationToken, Migration, Module, Task, TaskExit};
+use ws_core::{
+    AccountExport, AppState, CancellationToken, Migration, Module, Subscription, Task, TaskExit,
+};
 
 use crate::env::Env;
 
@@ -503,11 +506,20 @@ impl Module for Identity {
                 "the codes for the last step of a way back",
                 include_str!("../migrations/0032_recovery_codes.sql"),
             ),
+            Migration::new(
+                33,
+                "mails about another bank account for payouts",
+                include_str!("../migrations/0033_payout_bank_mails.sql"),
+            ),
         ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
         routes::router(self.env.clone())
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription> {
+        vec![payout_bank::tell(self.env.clone())]
     }
 
     fn tasks(&self) -> Vec<Task> {

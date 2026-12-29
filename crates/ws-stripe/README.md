@@ -32,6 +32,8 @@ In Stripe's dashboard, for a test account and for the live one:
 - **Payment methods:** cards are on. Without them the hub drops each page it asks for, and nobody can give.
 - **Billing:** a subscription is cancelled once every try to charge it failed.
 - **Payouts** of the platform's own balance: by hand. The hub starts them.
+- **What recipients can do in their own login** (the settings of the Express Dashboard under Connect): two switches are off, the one that lets them pay out by themselves and the one that lets them change when payouts go. The hub's [wait of 14 days for a new bank account](../modules/payments/README.md#a-new-bank-account) holds only then: with either one on, whoever got into the login sends the money to their own bank at once. The hub does not read these switches and cannot warn of one.
+- **Who watches the money that staff hold back.** Nothing to set, but somebody has to look: a hold in the admin app ends on the 87th day after the payment, and then the money goes to the recipient's bank. It stands under Payments from the 80th day on, so staff look there at least once a week and [decide before the 87th](../../docs/deploy.md#when-somebody-writes-about-a-bank-account-they-did-not-set).
 - **Two webhook endpoints** for the same address, `/payments/webhook` of the hub, both in the version `API_VERSION`. Each has a signing secret of its own, and the hub needs both. It starts with one and warns.
   - For the account's own events: `checkout.session.*`, `customer.subscription.*`, `invoice.paid`, `invoice.payment_failed`, `transfer.*`, `refund.*`, `charge.dispute.*` and `payout.*`.
   - For connected accounts: `account.updated`, `account.application.deauthorized`, `account.external_account.*` and `payout.*`.
@@ -46,11 +48,11 @@ The hub answers any other event and does nothing.
 WS_STRIPE_KEY=sk_test_... cargo run -p ws-stripe --example against_stripe
 ```
 
-It asks for a person: to fill in Stripe's form for a recipient, to pay on two pages, and to change the recipient's bank. Months pass on two clocks of Stripe's in some minutes. It takes a test key alone, needs no hub and no webhook endpoint, and leaves what it made in the test account.
+It asks for a person: to fill in Stripe's form for a recipient, to pay on two pages, to change the recipient's bank in the form and in the recipient's own login, and to say whether that login can pay out. Months pass on two clocks of Stripe's in some minutes. It takes a test key alone, needs no hub and no webhook endpoint, and leaves what it made in the test account.
 
 ## Transfers and payouts
 
-Every answer is held against what was asked: the sum, the account, the charge. One that differs counts as unknown, and the hub's lists then show what exists. A payout and an available balance are of the platform or of one connected account, on which the call then runs.
+Every answer is held against what was asked: the sum, the account, the charge, the bank account. One that differs counts as unknown, and the hub's lists then show what exists. A payout and an available balance are of the platform or of one connected account, on which the call then runs. A payout names the bank account it goes to, and Stripe refuses one of another currency. So the hub reads the default one for euros, the only currency it pays out, from every page of an account's bank accounts. An account with none in euros counts as one without a bank account.
 
 ## What a failure means
 

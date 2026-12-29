@@ -51,14 +51,14 @@ pub(crate) struct List<T> {
 
 #[derive(Deserialize)]
 pub(crate) struct SentAccount {
-    id: String,
+    pub(crate) id: String,
     #[serde(default)]
     capabilities: HashMap<String, String>,
     payouts_enabled: bool,
     requirements: Requirements,
     #[serde(default)]
     metadata: HashMap<String, String>,
-    external_accounts: Option<List<Bank>>,
+    pub(crate) external_accounts: Option<List<SentBank>>,
 }
 
 #[derive(Deserialize)]
@@ -68,8 +68,9 @@ struct Requirements {
 }
 
 #[derive(Deserialize)]
-struct Bank {
+pub(crate) struct SentBank {
     id: String,
+    currency: Option<String>,
     #[serde(default)]
     default_for_currency: Option<bool>,
 }
@@ -99,6 +100,9 @@ impl SentAccount {
             .external_accounts
             .map(|list| list.data)
             .unwrap_or_default();
+        // Stripe refuses a payout to a bank account of another currency.
+        let is_ours = |of: &String| of.eq_ignore_ascii_case(Currency::Eur.code());
+        banks.retain(|bank| bank.currency.as_ref().is_some_and(is_ours));
         banks.sort_by_key(|bank| bank.default_for_currency != Some(true));
         ConnectedAccount {
             id: ConnectedAccountId::new(self.id),
@@ -401,6 +405,7 @@ impl SentDispute {
 #[derive(Deserialize)]
 pub(crate) struct SentPayout {
     id: String,
+    pub(crate) destination: Option<String>,
     amount: u64,
     currency: String,
     created: i64,

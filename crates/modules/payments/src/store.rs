@@ -181,8 +181,9 @@ pub async fn needs_staff(
                  WHERE state = 'scheduled' AND due_at <= CASE WHEN payment_id IN ( \
                      SELECT payment FROM payments.parts) THEN $5 ELSE $3 END \
              UNION SELECT id, 'waits_for_payout' FROM payments.payments \
-                 WHERE id IN (SELECT payout_oldest FROM payments.payees) \
-                     AND opened_at <= CASE WHEN id IN (SELECT payment FROM payments.parts) \
+                 JOIN payments.payees ON payout_oldest = id \
+                 WHERE opened_at <= CASE WHEN NOT suspended \
+                     AND id IN (SELECT payment FROM payments.parts) \
                          THEN $6 ELSE $4 END) told USING (id) \
          WHERE $2 IS NULL OR id = $2 ORDER BY opened_at, id, why LIMIT 100",
     )

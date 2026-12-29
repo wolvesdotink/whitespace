@@ -47,7 +47,9 @@ impl Hub {
     async fn gift(&self, amount: u64, day: u64) -> Paid {
         let (money, to) = (&self.money, Recipient::Account(PAYEE));
         let payment = money.pay_at(to, eur(amount), day * DAY).await;
-        let connect = "UPDATE payments.payees SET connected_account = $1";
+        // The hub has known the bank for long, unless a test says otherwise.
+        let connect = "UPDATE payments.payees SET connected_account = $1, \
+                           bank = coalesce(bank, 'ba_1'), bank_since = coalesce(bank_since, 0)";
         let connect = sqlx::query(connect).bind(money.connected.as_str());
         connect.execute(&money.pool).await.unwrap();
         let settled = money.provider.settle_charge(&payment.charge, eur(100));
@@ -152,6 +154,22 @@ impl Hub {
         assert_eq!(reply.await.status, 204);
     }
 
+    /// The day before which nothing goes to each new bank, as the person is
+    /// told.
+    async fn told_of_banks(&self) -> Vec<u64> {
+        let told = "SELECT payload ->> 'recipient', (payload ->> 'since')::bigint, \
+                        (payload ->> 'opens_at')::bigint \
+                    FROM ws_core.events WHERE topic = 'payments.payout_bank_changed' ORDER BY 2";
+        let told = sqlx::query_as::<_, (String, i64, i64)>(told);
+        let told = told.fetch_all(&self.money.pool).await.unwrap();
+        let told = told.into_iter().map(|(recipient, since, opens_at)| {
+            assert_eq!(recipient, hex(PAYEE.as_bytes()));
+            assert_eq!((opens_at - since).unsigned_abs(), 14 * DAY);
+            (opens_at.unsigned_abs() - START) / DAY
+        });
+        told.collect()
+    }
+
     /// Why staff see `payment` on `day`.
     async fn staff(&self, payment: &Paid, day: u64) -> Vec<String> {
         let mut conn = self.money.pool.acquire().await.unwrap();
@@ -211,7 +229,7 @@ async fn money_leaves_in_the_month_it_is_enough_and_else_before_the_90_days_end(
             .all(|p| exported.next().unwrap()["data"] == *p)
     );
     let other = hub.site.ask("GET", account(2), "/payouts").await;
-    let nothing = json!({"next": null, "enough": 2500, "payouts": []});
+    let nothing = json!({"next": null, "enough": 2500, "bank": null, "payouts": []});
     assert_eq!(other.body, nothing);
 }
 
@@ -353,9 +371,9 @@ async fn a_returned_payout_is_told_once_and_waits_for_other_bank_details(pool: P
     hub.work([81, 82, 119, 120]).await;
     assert_eq!(hub.staff(&gift, 120).await, ["waits_for_payout"]);
 
-    // The second bank returns it on the same day.
+    // The second bank returns it too.
     let mut expected = vec![json!([2600, 7, "failed"])];
-    for (at, bank) in [(120 * DAY + 1, "ba_2"), (120 * DAY + 2, "ba_3")] {
+    for (day, bank) in [(120, "ba_2"), (134, "ba_3")] {
         for payout in hub.at_provider().await {
             let _ = hub
                 .money
@@ -365,12 +383,105 @@ async fn a_returned_payout_is_told_once_and_waits_for_other_bank_details(pool: P
         let connected = hub.money.connected.clone();
         hub.money.provider.change_bank(&connected, bank).unwrap();
         hub.hear(WebhookEvent::AccountChanged(connected)).await;
-        hub.pay_out(at).await;
-        expected.push(json!([2600, 120, "in_transit"]));
+        hub.pay_out(day * DAY + 1).await;
+        assert_eq!(hub.next().await, json!(["new_bank", day + 14]));
+        hub.pay_out((day + 14) * DAY + 1).await;
+        expected.push(json!([2600, day + 14, "in_transit"]));
         assert_eq!(hub.payouts().await, json!(expected));
-        expected[1] = json!([2600, 120, "failed"]);
+        expected[1] = json!([2600, day + 14, "failed"]);
     }
-    assert_eq!(hub.staff(&gift, 121).await, [""; 0]);
+    assert_eq!(hub.staff(&gift, 149).await, [""; 0]);
+}
+
+/// Whoever got into the login at the provider names their own bank there.
+#[sqlx::test(migrations = false)]
+async fn no_money_goes_to_a_new_bank_in_its_first_14_days(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let change = |bank| {
+        let connected = &hub.money.connected;
+        hub.money.provider.change_bank(connected, bank).unwrap();
+    };
+    // The first bank is new too.
+    hub.gift(3000, 0).await;
+    let forget = "UPDATE payments.payees SET bank = NULL, bank_since = NULL";
+    let forget = sqlx::query(forget).execute(&hub.money.pool);
+    forget.await.unwrap();
+    hub.work(7..=8).await;
+    assert_eq!(hub.next().await, json!(["new_bank", 21]));
+    let since = START + 7 * DAY;
+    let bank = json!({"since": since, "opens_at": since + 14 * DAY});
+    assert_eq!(hub.read().await["bank"], bank);
+    hub.pay_out(21 * DAY - 1).await;
+    assert_eq!(hub.payouts().await, json!([]));
+    hub.work(21..=21).await;
+    let mut paid = vec![json!([2600, 21, "in_transit"])];
+    assert_eq!(hub.payouts().await, json!(paid));
+
+    // The hub never hears of the change, and finds it before the next payout.
+    // The bank from before waits again too.
+    hub.gift(3000, 35).await;
+    change("ba_2");
+    hub.work(42..=43).await;
+    assert_eq!(hub.next().await, json!(["new_bank", 56]));
+    change("ba_1");
+    hub.work([50, 56, 63]).await;
+    assert_eq!(hub.payouts().await, json!(paid));
+    hub.work(64..=64).await;
+    paid.push(json!([2600, 64, "in_transit"]));
+    assert_eq!(hub.payouts().await, json!(paid));
+
+    // It is longer than the 75 days after which money leaves.
+    hub.gift(1000, 100).await;
+    hub.work(107..=108).await;
+    assert_eq!(hub.next().await, json!(["sum", 175]));
+    change("ba_3");
+    hub.work([170, 175, 183]).await;
+    assert_eq!(hub.next().await, json!(["new_bank", 184]));
+    hub.work(184..=184).await;
+    paid.push(json!([800, 184, "in_transit"]));
+    assert_eq!(hub.payouts().await, json!(paid));
+
+    // The account ends within the 14 days, and its bank changes once more.
+    hub.gift(3000, 200).await;
+    change("ba_4");
+    hub.work(207..=207).await;
+    assert_eq!(hub.told_of_banks().await, [21, 56, 64, 184, 221]);
+    hub.site.erase(1).await;
+    hub.work(208..=209).await;
+    change("ba_5");
+    hub.work([210, 221, 223]).await;
+    assert_eq!(hub.balance().await, 2600);
+    hub.work(224..=224).await;
+    assert_eq!((hub.at_provider().await.len(), hub.balance().await), (4, 0));
+    // The events of the account went with it, and nobody is left to tell.
+    assert_eq!(hub.told_of_banks().await, [0; 0]);
+}
+
+/// A thief sets their bank and deletes the account, and its owner writes to
+/// the staff, who can hold the payout at the hub until the 87th day and at the
+/// provider for longer.
+#[sqlx::test(migrations = false)]
+async fn staff_hold_the_payout_of_a_deleted_account_past_the_wait(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let gift = hub.gift(3000, 0).await;
+    let connected = &hub.money.connected;
+    hub.money.provider.change_bank(connected, "ba_2").unwrap();
+    hub.work(7..=7).await;
+    hub.site.erase(1).await;
+    let (status, _) = act(&hub.money.pool, gift.id, "suspend_transfers").await;
+    assert_eq!(status, 200);
+    hub.work([21, 22, 75, 86]).await;
+    assert_eq!(hub.balance().await, 2600);
+    // They have seven days to decide.
+    assert_eq!(hub.staff(&gift, 79).await, [""; 0]);
+    assert_eq!(hub.staff(&gift, 80).await, ["waits_for_payout"]);
+    let pause = |status| hub.money.provider.set_account_status(connected, status);
+    pause(AccountStatus::InReview).unwrap();
+    hub.work([87, 95]).await;
+    assert_eq!(hub.balance().await, 2600);
+    pause(AccountStatus::Enabled).unwrap();
+    hub.work(96..=96).await;
+    assert_eq!(hub.balance().await, 0);
 }
 
 /// Whatever the provider answers to the call, or if it does not.
@@ -434,16 +545,27 @@ async fn no_account_keeps_money_past_its_time_unless_the_provider_pays_nothing(p
     hub.money.work(107 * DAY).await;
     act(&hub.money.pool, held.id, "suspend_transfers").await;
     hub.pay_out(107 * DAY).await;
-    assert_eq!(hub.next().await, json!(["held", 175]));
+    assert_eq!(hub.next().await, json!(["held", 187]));
     let connected = &hub.money.connected;
     let set = |status| hub.money.provider.set_account_status(connected, status);
     set(AccountStatus::InReview).unwrap();
     hub.work(108..=109).await;
     hub.work(174..=175).await;
     assert_eq!(hub.next().await, json!(["account", null]));
+    // Nor does it pay while no bank stands there.
     set(AccountStatus::Enabled).unwrap();
+    hub.money.provider.change_bank(connected, None).unwrap();
     hub.work(176..=176).await;
-    paid.push(json!([2600, 176, "in_transit"]));
+    assert_eq!(hub.next().await, json!(["account", null]));
+    hub.money.provider.change_bank(connected, "ba_1").unwrap();
+    // Money that staff hold and nobody decides about is not stranded.
+    hub.work([177, 186]).await;
+    assert_eq!(hub.next().await, json!(["held", 187]));
+    assert_eq!(hub.payouts().await, json!(paid));
+    // Taking the bank out and putting the same one back tells nobody.
+    assert_eq!(hub.told_of_banks().await, [0; 0]);
+    hub.work(188..=188).await;
+    paid.push(json!([2600, 188, "in_transit"]));
     assert_eq!(hub.payouts().await, json!(paid));
 
     // An account that is gone from the hub has one at the provider still.

@@ -65,6 +65,10 @@ pub(crate) enum Notice {
     WayBackLapsed,
     /// A new device has the account.
     WayBackDone,
+    /// The money of the account goes to another bank account.
+    PayoutBank,
+    /// That of an organisation that the account owns.
+    OrganisationPayoutBank,
 }
 
 impl Notice {
@@ -82,6 +86,8 @@ impl Notice {
             Self::WayBackStopped => "way_back_stopped",
             Self::WayBackLapsed => "way_back_lapsed",
             Self::WayBackDone => "way_back_done",
+            Self::PayoutBank => "payout_bank",
+            Self::OrganisationPayoutBank => "organisation_payout_bank",
         }
     }
 
@@ -98,6 +104,8 @@ impl Notice {
             Self::WayBackStopped,
             Self::WayBackLapsed,
             Self::WayBackDone,
+            Self::PayoutBank,
+            Self::OrganisationPayoutBank,
         ];
         all.into_iter().find(|notice| notice.kind() == kind)
     }
@@ -834,6 +842,19 @@ pub(super) async fn end_unsigned(
     Ok(())
 }
 
+/// The id and the sealed address of `account`, if it has one.
+async fn address_of(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<(Vec<u8>, Vec<u8>)>, Failure> {
+    Ok(
+        sqlx::query_as("SELECT id, sealed FROM identity.emails WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(conn)
+            .await?,
+    )
+}
+
 /// As [`notify`], and without its number for a day: whoever makes noise first
 /// must not keep this one from the person.
 pub(super) async fn notify_always(
@@ -842,14 +863,60 @@ pub(super) async fn notify_always(
     notice: Notice,
     clock: UnixTime,
 ) -> Result<(), Failure> {
-    let row: Option<(Vec<u8>, Vec<u8>)> =
-        sqlx::query_as("SELECT id, sealed FROM identity.emails WHERE account = $1")
-            .bind(&account.as_bytes()[..])
-            .fetch_optional(&mut *conn)
-            .await?;
-    let Some(row) = row else { return Ok(()) };
+    let Some(row) = address_of(conn, account).await? else {
+        return Ok(());
+    };
     let ends_at = clock.as_secs().saturating_add(NOTICE_SECS);
-    write_notice(conn, (account, Some(account)), row, notice, clock, ends_at).await
+    write_notice(
+        conn,
+        (account, Some(account)),
+        row,
+        notice,
+        clock,
+        (ends_at, None),
+    )
+    .await
+}
+
+/// Tells each of `accounts` that has an address that the money goes to another
+/// bank account, found at `since`, and to none before `opens_at`: their own, or that of an
+/// organisation they own. All of them or none, so that a redelivery after a
+/// failure repeats no mail.
+pub(crate) async fn tell_of_payout_bank(
+    pool: &PgPool,
+    env: &Env,
+    accounts: &[AccountId],
+    notice: Notice,
+    (since, opens_at): (UnixTime, u64),
+) -> Result<(), Failure> {
+    let mut accounts = accounts.to_vec();
+    accounts.sort_by_key(|account| *account.as_bytes());
+    let mut tx = begin(pool).await?;
+    let mut there = Vec::new();
+    for account in &accounts {
+        // One may have gone since.
+        if recoveries::is_locked(&mut tx, account).await? {
+            there.push(account);
+        }
+    }
+    let clock = hub_clock(&mut tx, env).await?;
+    for account in there {
+        if let Some(row) = address_of(&mut tx, account).await? {
+            let whose = (account, Some(account));
+            let ends_at = clock.as_secs().saturating_add(NOTICE_SECS);
+            write_notice(
+                &mut tx,
+                whose,
+                row,
+                notice,
+                since,
+                (ends_at, Some(opens_at)),
+            )
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Tells the holder of the address of `account`, if it has one, what happened
@@ -873,7 +940,15 @@ pub(crate) async fn notify(
     .await?;
     let Some(row) = row else { return Ok(()) };
     let ends_at = clock.as_secs().saturating_add(NOTICE_SECS);
-    write_notice(conn, (account, Some(account)), row, notice, clock, ends_at).await
+    write_notice(
+        conn,
+        (account, Some(account)),
+        row,
+        notice,
+        clock,
+        (ends_at, None),
+    )
+    .await
 }
 
 /// Deletes the address of `account`, its consent, its codes and its mails, and
@@ -903,33 +978,36 @@ pub(crate) async fn erase(
     let Some(row) = row else { return Ok(()) };
     let ends_at = clock.as_secs().saturating_add(LAST_SECS);
     let last = Notice::AccountDeleted;
-    write_notice(conn, (account, None), row, last, clock, ends_at).await
+    write_notice(conn, (account, None), row, last, clock, (ends_at, None)).await
 }
 
 /// `whose` is the account of the address, and the one that the mail names in
-/// the database.
+/// the database. `at` is when it happened. The last two times are until when it is
+/// sent, and the one that it names besides `at`.
 async fn write_notice(
     conn: &mut PgConnection,
     whose: (&AccountId, Option<&AccountId>),
     (id, sealed): (Vec<u8>, Vec<u8>),
     notice: Notice,
-    clock: UnixTime,
-    ends_at: u64,
+    at: UnixTime,
+    (ends_at, opens_at): (u64, Option<u64>),
 ) -> Result<(), Failure> {
     sqlx::query(
         "INSERT INTO identity.mails
-             (id, kind, account, bound_to, sealed, happened_at, next_try_at, ends_at, recovery)
+             (id, kind, account, bound_to, sealed, happened_at, next_try_at, ends_at, recovery,
+              opens_at)
          VALUES ($1, $2, $3, $4, $5, $6, $6, $7,
-             (SELECT id FROM identity.recoveries WHERE account = $3 AND $8))",
+             (SELECT id FROM identity.recoveries WHERE account = $3 AND $8), $9)",
     )
     .bind(&new_id()?[..])
     .bind(notice.kind())
     .bind(whose.1.map(|account| account.as_bytes().to_vec()))
     .bind(&bound_to(Some(whose.0), &row_id(&id)?)[..])
     .bind(sealed)
-    .bind(to_db(clock.as_secs())?)
+    .bind(to_db(at.as_secs())?)
     .bind(to_db(ends_at)?)
     .bind(matches!(notice, Notice::WayBackRuns | Notice::WayBackReady))
+    .bind(opens_at.map(to_db).transpose()?)
     .execute(conn)
     .await?;
     Ok(())

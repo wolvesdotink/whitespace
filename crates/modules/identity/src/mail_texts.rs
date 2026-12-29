@@ -57,6 +57,13 @@ pub(crate) enum Message<'a> {
     WayBackLapsed(OffsetDateTime),
     /// A new device has the account.
     WayBackDone(OffsetDateTime),
+    /// The money of the account, or of an organisation that it owns, goes to
+    /// another bank account, from `opens` on.
+    PayoutBank {
+        found: OffsetDateTime,
+        opens: OffsetDateTime,
+        of_organisation: bool,
+    },
 }
 
 const MONTHS_EN: [&str; 12] = [
@@ -238,7 +245,10 @@ fn english(message: Message<'_>) -> (&'static str, String) {
             format!(
                 "A Whitespace account with this address was deleted on {}. Whitespace deletes \
                  this address too, within an hour.\n\n\
-                 Nobody can bring the account back.\n",
+                 Nobody can bring the account back.\n\n\
+                 If this was not you, write to Whitespace at once. The app shows the address under \
+                 “Contact points”, also to somebody who is not signed in. If people gave this \
+                 account money, some of it can still be waiting, and Whitespace can hold it back.\n",
                 at(when)
             ),
         ),
@@ -301,6 +311,41 @@ fn english(message: Message<'_>) -> (&'static str, String) {
                 at(when)
             ),
         ),
+        Message::PayoutBank {
+            found,
+            opens,
+            of_organisation,
+        } => {
+            let (subject, whose, was_you) = if of_organisation {
+                (
+                    "Your organisation has a new bank account for money",
+                    "The money of an organisation that you own, with a Whitespace account with \
+                     this address,",
+                    "If you or another owner did this",
+                )
+            } else {
+                (
+                    "Your money goes to a new bank account",
+                    "The money for a Whitespace account with this address",
+                    "If this was you",
+                )
+            };
+            let text = format!(
+                "{whose} goes to a new bank account. Whitespace found it at the payment provider \
+                 on {}. No money goes there before {}.\n\n\
+                 {was_you}, do nothing.\n\n\
+                 If not, somebody else got into the login at the payment provider. Open Whitespace \
+                 on a device you used before and go to “Receive money”. From there, go to the \
+                 payment provider, enter the right bank account and secure your login there. Then \
+                 look at the devices of your account.\n\n\
+                 If you cannot get in, or the account is gone by then, write to Whitespace before \
+                 that day. The app shows the address under “Contact points”, also to somebody who \
+                 is not signed in. Whitespace can hold the money back.\n",
+                at(found),
+                at(opens)
+            );
+            (subject, text)
+        }
     }
 }
 
@@ -420,7 +465,11 @@ fn german(message: Message<'_>) -> (&'static str, String) {
             format!(
                 "Ein Whitespace-Konto mit dieser Adresse wurde am {} gelöscht. Whitespace löscht \
                  auch diese Adresse, innerhalb einer Stunde.\n\n\
-                 Niemand kann das Konto zurückholen.\n",
+                 Niemand kann das Konto zurückholen.\n\n\
+                 Wenn du das nicht warst, schreib Whitespace sofort. Die App zeigt die Adresse \
+                 unter „Kontaktstellen“, auch wenn du nicht angemeldet bist. Wenn Leute diesem \
+                 Konto Geld gegeben haben, kann etwas davon noch warten, und Whitespace kann es \
+                 zurückhalten.\n",
                 at(when)
             ),
         ),
@@ -484,6 +533,41 @@ fn german(message: Message<'_>) -> (&'static str, String) {
                 at(when)
             ),
         ),
+        Message::PayoutBank {
+            found,
+            opens,
+            of_organisation,
+        } => {
+            let (subject, whose, was_you) = if of_organisation {
+                (
+                    "Deine Organisation hat ein neues Bankkonto für Geld",
+                    "Das Geld einer Organisation, in der du mit einem Whitespace-Konto mit dieser \
+                     Adresse Owner bist,",
+                    "Wenn das jemand von euch Ownern war",
+                )
+            } else {
+                (
+                    "Dein Geld geht an ein neues Bankkonto",
+                    "Das Geld für ein Whitespace-Konto mit dieser Adresse",
+                    "Wenn du das warst",
+                )
+            };
+            let text = format!(
+                "{whose} geht an ein neues Bankkonto. Whitespace hat es am {} beim Zahlungsdienst \
+                 gefunden. Vor dem {} geht kein Geld dorthin.\n\n\
+                 {was_you}, musst du nichts tun.\n\n\
+                 Wenn nicht, ist jemand anderes in den Zugang beim Zahlungsdienst gekommen. Öffne \
+                 Whitespace auf einem Gerät, das du schon länger nutzt, und geh zu „Geld \
+                 bekommen“. Von dort kommst du zum Zahlungsdienst. Gib da das richtige Bankkonto \
+                 an und sichere deinen Zugang. Sieh dir dann die Geräte deines Kontos an.\n\n\
+                 Wenn du nicht hineinkommst oder es das Konto dann nicht mehr gibt, schreib \
+                 Whitespace vor diesem Tag. Die App zeigt die Adresse unter „Kontaktstellen“, auch \
+                 wenn du nicht angemeldet bist. Whitespace kann das Geld zurückhalten.\n",
+                at(found),
+                at(opens)
+            );
+            (subject, text)
+        }
     }
 }
 
@@ -512,6 +596,16 @@ mod tests {
             Message::WayBackStopped(when),
             Message::WayBackLapsed(when),
             Message::WayBackDone(when),
+            Message::PayoutBank {
+                found: when - time::Duration::days(14),
+                opens: when,
+                of_organisation: false,
+            },
+            Message::PayoutBank {
+                found: when - time::Duration::days(14),
+                opens: when,
+                of_organisation: true,
+            },
         ];
         let mut subjects = HashSet::new();
         for (language, time, day, never) in [

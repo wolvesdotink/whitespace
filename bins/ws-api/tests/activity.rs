@@ -16,8 +16,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{
     AccountDeleted, AccountSuspension, Event, MonthlyChange, MonthlySupportChanged,
-    OrganisationKeyChanged, PayoutFailed, ProfileRemoved, ProjectAnnounced, PushKind, PushProvider,
-    PushText, SupportReceived, SupportWentBack, Wake, WakeFuture, WebsiteTaken, WebsiteUnproven,
+    OrganisationKeyChanged, PayoutBankChanged, PayoutFailed, ProfileRemoved, ProjectAnnounced,
+    PushKind, PushProvider, PushText, SupportReceived, SupportWentBack, Wake, WakeFuture,
+    WebsiteTaken, WebsiteUnproven,
 };
 use ws_identity::IdentityDirectory;
 
@@ -129,7 +130,7 @@ async fn a_follow_shows_while_it_stands_and_is_new_once(pool: PgPool) {
 
 /// A push service that counts the pushes it took.
 #[derive(Clone, Default)]
-struct Pushes(Arc<AtomicUsize>);
+pub(crate) struct Pushes(pub(crate) Arc<AtomicUsize>);
 
 impl PushProvider for Pushes {
     fn kind(&self) -> PushKind {
@@ -563,6 +564,14 @@ async fn a_recipient_is_told_of_each_support_once_and_of_a_returned_payout(pool:
     let newest = told(&setup, &quill, 0).await.remove(0).1;
     let expected = json!({"kind": "payout_failed", "payout": "03".repeat(16)});
     assert_eq!(newest, expected);
+    let changed = PayoutBankChanged {
+        since: 0,
+        recipient: hex(quill.account.as_bytes()),
+        opens_at: 0,
+    };
+    deliver(&setup, &changed).await;
+    let newest = told(&setup, &quill, 0).await.remove(0).1;
+    assert_eq!(newest, json!({"kind": "payout_bank_changed"}));
 }
 
 #[sqlx::test(migrations = false)]

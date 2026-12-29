@@ -19,7 +19,7 @@ The answers take weeks, and the later steps need them.
 8. The hosting provider, a domain, a mail provider with IMAP, one that carries [the hub's emails](deploy.md#emails), which can be the same, and an address that takes alerts: ["What you get"](deploy.md#what-you-get). Ask the lawyer which of them need a contract on processing personal data (article 28 of the GDPR).
 9. Apple and Google: steps 1 to 4 of [the owner's steps](app-stores.md#the-owners-steps-in-order). Opening them can take longer than building the apps.
 10. Shield, the list of known pictures: sign up and ask what [decision 0010](decisions/0010-known-images.md) lists.
-11. Stripe, only for money: an account with [these settings](../crates/ws-stripe/README.md#what-the-operator-sets-at-stripe).
+11. Stripe, only for money: an account with [these settings](../crates/ws-stripe/README.md#what-the-operator-sets-at-stripe). Two of them protect the recipients' money from whoever gets into their login: recipients can neither start a payout nor change when payouts go.
 
 ## 3. Keys and servers
 
@@ -91,7 +91,7 @@ Each part below can open before or after step 40, on its own:
 42. **Private messages,** after the review of step 6.
 43. **Videos and sound,** after the answer on the patents and the music rights. Rent [the server for smaller versions](deploy.md#smaller-versions-of-videos) the same day. Video stories come last, once the apps people use can show them.
 44. **Photos on people's own computers,** after question 2 of [the decision](decisions/0005-connect-a-node.md#open-questions-for-the-owner) has its answer: [what has to be true and which line comes first](deploy.md#photos-on-peoples-own-computers).
-45. **Money,** each kind after its answer of steps 2 and 4: first [everything against a test account](../crates/ws-stripe/README.md#against-a-test-account), then one-off support to people, then the other kinds of support, then paid work with partnerships, [which one line opens](deploy.md#open-the-closed-parts). The rules of the stores on paying outside the app come before the first.
+45. **Money,** each kind after its answer of steps 2 and 4: first [everything against a test account](../crates/ws-stripe/README.md#against-a-test-account), which also shows that both switches of step 11 are off, that a changed bank account gets another id and that a payout goes to the bank account it names. Then on one live account of your own, before anybody else's money: both switches again, and that a pause of its payouts in the dashboard stops the hub's ([what step 17 must show](decisions/0006-money.md#build-steps)). Then one-off support to people, then the other kinds of support, then paid work with partnerships, [which one line opens](deploy.md#open-the-closed-parts). The rules of the stores on paying outside the app come before the first.
 
 ## 8. What comes back
 

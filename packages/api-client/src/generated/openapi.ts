@@ -4273,7 +4273,7 @@ export interface paths {
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `project_removed`, `request_removed`,
          *     `picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
-         *     `suspension_ended`, `removal_fell`, `decision_taken_back`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,
+         *     `suspension_ended`, `removal_fell`, `decision_taken_back`, `data_given`, `payout_failed`, `payout_bank_changed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,
          *     `post_off_organisation`, `post_off_project`, `story_off_project`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
@@ -8025,6 +8025,9 @@ export interface components {
             payout: string;
         } | {
             /** @enum {string} */
+            kind: "payout_bank_changed";
+        } | {
+            /** @enum {string} */
             kind: "key_shared";
             /** @description The organisation's id, 32 lowercase hex digits. */
             organisation: string;
@@ -8041,6 +8044,11 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "organisation_payout_failed";
+            /** @description The organisation's id, 32 lowercase hex digits. */
+            organisation: string;
+        } | {
+            /** @enum {string} */
+            kind: "organisation_payout_bank_changed";
             /** @description The organisation's id, 32 lowercase hex digits. */
             organisation: string;
         } | {
@@ -13030,8 +13038,9 @@ export interface components {
         NextPayout: {
             /**
              * Format: int64
-             * @description When it leaves at the latest, in Unix seconds. `null` while something
-             *     has to change first.
+             * @description When it leaves at the latest, in Unix seconds, or for `new_bank` the
+             *     time before which it does not. `null` while something has to change
+             *     first.
              */
             at?: number | null;
             wait: components["schemas"]["PayoutWait"];
@@ -14151,8 +14160,15 @@ export interface components {
              */
             cases: components["schemas"]["PaymentCase"][];
         };
+        PayoutBank: {
+            /** Format: int64 */
+            opens_at: number;
+            /** Format: int64 */
+            since: number;
+        };
         /** @description What leaves the caller's account at the provider for their bank. */
         PayoutList: {
+            bank: components["schemas"]["PayoutBank"] | null;
             /**
              * Format: int32
              * @description From how many euro cents on it leaves within the month.
@@ -14188,7 +14204,7 @@ export interface components {
          *     their bank.
          * @enum {string}
          */
-        PayoutWait: "sum" | "month" | "disputed" | "held" | "small" | "bank" | "account";
+        PayoutWait: "sum" | "month" | "disputed" | "held" | "small" | "bank" | "new_bank" | "account";
         /**
          * @description What a staff member may do. The staff module maps each role to
          *     the permissions it holds; a route names the one it requires.

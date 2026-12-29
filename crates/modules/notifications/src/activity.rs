@@ -106,7 +106,9 @@ async fn ended(
             | Subject::ProjectArchived(id) => projects.push(id),
             Subject::OrganisationRoleChanged(id) => member_of.push(id),
             Subject::ShareOffered(id) => shares.push(id),
-            Subject::OrganisationPayoutFailed(_) | Subject::OrganisationLoginOpen(_) => {
+            Subject::OrganisationPayoutFailed(_)
+            | Subject::OrganisationLoginOpen(_)
+            | Subject::OrganisationPayoutBankChanged(_) => {
                 owned.push(row.subject);
             }
             Subject::CollaborationRequested(id)

@@ -424,10 +424,15 @@ impl InMemoryProvider {
         Ok(())
     }
 
-    /// The owner of a connected account names another bank account.
-    pub fn change_bank(&self, id: &ConnectedAccountId, bank: &str) -> Result<(), ProviderError> {
+    /// The owner of a connected account names another bank account, or takes
+    /// out the one there is.
+    pub fn change_bank<'a>(
+        &self,
+        id: &ConnectedAccountId,
+        bank: impl Into<Option<&'a str>>,
+    ) -> Result<(), ProviderError> {
         let mut state = self.state();
-        find_mut(&mut state.accounts, id.as_str())?.bank = Some(bank.to_owned());
+        find_mut(&mut state.accounts, id.as_str())?.bank = bank.into().map(str::to_owned);
         Ok(())
     }
 
@@ -1016,15 +1021,22 @@ impl PaymentProvider for InMemoryProvider {
     fn create_payout<'a>(
         &'a self,
         owner: &'a BalanceOwner,
+        bank: Option<&'a str>,
         amount: &'a Money,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, Payout> {
         Box::pin(async move {
-            let key = (idempotency_key, format!("payout {owner:?} {amount:?}"));
+            let key = (
+                idempotency_key,
+                format!("payout {owner:?} {bank:?} {amount:?}"),
+            );
             self.state().change(Some(key), |s| {
                 refuse_zero(*amount)?;
                 if let Connected(account) = owner {
                     s.refuse_disabled(account)?;
+                    if find(&s.accounts, account.as_str())?.bank.as_deref() != bank {
+                        return refused("the account has no such bank");
+                    }
                 }
                 let sent = s.covered(owner, *amount)?.saturating_neg();
                 let created_at = s.now;

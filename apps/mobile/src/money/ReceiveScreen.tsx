@@ -261,6 +261,9 @@ export function ReceiveScreen({
         {newUntil !== null && (state === "not_begun" || state === "pending") && (
           <NewDevice until={newUntil} />
         )}
+        {newUntil === null && (state === "not_begun" || state === "pending") && (
+          <Text>{intl.formatMessage({ id: "money.receive.checkBank" })}</Text>
+        )}
         {problem !== undefined && <ProblemNotice problem={problem} testID="money-problem" />}
       </Panel>
       {state === "not_begun" && newUntil === null && (
@@ -296,6 +299,7 @@ export function ReceiveScreen({
         <>
           <PayoutsPanel
             money={money}
+            state={state}
             disabled={asking}
             newUntil={newUntil}
             onProvider={() => void go(money.continueReceiving)}
@@ -345,11 +349,14 @@ export function ReceiveScreen({
 /** When money leaves the provider for the person's bank, or why none does, and what left. */
 function PayoutsPanel({
   money,
+  state,
   disabled,
   newUntil,
   onProvider,
 }: {
   money: ReceivingApi;
+  /** A `pending` account has the way to the provider above, and a `disabled` one none. */
+  state: "pending" | "in_review" | "enabled" | "disabled";
   disabled: boolean;
   newUntil: number | null;
   onProvider: () => void;
@@ -363,7 +370,13 @@ function PayoutsPanel({
       <ProblemNotice problem={answer.problem} action={{ label, onPress: () => void again() }} />
     );
   }
-  const { next, enough, payouts } = answer.value;
+  const { next, enough, bank, payouts } = answer.value;
+  // Also while no money is there: it is time to find out who set it.
+  // While the hub says so, whatever the clock here says.
+  const isNew =
+    bank !== null &&
+    state !== "disabled" &&
+    (next?.wait === "new_bank" || dateOf(bank.opens_at).getTime() > Date.now());
   return (
     <Panel gap="lg" testID="payouts">
       <Text variant="title" level={2}>
@@ -375,19 +388,30 @@ function PayoutsPanel({
           { enough: euros(intl, enough) },
         )}
       </Text>
-      {typeof next?.at === "number" && (
+      {typeof next?.at === "number" && next.wait !== "new_bank" && (
         <Text>{intl.formatMessage({ id: "money.payouts.latest" }, { date: dateOf(next.at) })}</Text>
       )}
-      {next?.wait === "bank" &&
+      {isNew && (
+        <Text testID="new-bank">
+          {intl.formatMessage(
+            { id: "money.payouts.bankIsNew" },
+            { since: dateOf(bank.since), opens: dateOf(bank.opens_at) },
+          )}
+        </Text>
+      )}
+      {(next?.wait === "bank" || (isNew && state !== "pending")) &&
         (newUntil !== null ? (
           <NewDevice until={newUntil} />
         ) : (
-          <PillButton
-            variant="primary"
-            label={intl.formatMessage({ id: "money.toProvider" })}
-            disabled={disabled}
-            onPress={onProvider}
-          />
+          <>
+            <Text>{intl.formatMessage({ id: "money.receive.checkBank" })}</Text>
+            <PillButton
+              variant={next?.wait === "bank" ? "primary" : "outline"}
+              label={intl.formatMessage({ id: "money.toProvider" })}
+              disabled={disabled}
+              onPress={onProvider}
+            />
+          </>
         ))}
       {payouts.map(({ id, amount, made_at, status }) => (
         <View key={id}>

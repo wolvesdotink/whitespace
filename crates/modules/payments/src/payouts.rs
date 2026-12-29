@@ -17,9 +17,9 @@ use tracing::warn;
 use utoipa::ToSchema;
 use uuid::Uuid;
 use ws_core::{
-    AccountStatus, AppState, BalanceOwner, ConnectedAccountId, Money, Payout, PayoutFailed,
-    PayoutStatus, Problem, ProviderError, SignedRequest, begin_read_as, hex, organisation_query,
-    publish,
+    AccountStatus, AppState, BalanceOwner, ConnectedAccountId, Money, Payout, PayoutBankChanged,
+    PayoutFailed, PayoutStatus, Problem, ProviderError, SignedRequest, begin_read_as, hex,
+    organisation_query, publish,
 };
 use ws_protocol::{AccountId, UnixTime};
 
@@ -44,6 +44,11 @@ pub(crate) const TELL_STAFF: i64 = 80 * DAY;
 /// 83rd day and then leaves at once.
 pub(crate) const TELL_OF_PART: i64 = 87 * DAY;
 
+/// How many seconds after a payment its money leaves although staff hold it
+/// back. They see it from [`TELL_STAFF`] on, and the worker can stand still for
+/// three days before the provider's 90 end.
+const HELD_UNTIL: i64 = 87 * DAY;
+
 /// The least the provider pays out, in euro cents.
 const LEAST: i64 = 100;
 
@@ -51,6 +56,11 @@ const LEAST: i64 = 100;
 /// and for how many back it looks for payouts. A payment that is undecided or
 /// has to go back counts for longer.
 const LOOK_BACK: i64 = 100 * DAY;
+
+/// How many seconds nothing goes to a bank account that is new to the hub.
+/// Whoever gets into the recipient's login at the provider can name their own,
+/// and the recipient has this long to find out.
+const NEW_BANK: i64 = 14 * DAY;
 
 /// How many payouts the caller reads, the newest first.
 const SHOWN: i64 = 100;
@@ -144,6 +154,11 @@ async fn look(
         }
         read => read?,
     };
+    // Before anything that can end this look: the wait runs from here, and
+    // whoever is told has all of it.
+    let Some(opens_at) = know_bank(pool, turn, account.bank.as_deref(), now).await? else {
+        return Ok(None);
+    };
     let owner = BalanceOwner::Connected(id);
     let since = now.saturating_sub(LOOK_BACK);
     for payout in ask(provider.list_payouts(&owner, since)).await? {
@@ -170,7 +185,8 @@ async fn look(
     let (opened_at, oldest) = held.oldest(own).unzip();
     let oldest = held.stuck.or(oldest);
     // Money that no payment explains has waited long enough.
-    let by = opened_at.map_or(now, |at: i64| at.saturating_add(PAY_BY));
+    let after = |time| opened_at.map_or(now, |at: i64| at.saturating_add(time));
+    let (by, held_until) = (after(PAY_BY), after(HELD_UNTIL));
     let spare = own.saturating_sub(held.refused);
     let enough = i64::from(service.payout_from);
     use PayoutWait as Why;
@@ -178,24 +194,32 @@ async fn look(
         return Ok(Some((held.is_recent.then_some(tomorrow), None, None)));
     } else if own <= 0 {
         Some((Why::Disputed, None))
-    } else if account.status != AccountStatus::Enabled {
+    } else if account.status != AccountStatus::Enabled || account.bank.is_none() {
         Some((Why::Account, None))
     } else if is_returned {
         Some((Why::Bank, None))
     } else if own < LEAST {
         Some((Why::Small, None))
+    } else if turn.suspended && held_until > now {
+        Some((Why::Held, Some(held_until)))
     } else if by <= now {
         None
     } else if spare < enough && held.refused > 0 {
         Some((Why::Disputed, None))
     } else if spare < enough {
         Some((Why::Sum, Some(by)))
-    } else if turn.suspended {
-        Some((Why::Held, Some(by)))
     } else if is_paid {
         Some((Why::Month, Some(by.min(turn.next_month))))
     } else {
         None
+    };
+    // Nothing comes before this one, not even the day by which money has to
+    // leave.
+    let is_sooner = wait.is_none_or(|(_, at)| at.is_some_and(|at| at < opens_at));
+    let wait = if opens_at > now && is_sooner {
+        Some((Why::NewBank, Some(opens_at)))
+    } else {
+        wait
     };
     if let Some((_, at)) = wait {
         // Not a day after the time the recipient reads.
@@ -215,7 +239,8 @@ async fn look(
     let key = format!("payout-{}-{made}", turn.payee);
     let amount = if by <= now { own } else { spare };
     let amount = Money::new(amount.unsigned_abs(), CURRENCY);
-    match ask(provider.create_payout(&owner, &amount, &key)).await {
+    let bank = account.bank.as_deref();
+    match ask(provider.create_payout(&owner, bank, &amount, &key)).await {
         Ok(payout) => {
             store(pool, turn.payee, &payout, account.bank.as_deref()).await?;
             Ok(Some((Some(now), None, None)))
@@ -229,6 +254,54 @@ async fn look(
         }
         Err(error) => Err(error.into()),
     }
+}
+
+/// Stores `bank`, to which the provider would pay out now, and answers when the
+/// first payout can go there. One that is new to the hub waits from `now` on,
+/// also one that was there before, and whoever gets the money is told in the
+/// same transaction. Answers `None` if the payee is another step's by now, which
+/// read the account later.
+async fn know_bank(
+    pool: &PgPool,
+    turn: &Turn,
+    bank: Option<&str>,
+    now: i64,
+) -> Result<Option<i64>, Error> {
+    let mut tx = begin(pool).await?;
+    let known: Option<(Option<String>, Option<i64>, Option<String>)> = sqlx::query_as(
+        "SELECT bank, bank_since, encode(account, 'hex') FROM payments.payees \
+         WHERE payee = $1 AND payout_try = $2 FOR UPDATE",
+    )
+    .bind(turn.payee)
+    .bind(now.saturating_add(LEASE))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((known, since, recipient)) = known else {
+        return Ok(None);
+    };
+    if bank.is_none() || known.as_deref() == bank {
+        let since = since.unwrap_or(now);
+        return Ok(Some(since.saturating_add(NEW_BANK)));
+    }
+    sqlx::query("UPDATE payments.payees SET bank = $2, bank_since = $3 WHERE payee = $1")
+        .bind(turn.payee)
+        .bind(bank)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    let opens_at = now.saturating_add(NEW_BANK);
+    // Nobody is left to tell once the account is deleted.
+    if let Some(recipient) = recipient {
+        let told = PayoutBankChanged {
+            recipient,
+            since: now.unsigned_abs(),
+            opens_at: opens_at.unsigned_abs(),
+        };
+        let told = publish(&mut tx, &told).await;
+        told.map_err(|_| Error::Internal("publishing an event failed"))?;
+    }
+    tx.commit().await?;
+    Ok(Some(opens_at))
 }
 
 /// What the payee's payments say of the balance.
@@ -394,15 +467,28 @@ pub(crate) struct PayoutList {
     #[serde(default)]
     #[schema(required)]
     enough: u32,
+    /// Since when the hub knows the bank account that money goes to now, and
+    /// from when on money can go there, 14 days later, in Unix seconds. `null`
+    /// until the provider has one.
+    #[serde(default)]
+    #[schema(required)]
+    bank: Option<PayoutBank>,
     /// The 100 newest payouts, the newest first.
     pub(crate) payouts: Vec<PayoutView>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
+struct PayoutBank {
+    since: i64,
+    opens_at: i64,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
 struct NextPayout {
     wait: PayoutWait,
-    /// When it leaves at the latest, in Unix seconds. `null` while something
-    /// has to change first.
+    /// When it leaves at the latest, in Unix seconds, or for `new_bank` the
+    /// time before which it does not. `null` while something has to change
+    /// first.
     at: Option<i64>,
 }
 
@@ -426,12 +512,15 @@ pub(crate) async fn list(
 ) -> Result<Option<PayoutList>, sqlx::Error> {
     let list = "SELECT jsonb_build_object('next', CASE WHEN payout_wait IS NOT NULL THEN \
                         jsonb_build_object('wait', payout_wait, 'at', payout_at) END, \
+                    'bank', CASE WHEN bank IS NOT NULL THEN \
+                        jsonb_build_object('since', bank_since, 'opens_at', bank_since + $3) END, \
                     'payouts', (SELECT coalesce(jsonb_agg(p), '[]') FROM ( \
                         SELECT replace(id::text, '-', '') AS id, amount, made_at, status FROM payments.payouts \
                         WHERE payee = y.payee ORDER BY made_at DESC, payout DESC LIMIT $2) p)) \
                 FROM payments.payees y WHERE account = $1";
     let list = sqlx::query_scalar(list).bind(&account.as_bytes()[..]);
-    let list = list.bind(limit).fetch_optional(conn).await?;
+    let list = list.bind(limit).bind(NEW_BANK);
+    let list = list.fetch_optional(conn).await?;
     Ok(list.map(|Jsonb(list)| list))
 }
 
@@ -460,10 +549,12 @@ pub(crate) async fn list_payouts(
     let account = recipients::reading(&state, &signed).await?;
     let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &account).await?;
     let list = list(&mut tx, &account, Some(SHOWN)).await?;
-    let (next, payouts) = list.map_or((None, Vec::new()), |list| (list.next, list.payouts));
-    Ok(Json(PayoutList {
-        next,
+    let nothing = || PayoutList {
+        next: None,
         enough,
-        payouts,
-    }))
+        bank: None,
+        payouts: Vec::new(),
+    };
+    let list = list.unwrap_or_else(nothing);
+    Ok(Json(PayoutList { enough, ..list }))
 }

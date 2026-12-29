@@ -15,7 +15,7 @@ import type { KeyValue } from "../stories/opened";
 export type PushWords = {
   readonly title: string;
   readonly body: string;
-  readonly opens: "/signed-in-devices" | "/inbox" | typeof MESSAGES_PATH;
+  readonly opens: "/inbox" | typeof MESSAGES_PATH;
 };
 
 /** What an account chose about news: the hub's answer, with the hour in UTC. */
