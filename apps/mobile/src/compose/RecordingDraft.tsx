@@ -115,7 +115,7 @@ export function RecordingDraft({
   const intl = useIntl();
   const theme = useTheme();
   const focused = useIsFocused();
-  const { name, words, copy, cover } = recording;
+  const { name, words, converted, copy, cover } = recording;
   const ready = copy.kind === "ready" ? copy : null;
   const poster = ready?.poster ?? null;
   const here = isHere(recording);
@@ -187,13 +187,18 @@ export function RecordingDraft({
         <Text testID="compose-recording-file" variant="caption" tone="muted">
           {copy.kind === "making"
             ? intl.formatMessage(
-                { id: "compose.recording.making" },
+                { id: converted ? "compose.recording.converting" : "compose.recording.making" },
                 { name, share: intl.formatNumber(copy.percent / 100, { style: "percent" }) },
               )
             : intl.formatMessage(
                 { id: "compose.recording.file" },
                 { name, size: formatBytes(intl, BigInt(copy.size)) },
               )}
+        </Text>
+      )}
+      {converted && (
+        <Text testID="compose-recording-converted" variant="caption" tone="muted">
+          {intl.formatMessage({ id: "compose.recording.converted" })}
         </Text>
       )}
       {ready?.hiddenStart === true && (

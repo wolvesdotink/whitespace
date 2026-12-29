@@ -570,7 +570,7 @@ export class StoryDraftStore {
     const refused = await this.#recording.make(picked, "story");
     const now = this.#draft;
     if (refused === null || now.kind !== "video") return;
-    const refusal = { kind: "recording" as const, why: refused.why, size: picked.blob.size };
+    const refusal = { kind: "recording" as const, why: refused.why, size: refused.size };
     // A signed story stays the draft's, unless the person changed it meanwhile.
     const same =
       now.language === draft.language &&

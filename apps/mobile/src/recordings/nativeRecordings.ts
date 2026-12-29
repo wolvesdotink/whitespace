@@ -18,13 +18,17 @@ import { Platform } from "react-native";
 import type { Camera } from "../photos/camera";
 import { asJpeg, discard, type systemCamera } from "../photos/nativePhotos";
 import type { Placed } from "../player/kept";
+import { convertVideo, isCured } from "./convert";
 import { VIDEO_STORIES_OFFERED } from "./offered";
 import {
   MAX_BYTES,
   MAX_SECONDS,
   type PhoneFile,
   type PickedRecording,
+  type RecordingCopy,
   type RecordingKit,
+  type RecordingRefusal,
+  type RecordingUse,
   refusalOfCopy,
   roomFor,
   shapeFits,
@@ -50,13 +54,15 @@ function ownFolder(): Directory {
 
 let files = 0;
 
-/**
- * Puts a kept video into a file for the player, until `remove`. It bears a
- * name of a clean copy, so it goes with them if the app ended before that.
- */
-export async function placed(bytes: Uint8Array): Promise<Placed> {
+/** A file under a name of a clean copy, so it goes with them if the app ended before it did. */
+function ownFile(): File {
   files += 1;
-  const file = new File(ownFolder(), `${`${files}`.padStart(32, "0")}.mp4`);
+  return new File(ownFolder(), `${`${files}`.padStart(32, "0")}.mp4`);
+}
+
+/** Puts a kept video into a file for the player, until `remove`. */
+export async function placed(bytes: Uint8Array): Promise<Placed> {
+  const file = ownFile();
   file.create({ overwrite: true });
   try {
     await file.write(bytes);
@@ -100,7 +106,7 @@ function pickerCopy(
   const file = new File(uri);
   const source = pathOf(file.uri);
   const release = async () => (await copies()).removePickerCopy(source, pickerFolders());
-  return { name: name ?? file.name, blob: { source, size: file.size, release } };
+  return { name: name ?? file.name, blob: { source, uri, size: file.size, release } };
 }
 
 type Opened = {
@@ -137,7 +143,7 @@ async function pickedDocument(load: Load, result: File): Promise<PickedDocument>
   const release = async () => {
     if (source !== null) (await load.copies()).closePicked(source);
   };
-  return { name: name ?? "video.mp4", blob: { source, size, release } };
+  return { name: name ?? "video.mp4", blob: { source, uri: result.uri, size, release } };
 }
 
 /** The system's own choice of videos. It converts HEVC to H.264 where it can, and hands over a copy. */
@@ -180,12 +186,47 @@ function stayAwake(): () => void {
   return () => void deactivateKeepAwake(tag).catch(() => undefined);
 }
 
+/** The clean copy of the file that the native client core finds as `source`. */
+async function cleanCopy(
+  load: Load,
+  source: string,
+  use: RecordingUse,
+  signal: AbortSignal,
+  onProgress: (share: number) => void,
+): Promise<RecordingCopy | RecordingRefusal | null> {
+  const { copySound, copyVideo } = await load.copies();
+  const place = { source, folder: pathOf(ownFolder().uri) };
+  const video = await copyVideo(place, MAX_SECONDS[use], { signal, onProgress });
+  const made =
+    use === "post" && video.kind === "refused" && video.code === "no_video_track"
+      ? await copySound(place, { signal, onProgress })
+      : video;
+  if (made.kind === "aborted") return null;
+  if (made.kind === "refused") return refusalOfCopy(made.code);
+  const { file, release, contentId, size, durationMillis } = made.copy;
+  const picture = video.kind === "copied" ? video.copy : null;
+  if (picture !== null && !shapeFits(picture.width, picture.height, use)) {
+    await release();
+    return "shape";
+  }
+  return {
+    ...{ contentId, size, durationMillis, picture, blob: file },
+    hiddenStart: picture?.hiddenStart ?? false,
+    uri: `file://${encodeURI(file.path)}`,
+    release: () => void release(),
+  };
+}
+
+/** The share of the work that a conversion is. The clean copy of its result is the rest. */
+const CONVERTING = 0.9;
+
 export const nativeRecordings = (
   load: Load,
   crypto: WhitespaceCrypto,
   camera: ReturnType<typeof systemCamera>,
   account: string,
 ): RecordingKit => ({
+  converts: Platform.OS === "android",
   stories: VIDEO_STORIES_OFFERED,
   film: filmCamera(load, camera, account),
   stayAwake,
@@ -197,27 +238,24 @@ export const nativeRecordings = (
       if (picked.source === null) return "not_on_phone";
       if (picked.size > MAX_BYTES) return "too_large";
       if (Paths.availableDiskSpace < roomFor(picked.size)) return "no_room";
-      const { copySound, copyVideo } = await load.copies();
-      const place = { source: picked.source, folder: pathOf(ownFolder().uri) };
-      const video = await copyVideo(place, MAX_SECONDS[use], { signal, onProgress });
-      const made =
-        use === "post" && video.kind === "refused" && video.code === "no_video_track"
-          ? await copySound(place, { signal, onProgress })
-          : video;
-      if (made.kind === "aborted") return null;
-      if (made.kind === "refused") return refusalOfCopy(made.code);
-      const { file, release, contentId, size, durationMillis } = made.copy;
-      const picture = video.kind === "copied" ? video.copy : null;
-      if (picture !== null && !shapeFits(picture.width, picture.height, use)) {
-        await release();
-        return "shape";
+      const first = await cleanCopy(load, picked.source, use, signal, onProgress);
+      if (Platform.OS !== "android" || !isCured(first)) return first;
+      const target = ownFile();
+      const path = pathOf(target.uri);
+      const free = Paths.availableDiskSpace;
+      try {
+        const answer = await convertVideo(picked, first, use, path, free, signal, (share) =>
+          onProgress(share * CONVERTING, true),
+        );
+        if (answer !== "converted") return answer;
+        const made = await cleanCopy(load, path, use, signal, (share) =>
+          onProgress(CONVERTING + share * (1 - CONVERTING), true),
+        );
+        // What is wrong with the converted file is nothing that the person can mend.
+        return typeof made === "string" && made !== "no_room" ? first : made;
+      } finally {
+        discard(target);
       }
-      return {
-        ...{ contentId, size, durationMillis, picture, blob: file },
-        hiddenStart: picture?.hiddenStart ?? false,
-        uri: `file://${encodeURI(file.path)}`,
-        release: () => void release(),
-      };
     } finally {
       void picked.release();
     }

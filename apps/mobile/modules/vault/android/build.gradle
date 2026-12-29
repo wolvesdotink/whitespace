@@ -10,9 +10,27 @@ android {
   namespace "ink.wolves.whitespace.vault"
 }
 
+// All parts of Media3 have to be of one version, and expo-video brings most.
+def expoVideo = providers.exec {
+  commandLine("node", "-p", "require.resolve('expo-video/package.json')")
+  workingDir(rootDir)
+}.standardOutput.asText.get().trim()
+def media3 = (new File(new File(expoVideo).parent, "android/build.gradle").text =~ /androidxMedia3Version = "(.+)"/)
+if (!media3.find()) {
+  throw new GradleException("expo-video names its version of Media3 in another way")
+}
+
+// For one effect that nothing here uses: moving drawings over a video.
+configurations.implementation {
+  exclude group: "com.airbnb.android", module: "lottie"
+}
+
 dependencies {
   // Asks for face, finger or the code of the screen, also on Android below 11.
   implementation "androidx.biometric:biometric:1.1.0"
+  implementation "androidx.media3:media3-transformer:${media3.group(1)}"
+  implementation "androidx.media3:media3-effect:${media3.group(1)}"
+  implementation "androidx.media3:media3-inspector:${media3.group(1)}"
 }
 
 if (!file("src/main/jniLibs").exists()) {

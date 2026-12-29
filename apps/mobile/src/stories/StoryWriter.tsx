@@ -548,7 +548,7 @@ export function StoryWriter({
               <Text variant="caption" tone="muted">
                 {intl.formatMessage(
                   { id: "storyWriter.video.hint" },
-                  { seconds: MAX_SECONDS.story },
+                  { seconds: MAX_SECONDS.story, converts: videos.converts ? "yes" : "no" },
                 )}
               </Text>
             )}

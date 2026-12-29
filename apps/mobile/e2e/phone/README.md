@@ -8,7 +8,7 @@ These flows drive the Android app on an emulator, against a real test hub. They 
 | `sign-in` | The 24 words sign in on a phone that was wiped. The keyboard hears of their field as a shown password and that it may learn nothing from it: as the field opens, after an error, which gives the cursor back, with larger text and when the field is shown again. |
 | `typed-words` | Somebody writes a post and makes the text of the phone larger. The post stands on the same screen, which has the new size once the keyboard came. Android ends the app behind others, and the post is still there. |
 | `play-video` | Somebody finds a person and plays the video of their post to its end, in the player of the system. |
-| `post-video` | Somebody picks a video of the phone's gallery with the system's choice of files and posts it. It then plays on their own page. They publish it as a story too, which plays to its end with motion turned off. |
+| `post-video` | Somebody picks a video of the phone's gallery with the system's choice of files and posts it. It then plays on their own page. They publish it as a story too, which plays to its end with motion turned off. A video in HEVC with a place in it is published in H.264 without the place. |
 | `leave-form` | The back button and the back gesture both ask before a form with unsent text closes. Somebody stays and keeps the text, then leaves. |
 | `camera` | Somebody refuses the camera, then allows it and posts a photo. Android ends the app while the camera is open, and the photo still arrives. The hub's copy says nothing of the phone or the place. |
 | `shared-link` | A link opens its page in the app, both when the app starts for it and when it is open already. |
