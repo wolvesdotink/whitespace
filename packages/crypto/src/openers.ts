@@ -621,7 +621,9 @@ export async function provePasskey(
   options: PasskeyOptions,
 ): Promise<ProofResult> {
   try {
-    return await holding(crypto, options, async (own) => {
+    return await signedIn(crypto, options, async (own) => {
+      // The passkey opens the key, so the copy on this device stays closed.
+      if (own.info.rootKey !== "held") return { ok: false, step: "no_root_key" };
       const opened = await openOwn(crypto, options, own);
       if ("step" in opened) return opened;
       opened.rootKey.dispose();

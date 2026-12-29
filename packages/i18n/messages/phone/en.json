@@ -3,6 +3,7 @@
   "permission.camera": "Whitespace opens the camera when you take a photo for a post or a story, and gets only that photo. It also looks through the camera for the code of your other device, and keeps no picture then.",
   "permission.cameraAndFilm": "Whitespace opens the camera when you take a photo or record a video to publish, and gets only what you take there and keep. It also looks through the camera for the code of your other device, and keeps no picture then.",
   "permission.microphone": "The microphone is for the sound of a video that you record to publish.",
+  "lock.reason": "Whitespace checks that it is you before it uses the key to your account.",
   "push.heading": "Know when someone signs in",
   "push.title": "Please check your account",
   "push.body": "Open Whitespace to see what changed.",

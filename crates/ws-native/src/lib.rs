@@ -4,9 +4,11 @@
 //! has: storage under two keys that the platform protects, one for the root
 //! key and one for the device key and the files. The app's Swift and Kotlin
 //! code reads them from the Keychain or unwraps them with the Android
-//! Keystore and hands them to [`unlock`] through [`entry`], together with the
-//! folder for the files. No function here gives JavaScript these keys, nor
-//! the stored form of a root key or a device key unless it is sealed.
+//! Keystore and hands them over through [`entry`]: the second one to
+//! [`unlock`] as the app starts, together with the folder for the files, and
+//! the first one to [`hand_root`] each time, for one use. No function here
+//! gives JavaScript these keys, nor the stored form of a root key or a device
+//! key unless it is sealed.
 //!
 //! The root key has a storage key of its own so that it can go alone: once
 //! the platform deleted that key, no copy of the sealed root key opens, also
@@ -104,22 +106,44 @@ type Result<T> = core::result::Result<T, Failure>;
 /// The device's storage.
 struct Vault {
     device: SymmetricKey,
-    root: SymmetricKey,
+    /// Here from [`hand_root`] until its one use.
+    root: Option<SymmetricKey>,
     folder: PathBuf,
 }
 
 static VAULT: RwLock<Option<Vault>> = RwLock::new(None);
 
-/// Opens the storage for this process, or replaces its keys: `root` seals the
-/// root key, `device` all else. The folder must exist, private to the app and
-/// left out of backups. Not in the UniFFI interface.
-pub fn unlock(device: &[u8; 32], root: &[u8; 32], folder: PathBuf) {
+/// Opens the storage for this process, or replaces its keys: `device` seals
+/// all but the root key. The folder must exist, private to the app and left
+/// out of backups. Not in the UniFFI interface.
+pub fn unlock(device: &[u8; 32], folder: PathBuf) {
     let vault = Vault {
         device: SymmetricKey::from_random_bytes(device),
-        root: SymmetricKey::from_random_bytes(root),
+        root: None,
         folder,
     };
     *VAULT.write().unwrap_or_else(PoisonError::into_inner) = Some(vault);
+}
+
+/// Gives the key that seals the root key, for the next [`seal_root_key`] or
+/// [`open_root_key`] alone, which drops it. Returns whether the storage was
+/// open to take it. Not in the UniFFI interface.
+#[must_use]
+pub fn hand_root(root: &[u8; 32]) -> bool {
+    let mut vault = VAULT.write().unwrap_or_else(PoisonError::into_inner);
+    let Some(vault) = vault.as_mut() else {
+        return false;
+    };
+    vault.root = Some(SymmetricKey::from_random_bytes(root));
+    true
+}
+
+/// The key of [`hand_root`], which is gone from the storage with this, also
+/// if what follows fails.
+fn take_root() -> Result<SymmetricKey> {
+    let mut vault = VAULT.write().unwrap_or_else(PoisonError::into_inner);
+    let root = vault.as_mut().and_then(|vault| vault.root.take());
+    Ok(root.ok_or(ErrorCode::Unexpected)?)
 }
 
 /// Drops the storage keys. Until [`unlock`] nothing is sealed or opened, so
@@ -206,13 +230,13 @@ pub fn write_file(name: &str, content: Option<Vec<u8>>) -> Result<()> {
 #[uniffi::export]
 pub fn seal_root_key(key: &RootKey) -> Result<Vec<u8>> {
     let stored = Zeroizing::new(key.export_for_device_storage());
-    with_vault(|vault| seal(&vault.root, ROOT_KEY, &stored))
+    seal(&take_root()?, ROOT_KEY, &stored)
 }
 
 /// Loads a root key from what [`seal_root_key`] returned.
 #[uniffi::export]
 pub fn open_root_key(sealed: &[u8]) -> Result<Arc<RootKey>> {
-    let stored = with_vault(|vault| open(&vault.root, ROOT_KEY, sealed))?;
+    let stored = open(&take_root()?, ROOT_KEY, sealed)?;
     Ok(Arc::new(RootKey::restore(&stored)?))
 }
 

@@ -9,7 +9,7 @@ import { PieceServer } from "../src/generated/native/index";
 import { CryptoError, loadCrypto } from "../src/index.ts";
 import { getRandomValues } from "../src/nativeModule.ts";
 import { hexOf, loadFixture } from "./helpers.ts";
-import { unlock } from "./nodePlayer.ts";
+import { handRootKey, unlock } from "./nodePlayer.ts";
 
 const f = loadFixture();
 
@@ -101,7 +101,7 @@ test("words and a mention reach a signed story, which does not name the account"
 });
 
 test("the device store keeps a value for the next start and replaces only the one expected", async () => {
-  const vault = { unlock: () => {}, forgetRootKey: () => {} };
+  const vault = { unlock: () => {}, handRootKey, forgetRootKey: () => {} };
   const { secrets, values } = deviceStore(vault);
   const [a, b] = [new Uint8Array([1, 2]), new Uint8Array([3])];
   expect(await secrets.get("account")).toBeNull();
@@ -122,7 +122,7 @@ test("the device store keeps a value for the next start and replaces only the on
 });
 
 test("the rows of the messages change all at once, also when a write was interrupted", async () => {
-  const { messages } = deviceStore({ unlock: () => {}, forgetRootKey: () => {} });
+  const { messages } = deviceStore({ unlock: () => {}, handRootKey, forgetRootKey: () => {} });
   const [one, two] = [new Uint8Array([1]), new Uint8Array([2])];
   const rows = (...all: [string, Uint8Array | null][]) => new Map(all);
   expect(await messages.write("d1", one, rows(["head", two]))).toBe(false);
@@ -167,7 +167,7 @@ test("the vault forgets a root key once, and not one a newer record holds", asyn
     if (fails) throw new Error("the Keystore failed");
     unlock(true);
   };
-  const { secrets } = deviceStore({ unlock, forgetRootKey: forget });
+  const { secrets } = deviceStore({ unlock, handRootKey, forgetRootKey: forget });
   await secrets.forgetRootKey?.(null);
   calls = 0;
   const [held, bare] = [new Uint8Array([1]), new Uint8Array([2])];
@@ -193,6 +193,7 @@ test("a root key made after a failed forget opens at the next start", async () =
       unlock(deleted);
       deleted = false;
     },
+    handRootKey,
     forgetRootKey: () => {
       deleted = true;
       throw new Error("the phone is locked");
@@ -202,12 +203,33 @@ test("a root key made after a failed forget opens at the next start", async () =
   await secrets.set("account", new Uint8Array([1]));
   await secrets.delete("account");
   await expect(secrets.forgetRootKey?.(null)).rejects.toThrow("the phone is locked");
-  expect(codeOf(() => root.exportForDeviceStorage())).toBe("unexpected");
-
-  expect(await secrets.get("account")).toBeNull();
   const sealed = root.exportForDeviceStorage();
   vault.unlock();
   expect(hexOf(crypto.restoreRootKey(sealed).keyId)).toBe(hexOf(root.keyId));
+});
+
+test("the key of the root key is handed over once for each sealing and each opening", async () => {
+  const crypto = await loadCrypto();
+  let handed = 0;
+  let isLocked = false;
+  const { secrets } = deviceStore({
+    unlock,
+    handRootKey: () => {
+      if (isLocked) throw new Error("the phone is locked");
+      handed++;
+      handRootKey();
+    },
+    forgetRootKey: () => {},
+  });
+  await secrets.get("account");
+  const root = crypto.generateRootKey();
+  expect(handed).toBe(0);
+  const sealed = root.exportForDeviceStorage();
+  expect(handed).toBe(1);
+  crypto.restoreRootKey(sealed).dispose();
+  expect(handed).toBe(2);
+  isLocked = true;
+  expect(() => crypto.restoreRootKey(sealed)).toThrow();
 });
 
 test("a store that could not unlock rejects, and tries again on the next call", async () => {
@@ -218,6 +240,7 @@ test("a store that could not unlock rejects, and tries again on the next call", 
       unlocks++;
       if (locked) throw new Error("the phone is locked");
     },
+    handRootKey,
     forgetRootKey: () => {},
   });
   await expect(secrets.get("account")).rejects.toThrow("the phone is locked");

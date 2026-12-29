@@ -271,15 +271,33 @@ test("the root key stays until the hub confirms the list that the passkey was ch
   expect(await holdsRootKey(store)).toBe(true);
   expect(await readOpeners(crypto, settings(store))).toMatchObject({ ok: true });
   expect(list.shares).toHaveLength(1);
-
-  // This device holds a newer root key than the one that the hub still hands out.
-  const newer = jest
-    .spyOn(crypto, "restoreRootKey")
-    .mockImplementation(() => crypto.generateRootKey());
-  expect(await prove(fetch)).toMatchObject({ step: "unverified", code: "root_key_changed" });
-  newer.mockRestore();
-  expect(await holdsRootKey(store)).toBe(true);
   expect(await prove(fetch)).toMatchObject({ ok: true });
+});
+
+test("a passkey opens nothing where the hub still hands out the root key from before", async () => {
+  const { store, passkeys } = await withPasskey();
+  const before = new Map<string, string>();
+  const keeping: FetchFunction = async (url, init) => {
+    const answer = await fetch(url, init);
+    before.set(new URL(url).pathname, await answer.clone().text());
+    return answer;
+  };
+  const opening = async (hub: FetchFunction) => {
+    const opened = await openRootKeyFrom(crypto, settings(store, hub), await used(passkeys));
+    if (opened.ok) opened.rootKey.dispose();
+    return opened;
+  };
+  const opened = await opening(keeping);
+  if (!opened.ok || opened.opener === null) throw new Error("the passkey opened nothing");
+  const from = await used(passkeys);
+  const change = { from, newPhrase: null, keep: [], keepOpeners: [opened.opener] };
+  expect(await replaceRootKey(crypto, { ...settings(store), ...change })).toMatchObject(done);
+  const late: FetchFunction = async (url, init) => {
+    const kept = before.get(new URL(url).pathname);
+    return kept === undefined ? fetch(url, init) : Response.json(JSON.parse(kept));
+  };
+  expect(await opening(late)).toEqual({ ok: false, step: "unverified", code: "root_key_changed" });
+  expect(await opening(fetch)).toMatchObject(done);
 });
 
 test("a passkey opens the root key for one act on a device that has none", async () => {

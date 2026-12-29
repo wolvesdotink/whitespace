@@ -17,20 +17,21 @@ export function useIsAsked(question: PasskeyQuestion | undefined): boolean {
  * still do the act.
  */
 export function useQuestion(question: PasskeyQuestion | undefined) {
-  const isMine = useRef(false);
-  const isAsked = useIsAsked(question) && isMine.current;
+  // An act that was called off can end after the next one began.
+  const mine = useRef(0);
+  const isAsked = useIsAsked(question) && mine.current > 0;
   const close = useCallback(() => {
-    if (isMine.current) question?.close();
+    if (mine.current > 0) question?.close();
   }, [question]);
   const page = usePathname();
   // biome-ignore lint/correctness/useExhaustiveDependencies: the page is what ends it.
   useEffect(() => close, [close, page]);
   const ask = async <T>(use: () => Promise<T>): Promise<T> => {
-    isMine.current = true;
+    mine.current += 1;
     try {
       return await use();
     } finally {
-      isMine.current = false;
+      mine.current -= 1;
     }
   };
   return { ask, isAsked, close };

@@ -439,6 +439,8 @@ export type SignInFault = "no_account" | "other_root_key" | "unverified" | "dele
  */
 export type PasskeyFault =
   | PasskeyFailure["reason"]
+  /** The act takes the key on this phone, and nobody confirmed by its lock. */
+  | "not_confirmed"
   | "no_account"
   | "closed"
   | "unverified"
@@ -1248,6 +1250,9 @@ function retryAtOf(header: string | null, now: number = Date.now()): number | un
 export function problemOfThrown(error: unknown): Problem {
   if (error instanceof Error && error.name === "AcknowledgementError") return { kind: "server" };
   if (error instanceof Error && error.name === "StorageError") return { kind: "storage" };
+  if (error instanceof Error && error.name === "NotConfirmedError") {
+    return { kind: "passkey", why: "not_confirmed" };
+  }
   return { kind: "unexpected" };
 }
 

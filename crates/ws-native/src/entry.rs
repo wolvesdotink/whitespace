@@ -9,50 +9,79 @@
     reason = "Swift and Kotlin call unmangled symbols, Swift passes pointers, and Kotlin gives away the number of an open file"
 )]
 
-/// Swift's entry. Returns whether it took the keys.
+/// Swift's entry. Returns whether it took the key of the device.
 ///
 /// # Safety
 ///
-/// `device` and `root` point to 32 readable bytes each and `folder` to a C
-/// string; all stay valid during the call.
+/// `device` points to 32 readable bytes and `folder` to a C string; both stay
+/// valid during the call.
 #[cfg(not(target_os = "android"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ws_native_unlock(
     device: *const [u8; 32],
-    root: *const [u8; 32],
     folder: *const core::ffi::c_char,
 ) -> bool {
-    if device.is_null() || root.is_null() || folder.is_null() {
+    if device.is_null() || folder.is_null() {
         return false;
     }
-    // SAFETY: none is null, and the caller keeps the contract above.
-    let (device, root, folder) = unsafe { (&*device, &*root, core::ffi::CStr::from_ptr(folder)) };
+    // SAFETY: neither is null, and the caller keeps the contract above.
+    let (device, folder) = unsafe { (&*device, core::ffi::CStr::from_ptr(folder)) };
     let Ok(folder) = folder.to_str() else {
         return false;
     };
-    crate::unlock(device, root, folder.into());
+    crate::unlock(device, folder.into());
     true
 }
 
-/// Kotlin's entry, `VaultModule.open`. Returns whether it took the keys.
+/// Swift's entry for the key that seals the root key, for one use. Returns
+/// whether it took it.
+///
+/// # Safety
+///
+/// `root` points to 32 readable bytes that stay valid during the call.
+#[cfg(not(target_os = "android"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ws_native_hand_root(root: *const [u8; 32]) -> bool {
+    if root.is_null() {
+        return false;
+    }
+    // SAFETY: it is not null, and the caller keeps the contract above.
+    crate::hand_root(unsafe { &*root })
+}
+
+/// Kotlin's entry, `VaultModule.open`. Returns whether it took the key of the
+/// device.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ink_wolves_whitespace_vault_VaultModule_open<'local>(
     mut env: jni::EnvUnowned<'local>,
     _module: jni::objects::JObject<'local>,
     device: jni::objects::JByteArray<'local>,
-    root: jni::objects::JByteArray<'local>,
     folder: jni::objects::JString<'local>,
 ) -> jni::sys::jboolean {
     env.with_env(|env| -> jni::errors::Result<_> {
         let device = zeroize::Zeroizing::new(env.convert_byte_array(&device)?);
-        let root = zeroize::Zeroizing::new(env.convert_byte_array(&root)?);
-        let (Ok(device), Ok(root)) = (device.as_slice().try_into(), root.as_slice().try_into())
-        else {
+        let Ok(device) = device.as_slice().try_into() else {
             return Ok(false);
         };
-        crate::unlock(device, root, folder.try_to_string(env)?.into());
+        crate::unlock(device, folder.try_to_string(env)?.into());
         Ok(true)
+    })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// Kotlin's entry, `VaultModule.hand`, for the key that seals the root key,
+/// for one use. Returns whether it took it.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ink_wolves_whitespace_vault_VaultModule_hand<'local>(
+    mut env: jni::EnvUnowned<'local>,
+    _module: jni::objects::JObject<'local>,
+    root: jni::objects::JByteArray<'local>,
+) -> jni::sys::jboolean {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let root = zeroize::Zeroizing::new(env.convert_byte_array(&root)?);
+        Ok(root.as_slice().try_into().is_ok_and(crate::hand_root))
     })
     .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }

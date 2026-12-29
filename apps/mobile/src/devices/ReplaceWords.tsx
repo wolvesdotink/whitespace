@@ -19,6 +19,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { KeepPhrase } from "../onboarding/KeepPhrase";
 import { PhraseField } from "../onboarding/PhraseField";
+import { LockNote } from "../passkeys/LockNote";
 import { dayOf, namedOr, PASSKEYS_PATH, type Passkey } from "../passkeys/passkeys";
 import { useOneAtATime, useQuestion } from "../passkeys/useQuestion";
 import type { AccountApi } from "../session/controller";
@@ -136,6 +137,7 @@ export function ReplaceWords({
     change({ step: wrong.which });
   };
   const asking = useQuestion(api.passkeys.question);
+  const locked = useQuestion(api.screenLock?.question);
   const isOff = busy && !asking.isAsked;
   /** The person went back while the sheet was open, which closes it. */
   const stopped = useRef(false);
@@ -169,7 +171,8 @@ export function ReplaceWords({
         ? await store.replace({ from: used.value, fresh: byPasskey ? null : fresh, ...kept })
         : { kind: "problem", problem: used.problem };
     } else {
-      answer = await store.replace({ from: ready.held ? null : old, fresh, ...kept });
+      const from = ready.held ? null : old;
+      answer = await locked.ask(() => store.replace({ from, fresh, ...kept }));
     }
     setBusy(false);
     if (answer?.kind === "words") return mistake(answer);
@@ -392,6 +395,7 @@ export function ReplaceWords({
           </Text>
           {!again && <List items={withPaper.map((id) => say(`replace.${id}`))} />}
           {!byPasskey && ready.held && <Text>{say("replace.held")}</Text>}
+          {!byPasskey && ready.held && <LockNote lock={api.screenLock} />}
           {touchesOld && <Text>{say("replace.touchOld")}</Text>}
           {types && <Text>{say("replace.typeOld")}</Text>}
           {types && field(old, (typed) => change({ old: typed }))}

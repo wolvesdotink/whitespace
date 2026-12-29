@@ -8,8 +8,9 @@ import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
+import { LockNote } from "../passkeys/LockNote";
 import { useOwnKey } from "../passkeys/useOwnKey";
-import { useOneAtATime } from "../passkeys/useQuestion";
+import { useOneAtATime, useQuestion } from "../passkeys/useQuestion";
 import { useLeave } from "../people/useLeave";
 import type { SessionState } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -63,7 +64,7 @@ export function DeleteScreen({
   onDelete,
 }: {
   state: SignedIn;
-  onDelete: (from: KeyFrom | null) => void;
+  onDelete: (from: KeyFrom | null) => Promise<void>;
 }) {
   const intl = useIntl();
   const router = useRouter();
@@ -90,6 +91,7 @@ export function DeleteScreen({
   const key = useOwnKey(api, { problem, busy: state.busy !== null });
   const busy = state.busy !== null || key.isAsked;
   const once = useOneAtATime();
+  const locked = useQuestion(api.screenLock?.question);
   const reset = () => {
     setTyped("");
     setSent(false);
@@ -101,7 +103,7 @@ export function DeleteScreen({
     const from = state.phraseDue ? null : await key.take();
     if (from !== null && !from.ok) return setUnopened(from.problem);
     setSent(true);
-    onDelete(from === null ? null : from.value);
+    await locked.ask(() => onDelete(from === null ? null : from.value));
   };
 
   useEffect(() => {
@@ -226,6 +228,7 @@ export function DeleteScreen({
           {intl.formatMessage({ id: "deleteAccount.title" })}
         </Text>
         <Text>{intl.formatMessage({ id: "deleteAccount.body" })}</Text>
+        {state.phraseDue && <LockNote lock={api.screenLock} />}
         <Text variant="title" level={2}>
           {intl.formatMessage({ id: "deleteAccount.goesTitle" })}
         </Text>

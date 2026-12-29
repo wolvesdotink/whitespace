@@ -7,8 +7,11 @@ import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useSystemBack } from "../components/systemBack";
+import { LockNote } from "../passkeys/LockNote";
+import { useOneAtATime, useQuestion } from "../passkeys/useQuestion";
 import type { Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
+import type { ScreenLock } from "../session/screenLock";
 import { Confirm, useConfirmation } from "./Confirm";
 import { PhraseField } from "./PhraseField";
 import { useHiddenInSwitcher } from "./switcher";
@@ -57,6 +60,7 @@ const REPLACING = {
 export function KeepPhrase({
   replaces = false,
   finish,
+  lock,
   read,
   storageKept,
   onKept,
@@ -66,6 +70,8 @@ export function KeepPhrase({
   replaces?: boolean;
   /** What the last button says, where the words do not count yet after it. */
   finish?: MessageId;
+  /** What asks who holds the phone before `read` gives the words of this device. */
+  lock?: ScreenLock | undefined;
   read: () => Promise<Outcome<readonly string[]>>;
   /** Whether the browser agreed to keep the site's data, `null` while it has not said. Left out where the screen does not know. */
   storageKept?: boolean | null;
@@ -89,6 +95,8 @@ export function KeepPhrase({
   const heading = useRef<FocusTarget>(null);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
 
+  const locked = useQuestion(lock?.question);
+  const once = useOneAtATime();
   const text = replaces ? REPLACING : CREATION;
   const turned = useRef(replaces);
   const running = useRef(false);
@@ -115,7 +123,7 @@ export function KeepPhrase({
   const show = async () => {
     setProblem(null);
     if (words === null) {
-      const phrase = await read();
+      const phrase = await locked.ask(read);
       if (!phrase.ok) {
         setProblem(phrase.problem);
         return;
@@ -229,8 +237,9 @@ export function KeepPhrase({
             <PillButton
               label={say(shown ? "recovery.hide" : "recovery.show")}
               expanded={shown}
-              onPress={() => void show()}
+              onPress={() => void once(show)}
             />
+            {words === null && <LockNote lock={lock} />}
             {shown && words !== null && <Words words={words} />}
           </>
         )}

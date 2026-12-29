@@ -1,13 +1,14 @@
 import type { KeyFrom } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import { Icon, Panel, PillButton, Text, TextField } from "@whitespace/ui";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { Confirm } from "../onboarding/Confirm";
+import { LockNote } from "../passkeys/LockNote";
 import { useOwnKey } from "../passkeys/useOwnKey";
-import { useOneAtATime } from "../passkeys/useQuestion";
+import { useOneAtATime, useQuestion } from "../passkeys/useQuestion";
 import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -64,16 +65,17 @@ export function AddDevice({
   // Whoever has a passkey is asked for it, also while this device holds the
   // key. Each start reads the list again, so none that is new is missed.
   const isEnough = holdsKey && listed.first.kind === "ready" && listed.items.length === 0;
-  const start = useCallback(
-    async (code: string | null) => {
-      const signal = exchange();
-      void passkeys.refresh();
-      const show = (next: At) => {
-        if (!signal.aborted) setAt(next);
-      };
-      show({ kind: "waiting" });
-      setTrouble(null);
-      const problem = await api.approveDevice({
+  const locked = useQuestion(api.screenLock?.question);
+  const start = async (code: string | null) => {
+    const signal = exchange();
+    void passkeys.refresh();
+    const show = (next: At) => {
+      if (!signal.aborted) setAt(next);
+    };
+    show({ kind: "waiting" });
+    setTrouble(null);
+    const problem = await locked.ask(() =>
+      api.approveDevice({
         code,
         signal,
         showCode: ({ text }) => show({ kind: "code", text }),
@@ -101,11 +103,10 @@ export function AddDevice({
         onTrouble: (why) => {
           if (!signal.aborted) setTrouble(why);
         },
-      });
-      show(problem === null ? { kind: "done" } : { kind: "failed", problem });
-    },
-    [api, exchange, passkeys],
-  );
+      }),
+    );
+    show(problem === null ? { kind: "done" } : { kind: "failed", problem });
+  };
   const scan = () => {
     exchange();
     setTrouble(null);
@@ -167,6 +168,7 @@ export function AddDevice({
         {at.kind === "question" && (
           <>
             <Text>{say("approval.addNew")}</Text>
+            {isEnough && <LockNote lock={api.screenLock} />}
             <Question api={api} holdsKey={isEnough} asked={at} />
           </>
         )}

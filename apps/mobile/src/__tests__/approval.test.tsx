@@ -14,6 +14,7 @@ import { AppState } from "react-native";
 import { AddDevice } from "../approval/AddDevice";
 import type { Frame } from "../approval/frames";
 import type { AccountApi } from "../session/controller";
+import { type LockAnswer, phoneLock, type ScreenLock } from "../session/screenLock";
 import { storesFor } from "../state/accountStores";
 import { createAccount, fillProfile, finishProfile, openAppAt, press } from "../testing/app";
 import { fakeHub } from "../testing/fakeHub";
@@ -112,11 +113,12 @@ type Exchange = {
   signIn?: typeof core.signInByApproval;
   approve?: typeof core.approveDevice;
   passkeys?: MemoryPasskeys;
+  screenLock?: ScreenLock;
 };
 
 /** Opens the app, on a new device unless the caller names one. */
 function open(
-  { signIn, approve, passkeys }: Exchange,
+  { signIn, approve, passkeys, screenLock }: Exchange,
   { device, hub } = { device: newDevice(), hub: fakeHub(crypto) },
 ) {
   const loadCore = async () => ({
@@ -131,7 +133,7 @@ function open(
     environmentFor(
       device,
       { fetch: hub.fetch, hubRootKey },
-      { loadCore, ...(passkeys && { passkeys }) },
+      { loadCore, ...(passkeys && { passkeys }), ...(screenLock && { screenLock }) },
     ),
   );
 }
@@ -259,9 +261,10 @@ describe("the device that is signed in", () => {
   async function adding(
     approve: typeof core.approveDevice,
     key: "held" | "words" | MemoryPasskeys,
+    screenLock?: ScreenLock,
   ) {
     const place = { device: newDevice(), hub: fakeHub(crypto) };
-    await open({ approve }, place);
+    await open({ approve, ...(screenLock && { screenLock }) }, place);
     await createAccount(en);
     let phrase = "";
     if (key === "held") await finishProfile(en, "quill", "Quill");
@@ -317,6 +320,38 @@ describe("the device that is signed in", () => {
     await press("button", en["approval.yes"]);
     expect(await screen.findByText(en["approval.added"])).toBeOnTheScreen();
     expect(keys).toEqual([null, expect.any(core.RootKey)]);
+  });
+
+  it("asks who holds the phone before the key on it signs, and asks again after another page came over it", async () => {
+    const late = deferred<LockAnswer>();
+    let isMissing = true;
+    const ask: jest.Mock<Promise<LockAnswer>, []> = jest.fn(() =>
+      ask.mock.calls.length > 1 ? Promise.resolve("yes") : late.promise,
+    );
+    const module = { hasLock: () => !isMissing, ask, closeQuestion: jest.fn() };
+    const keys: (core.RootKey | null)[] = [];
+    await adding(
+      async (_, options) => {
+        keys.push(await options.openRootKey());
+        return { ok: true };
+      },
+      "held",
+      phoneLock(module, () => ""),
+    );
+    await see(pictureOf(code()));
+    expect(await screen.findByText(en["passkey.noLock"])).toBeOnTheScreen();
+    isMissing = false;
+    await press("button", en["approval.yes"]);
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+    await act(async () => router.push("/account"));
+    expect(module.closeQuestion).toHaveBeenCalledTimes(1);
+    await act(async () => late.resolve("yes"));
+    await act(async () => router.back());
+    expect(await screen.findByText(en["passkey.error.not_confirmed"])).toBeOnTheScreen();
+    expect(keys).toEqual([]);
+    await press("button", en["approval.yes"]);
+    expect(await screen.findByText(en["approval.added"])).toBeOnTheScreen();
+    expect(keys).toEqual([expect.any(core.RootKey)]);
   });
 
   describe("with a passkey", () => {

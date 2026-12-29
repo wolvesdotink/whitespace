@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MESSAGES } from "@whitespace/i18n";
 import appConfig from "../../app.config.js";
 
 const before = { ...process.env };
@@ -59,6 +60,8 @@ it.each([
     });
     const { locales, _internal } = JSON.parse(made.stdout);
     const { ios, android } = _internal.modResults;
+    // Without it an iPhone does not ask for a face, but for the code alone.
+    expect(ios.infoPlist.NSFaceIDUsageDescription).toBe(MESSAGES.en["lock.reason"]);
     expect(`${ios.infoPlist.NSMicrophoneUsageDescription}`).toMatch(texts.en);
     expect(`${locales.de.ios.NSMicrophoneUsageDescription}`).toMatch(texts.de);
     expect(android.manifest.manifest["uses-permission"]).toContainEqual({

@@ -928,12 +928,14 @@ function resealed(bytes: Uint8Array): Uint8Array {
   return copy;
 }
 
+type Parts = [Uint8Array, Uint8Array, Uint8Array, Uint8Array];
+
 /** The parts of a record up to the enrolment body: views into `bytes`. */
 function partsOf(bytes: Uint8Array): Uint8Array[] {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const parts: Uint8Array[] = [];
   let at = headerLength;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     const length = view.getUint32(at);
     parts.push(bytes.subarray(at + 4, at + 4 + length));
     at += 4 + length;
@@ -980,12 +982,12 @@ describe("a damaged record", () => {
 
   test("a structure or checksum fault fails every reader with one fixed error", async () => {
     const good = await storedRecord();
-    const [root, , json] = partsOf(good);
-    const rootAt = (root?.byteOffset ?? 0) - good.byteOffset;
+    const [root, held, , json] = partsOf(good);
+    const heldAt = (held?.byteOffset ?? 0) - good.byteOffset;
     const bodyAt = (json?.byteOffset ?? 0) - good.byteOffset;
     // The seed is random, so the case flips a bit of the byte it finds. A
     // fixed value could equal that byte and leave the record intact.
-    const seedAt = rootAt + (root?.length ?? 1) - 1;
+    const seedAt = heldAt + (held?.length ?? 1) - 1;
     const cases: [string, Uint8Array][] = [
       ["a changed seed byte", damage(good, seedAt, (good[seedAt] ?? 0) ^ 1)],
       ["a changed attempt count", damage(good, 29, (good[29] ?? 0) ^ 1)],
@@ -1005,7 +1007,11 @@ describe("a damaged record", () => {
       ["another account in the header", resealed(damage(good, 30, (good[30] ?? 0) ^ 1))],
       [
         "a pending record without a device key",
-        withParts(good, [root ?? good, new Uint8Array(), json ?? good]),
+        withParts(good, [root ?? good, held ?? good, new Uint8Array(), json ?? good]),
+      ],
+      [
+        "a held root key that is not there",
+        withParts(good, [root ?? good, new Uint8Array(), partsOf(good)[2] ?? good, json ?? good]),
       ],
     ];
     for (const [label, bytes] of cases) {
@@ -1024,31 +1030,24 @@ describe("a damaged record", () => {
   test("keys that do not load or do not match fail the helpers that restore them", async () => {
     const good = await storedRecord();
     const other = await storedRecord();
-    const [root, device, json] = partsOf(good) as [Uint8Array, Uint8Array, Uint8Array];
-    const [otherRoot, otherDevice, otherJson] = partsOf(other) as [
-      Uint8Array,
-      Uint8Array,
-      Uint8Array,
-    ];
+    const [root, held, device, json] = partsOf(good) as Parts;
+    const [otherRoot, otherHeld, otherDevice, otherJson] = partsOf(other) as Parts;
     const body = JSON.parse(new TextDecoder().decode(json)) as {
       account: string;
       certificate: string;
     };
     const bodyWith = (certificate: string) =>
       new TextEncoder().encode(JSON.stringify({ account: body.account, certificate }));
-    // A flip and no fixed value: in the sealed form of a phone each byte is
-    // random, and may have that value already. A plain root key's 1 becomes 2.
-    const flipped = (at: number, bits: number) => damage(root, at, (root[at] ?? 0) ^ bits);
     const cases: [string, Uint8Array][] = [
-      ["a root key with another magic", withParts(good, [flipped(0, 1), device, json])],
-      ["a root key stored as a session", withParts(good, [flipped(5, 3), device, json])],
-      ["a session of another account", withParts(good, [root, otherDevice, json])],
-      ["another root key", withParts(good, [otherRoot, device, json])],
-      ["a broken certificate string", withParts(good, [root, device, bodyWith("!!")])],
+      ["a public half that does not load", withParts(good, [root.subarray(1), held, device, json])],
+      ["a session of another account", withParts(good, [root, held, otherDevice, json])],
+      ["another root key", withParts(good, [otherRoot, otherHeld, device, json])],
+      ["a broken certificate string", withParts(good, [root, held, device, bodyWith("!!")])],
       [
         "another record's certificate",
         withParts(good, [
           root,
+          held,
           device,
           bodyWith(JSON.parse(new TextDecoder().decode(otherJson)).certificate),
         ]),
@@ -1057,6 +1056,7 @@ describe("a damaged record", () => {
         "a body with an extra field",
         withParts(good, [
           root,
+          held,
           device,
           new TextEncoder().encode(JSON.stringify({ ...body, extra: 1 })),
         ]),
@@ -1077,6 +1077,53 @@ describe("a damaged record", () => {
         AccountRecordDamagedError,
       );
       expect(await readAccountRecord(store)).toEqual(record);
+    }
+  });
+
+  test("a root key that does not open, or is not the one of its public half, is damage once an act takes it", async () => {
+    const [good, other] = await Promise.all(
+      [new MemorySecretStore(), new MemorySecretStore()].map(async (store) => {
+        acknowledged(await createAccount(crypto, options(store, fakeHub(["ack"]).fetch)));
+        const bytes = await store.get("account");
+        if (bytes === null) throw new Error("no record");
+        return bytes;
+      }),
+    );
+    if (good === undefined || other === undefined) throw new Error("no records");
+    const [root, held, ...rest] = partsOf(good) as [Uint8Array, Uint8Array, ...Uint8Array[]];
+    const [otherRoot, otherHeld] = partsOf(other) as [Uint8Array, Uint8Array];
+    // A flip and no fixed value: in the sealed form of a phone each byte is
+    // random, and may have that value already. A plain root key's 1 becomes 2.
+    const flipped = (at: number, bits: number) => damage(held, at, (held[at] ?? 0) ^ bits);
+    const cases: [string, Uint8Array][] = [
+      ["another magic", withParts(good, [root, flipped(0, 1), ...rest])],
+      ["stored as a session", withParts(good, [root, flipped(5, 3), ...rest])],
+      ["the public half of another", withParts(good, [otherRoot, held, ...rest])],
+      ["the root key of another", withParts(good, [root, otherHeld, ...rest])],
+    ];
+    const taking = async (bytes: Uint8Array) => {
+      const store = new MemorySecretStore();
+      await store.set("account", bytes);
+      return outcomeOf(loadRootKey(crypto, store).then((key) => key?.dispose()));
+    };
+    expect(await taking(good)).toBe("resolved");
+    for (const [label, bytes] of cases) {
+      expect([label, await taking(bytes)]).toEqual([label, new AccountRecordDamagedError()]);
+    }
+  });
+
+  test("a start opens no root key", async () => {
+    const store = new MemorySecretStore();
+    acknowledged(await createAccount(crypto, options(store, fakeHub(["ack"]).fetch)));
+    const spy = jest.spyOn(crypto, "restoreRootKey");
+    try {
+      const record = await readAccountRecord(store);
+      if (record === null) throw new Error("no record");
+      await finalizeAccount(crypto, store, f.hubRootKey, record);
+      expect(await loadRootPublicKey(crypto, store)).not.toBeNull();
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
     }
   });
 
@@ -1289,17 +1336,12 @@ describe("damaged-record removal", () => {
   });
 
   test.each([
-    ["a root key restore that fails with unexpected", "root", new CryptoError("unexpected")],
-    ["a session restore that throws a RangeError", "session", new RangeError("out of memory")],
-    [
-      "a session restore that fails with not_yet_valid",
-      "session",
-      new CryptoError("not_yet_valid"),
-    ],
-  ] as const)("%s keeps an intact record", async (_, which, failure) => {
+    ["fails with unexpected", new CryptoError("unexpected")],
+    ["throws a RangeError", new RangeError("out of memory")],
+    ["fails with not_yet_valid", new CryptoError("not_yet_valid")],
+  ])("a session restore that %s keeps an intact record", async (_, failure) => {
     const { store, bytes } = await lostRecord();
-    const method = which === "root" ? "restoreRootKey" : "restoreSession";
-    const spy = jest.spyOn(crypto, method).mockImplementation(() => {
+    const spy = jest.spyOn(crypto, "restoreSession").mockImplementation(() => {
       throw failure;
     });
     try {
@@ -1315,7 +1357,7 @@ describe("damaged-record removal", () => {
 
   test("a damage code from a key restore counts as damage", async () => {
     const { store, bytes } = await lostRecord();
-    const spy = jest.spyOn(crypto, "restoreRootKey").mockImplementation(() => {
+    const spy = jest.spyOn(crypto, "restoreSession").mockImplementation(() => {
       throw new CryptoError("state_corrupt");
     });
     try {
@@ -1433,9 +1475,9 @@ describe("finalizing an already finalized record", () => {
   test("checks its keys on the fast path", async () => {
     const { bytes } = await lostRecord();
     const finalized = await finalizedBytes(bytes);
-    const [root, device, json] = partsOf(finalized) as [Uint8Array, Uint8Array, Uint8Array];
+    const [root, held, device, json] = partsOf(finalized) as Parts;
     const store = new MemorySecretStore();
-    await store.set("account", withParts(finalized, [flipped(root, 0), device, json]));
+    await store.set("account", withParts(finalized, [root, held, flipped(device, 0), json]));
     const record = await readAccountRecord(store);
     if (record === null) throw new Error("no record");
     await expect(finalizeAccount(crypto, store, f.hubRootKey, record)).rejects.toBeInstanceOf(
@@ -1452,11 +1494,11 @@ describe("finalizing an already finalized record", () => {
   test("checks its keys after losing the write to another finalize", async () => {
     const { bytes } = await lostRecord();
     const finalized = await finalizedBytes(bytes);
-    const [root, device, json] = partsOf(finalized) as [Uint8Array, Uint8Array, Uint8Array];
+    const [root, held, device, json] = partsOf(finalized) as Parts;
     const cases: [Uint8Array, Uint8Array, unknown][] = [
       [
         f.hubRootKey,
-        withParts(finalized, [flipped(root, 0), device, json]),
+        withParts(finalized, [root, held, flipped(device, 0), json]),
         expect.any(AccountRecordDamagedError),
       ],
       [f.hubRootKey, finalized, null],

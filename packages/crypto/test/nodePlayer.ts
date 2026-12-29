@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FfiType } from "@ubjs/core";
 import { UniffiNativeModule } from "@ubjs/node";
+import { handedBy } from "../src/rootStorageKey.ts";
 
 const target = process.env["CARGO_TARGET_DIR"] ?? join(__dirname, "../../../target");
 const ending = process.platform === "darwin" ? "dylib" : "so";
@@ -45,6 +46,7 @@ const entry = library.register({
   callbacks: {},
   functions: {
     ws_native_test_unlock: { args: [FfiType.UInt8], ret: FfiType.UInt8, hasRustCallStatus: false },
+    ws_native_test_hand_root: { args: [], ret: FfiType.UInt8, hasRustCallStatus: false },
   },
 });
 
@@ -54,7 +56,13 @@ export function unlock(newRootKey = false): void {
   if (done !== 1) throw new Error("the storage did not open");
 }
 
+/** Hands over the key of the root key for one use, as they do. */
+export function handRootKey(): void {
+  if (entry["ws_native_test_hand_root"]?.() !== 1) throw new Error("the storage is not open");
+}
+
 unlock();
+handedBy(handRootKey);
 
 afterAll(() => {
   rmSync(join(tmpdir(), `ws-native-${process.pid}`), { recursive: true, force: true });

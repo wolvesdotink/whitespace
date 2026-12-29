@@ -164,6 +164,7 @@ import {
   searchProblemOf,
 } from "./problems";
 import type { Ended, GoneReason, OnboardingStep } from "./progress";
+import { NotConfirmedError, type ScreenLock } from "./screenLock";
 import { platformFetch, uncached } from "./transport";
 
 export type OwnProfile = components["schemas"]["OwnProfileView"];
@@ -1271,6 +1272,8 @@ export interface AccountApi extends BlocksApi {
    */
   approveDevice(asks: AddDeviceAsks): Promise<Problem | null>;
   readonly passkeys: PasskeyApi;
+  /** What asks who holds this phone, before an act with the root key that it holds itself. A browser has none. */
+  readonly screenLock?: ScreenLock | undefined;
   /**
    * Opens the conversations of this device. The first call loads the
    * messenger, on the web a script of its own; it fails if that does not
@@ -1915,6 +1918,11 @@ export class SessionController {
     return this.#ready?.passkeys?.question;
   }
 
+  /** What asks who holds this phone, or `undefined` in a browser. */
+  screenLock(): ScreenLock | undefined {
+    return this.#ready?.screenLock;
+  }
+
   /** Whether this device can use a passkey at all. */
   hasPasskeys(): boolean {
     return this.passkeyQuestion() !== undefined;
@@ -2163,7 +2171,7 @@ export class SessionController {
       ) {
         return { ok: false, problem: { kind: "unexpected" } };
       }
-      rootKey = await env.core.loadRootKey(crypto, env.store);
+      rootKey = await heldRootKey(env, crypto);
       // Read after the key: another tab can have put another account's record there.
       const record = await env.core.readAccountRecord(env.store);
       if (rootKey === null || record?.id !== state.record) {
@@ -2488,7 +2496,7 @@ export class SessionController {
       let rootKey: RootKey | null = null;
       try {
         if (from === null) {
-          rootKey = await env.core.loadRootKey(crypto, env.store);
+          rootKey = await heldRootKey(env, crypto);
         } else {
           const opened = await env.core.openRootKeyFrom(crypto, this.#options(env), from);
           if (opened.ok) rootKey = opened.rootKey;
@@ -3040,8 +3048,7 @@ export class SessionController {
       from: KeyFrom | null,
     ): Promise<Outcome<{ readonly rootKey: RootKey | null; readonly opener: string | null }>> => {
       if (from === null) {
-        const rootKey = await env.core.loadRootKey(crypto, env.store);
-        return { ok: true, value: { rootKey, opener: null } };
+        return { ok: true, value: { rootKey: await heldRootKey(env, crypto), opener: null } };
       }
       const opened = await env.core.openRootKeyFrom(crypto, this.#options(env), from);
       if (opened.ok) return { ok: true, value: opened };
@@ -4678,7 +4685,7 @@ export class SessionController {
         replace: async ({ from, fresh, keep, keepPasskeys, loseBackups }) => {
           const answer = await spending(from, () =>
             replacing(true, async () => {
-              const held = from === null ? await env.core.loadRootKey(crypto, env.store) : null;
+              const held = from === null ? await heldRootKey(env, crypto) : null;
               const replaced = await env.core.replaceRootKey(crypto, {
                 ...this.#options(env),
                 from: from ?? (held === null ? "" : phraseOf(held)),
@@ -4774,7 +4781,9 @@ export class SessionController {
           for (let problem: Problem | null = null; ; ) {
             const key = await askKey(problem);
             if (key === null) return null;
-            const opened = await spending(key.from, () => openKey(key.from));
+            const opened = await spending(key.from, () => openKey(key.from)).catch(
+              (error: unknown) => ({ ok: false, problem: problemOfThrown(error) }) as const,
+            );
             if (opened.ok && opened.value.rootKey !== null) return opened.value.rootKey;
             problem = opened.ok ? { kind: "unexpected" } : opened.problem;
           }
@@ -4792,6 +4801,7 @@ export class SessionController {
           return problemOfThrown(error);
         }
       },
+      screenLock: env.screenLock,
       passkeys: {
         offered: env.passkeys !== undefined,
         question: env.passkeys?.question,
@@ -6015,6 +6025,21 @@ function nodeAnswer<T, V>(
 /** Whether the person has to write the phrase down here, and no other is about to replace it. */
 function isPhraseDue(record: AccountRecord): boolean {
   return record.rootKey === "held" && !record.replacing;
+}
+
+/**
+ * The root key that this device still holds itself, for one act, or `null`
+ * without one. Where the phone has a lock, its owner confirms first, and
+ * nothing is read before: `NotConfirmedError` says that nobody did. A phone
+ * without a lock cannot ask, and the page of the act says so (`LockNote`).
+ * What seals the key for a passkey that was just made does not come this way,
+ * because the sheet of that passkey asked.
+ */
+async function heldRootKey(env: Available, crypto: WhitespaceCrypto): Promise<RootKey | null> {
+  const record = await env.core.readAccountRecord(env.store);
+  if (record?.rootKey !== "held") return null;
+  if ((await env.screenLock?.ask()) === "no") throw new NotConfirmedError();
+  return env.core.loadRootKey(crypto, env.store);
 }
 
 /** The phrase of `rootKey`, which it wipes. */

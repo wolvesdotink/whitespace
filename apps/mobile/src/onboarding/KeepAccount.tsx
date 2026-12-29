@@ -64,6 +64,7 @@ export function KeepAccount(props: KeepAccountProps) {
   }
   return (
     <KeepPhrase
+      lock={actions.screenLock()}
       read={() => actions.readPhrase()}
       storageKept={storageKept}
       onKept={() => actions.forgetPhrase()}
