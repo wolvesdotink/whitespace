@@ -27,6 +27,7 @@ import {
 import { addCertificates, pinServedRootKey, servedRecovery, shaped } from "./directory.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
 import type { SecretStore } from "./store.ts";
+import { forgetWayBack } from "./wayBackStore.ts";
 
 export interface CreateAccountOptions {
   /** The hub's base URL, as `createApiClient` takes it. */
@@ -483,14 +484,14 @@ export async function notStated(
 }
 
 /**
- * Stores a device that another one let in, and that is enrolled already, as a
- * `finalized` record without the root key. Throws `StoreOccupiedError` if the
- * store holds a record.
+ * Stores a device that is enrolled already, as a `finalized` record: with the
+ * root key, or with its public half on a device that another one let in. Throws
+ * `StoreOccupiedError` if the store holds a record.
  */
-export async function storeApproved(
+export async function storeEnrolled(
   store: SecretStore,
   session: Session,
-  rootPublic: Uint8Array,
+  rootKey: RootKey | Uint8Array,
 ): Promise<AccountRecord> {
   const id = globalThis.crypto.getRandomValues(new Uint8Array(16));
   const header: Header = {
@@ -499,16 +500,21 @@ export async function storeApproved(
     attempts: 0,
     state: "finalized",
     account: session.account,
-    rootKey: "phrase_only",
+    rootKey: rootKey instanceof Uint8Array ? "phrase_only" : "held",
   };
   const device = session.exportForDeviceStorage();
   const none = new Uint8Array();
-  const record = encode(header, [rootPublic, none, device, none, none]);
+  const [rootPublic, held] =
+    rootKey instanceof Uint8Array
+      ? [rootKey, none]
+      : [rootKey.verifyingKey, rootKey.exportForDeviceStorage()];
+  const record = encode(header, [rootPublic, held, device, none, none]);
   try {
     if (!(await store.replace("account", null, record))) throw new StoreOccupiedError();
     return infoOf(record);
   } finally {
     device.fill(0);
+    held.fill(0);
     record.fill(0);
   }
 }
@@ -800,6 +806,12 @@ export async function forgetRootKey(
   store: SecretStore,
   record: AccountRecord,
 ): Promise<AccountRecord | "removed" | null> {
+  // The app can have ended before `finishWayBack` deleted its copy.
+  const holds = await withRecord(
+    store,
+    ({ info }) => info.id === record.id && info.state !== "pending" && info.rootKey === "held",
+  );
+  if (holds) await forgetWayBack(store, record.account);
   const forgotten = await rewrite(store, record, (parsed) => {
     const { state, rootKey } = parsed.info;
     if (state === "pending") return { done: null };

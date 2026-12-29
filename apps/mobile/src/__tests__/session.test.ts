@@ -2,6 +2,7 @@
 // memory and a hub in memory. Each test builds its own device.
 
 import {
+  beginWayBack,
   createAccount,
   forgetRootKey,
   loadCrypto,
@@ -9,6 +10,7 @@ import {
   readAccountRecord,
   resumeAccount,
   type WhitespaceCrypto,
+  waysBack,
 } from "@whitespace/crypto";
 import { NO_PUSH } from "../push/push";
 import { readHubConfig } from "../session/config";
@@ -811,13 +813,22 @@ describe("signing out", () => {
     expect((await readAccountRecord(device.store))?.state).toBe("finalized");
   });
 
-  it("removes the viewer state with the account", async () => {
+  it("removes the viewer state with the account, and what its way back left", async () => {
     const { device, controller, state } = await signedInDevice();
     await state.api.readPosts(null);
     expect(await device.store.get("viewer-state-2")).not.toBeNull();
+    const other = "ab".repeat(16);
+    for (const account of [state.account, other]) {
+      await beginWayBack(crypto, {
+        ...{ baseUrl: "http://127.0.0.1:1", hubRootKey, store: device.store },
+        ...{ account, handle: null, address: "mira@mail.example", code: "12345678" },
+        fetch: () => Promise.reject(new TypeError("no answer")),
+      });
+    }
     await controller.signOut();
     await controller.removeSignedOut();
     expect(await device.store.get("viewer-state-2")).toBeNull();
+    expect(await waysBack(device.store)).toMatchObject([{ account: other }]);
   });
 
   it("removes the signed-out account on request, so a new one can be made", async () => {

@@ -8,13 +8,13 @@ import type { EmailState } from "./email";
  * turns it on with `EXPO_PUBLIC_WAY_BACK=on`, as the browser suite does.
  *
  * These are missing before it goes on:
- * - the last step of the way back, from day 14 on;
  * - the switch for the way back, which goes off only once a passkey or key file
  *   has opened its copy of the root key;
  * - the question to somebody who gave an address before, asked once;
  * - texts that go by what the address is for: `email.wayBack` also stands beside
  *   one for notices alone, `email.askRemove` does not say that the way back goes
- *   too, and "Confirm the address" after a new key signs for notices alone;
+ *   too, "Confirm the address" after a new key signs for notices alone, and the
+ *   page `/key-off-phone` says that nobody can bring the account back;
  * - the last passkey in exchange for such an address. Then the device takes the
  *   root key back into its record, and `signOpeners` no longer refuses with
  *   `opener_ends`.

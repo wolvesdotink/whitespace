@@ -10,7 +10,7 @@ import {
   checkSlotFree,
   type HubAnswer,
   notStated,
-  storeApproved,
+  storeEnrolled,
   transportOf,
 } from "./account.ts";
 import { fromBase64, toBase64Url } from "./bytes.ts";
@@ -210,7 +210,7 @@ async function moveIn(
       options.confirm({ account: path.account, handle }),
     );
     if (!own) throw new Ending({ ok: false, step: "refused" });
-    const record = await storeApproved(options.store, session, rootKey);
+    const record = await storeEnrolled(options.store, session, rootKey);
     return { ok: true, record, session, client: hub };
   } catch (error: unknown) {
     // One try, also when the hub cannot be reached: the key goes in any case.

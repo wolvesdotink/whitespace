@@ -48,6 +48,8 @@
 //! hub takes no address, as every hub does today.
 //! `WS_TEST_HUB_WAY_BACK_OPENS=yes` counts each way back by mail as begun 14
 //! days before it was, so the device that began it can take the account at once.
+//! `WS_TEST_HUB_OLD_DEVICES=yes` counts the last device of an account as the one
+//! that created it, which never is too new for a root key change.
 //! `WS_TEST_HUB_VOICES=yes` lets organisations have a voice of their own, which
 //! `ws-api` does not do yet (decision 0007, step 18).
 //! `WS_TEST_HUB_NODES=yes` sends new uploads of an account that connected a
@@ -439,6 +441,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     take_in_costs(&pool).await?;
     prove_websites(&pool).await?;
     open_ways_back(&pool).await?;
+    age_devices(&pool).await?;
     let first_owner = enrol_first_owner(&pool).await?;
 
     // Bound first, so the provider's base URL can name the port.
@@ -911,6 +914,27 @@ async fn open_ways_back(pool: &sqlx::PgPool) -> Result<(), Error> {
          END $$;
          CREATE TRIGGER test_open BEFORE INSERT ON identity.recoveries
          FOR EACH ROW EXECUTE FUNCTION identity.test_open();",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// With `WS_TEST_HUB_OLD_DEVICES=yes`, makes each device that comes to an
+/// account the one that created it. Dating its key back would not do: the hub
+/// gives out no standing from before the certificate.
+async fn age_devices(pool: &sqlx::PgPool) -> Result<(), Error> {
+    if std::env::var("WS_TEST_HUB_OLD_DEVICES").as_deref() != Ok("yes") {
+        return Ok(());
+    }
+    sqlx::raw_sql(
+        "CREATE FUNCTION identity.test_age() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+             UPDATE identity.accounts SET creation_key_id = NEW.key_id
+             WHERE account = NEW.account;
+             RETURN NULL;
+         END $$;
+         CREATE TRIGGER test_age AFTER UPDATE OF recorded_at ON identity.device_keys
+         FOR EACH ROW EXECUTE FUNCTION identity.test_age();",
     )
     .execute(pool)
     .await?;

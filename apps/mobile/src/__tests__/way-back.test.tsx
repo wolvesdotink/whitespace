@@ -7,7 +7,7 @@ import { fireEvent, screen } from "expo-router/testing-library";
 import { AccessibilityInfo } from "react-native";
 import { memoryApi } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
-import { type Found, type WayBackApi, wayBackOf } from "../wayBack/api";
+import { type Found, type Standing, type WayBackApi, wayBackOf } from "../wayBack/api";
 import { WayBackScreen } from "../wayBack/WayBackScreen";
 
 const [MINE, OFF, TAKEN] = ["aa".repeat(16), "bb".repeat(16), "cc".repeat(16)] as const;
@@ -21,6 +21,8 @@ const FOUND: Found[] = [
   { account: OFF, handle: "band", way_back: false, running: false },
   { account: TAKEN, handle: null, way_back: true, running: true },
 ];
+
+const OVER = { times: null, address: null, taken: false };
 
 async function open(own: OwnWayBack[] = [], over: Partial<WayBackApi> = {}) {
   const did: unknown[] = [];
@@ -41,7 +43,20 @@ async function open(own: OwnWayBack[] = [], over: Partial<WayBackApi> = {}) {
       own.push({ account, handle, times: TIMES });
       return ok("began");
     },
-    read: async (account) => ok(own.find((one) => one.account === account)?.times ?? null),
+    read: async (account) =>
+      ok({
+        times: own.find((one) => one.account === account)?.times ?? null,
+        address: null,
+        taken: false,
+      }),
+    askLastCode: async () => ok("done"),
+    finish: async (...asked) => {
+      did.push(["finish", ...asked]);
+      return ok("done");
+    },
+    enter: async () => {
+      did.push(["enter"]);
+    },
     forget: async (account) => {
       did.push(["forget", account]);
       own.splice(0);
@@ -88,7 +103,7 @@ it("asks for the account only after it said what comes back and what does not", 
 
 it("moves the screen reader to each step, also on the way back and once one is removed", async () => {
   await open([{ account: OFF, handle: "band", times: null }], {
-    read: async () => ({ ok: true, value: null }),
+    read: async () => ({ ok: true, value: OVER }),
   });
   await press("Ask for another account");
   await prove();
@@ -160,6 +175,7 @@ it("says that the storage does not work, and goes on once it does", async () => 
     },
     await core.loadCrypto(),
     { baseUrl: "http://127.0.0.1:1", hubRootKey: new Uint8Array(), store },
+    async () => {},
   );
   await renderScreens(memoryApi().api, {
     index: () => <WayBackScreen api={api} onBack={() => {}} />,
@@ -189,11 +205,93 @@ it("goes back to the address when the code ended while the person read", async (
 
 it("says that a request is over, and forgets it at a press and not before", async () => {
   const did = await open([{ account: MINE, handle: "mira", times: TIMES }], {
-    read: async () => ({ ok: true, value: null }),
+    read: async () => ({ ok: true, value: OVER }),
   });
   await screen.findByText(/^No request for .*mira.* is running from this device/);
   expect(did).toEqual([]);
   await press("Remove from this device");
   expect(await screen.findByRole("button", { name: "I have none of these" })).toBeOnTheScreen();
   expect(did).toEqual([["forget", MINE]]);
+});
+
+const READY = { times: TIMES, address: PROOF.address, taken: false };
+
+it("takes the account only with the code, after it said what is deleted", async () => {
+  const wrong = { ok: false, problem: { kind: "email", why: "code_wrong" } } as const;
+  const tries: string[] = [];
+  const did = await open([{ account: MINE, handle: "mira", times: TIMES }], {
+    read: async () => ({ ok: true, value: READY }),
+    finish: async (_, { code }) => (tries.push(code) === 1 ? wrong : { ok: true, value: "done" }),
+  });
+  await press("Take it back");
+  await screen.findByText(/^This deletes your private messages and their backup/);
+  await press("Send a code");
+  const field = () => screen.findByLabelText("Code of 8 digits");
+  await fireEvent.changeText(await field(), "1234 5678");
+  await press("Take the account back");
+  await screen.findByText(/^This is not the code from the last email/);
+  await fireEvent.changeText(await field(), "87654321");
+  await press("Take the account back");
+  await screen.findByText(/^The passkeys, key files and 24 words from before open nothing/);
+  expect(tries).toEqual(["12345678", "87654321"]);
+  expect(did).toEqual([]);
+  await press("Continue");
+  expect(did).toEqual([["enter"]]);
+});
+
+it("tells the other tabs once the account is stored, or they say that somebody stopped the request", async () => {
+  const post = jest.fn();
+  const record: core.AccountRecord = {
+    ...{ id: MINE, revision: 1, attempts: 0, state: "finalized", rootKey: "held" },
+    ...{ account: MINE, replacing: false },
+  };
+  const answers: Awaited<ReturnType<typeof core.finishWayBack>>[] = [
+    { ok: false, step: "over" },
+    { ok: true, record },
+  ];
+  const api = wayBackOf(
+    {
+      fetch,
+      channel: { post, listen: () => () => {} },
+      core: {
+        ...core,
+        finishWayBack: async () => answers.shift() ?? { ok: true, record },
+        readWayBack: async () => ({ ok: true, times: null, address: null, record }),
+      },
+    },
+    await core.loadCrypto(),
+    {
+      baseUrl: "http://127.0.0.1:1",
+      hubRootKey: new Uint8Array(),
+      store: new core.MemorySecretStore(),
+    },
+    async () => {},
+  );
+  await api.finish(MINE, PROOF);
+  expect(post).not.toHaveBeenCalled();
+  await api.finish(MINE, PROOF);
+  expect(post).toHaveBeenCalledTimes(1);
+  await api.read(MINE);
+  expect(post).toHaveBeenCalledTimes(2);
+});
+
+it("goes on by itself after a last step whose answer got lost", async () => {
+  await open([{ account: MINE, handle: "mira", times: TIMES }], {
+    read: async () => ({ ok: true, value: { ...OVER, taken: true } }),
+  });
+  await screen.findByText("You are back");
+});
+
+it("says that the request is over when somebody stops it before the last press", async () => {
+  let stands: Standing = READY;
+  await open([{ account: MINE, handle: "mira", times: TIMES }], {
+    read: async () => ({ ok: true, value: stands }),
+    askLastCode: async () => {
+      stands = OVER;
+      return { ok: true, value: "not_now" };
+    },
+  });
+  await press("Take it back");
+  await press("Send a code");
+  await screen.findByText(/^No request for .*mira.* is running from this device/);
 });

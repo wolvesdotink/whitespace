@@ -26,6 +26,8 @@ import type { Clock, ViewerState, WhitespaceCrypto } from "./core.ts";
  * - `way-back` holds the device key of each way back by mail that this device
  *   began, with the account, its handle and the times. It belongs to no account
  *   of this device, so a sign-in and a sign-out leave it (see `beginWayBack`).
+ *   From before the last step goes out until its answer it also holds the new
+ *   root key with what that signed (see `finishWayBack`).
  * - Names that begin with `story-archive` are the app's, for the stories the
  *   person keeps on the device. This package reads and writes none of them.
  */

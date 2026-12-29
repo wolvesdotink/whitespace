@@ -2002,7 +2002,9 @@ export class SessionController {
   wayBack(): WayBackApi | null {
     const [env, crypto] = [this.#ready, this.#crypto];
     if (this.#wayBack === null && env && crypto) {
-      this.#wayBack = wayBackOf(env, crypto, this.#options(env));
+      // The record that the last step stored decides what comes next.
+      const enter = () => this.#action("none", () => this.#settle({ resumePending: false }));
+      this.#wayBack = wayBackOf(env, crypto, this.#options(env), enter);
     }
     return this.#wayBack;
   }
@@ -2235,6 +2237,7 @@ export class SessionController {
             if (account !== undefined) {
               env.progress.clear(account);
               this.#forget(account);
+              await env.core.forgetWayBack(env.store, account);
             }
           }
         }
@@ -2522,6 +2525,8 @@ export class SessionController {
         ) {
           await forgetViewerState(env);
           env.progress.clear(state.account);
+          // A copy of the root key stays there if the app ended in the last step of a way back.
+          await env.core.forgetWayBack(env.store, state.account);
         }
         await this.#settle({ resumePending: false });
       } catch (error: unknown) {

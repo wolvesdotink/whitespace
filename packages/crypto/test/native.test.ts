@@ -8,6 +8,7 @@ import { deviceStore } from "../src/deviceStore.ts";
 import { PieceServer } from "../src/generated/native/index";
 import { CryptoError, loadCrypto } from "../src/index.ts";
 import { getRandomValues } from "../src/nativeModule.ts";
+import { change, forgetWayBack, withKept } from "../src/wayBackStore.ts";
 import { hexOf, loadFixture } from "./helpers.ts";
 import { handRootKey, unlock } from "./nodePlayer.ts";
 
@@ -182,6 +183,29 @@ test("the vault forgets a root key once, and not one a newer record holds", asyn
   await secrets.forgetRootKey?.(bare);
   expect(calls).toBe(2);
   await secrets.delete("account");
+});
+
+test("the new root key of a way back outlives the end of another account's", async () => {
+  const crypto = await loadCrypto();
+  const { secrets } = deviceStore({ unlock, handRootKey, forgetRootKey: () => unlock(true) });
+  const waits = crypto.generateRootKey();
+  const account = "ab".repeat(16);
+  await change(secrets, () => [
+    {
+      known: { account, handle: null, times: null },
+      ...{ device: "", key: new Uint8Array([1]) },
+      last: { rootKey: waits.exportForDeviceStorage(), step: null },
+    },
+  ]);
+  const sealed = () => withKept(secrets, ([one]) => one?.last?.rootKey.slice() ?? new Uint8Array());
+  const opened = async () => hexOf(crypto.restoreRootKey(await sealed()).keyId);
+  await secrets.forgetRootKey?.(null);
+  expect(await opened()).toBe(hexOf(waits.keyId));
+  // Once it is gone, the deletion that was due takes place.
+  const copy = await sealed();
+  await forgetWayBack(secrets, account);
+  await secrets.forgetRootKey?.(null);
+  expect(codeOf(() => crypto.restoreRootKey(copy))).toBe("state_corrupt");
 });
 
 test("a root key made after a failed forget opens at the next start", async () => {
