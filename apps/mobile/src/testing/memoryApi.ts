@@ -20,6 +20,7 @@ import {
   type Refusal,
   type RetryReason,
   type SecretStore,
+  type SignedAddress,
   type SignedStory,
   type TermsRead,
   unixSecondsFromMillis,
@@ -39,6 +40,7 @@ import {
   storedDismissed,
 } from "../devices/devices";
 import { storedTakeover, type Takeover } from "../devices/takeover";
+import type { EmailState } from "../email/email";
 import { storedFeedSeen } from "../feed/rules";
 import type { DecodedImage, ImageRead, PostImage } from "../images/read";
 import type { LegalText } from "../legal/useLegalText";
@@ -197,7 +199,11 @@ type Method = Exclude<
   | "makePasskey"
   | "requestPasskey"
   | "signPasskeys"
-  | "sendPasskeys",
+  | "sendPasskeys"
+  | "readEmail"
+  | "signEmail"
+  | "askEmailCode"
+  | "sendEmail",
   | "account"
   | "hub"
   | "money"
@@ -360,6 +366,8 @@ export type World = {
   passkeys: readonly Passkey[] | null;
   /** What devices of the account ask (`requestFrom`). */
   passkeyRequests: readonly PasskeyRequest[];
+  /** The address of the account. `null`, as by default, on a hub that keeps none. */
+  email: EmailState | null;
   /** Whether this device still holds the key to the account. */
   holdsRootKey: boolean;
   /** The way back by mail that runs. */
@@ -611,6 +619,7 @@ export function memoryApi(
     devices: world.devices ?? [],
     passkeys: world.passkeys ?? null,
     passkeyRequests: world.passkeyRequests ?? [],
+    email: world.email ?? null,
     holdsRootKey: world.holdsRootKey ?? false,
     takeover: world.takeover ?? null,
     changedTerms: world.changedTerms ?? [],
@@ -2013,6 +2022,31 @@ export function memoryApi(
     },
     readReplacements: async () =>
       queued<Replacements>("readReplacements") ?? { ok: true, value: state.replacements },
+    email: {
+      read: async () => queued<EmailState | null>("readEmail") ?? { ok: true, value: state.email },
+      sign: async (from, { address }) => {
+        const by = from === null ? "the key here" : typeof from === "string" ? from : nameOf(from);
+        const what = address && `${address.text}${address.wayBack ? " for the way back" : ""}`;
+        requests.push(`sign ${what} with ${by}`);
+        const value = { consent: address?.text ?? "none", salt: null };
+        return queued<SignedAddress>("signEmail") ?? { ok: true, value };
+      },
+      askCode: async (address, language) => {
+        requests.push(`mail a code to ${address} in ${language}`);
+        return queued<null>("askEmailCode") ?? { ok: true, value: null };
+      },
+      send: async ({ consent }, code) => {
+        requests.push(`send ${consent} with ${code}`);
+        const answer = queued<null>("sendEmail");
+        if (answer !== undefined) return answer;
+        const address =
+          consent === "none"
+            ? null
+            : ({ text: consent, language: "en", confirmedOn: 20_000, use: "notices" } as const);
+        state.email = { address, fits: true, consent };
+        return { ok: true, value: null };
+      },
+    },
     // It pauses the device for a day, as a new device does.
     passkeys: {
       offered: world.passkeys !== undefined && world.passkeys !== null,

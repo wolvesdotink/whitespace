@@ -143,7 +143,7 @@ A `~/whitespace-keys` made before `keys.sh new` made a key for web push gets one
 
 ### Emails
 
-**Leave it off for now.** No app asks for an email address yet, so the hub has nobody to write to. [Decision 0016](decisions/0016-sign-in.md#7-the-email-address) says which emails it writes. With these settings the hub takes addresses from any program that signs as an account.
+**Leave it off for now.** The app cannot begin a way back by mail yet, and no hub may take addresses before its web app has the page that stops one. [Decision 0016](decisions/0016-sign-in.md#7-the-email-address) says which emails the hub writes. With these settings the app offers to add an address on the account page, and the hub takes addresses from any other program that signs as an account.
 
 The hub hands its emails to one mail provider, which delivers them. The provider reads each address and each text, so you need a contract with it on processing personal data, and the [privacy statement](legal-texts.md#privacy-statement) names it.
 

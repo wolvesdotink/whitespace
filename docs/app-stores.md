@@ -71,7 +71,7 @@ Collected means for Apple that it reaches the hub and stays there longer than th
 |---|---|---|
 | Display name | Contact info: name | Personal info: name |
 | Name and email address in a report of illegal content, optional | Contact info: name, email address | Personal info: name, email address |
-| Email address of the account, optional, once the app asks for one. No version does yet | Contact info: email address | Personal info: email address |
+| Email address of the account, optional, on a server that takes addresses. The app asks for none on any other | Contact info: email address | Personal info: email address |
 | Legal notice of an organisation or a person, optional | Contact info: physical address, other contact info | Personal info: address |
 | Account id, handle, public keys | Identifiers: user ID | Personal info: user IDs |
 | The push address, once the person turned notifications on | Identifiers: device ID | Device or other IDs |

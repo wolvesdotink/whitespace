@@ -11,6 +11,7 @@ import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
 import { DEVICES_PATH } from "../devices/devices";
+import { EmailPanel } from "../email/EmailScreen";
 import { LegalLinks } from "../legal/LegalLinks";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { MESSAGE_BACKUP_PATH } from "../messages/routes";
@@ -348,6 +349,7 @@ function SignedInDevice({
       </Panel>
       {/* Last, since it shows once the hub has answered: it moves nothing a person reads. */}
       {!needsOnboarding(state) && <MoneyPanel api={state.api} disabled={busy} />}
+      {!needsOnboarding(state) && <EmailPanel api={state.api} disabled={busy} />}
     </ActionScreen>
   );
 }
