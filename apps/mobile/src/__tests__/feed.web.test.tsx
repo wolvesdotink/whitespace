@@ -106,7 +106,8 @@ function Faulty(): never {
 
 it("puts a sentence in the place of an entry that cannot be drawn, without its name, and shows the others", async () => {
   jest.spyOn(console, "error").mockImplementation(() => {});
-  const entry = { kind: "text", date: "1 Dec 2026", byline: { name: "Ada" } } as const;
+  const date = "1 Dec 2026";
+  const entry = { kind: "text", date, cameBack: null, byline: { name: "Ada" } } as const;
   const items = [
     { ...entry, id: "a", text: "Hidden.", menu: <Faulty /> },
     { ...entry, id: "b", text: "Still here." },

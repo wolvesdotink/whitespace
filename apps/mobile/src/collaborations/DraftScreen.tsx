@@ -543,7 +543,7 @@ function StoryShown({
         <StoryFrame
           {...{ content, caption }}
           label={caption}
-          advertised={shows}
+          marks={shows}
           store={storesFor(api).images}
           testID="draft-story"
         />

@@ -209,15 +209,23 @@ export function AccountPage({
   );
 }
 
-/** The account's posts. They live as long as the page: nothing keeps them after it closes. */
+/**
+ * The account's posts, and with each read of them the day it got a new key by
+ * email. That is read first: it takes the root key that the posts are checked
+ * with. They live as long as the page: nothing keeps them after it closes.
+ */
 function usePostsOf(api: ReaderApi, account: string) {
   const [list] = useState(
     () =>
-      new PagedList<Post>(async (cursor) => {
+      new PagedList<Post, number | null>(async (cursor) => {
+        const meta = cursor === null ? await api.readCameBack(account) : undefined;
         const answer = await api.readPostsOf(account, cursor);
-        return answer.ok
-          ? { ok: true, value: { items: answer.value.posts, nextCursor: answer.value.nextCursor } }
-          : answer;
+        if (!answer.ok) return answer;
+        const { posts, nextCursor } = answer.value;
+        return {
+          ok: true,
+          value: { items: posts, nextCursor, ...(meta !== undefined && { meta }) },
+        };
       }),
   );
   useEffect(() => void list.load(), [list]);
@@ -378,7 +386,7 @@ function Shown(shown: { api: ReaderApi; account: string }) {
   );
 }
 
-/** The page of `profile` for every reader: its header with `links`, its `highlights`, `below` them more and what it `raised`, its posts, and what `children` can do, with a `notice` above it. */
+/** The page of `profile` for every reader: its header with `links`, whether it got a new key by email, its `highlights`, `below` them more and what it `raised`, its posts, and what `children` can do, with a `notice` above it. */
 function PostsPage({
   profile,
   list,
@@ -394,7 +402,7 @@ function PostsPage({
   children,
 }: Pick<TimelineProps, "items" | "startRef" | "onSeen"> & {
   profile: PublicProfile;
-  list: PagedList<Post>;
+  list: PagedList<Post, number | null>;
   images: ImageStore;
   links?: ReactNode;
   /** Null while the reader blocks the account. */
@@ -409,6 +417,7 @@ function PostsPage({
   const leave = useLeave();
   const focused = useIsFocused();
   const snapshot = useSnapshot(list);
+  const cameBackAt = snapshot.meta ?? null;
   const name = profile.display_name;
   const refresh = () => {
     void list.refresh();
@@ -450,6 +459,16 @@ function PostsPage({
                 </>
               }
             />
+            {cameBackAt !== null && (
+              <Panel>
+                <Text aria-live="polite" testID="came-back-page">
+                  {intl.formatMessage(
+                    { id: "cameBack.page" },
+                    { date: new Date(cameBackAt * 1000) },
+                  )}
+                </Text>
+              </Panel>
+            )}
             {highlights !== null && (
               <HighlightRow list={highlights} images={images} active={focused} />
             )}

@@ -150,9 +150,16 @@ export {
   type VerifiedTextContent,
   type VerifiedVideoContent,
   ViewerState,
+  type WayBack,
   WhitespaceCrypto,
 } from "./core.ts";
-export { checkWithPins, pinAccounts, pinFirstContact, servedRecovery } from "./directory.ts";
+export {
+  checkWithPins,
+  pinAccounts,
+  pinFirstContact,
+  readCameBack,
+  servedRecovery,
+} from "./directory.ts";
 export {
   type DownloadAttempt,
   type DownloadOptions,

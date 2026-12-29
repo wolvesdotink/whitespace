@@ -11,8 +11,10 @@ import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { PROJECTS_OFFERED } from "../members/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { cameBackLine } from "../page/cameBack";
 import { useLatest } from "../page/LikeControl";
 import { listMore, listStatus } from "../page/lists";
+import { MarkLine } from "../page/MarkLine";
 import { BylineView, Timeline } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
@@ -225,7 +227,7 @@ const UNKNOWN: Byline = { kind: "unknown" };
 type RowAction = (comment: PostComment, writer: string, pinned: boolean) => ReactNode;
 
 /**
- * One comment: its writer's line, its date, what `action` offers for it,
+ * One comment: its writer's line, whether they got a new key by email, its date, what `action` offers for it,
  * and its text. Drawn again only when its entry or `action` changes.
  */
 const CommentRow = memo(function CommentRow({
@@ -245,6 +247,7 @@ const CommentRow = memo(function CommentRow({
   const theme = useTheme();
   const linkTo = useLinkTo();
   const line = bylineOf(byline, intl, (handle) => linkTo(pageHref(handle, comment.writer)));
+  const cameBack = cameBackLine(comment, intl);
   return (
     <Panel gap="sm">
       {pinned && (
@@ -253,6 +256,7 @@ const CommentRow = memo(function CommentRow({
         </Text>
       )}
       <BylineView byline={line} />
+      {cameBack !== null && <MarkLine text={cameBack} page={line.open} testID="came-back" />}
       <View
         style={{
           flexDirection: "row",

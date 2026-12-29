@@ -100,7 +100,7 @@ async function read(
   const verify = viewer.verifyTerms.bind(viewer);
   viewer.verifyTerms = (given) =>
     standIn !== undefined && given.signature.length === STAND_IN.length
-      ? { signedAt: f.now, ...standIn }
+      ? { signedAt: f.now, cameBackAt: null, ...standIn }
       : verify(given);
   const { organisation } = sides;
   return readTermsOf({
@@ -206,6 +206,24 @@ test("a signature counts whose root key was replaced after the browser kept its 
       }),
   });
   expect(versions[0]?.signatures.first).toBe("verified");
+});
+
+test("no signature of somebody who came back by mail counts, also once a post took the root key", async () => {
+  const { endedStanding, published, recovery, termsSignature } = f.cameBack;
+  const recovered = {
+    statement: toBase64Url(f.successorStatement),
+    changes: [toBase64Url(recovery)],
+  };
+  const answers = [endedStanding, published.standing].map(toBase64Url);
+  const hub = {
+    [`/directory/accounts/${FIRST}/root-key`]: () => Response.json(recovered),
+    [`/directory/accounts/${FIRST}/key-standings`]: () => Response.json({ answers }),
+  };
+  const before = { ...signature("first", FIRST), received_at: f.now - 600 };
+  for (const one of [before, signature("first", FIRST, termsSignature)]) {
+    const { versions } = await shown([version({ signatures: [one] })], hub);
+    expect(versions[0]?.signatures.first).toBe("failed");
+  }
 });
 
 const STANDINGS = `/directory/accounts/${FIRST}/key-standings`;

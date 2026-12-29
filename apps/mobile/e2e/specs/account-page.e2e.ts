@@ -79,6 +79,8 @@ test("following an account found on the Explore tab brings its posts into the fe
       `GET /profiles/${author.profile.handle} unsigned`,
       `GET /posts/by-account/${account} unsigned`,
       `GET /posts/highlights/${account} unsigned`,
+      // Whether the account got a new key by email. The posts are checked with the same root key.
+      "GET /directory/hub-keys unsigned",
       `GET /directory/accounts/${account}/root-key unsigned`,
       // Whether the header offers the account's stories.
       `GET /stories/by-account/${account} unsigned`,

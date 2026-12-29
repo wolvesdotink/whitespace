@@ -49,6 +49,7 @@ import type { DraftPhoto } from "../../src/state/draft";
 import { picturesFor } from "../../src/state/pictures";
 import { StoryFrame } from "../../src/stories/StoryFrame";
 import type { BoardName } from "./names";
+import { NOW } from "./names";
 import { DISCUSSED, PERSON_HANDLE, photoOf, uriOf, worstCase } from "./world";
 
 const api = worstCase();
@@ -99,7 +100,11 @@ function Stories() {
               content={content}
               caption={LONG_RTL_NAME}
               label={name}
-              advertised={{ paidPartnership: name === "light", paidBy: { name: LONG_NAME } }}
+              marks={{
+                paidPartnership: name === "light",
+                paidBy: { name: LONG_NAME },
+                cameBackAt: name === "light" ? NOW : null,
+              }}
               store={images}
               testID={name}
             />

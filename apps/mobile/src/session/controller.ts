@@ -240,6 +240,11 @@ export type Post =
       readonly id: string;
       readonly kind: "text";
       readonly author: string;
+      /**
+       * The day the account got a new key by email, for 90 days, or null: show it
+       * (`page/cameBack.ts`). Nobody can prove that it is still the same person.
+       */
+      readonly cameBackAt: number | null;
       /** All of its blocks, in order. */
       readonly parts: readonly PostPart[];
       readonly language: string | null;
@@ -457,6 +462,11 @@ export type PostComment = {
   readonly id: string;
   /** The account that signed it. */
   readonly writer: string;
+  /**
+   * The day the account got a new key by email, for 90 days, or null: show it
+   * (`page/cameBack.ts`). Nobody can prove that it is still the same person.
+   */
+  readonly cameBackAt: number | null;
   readonly text: string;
   readonly language: string | null;
   /** When the hub received it, from its signed record, in seconds since the Unix epoch. */
@@ -561,6 +571,11 @@ export type StoryContent = TextStoryContent | ImageStoryContent | VideoStoryCont
 export type Story = {
   readonly id: string;
   readonly account: string;
+  /**
+   * The day the account got a new key by email, for 90 days, or null: show it
+   * (`page/cameBack.ts`). Nobody can prove that it is still the same person.
+   */
+  readonly cameBackAt: number | null;
   readonly content: StoryContent;
   readonly language: string | null;
   /** Whether its author signed it as advertising (posts protocol section 13). */
@@ -870,6 +885,11 @@ export interface AccountApi extends BlocksApi {
   reportPost(report: NewReport, reporter?: string): Promise<Outcome<ReportReceipt>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
+  /**
+   * The day another account got a new key by email, for 90 days, or null, also
+   * while the hub does not answer. Its page says it in full.
+   */
+  readCameBack(account: string): Promise<number | null>;
   /** All highlights of an account, this one or another, newest first. */
   readHighlights(account: string): Promise<Outcome<readonly Post[]>>;
   /** One page of the posts of an organisation's or a project's page, each with its own author. */
@@ -1464,6 +1484,7 @@ export type VisitorApi = Pick<
   | "readProfileOf"
   | "readDeleted"
   | "readPostsOf"
+  | "readCameBack"
   | "readHighlights"
   | "readPost"
   | "readComments"
@@ -3320,7 +3341,7 @@ export class SessionController {
             core.fromBase64(playback.derivation.derivation),
           );
         } catch (error: unknown) {
-          refused.set(organisation, viewer.pinnedRootKey(author));
+          refused.set(organisation, viewer.rootKeyPin(author));
           failed(organisation, error);
           return null;
         }
@@ -3328,8 +3349,7 @@ export class SessionController {
       let objects = await core.checkWithPins(hub, viewer, undefined, check);
       if (objects === null && (await learnKeys(viewer, refused))) objects = check(() => {});
       if (!live() || this.#othersPins !== viewer) return "unreachable";
-      if (objects === null)
-        return viewer.pinnedRootKey(author) === null ? "unreachable" : "altered";
+      if (objects === null) return viewer.rootKeyPin(author) === null ? "unreachable" : "altered";
       const verified = { ...playback.derivation, objects };
       return (signal, way) => mediaOf(viewer).start(null, verified, signal, way);
     };
@@ -3473,7 +3493,7 @@ export class SessionController {
     const learnKeys: LearnKeys = async (viewer, refused) => {
       // The hub names no organisation to a visitor.
       if (!VOICES_OFFERED || refused.size === 0 || account === "") return false;
-      const pinned = (id: string) => viewer.pinnedRootKey(env.core.fromHex(id));
+      const pinned = (id: string) => viewer.rootKeyPin(env.core.fromHex(id));
       const looked = await voices.lookAtKept(refused.keys());
       // A device that cannot say what it keeps takes nothing by itself.
       const kept = looked.ok ? looked.value : refused;
@@ -3929,6 +3949,12 @@ export class SessionController {
       },
       readPostsOf: async (other, cursor) =>
         other === account ? api.readPosts(cursor) : readPostsAt(other, cursor, other),
+      readCameBack: async (other) => {
+        const viewer = await ownPins();
+        if (viewer === null || !isAccountId(other)) return null;
+        const at = await env.core.readCameBack(hub, viewer, other);
+        return live() && this.#othersPins === viewer ? at : null;
+      },
       readHighlights: async (other) => {
         if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
         const answer = await hub.get("/posts/highlights/{account}", { path: { account: other } });
@@ -5357,7 +5383,7 @@ export class SessionController {
         const shows = "post" in input ? viewer.verifyDraft(input) : viewer.verifyStoryDraft(input);
         return { input, media, shows };
       } catch (error: unknown) {
-        refused.set(author, viewer.pinnedRootKey(core.fromHex(author)));
+        refused.set(author, viewer.rootKeyPin(core.fromHex(author)));
         failed(author, error);
         return null;
       }
@@ -5469,6 +5495,7 @@ export class SessionController {
           id: shows.postIdText,
           kind: "text",
           author: shows.accountText,
+          cameBackAt: shows.cameBackAt,
           parts,
           language: shows.language,
           paidPartnership: shows.paidPartnership,
@@ -5539,9 +5566,10 @@ export class SessionController {
         viewer,
         postId,
         signal,
+        cameBack: "shown",
         ...(cursor !== null && { cursor }),
         ...(organisation !== undefined && { organisation }),
-      };
+      } as const;
       const gone = (error: ApiError) =>
         error.kind === "problem" && error.status === 404 && error.is("post_not_found");
       const read = hidden ? env.core.readHiddenComments : env.core.readPostComments;
@@ -5565,6 +5593,7 @@ export class SessionController {
               {
                 id: comment.commentIdText,
                 writer: comment.accountText,
+                cameBackAt: comment.cameBackAt,
                 text: comment.text,
                 language: comment.language,
                 receivedAt: comment.receivedAt,
@@ -5628,8 +5657,9 @@ export class SessionController {
         client: hub,
         viewer,
         signal,
+        cameBack: "shown",
         refused: (author: string, pinned: Uint8Array | null) => void refused.set(author, pinned),
-      };
+      } as const;
       const read = () =>
         member === undefined
           ? env.core.readAccountStories({ ...reading, account: story })
@@ -5678,6 +5708,7 @@ export class SessionController {
           return {
             id: shown.story.storyIdText,
             account: shown.story.accountText,
+            cameBackAt: shown.story.cameBackAt,
             content: storyContent,
             language: shown.story.language,
             paidPartnership: shown.story.paidPartnership,
@@ -5835,7 +5866,7 @@ export class SessionController {
       const check = (failed: (author: string, error: unknown) => void) => {
         refused.clear();
         return verifyPage(env.core, viewer, mediaOf(viewer), list, page, (author, error) => {
-          refused.set(author, viewer.pinnedRootKey(env.core.fromHex(author)));
+          refused.set(author, viewer.rootKeyPin(env.core.fromHex(author)));
           failed(author, error);
         });
       };
@@ -6353,10 +6384,8 @@ function verifyPage(
         ...(view.manifest != null && { manifest: core.fromBase64(view.manifest) }),
         standings,
       };
-      const post = viewer.verifyPost({
-        ...input,
-        ...(accountBytes !== undefined && { requestedAccount: accountBytes }),
-      });
+      const of = accountBytes !== undefined && { requestedAccount: accountBytes };
+      const post = viewer.verifyPost({ ...input, ...of }, "shown");
       const versionsOf = versionsIn(core, viewer, input, view);
       const parts = partsOf(core, post, view, versionsOf, {
         ...media,
@@ -6366,6 +6395,7 @@ function verifyPage(
         id: post.postIdText,
         kind: "text",
         author: post.accountText,
+        cameBackAt: post.cameBackAt,
         parts,
         language: post.language,
         paidPartnership: post.paidPartnership,

@@ -24,10 +24,10 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { Role } from "../organisations/api";
 import { edits } from "../organisations/voiceMenu";
-import { advertisingOf } from "../page/advertising";
+import { marksOf } from "../page/cameBack";
 import { LikeControl, useLatest, useShown } from "../page/LikeControl";
-import { nameOf } from "../people/PeopleList";
-import { publishedByHref, reportStoryHref, storyLikersHref } from "../people/routes";
+import { bylineOf, nameOf } from "../people/PeopleList";
+import { pageHref, publishedByHref, reportStoryHref, storyLikersHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { type AccountApi, isAccountId, type Story } from "../session/controller";
 import { type Problem, pageRefusal } from "../session/problems";
@@ -278,6 +278,8 @@ export function StoriesScreen({
   const authorNameOf = (by: string) =>
     nameOf((read.kind === "ready" ? read.authors.get(by) : undefined) ?? { kind: "unknown" }, intl);
   const authorName = authorNameOf(author);
+  const authorPage =
+    byline && bylineOf(byline, intl, (handle) => linkTo(pageHref(handle, author))).open;
   // Not one for the members of the project alone, or taken off: the hub counts
   // no view of it, and shows it to nobody else.
   const forEveryone =
@@ -294,7 +296,7 @@ export function StoriesScreen({
   // The first story becomes the chosen one, so its end is noticed too. A
   // story that stopped on screen gives way to the next, and says so.
   const shownId = story?.id;
-  const advertising = story === undefined ? null : advertisingOf(story, intl);
+  const marks = story === undefined ? null : marksOf(story, intl);
   // A story counts as opened once it is on screen: after the render that
   // drew it was committed. Only this device keeps that.
   useEffect(() => {
@@ -310,13 +312,13 @@ export function StoriesScreen({
     if (chosen === null) return;
     if (inProject) {
       const name = isolate(authorName);
-      if (advertising !== null) {
-        announcer.say("stories.project.endedNextAdvertising", { name, label: advertising });
+      if (marks !== null) {
+        announcer.say("stories.project.endedNextAdvertising", { name, label: marks });
       } else announcer.say("stories.project.endedNext", { name });
-    } else if (advertising !== null) {
-      announcer.say("stories.endedNextAdvertising", { label: advertising });
+    } else if (marks !== null) {
+      announcer.say("stories.endedNextAdvertising", { label: marks });
     } else announcer.say("stories.endedNext");
-  }, [focused, over, shownId, chosen, announcer, advertising, inProject, authorName]);
+  }, [focused, over, shownId, chosen, announcer, marks, inProject, authorName]);
   // Focus on a video's own controls goes with it when the next story comes.
   const before = useRef(shownId);
   useEffect(() => {
@@ -345,9 +347,11 @@ export function StoriesScreen({
     // At the first story Previous turns off, so its focus goes to Next.
     if (button && index + step === 0) focus(next.current);
     const ago = agoOf(api, target, intl);
-    const label = advertisingOf(target, intl);
-    if (target.takenOff) announcer.say("stories.project.shownOff", { ago });
-    else if (inProject) {
+    const label = marksOf(target, intl);
+    if (target.takenOff) {
+      if (label !== null) announcer.say("stories.project.shownOffAdvertising", { ago, label });
+      else announcer.say("stories.project.shownOff", { ago });
+    } else if (inProject) {
       const name = isolate(authorNameOf(target.account));
       if (label !== null) announcer.say("stories.project.shownAdvertising", { name, ago, label });
       else announcer.say("stories.project.shown", { name, ago });
@@ -506,7 +510,8 @@ export function StoriesScreen({
           <StoryFrame
             key={`frame-${story.id}`}
             content={story.content}
-            advertised={story}
+            marks={story}
+            authorPage={authorPage}
             {...(!answering && { onStep: go })}
             drive={{
               playing: !paused && !answering,

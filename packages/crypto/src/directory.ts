@@ -97,6 +97,26 @@ export function servedRecovery(
   return viewer.recovery(account, statement, changes);
 }
 
+/**
+ * As `pinServedRootKey`, and takes a person's way back by mail, but for an
+ * account that `viewer` keeps. For reads whose result says so: `cameBackAt` of
+ * what `viewer` verifies (directory protocol section 8.8).
+ */
+function pinToRead(viewer: ViewerState, account: Uint8Array, answer: ServedRootKey): void {
+  try {
+    pinServedRootKey(viewer, account, answer);
+  } catch (error: unknown) {
+    const cameBack = error instanceof CryptoError && error.code === "root_key_recovered";
+    const recovery = cameBack && !viewer.keeps(account) && servedRecovery(viewer, account, answer);
+    if (!recovery) throw error;
+    try {
+      viewer.takeRecovery(recovery);
+    } finally {
+      recovery.dispose();
+    }
+  }
+}
+
 /** A root key that took the place of a lost one, and what the replacement says about when. */
 export interface Replacement {
   readonly rootKey: Uint8Array;
@@ -121,7 +141,7 @@ export function pinOrganisation(
   agreed: (rootKey: Uint8Array) => boolean,
 ): Replacement | null {
   // Such as the own account, if the hub calls it an organisation.
-  if (viewer.pinnedRootKey(organisation) !== null) throw new CryptoError("invalid_input");
+  if (viewer.rootKeyPin(organisation) !== null) throw new CryptoError("invalid_input");
   const { statement, changes } = decoded(answer);
   if (kept !== null) viewer.pinOwnRootKey(organisation, kept);
   try {
@@ -170,7 +190,7 @@ export async function pinFirstContact(
   const path = { account: organisation };
   const answer = await client.get("/directory/accounts/{account}/root-key", { path });
   const id = fromHex(organisation);
-  if (!answer.ok || viewer.pinnedRootKey(id) !== null) return;
+  if (!answer.ok || viewer.rootKeyPin(id) !== null) return;
   try {
     const { statement } = decoded(answer.data);
     pinAgreed(viewer, id, answer.data, viewer.statedRootKey(id, statement));
@@ -209,10 +229,12 @@ export function pause(ms: number, signal: AbortSignal | undefined): Promise<void
 /**
  * Pins the root keys of `accounts` (hex) in `viewer` from the hub's signed
  * statements (`GET /directory/accounts/{account}/root-key`), `KEYS_AT_ONCE`
- * at a time. One that does not verify pins nothing. Asks again, `retries`
+ * at a time. One that does not verify pins nothing, and a way back by mail
+ * pins the new root key (`pinToRead`). Asks again, `retries`
  * times, for those the hub answers `busy`, all after one pause, so a busy hub
  * holds a page up for no more than that many pauses however many accounts it
- * names. Answers why statements could not be read.
+ * names. Pins nothing before `certified`, which adds the certificates of the
+ * hub's keys. Answers why statements could not be read.
  */
 async function readRootKeys(
   client: ApiClient,
@@ -221,6 +243,7 @@ async function readRootKeys(
   signal: AbortSignal | undefined,
   retries: number,
   cache?: "reload",
+  certified?: Promise<void>,
 ): Promise<ApiError[]> {
   const errors: ApiError[] = [];
   const request = { ...(cache && { cache }), ...(signal && { signal }) };
@@ -234,9 +257,10 @@ async function readRootKeys(
           path: { account },
           ...request,
         });
+        await certified;
         if (answer.ok) {
           try {
-            pinServedRootKey(viewer, fromHex(account), answer.data);
+            pinToRead(viewer, fromHex(account), answer.data);
           } catch {
             // Pins nothing.
           }
@@ -257,6 +281,9 @@ async function readRootKeys(
  * (`readRootKeys`). What an account without a pin signed then fails on its
  * own. Answers why statements could not be read: an abort of `signal` if
  * there was one, else the first reason, or `null`.
+ *
+ * It also pins the root key of a person who came back by mail, which counts only
+ * for a caller of `viewer` that says it shows `cameBackAt`.
  */
 export async function pinAccounts(
   client: ApiClient,
@@ -264,9 +291,27 @@ export async function pinAccounts(
   accounts: Iterable<string>,
   signal: AbortSignal | undefined,
 ): Promise<ApiError | null> {
-  const missing = [...accounts].filter((id) => viewer.pinnedRootKey(fromHex(id)) === null);
+  const missing = [...accounts].filter((id) => viewer.rootKeyPin(fromHex(id)) === null);
   const errors = await readRootKeys(client, viewer, missing, signal, BUSY_RETRIES);
   return errors.find((error) => error.kind === "network" && error.aborted) ?? errors[0] ?? null;
+}
+
+/**
+ * The date of the way back by mail of `account` (hex), while its page has to
+ * say so, or `null`. Reads the root key also where `viewer` has one, which can
+ * be older. `null` too if the hub does not answer: then nothing that the
+ * account signed verifies either.
+ */
+export async function readCameBack(
+  client: ApiClient,
+  viewer: ViewerState,
+  account: string,
+): Promise<UnixSeconds | null> {
+  const certified = client.get("/directory/hub-keys").then((keys) => {
+    if (keys.ok) addCertificates(viewer, keys.data.certificates);
+  });
+  await readRootKeys(client, viewer, [account], undefined, BUSY_RETRIES, undefined, certified);
+  return viewer.cameBackAt(fromHex(account));
 }
 
 /**
@@ -290,7 +335,7 @@ export async function checkWithPins<T>(
   const pins = () =>
     accounts
       .map(fromHex)
-      .flatMap((id) => [viewer.pinnedRootKey(id) ?? new Uint8Array(), ...viewer.rootKeyChanges(id)])
+      .flatMap((id) => [viewer.rootKeyPin(id) ?? new Uint8Array(), ...viewer.rootKeyChanges(id)])
       .map(toHex)
       .join();
   const before = pins();
@@ -303,6 +348,10 @@ export async function checkWithPins<T>(
  * The keys that act or acted for `account` (hex) by the directory's answers,
  * verified, for `Messenger.learn` and `deviceKeys`. Throws a `Halt` if the
  * hub did not answer.
+ *
+ * Fails with `root_key_recovered` for a person who came back by mail, also if a
+ * post took their new root key before: no device of theirs gets into a
+ * conversation without a yes (directory protocol section 8.8).
  */
 export async function accountStandings(
   client: ApiClient,

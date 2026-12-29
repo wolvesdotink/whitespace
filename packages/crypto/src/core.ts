@@ -271,6 +271,13 @@ export interface VerifiedComment {
   readonly receivedAt: UnixSeconds | null;
   readonly language: string | null;
   readonly text: string;
+  /**
+   * The date of the way back by mail that gave the account its root key, while
+   * readers have to be told of it, or `null`. Show it wherever you show this:
+   * nobody can prove that it is still the same person (directory protocol
+   * section 8.8).
+   */
+  readonly cameBackAt: UnixSeconds | null;
 }
 
 /** What `ViewerState.verifyComment` checks. */
@@ -414,6 +421,13 @@ export interface VerifiedTermsSignature {
    * sign, so show who signed.
    */
   readonly forItself: boolean;
+  /**
+   * The date of the way back by mail that gave the account its root key, while
+   * readers have to be told of it, or `null`. Show it wherever you show this:
+   * nobody can prove that it is still the same person (directory protocol
+   * section 8.8).
+   */
+  readonly cameBackAt: UnixSeconds | null;
 }
 
 /** Where the words of a story stand on its picture, by their code (stories protocol section 7.5). */
@@ -528,6 +542,13 @@ export interface VerifiedStory {
    * same, the name is gone: tell a moderator, and nobody else.
    */
   readonly hasMention: boolean;
+  /**
+   * The date of the way back by mail that gave the account its root key, while
+   * readers have to be told of it, or `null`. Show it wherever you show this:
+   * nobody can prove that it is still the same person (directory protocol
+   * section 8.8).
+   */
+  readonly cameBackAt: UnixSeconds | null;
 }
 
 /** What `ViewerState.verifyStory` checks. */
@@ -730,6 +751,13 @@ export interface VerifiedPost {
   /** The manifest id of a post with images, hex. */
   readonly manifestIdText: string | null;
   readonly blocks: readonly PostBlock[];
+  /**
+   * The date of the way back by mail that gave the account its root key, while
+   * readers have to be told of it, or `null`. Show it wherever you show this:
+   * nobody can prove that it is still the same person (directory protocol
+   * section 8.8).
+   */
+  readonly cameBackAt: UnixSeconds | null;
 }
 
 /** What `ViewerState.verifyPost` checks. */
@@ -785,7 +813,10 @@ function signedComment(made: wasm.SignedComment): SignedComment {
   }
 }
 
-function verifiedComment(made: wasm.VerifiedComment): VerifiedComment {
+/** What the client core verified, without the mark that `ViewerState` puts on it. */
+type Unmarked<T> = Omit<T, "cameBackAt">;
+
+function verifiedComment(made: wasm.VerifiedComment): Unmarked<VerifiedComment> {
   try {
     const receivedAt = made.receivedAt;
     return Object.freeze({
@@ -886,7 +917,7 @@ function storyWords(code: number | undefined, text: string | undefined): StoryWo
   throw new CryptoError("unexpected");
 }
 
-function verifiedStory(module: Module, made: wasm.VerifiedStory): VerifiedStory {
+function verifiedStory(module: Module, made: wasm.VerifiedStory): Unmarked<VerifiedStory> {
   try {
     let content: VerifiedStoryContent;
     if (made.video !== undefined) {
@@ -1114,7 +1145,7 @@ function postBlock(module: Module, block: wasm.PostBlock): PostBlock {
   }
 }
 
-function verifiedPost(module: Module, made: wasm.VerifiedPost): VerifiedPost {
+function verifiedPost(module: Module, made: wasm.VerifiedPost): Unmarked<VerifiedPost> {
   try {
     const blocks = made.blocks.map((block) => postBlock(module, block));
     return Object.freeze({
@@ -2308,11 +2339,14 @@ export class RecoveryConsent {
  */
 export class Recovery {
   #recovery: wasm.Recovery;
+  /** @internal */
+  readonly account: Uint8Array;
 
   /** @internal */
-  constructor(given: symbol, recovery: wasm.Recovery) {
+  constructor(given: symbol, recovery: wasm.Recovery, account: Uint8Array) {
     check(given);
     this.#recovery = recovery;
+    this.account = account;
   }
 
   /** The encoded root key that took over. */
@@ -2333,6 +2367,16 @@ export class Recovery {
   dispose(): void {
     this.#recovery.free();
   }
+}
+
+/** How long readers are told of a way back: 90 days (directory protocol section 8.8). */
+const MARK_SECONDS = 90 * 86_400;
+
+/** The root key that a person's way back by mail gave their account. */
+export interface WayBack {
+  readonly rootKey: Uint8Array;
+  /** When it took over, as whoever made it wrote. */
+  readonly at: UnixSeconds;
 }
 
 /** The most pixels of a picture that `readCode` looks at: `MAX_PIXELS` of `crates/ws-qr`. */
@@ -2566,10 +2610,23 @@ export class ViewerState {
   #state: wasm.ViewerState;
   #clock: Clock;
   #module: Module;
+  /** Its pins come from this device's storage. */
+  #restored: boolean;
+  /** The accounts (hex) that `pinOwnRootKey` pinned. */
+  #kept = new Set<string>();
+  /** When a way back replaced a pin of an account (hex) that this state had. */
+  #learned = new Map<string, UnixSeconds>();
 
   /** @internal */
-  constructor(given: symbol, state: wasm.ViewerState, clock: Clock, module: Module) {
+  constructor(
+    given: symbol,
+    state: wasm.ViewerState,
+    clock: Clock,
+    module: Module,
+    restored: boolean,
+  ) {
     check(given);
+    this.#restored = restored;
     this.#state = state;
     this.#clock = clock;
     this.#module = module;
@@ -2589,8 +2646,13 @@ export class ViewerState {
     return call(() => this.#state.exportForDeviceStorage());
   }
 
-  /** @internal Verifies the key standings of `account`, for `Messenger.learn`. */
+  /**
+   * @internal Verifies the key standings of `account`, for `Messenger.learn`.
+   * Fails with `root_key_recovered` for one that came back by mail
+   * (`wayBackOf`).
+   */
   keyStandings(account: Uint8Array, standings: readonly Uint8Array[]): string {
+    if (this.wayBackOf(account) !== null) throw new CryptoError("root_key_recovered");
     const now = BigInt(this.#now());
     return call(() => this.#state.keyStandings(account, [...standings], now));
   }
@@ -2674,24 +2736,82 @@ export class ViewerState {
   ): Recovery | null {
     const now = this.#now();
     const found = call(() => this.#state.recovery(account, envelope, [...changes], now));
-    return found === undefined ? null : new Recovery(token, found);
+    return found === undefined ? null : new Recovery(token, found, account.slice());
   }
 
   /**
-   * Pins the root key of `recovery`. Only once the screen shows that the
-   * account got a new key by mail, and in a conversation only after the person
-   * said yes. Returns when the hub signed the statement.
+   * Pins the root key of `recovery`. For a caller that does not say it shows
+   * `cameBackAt` it does not count: see `verifyPost`. In a conversation only
+   * after the person said yes. Returns when the hub signed the statement.
    */
   takeRecovery(recovery: Recovery): UnixSeconds {
     const now = this.#now();
-    return unixSeconds(recovery.use((found) => this.#state.takeRecovery(found, now)));
+    const { account } = recovery;
+    const isNews = this.rootKeyPin(account) !== null;
+    const answeredAt = recovery.use((found) => this.#state.takeRecovery(found, now));
+    if (isNews) this.#learned.set(toHex(account), unixSeconds(Math.max(now, this.clockFloor)));
+    return unixSeconds(answeredAt);
+  }
+
+  /**
+   * Whether this device knows the root key of `account` first hand or kept it:
+   * the own one, and those of the organisations that the person follows or
+   * belongs to. No read of theirs takes a way back by itself.
+   */
+  keeps(account: Uint8Array): boolean {
+    return this.#restored || this.#kept.has(toHex(account));
+  }
+
+  /**
+   * The way back that led to the pinned root key of `account`, however long
+   * ago, or `null`: for a conversation, which asks before a new device gets
+   * in, also where a post took the root key already. `null` for an account
+   * that this device `keeps`.
+   */
+  wayBackOf(account: Uint8Array): WayBack | null {
+    if (this.keeps(account)) return null;
+    const at = this.recoveredAt(account);
+    const rootKey = this.rootKeyPin(account);
+    return at === null || rootKey === null ? null : Object.freeze({ rootKey, at });
+  }
+
+  /**
+   * The date of that way back while readers have to be told of it: for 90 days
+   * from the later of it and of when this state learned that a root key it had
+   * pinned gave way. What `verifyPost` and the others return carries it.
+   */
+  cameBackAt(account: Uint8Array): UnixSeconds | null {
+    const at = this.wayBackOf(account)?.at ?? null;
+    if (at === null) return null;
+    const from = Math.max(at, this.#learned.get(toHex(account)) ?? 0);
+    return Math.max(this.#now(), this.clockFloor) < from + MARK_SECONDS ? at : null;
+  }
+
+  /**
+   * `cameBackAt` of the account that signed what a caller verified. Only one
+   * that says it shows that date gets what a person signed who came back by
+   * mail, however long ago. For all others it fails with `root_key_recovered`,
+   * also where another read pinned the root key.
+   */
+  #markOf(account: Uint8Array, cameBack: "shown" | undefined): UnixSeconds | null {
+    if (cameBack !== "shown" && this.wayBackOf(account) !== null)
+      throw new CryptoError("root_key_recovered");
+    return this.cameBackAt(account);
+  }
+
+  #marked<T extends { readonly accountText: string }>(
+    verified: T,
+    cameBack: "shown" | undefined,
+  ): T & { readonly cameBackAt: UnixSeconds | null } {
+    const cameBackAt = this.#markOf(fromHex(verified.accountText), cameBack);
+    return Object.freeze({ ...verified, cameBackAt });
   }
 
   /**
    * When the last way back by mail in the pinned chain was signed, or `null`.
    * Whoever made it chose this time, and it can lie before the real one. The 90
    * days of the mark count from the later of it and of when this device took
-   * the pin, if the caller keeps that (directory protocol section 8.8).
+   * the pin (directory protocol section 8.8): `cameBackAt` counts them.
    */
   recoveredAt(account: Uint8Array): UnixSeconds | null {
     const at = call(() => this.#state.recoveredAt(account));
@@ -2718,6 +2838,7 @@ export class ViewerState {
   /** Pins the viewer's own root key, which it knows first hand. */
   pinOwnRootKey(account: Uint8Array, rootKey: Uint8Array): void {
     call(() => this.#state.pinOwnRootKey(account, rootKey));
+    this.#kept.add(toHex(account));
   }
 
   /**
@@ -2794,7 +2915,17 @@ export class ViewerState {
     );
   }
 
+  /**
+   * The root key that says which devices act for `account`, or `null` without
+   * a pin and for a person who came back by mail: `wayBackOf` gives that one,
+   * with the date to show.
+   */
   pinnedRootKey(account: Uint8Array): Uint8Array | null {
+    return this.wayBackOf(account) === null ? this.rootKeyPin(account) : null;
+  }
+
+  /** @internal The pin of `account`, whatever led to it: to see whether there is one, or another. */
+  rootKeyPin(account: Uint8Array): Uint8Array | null {
     return call(() => this.#state.pinnedRootKey(account)) ?? null;
   }
 
@@ -2845,8 +2976,11 @@ export class ViewerState {
     return call(() => this.#state.knowsRevocation(account, deviceKeyId));
   }
 
-  /** Verifies a published post (posts protocol section 11). */
-  verifyPost(input: PostToVerify): VerifiedPost {
+  /**
+   * Verifies a published post (posts protocol section 11). As in each check
+   * below, only a caller that shows `cameBackAt` says so with `cameBack`.
+   */
+  verifyPost(input: PostToVerify, cameBack?: "shown"): VerifiedPost {
     const now = this.#now();
     const made = call(() =>
       this.#state.verifyPost(
@@ -2859,7 +2993,7 @@ export class ViewerState {
         now,
       ),
     );
-    return verifiedPost(this.#module, made);
+    return this.#marked(verifiedPost(this.#module, made), cameBack);
   }
 
   /**
@@ -2921,7 +3055,7 @@ export class ViewerState {
   }
 
   /** Verifies a published comment (comments protocol section 9). */
-  verifyComment(input: CommentToVerify): VerifiedComment {
+  verifyComment(input: CommentToVerify, cameBack?: "shown"): VerifiedComment {
     const now = this.#now();
     const made = call(() =>
       this.#state.verifyComment(
@@ -2932,7 +3066,7 @@ export class ViewerState {
         now,
       ),
     );
-    return verifiedComment(made);
+    return this.#marked(verifiedComment(made), cameBack);
   }
 
   /**
@@ -2953,7 +3087,7 @@ export class ViewerState {
         now,
       ),
     );
-    return verifiedComment(made);
+    return this.#marked(verifiedComment(made), undefined);
   }
 
   /**
@@ -2962,7 +3096,7 @@ export class ViewerState {
    * result are both the time the hub says it came. Pin the root key of
    * `account` first.
    */
-  verifyDraft(input: DraftToVerify): VerifiedPost {
+  verifyDraft(input: DraftToVerify, cameBack?: "shown"): VerifiedPost {
     const receivedAt = unixSeconds(input.receivedAt);
     const manifestAt = input.manifest && unixSeconds(input.manifest.receivedAt);
     const now = this.#now();
@@ -2978,14 +3112,14 @@ export class ViewerState {
         now,
       ),
     );
-    return verifiedPost(this.#module, made);
+    return this.#marked(verifiedPost(this.#module, made), cameBack);
   }
 
   /**
    * As `verifyDraft` for a part that is a story. All three times of the result
    * are the time the hub says it came: nobody published it, so it has no end.
    */
-  verifyStoryDraft(input: StoryDraftToVerify): VerifiedStory {
+  verifyStoryDraft(input: StoryDraftToVerify, cameBack?: "shown"): VerifiedStory {
     const receivedAt = unixSeconds(input.receivedAt);
     const manifestAt = input.manifest && unixSeconds(input.manifest.receivedAt);
     const now = this.#now();
@@ -3002,7 +3136,7 @@ export class ViewerState {
         now,
       ),
     );
-    return verifiedStory(this.#module, made);
+    return this.#marked(verifiedStory(this.#module, made), cameBack);
   }
 
   /**
@@ -3042,13 +3176,15 @@ export class ViewerState {
    * organisation `account` share. Nobody signed that draft, so this verifies
    * its upload list alone: that the organisation listed the file. Which of its
    * files the draft shows is the hub's word (storage protocol section 9.2).
-   * Pin the root key of `account` first.
+   * Pin the root key of `account` first. Fails with `root_key_recovered` for one
+   * that came back by mail, as no organisation does.
    */
   verifySharedDerivation(
     input: Required<Pick<GivenDraft, "manifest" | "standings" | "account">>,
     { original, isSound }: { readonly original: string; readonly isSound: boolean },
     derivation: Uint8Array,
   ): readonly DerivedObject[] {
+    if (this.wayBackOf(input.account) !== null) throw new CryptoError("root_key_recovered");
     const manifestAt = unixSeconds(input.manifest.receivedAt);
     const now = this.#now();
     const made = call(() =>
@@ -3070,7 +3206,7 @@ export class ViewerState {
    * Verifies the signature of one side under the terms the app shows
    * (collaborations protocol section 8). Pin the root key of `account` first.
    */
-  verifyTerms(input: TermsToVerify): VerifiedTermsSignature {
+  verifyTerms(input: TermsToVerify, cameBack?: "shown"): VerifiedTermsSignature {
     const receivedAt = unixSeconds(input.receivedAt);
     const now = this.#now();
     const made = call(() =>
@@ -3085,7 +3221,8 @@ export class ViewerState {
       ),
     );
     try {
-      return Object.freeze({ signedAt: unixSeconds(made.signedAt), forItself: made.forItself });
+      const signature = { signedAt: unixSeconds(made.signedAt), forItself: made.forItself };
+      return Object.freeze({ ...signature, cameBackAt: this.#markOf(input.account, cameBack) });
     } finally {
       made.free();
     }
@@ -3111,7 +3248,7 @@ export class ViewerState {
    * Verifies one story of an account's list (stories protocol section 9),
    * and that it has not ended by this viewer's floor.
    */
-  verifyStory(input: StoryToVerify): VerifiedStory {
+  verifyStory(input: StoryToVerify, cameBack?: "shown"): VerifiedStory {
     const now = this.#now();
     const manifest = input.manifest === undefined ? undefined : plainCopy(input.manifest);
     const made = call(() =>
@@ -3125,7 +3262,7 @@ export class ViewerState {
         now,
       ),
     );
-    return verifiedStory(this.#module, made);
+    return this.#marked(verifiedStory(this.#module, made), cameBack);
   }
 
   /**
@@ -3137,6 +3274,7 @@ export class ViewerState {
    */
   verifyStoryForCase(
     input: StoryToVerify & { readonly requestedStory: Uint8Array },
+    cameBack?: "shown",
   ): VerifiedStory {
     const now = this.#now();
     const manifest = input.manifest === undefined ? undefined : plainCopy(input.manifest);
@@ -3152,7 +3290,7 @@ export class ViewerState {
         now,
       ),
     );
-    return verifiedStory(this.#module, made);
+    return this.#marked(verifiedStory(this.#module, made), cameBack);
   }
 
   /**
@@ -3534,6 +3672,7 @@ export class WhitespaceCrypto {
       call(() => new this.#module.ViewerState(hubRootKey)),
       clock,
       this.#module,
+      false,
     );
   }
 
@@ -3557,6 +3696,7 @@ export class WhitespaceCrypto {
       call(() => this.#module.ViewerState.restore(hubRootKey, stored, now)),
       clock,
       this.#module,
+      true,
     );
   }
 

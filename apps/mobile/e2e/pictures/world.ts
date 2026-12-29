@@ -76,7 +76,7 @@ const SOUND: PostRecording = {
 };
 
 const comment = (id: string, writer: string, text: string): PostComment => ({
-  ...{ id, writer, text, language: "en", receivedAt: NOW - 3600 },
+  ...{ id, writer, text, language: "en", cameBackAt: null, receivedAt: NOW - 3600 },
 });
 
 const own = (
@@ -88,7 +88,7 @@ const own = (
 
 const story = (account: string, ago: number): Story => ({
   ...{ id: `story-${account}`, account, content: { kind: "text", text: HEBREW_TEXT } },
-  ...{ language: null, paidPartnership: false, mentioned: null },
+  ...{ language: null, paidPartnership: false, cameBackAt: null, mentioned: null },
   ...{ publishedAt: NOW - ago, expiresAt: NOW - ago + 86400 },
 });
 
@@ -114,6 +114,7 @@ export function worstCase(): AccountApi {
       [EMOJI, { ...profileOf(EMOJI, "leaf", EMOJI_NAME), picture: "light" }],
       [CJK, profileOf(CJK, "hanako", CJK_NAME)],
     ]),
+    cameBack: new Map([[PERSON, NOW]]),
     following: [LONG, HEBREW, ARABIC, EMOJI, CJK],
     stories: new Map(
       [LONG, HEBREW, ARABIC, EMOJI, CJK].map((account, i) => [account, [story(account, 60 * i)]]),
@@ -138,6 +139,7 @@ export function worstCase(): AccountApi {
               NOW - 120,
             ),
             paidPartnership: true,
+            cameBackAt: NOW,
             paidBy: { id: ORGANISATION, name: LONG_NAME },
           },
         ],
@@ -169,7 +171,7 @@ export function worstCase(): AccountApi {
         DISCUSSED,
         [
           comment("k1", HEBREW, HEBREW_TEXT),
-          comment("k2", ARABIC, "The name is long, the comment is not."),
+          { ...comment("k2", ARABIC, "The name is long, the comment is not."), cameBackAt: NOW },
           comment("k3", EMOJI, `A word without end: ${"a".repeat(120)}`),
         ],
       ],

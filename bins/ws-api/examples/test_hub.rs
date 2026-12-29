@@ -45,6 +45,8 @@
 //! does: it adds each to the file, one line of JSON with `to`, `subject` and
 //! `text`, so a test can read a code. No mail leaves the computer. Without it the
 //! hub takes no address, as every hub does today.
+//! `WS_TEST_HUB_WAY_BACK_OPENS=yes` counts each way back by mail as begun 14
+//! days before it was, so the device that began it can take the account at once.
 //! `WS_TEST_HUB_VOICES=yes` lets organisations have a voice of their own, which
 //! `ws-api` does not do yet (decision 0007, step 18).
 //! `WS_TEST_HUB_NODES=yes` sends new uploads of an account that connected a
@@ -435,6 +437,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     registry.migrate(&pool).await?;
     take_in_costs(&pool).await?;
     prove_websites(&pool).await?;
+    open_ways_back(&pool).await?;
     let first_owner = enrol_first_owner(&pool).await?;
 
     // Bound first, so the provider's base URL can name the port.
@@ -886,6 +889,25 @@ async fn prove_websites(pool: &sqlx::PgPool) -> Result<(), Error> {
          CREATE CONSTRAINT TRIGGER test_prove AFTER UPDATE OF website
          ON organisations.organisations DEFERRABLE INITIALLY DEFERRED
          FOR EACH ROW EXECUTE FUNCTION organisations.test_prove();",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// With `WS_TEST_HUB_WAY_BACK_OPENS=yes`, puts the start of each way back by
+/// mail 14 days back.
+async fn open_ways_back(pool: &sqlx::PgPool) -> Result<(), Error> {
+    if std::env::var("WS_TEST_HUB_WAY_BACK_OPENS").as_deref() != Ok("yes") {
+        return Ok(());
+    }
+    sqlx::raw_sql(
+        "CREATE FUNCTION identity.test_open() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+             NEW.started_at := NEW.started_at - 14 * 86400;
+             RETURN NEW;
+         END $$;
+         CREATE TRIGGER test_open BEFORE INSERT ON identity.recoveries
+         FOR EACH ROW EXECUTE FUNCTION identity.test_open();",
     )
     .execute(pool)
     .await?;

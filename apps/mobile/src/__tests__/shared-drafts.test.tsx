@@ -52,7 +52,7 @@ function saved(text: string, version: number, by: string | null = MIRA, photos =
     ...{ savedBy: by, savedAt, endsAt: savedAt + 184 * DAY },
     shows: {
       ...{ id: `${DRAFT}/${version}`, kind: "text", author: NORTH, publishedAt: savedAt },
-      ...{ language: "fr", paidPartnership: false },
+      ...{ language: "fr", paidPartnership: false, cameBackAt: null },
       parts: [
         ...images.map((image) => ({ kind: "image", image }) as const),
         { kind: "text", text } as const,

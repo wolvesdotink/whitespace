@@ -86,7 +86,7 @@ export function memorySharedDrafts(
       ...{ savedBy: hub.own, savedAt, endsAt: savedAt + 184 * DAY },
       shows: {
         ...{ id: `${shared.id}/${version}`, kind: "text", author: organisation, parts },
-        ...{ language, paidPartnership, publishedAt: savedAt },
+        ...{ language, paidPartnership, cameBackAt: null, publishedAt: savedAt },
         held: hasFiles ? { provider: "b".repeat(64), signer: "", blocks: [] } : null,
       },
     });

@@ -81,7 +81,7 @@ it("takes the click after a swipe on a story for no tap", async () => {
           content={{ kind: "text", text: "Fog over the bay." }}
           caption=""
           label="Story"
-          advertised={{ paidPartnership: false }}
+          marks={{ paidPartnership: false, cameBackAt: null }}
           onStep={onStep}
           store={storesFor(api).images}
         />

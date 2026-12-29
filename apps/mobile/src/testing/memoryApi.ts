@@ -298,6 +298,8 @@ export type AbandonStep =
 
 export type World = {
   profiles: Map<string, PublicProfile>;
+  /** When an account got a new key by email, as its page says it. */
+  cameBack: Map<string, number>;
   /** Each account's posts, newest first, its highlights among them. */
   posts: Map<string, Post[]>;
   /** Accounts the own account follows, newest first. */
@@ -533,6 +535,7 @@ export function imagePost(
       return "kind" in part ? part : { kind: "image", image: part };
     }),
     language: "en",
+    cameBackAt: null,
     paidPartnership: false,
     publishedAt,
   };
@@ -590,6 +593,7 @@ export function memoryApi(
   const payment = storedPayment(options.storage ?? memoryStorage());
   const state: World = {
     profiles: world.profiles ?? new Map(),
+    cameBack: world.cameBack ?? new Map(),
     posts: world.posts ?? new Map(),
     following: world.following ?? [],
     followers: world.followers ?? [],
@@ -789,7 +793,10 @@ export function memoryApi(
     const held = state.stories.get(page) ?? [];
     if (held.some((other) => other.id === id)) return;
     const at = state.time;
-    state.stories.set(page, [...held, { ...story, id, publishedAt: at, expiresAt: at + 86400 }]);
+    state.stories.set(page, [
+      ...held,
+      { ...story, id, cameBackAt: null, publishedAt: at, expiresAt: at + 86400 },
+    ]);
   };
 
   /** As the hub keeps a draft of a part: once, also when it comes again. */
@@ -1172,6 +1179,10 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       const { items, nextCursor } = page(listed(account).map(publicly), cursor);
       return { ok: true, value: { posts: items, nextCursor } };
+    },
+    readCameBack: async (account) => {
+      requests.push(`GET /directory/accounts/${account}/root-key`);
+      return state.cameBack.get(account) ?? null;
     },
     readHighlights: async (account) => {
       requests.push(`GET /posts/highlights/${account}`);

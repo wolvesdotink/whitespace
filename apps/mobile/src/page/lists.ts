@@ -9,6 +9,7 @@ import type { Post, PostPart } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import type { ListSnapshot, PagedList } from "../state/pagedList";
 import { advertisingOf } from "./advertising";
+import { cameBackLine } from "./cameBack";
 import type { TimelineBlock, TimelineItem, TimelineMore, TimelineStatus } from "./Timeline";
 
 type Labels = { loading: MessageId; loadingMore: MessageId; loadMore: MessageId };
@@ -101,6 +102,7 @@ export function postItem(
         date,
         ...(advertising !== null && { advertising }),
         ...(post.paidBy !== undefined && { payer: post.paidBy.id }),
+        cameBack: cameBackLine(post, intl),
         ...extra,
       };
       // A post of text alone keeps the text card, which sets short text large.

@@ -34,6 +34,7 @@ const story = (n: number, account: string): Story => ({
   account,
   content: { kind: "text", text: `Story ${n}.` },
   language: "en",
+  cameBackAt: null,
   paidPartnership: false,
   mentioned: null,
   publishedAt: NOW - 60,
