@@ -460,6 +460,18 @@ async fn a_link_of_an_account_that_ends_meanwhile_is_over(pool: PgPool) {
     assert!(!late.await.unwrap().unwrap());
 }
 
+/// Its person needs the account to contest the decision.
+#[sqlx::test(migrations = false)]
+async fn it_begins_and_stops_in_a_closed_account_too(pool: PgPool) {
+    let (post, account) = with_address(pool).await;
+    let closed = "INSERT INTO identity.suspensions (account, case_id) VALUES ($1, $1)";
+    let closed = sqlx::query(closed).bind(&account.id.as_bytes()[..]);
+    closed.execute(&post.hub.pool).await.unwrap();
+    post.begun(&account).await;
+    let stopped = post.stop(&account, &account.device).await;
+    stopped.assert_status(StatusCode::NO_CONTENT);
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_new_root_key_and_the_end_of_the_account_end_it(pool: PgPool) {
     let (post, account) = with_address(pool).await;

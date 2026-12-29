@@ -1,6 +1,6 @@
 # 0016: Sign-in without the 24 words
 
-Status: accepted, 28 December 2026. The owner decided that day that the 24 words go, and that sign-in is by email, passkey and other secure forms. This record says how, and holds the owner's answers. On 29 December 2026 step 9 of section 10 is not built, and of step 12 only the page behind the link of the mails and what the account's devices say of a way back. It answers questions 2 to 4 of [identity, section 18](../protocol/identity.md#18-open-questions).
+Status: accepted, 28 December 2026. The owner decided that day that the 24 words go, and that sign-in is by email, passkey and other secure forms. This record says how, and holds the owner's answers. On 29 December 2026 step 9 of section 10 is not built. It answers questions 2 to 4 of [identity, section 18](../protocol/identity.md#18-open-questions).
 
 Marks: **[R]** read on 28 December 2026 in the platform's own documentation, source or bug tracker, **[S]** read in a secondary source only, **[code]** read in this repository at `da62907995`, or at `26aa9621d1` for what the review changed, **[?]** not checked. Nothing was tried on a device.
 
@@ -251,7 +251,7 @@ The hub takes the last step only with both: the code, and a request signed with 
 **What others see:**
 
 - On the profile for 90 days: "This account got a new key by email on 3 March. Whitespace cannot prove that it is the same person."
-- In a conversation, a question before the new device gets in: "Ask them in another way whether it is them." Until somebody says yes, it reads nothing.
+- In a conversation, a question before the new device gets in: "Ask them in another way whether it is them." Between two people it reads nothing before a yes. In a group the yes of one member brings the person in. Where somebody already let them in, they read what the others write, and what you write waits on your device for your own yes. Rejected: nothing readable in a group before everybody said yes. Messages are sealed for all members at once, so whoever has not answered could write nothing more there.
 - For this the app has to keep the root keys of people one writes with. Today it keeps those of other persons only until it closes (directory section 8.6).
 
 **What somebody with the mailbox can do:** wait 14 days and have the account, if nobody stops it, and speak as this person. They cannot read what was written before.
@@ -406,7 +406,7 @@ Two authors: **C** for core and hub, **S** for the screens and native code. Each
 | 16 | C | Plan, crypto review, 0009, texts for law, stores and operation | texts | 12, 14, 15 |
 | 17 | S | The page "Keep your key off your phone", see below. Before the opening | 250 | 15b |
 
-Side by side: 1 with 2 and 3, 4 with 3, 10 and 7 with 5 to 6a, 11 with 8, 13 with 12. Nobody may sign up in public before step 12: until then, somebody without a passkey has an address that does not bring them back.
+Side by side: 1 with 2 and 3, 4 with 3, 10 and 7 with 5 to 6a, 11 with 8, 13 with 12.
 
 **Why step 9 waits for step 12.** Without the words, a person without a passkey has an address, and it brings them back only once the way back is there. Until 29 December 2026 the table had it the other way round. Rejected: step 9 first. A sign-up could then end with an account that only one device opens.
 
@@ -416,7 +416,7 @@ Side by side: 1 with 2 and 3, 4 with 3, 10 and 7 with 5 to 6a, 11 with 8, 13 wit
 
 **Step 17** answers the row with the screen code in section 6, for those who want it: a page that leads to an account which nothing on the phone opens. It says first what that costs. Then it asks for two key files or security keys that the phone cannot get at, each of which has opened the account once, and last for a new root key that only these two open. Removing the passkey instead is not enough: somebody may have used it already, and a hub that lies could have kept its sealed copy. The person ticks which openers lie elsewhere, because neither the app nor the hub can know it. The tick is stored nowhere. If the account has the way back on, or the app cannot look that up, the page also asks whether the phone opens the mailbox: a thief with the phone could then begin the way back and wait it out. The page never says that the phone is safe: whoever has it unlocked still reads and writes.
 
-Until step 9 the 24 words end with that new root key too, and the page says so. Whether the mailbox opens on the phone is a question of the page once step 12 exists: with it, a thief can begin the way back there. Until then the page says that nobody can bring the account back.
+Until step 9 the 24 words end with that new root key too, and the page says so. Where the way back is off, the page says that nobody can bring the account back.
 
 This was a second passkey for important changes. The page was chosen on 29 December 2026, in the owner's place. "A second key for important changes", below, says why, and when it would be worth its price.
 

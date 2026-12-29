@@ -11,8 +11,18 @@ import type { KeyValue } from "../stories/opened";
 /** One that runs, as the hub says it. All times are of its clock, in seconds. */
 export type Takeover = components["schemas"]["RecoveryView"];
 
-/** The id that says a person answered "It was me" for this one. The next one has another start. */
-export const takeoverId = ({ started_at }: Takeover) => `takeover:${started_at}`;
+/** The days after the start on which the hub reminds the devices and the address. */
+const REMINDERS = [7, 13, 14];
+
+/**
+ * The id that says a person answered "It was me" for this one. It counts until
+ * the hub's next reminder: whoever holds the phone for a moment could else keep
+ * the owner from hearing of it. The next one has another start.
+ */
+export const takeoverId = ({ started_at }: Takeover) => {
+  const days = (Date.now() / 1000 - started_at) / 86_400;
+  return `takeover:${started_at}:${REMINDERS.filter((day) => day <= days).length}`;
+};
 
 /** The last one that the hub told this device of. */
 export function storedTakeover(storage: KeyValue | undefined): DeviceValue<Takeover> {

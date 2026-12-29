@@ -178,7 +178,7 @@ Google wants the page to name the app, to give the steps, and to say what is del
 - If you signed in on this device less than 14 days ago, the app names the day from which it can delete the account. The wait gives you time to act if somebody else got into your account.
 - Press "Delete my account for good". It takes effect at once and cannot be undone.
 
-If you cannot sign in any more, write to us at the address above.
+If you cannot sign in any more, gave us an email address and left the way back on, choose "I cannot get in" on the sign-in page. Otherwise write to us at the address above.
 
 Deleted: your profile, your posts, comments and stories with their photos, what others commented on your posts, your likes, follows and blocks, your places in organisations and projects, your notifications, your usage per day and the keys of your devices. The photos go from our storage usually within an hour.
 
@@ -201,7 +201,7 @@ and for `contact.de.md`:
 - Hast du dich auf diesem Gerät vor weniger als 14 Tagen angemeldet, nennt die App den Tag, ab dem es dein Konto löschen kann. Die Wartezeit gibt dir Zeit zu handeln, falls jemand anderes in dein Konto gekommen ist.
 - Drücke „Mein Konto endgültig löschen“. Das wirkt sofort und lässt sich nicht rückgängig machen.
 
-Wenn du dich nicht mehr anmelden kannst, schreib uns an die Adresse oben.
+Wenn du dich nicht mehr anmelden kannst, uns eine E-Mail-Adresse gegeben und den Weg zurück eingeschaltet gelassen hast, wähle auf der Anmeldeseite „Ich komme nicht hinein“. Sonst schreib uns an die Adresse oben.
 
 Gelöscht werden: dein Profil, deine Beiträge, Kommentare und Storys mit ihren Fotos, was andere unter deinen Beiträgen kommentiert haben, deine Likes, wem du folgst, wer dir folgt und wen du blockiert hast, deine Plätze in Organisationen und Projekten, deine Benachrichtigungen, deine Nutzung pro Tag und die Schlüssel deiner Geräte. Die Fotos verschwinden meist innerhalb einer Stunde aus unserem Speicher.
 

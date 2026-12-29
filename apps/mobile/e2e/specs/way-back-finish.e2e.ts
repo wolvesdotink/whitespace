@@ -17,7 +17,6 @@ import { accountWith, LAST_CODE, mailed, openWayBack, START_CODE } from "../supp
 
 const mails = join(tmpdir(), `ws-mails-${randomUUID()}`);
 test.use({
-  wayBack: true,
   hubEnv: { WS_TEST_HUB_MAILS: mails, WS_TEST_HUB_WAY_BACK_OPENS: "yes" },
 });
 test.afterAll(() => rmSync(mails, { force: true }));

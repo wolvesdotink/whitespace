@@ -203,6 +203,14 @@ async fn after_fourteen_days_one_request_ends_every_device_and_brings_the_new_on
     let other = post.ask_last_code(&account, &account.device).await;
     other.assert_refused(StatusCode::NOT_FOUND, "recovery_over");
 
+    // A closed account comes back too: its person contests the decision there.
+    let closed = "INSERT INTO identity.suspensions (account, case_id) VALUES ($1, $2)";
+    sqlx::query(closed)
+        .bind(&account.id.as_bytes()[..])
+        .bind(&[1_u8; 16][..])
+        .execute(&hub.pool)
+        .await
+        .unwrap();
     let code = post.last_step_code(&account, &back.device).await;
     let mut body = back.body(&post, &account, &to_sign, &code);
     let first_backup_key = hub.backup_key(&account, &back.root, 1);
@@ -212,14 +220,7 @@ async fn after_fourteen_days_one_request_ends_every_device_and_brings_the_new_on
     let recorded = json!({"recorded_at": hub.now()});
     let done = post.finish(&account, &back.device, &body).await;
     assert_eq!(done.assert_status(StatusCode::CREATED), &recorded);
-    // The first answer may be lost, and somebody closes the account meanwhile.
-    let closed = "INSERT INTO identity.suspensions (account, case_id) VALUES ($1, $2)";
-    sqlx::query(closed)
-        .bind(&account.id.as_bytes()[..])
-        .bind(&[1_u8; 16][..])
-        .execute(&hub.pool)
-        .await
-        .unwrap();
+    // The first answer may be lost.
     let again = post.finish(&account, &back.device, &body).await;
     assert_eq!(again.assert_status(StatusCode::OK), &recorded);
     let open = sqlx::query("DELETE FROM identity.suspensions");

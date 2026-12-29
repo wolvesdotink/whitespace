@@ -85,7 +85,7 @@ export function TakeBack({
   };
   const take = () => run(() => api.finish(account, { address, code: digits }), onTaken);
 
-  const wrong = problem?.kind === "email" ? problem : null;
+  const wrong = asksCode && problem?.kind === "email" ? problem : null;
   const page = (back: () => void, children: ReactNode, actions: ReactNode) => (
     <ActionScreen testID="way-back" back={back} backDisabled={busy} actions={actions}>
       <View ref={head} tabIndex={-1}>

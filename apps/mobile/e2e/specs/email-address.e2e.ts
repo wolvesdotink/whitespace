@@ -29,7 +29,7 @@ import { stored } from "../support/storage";
 const mails = join(tmpdir(), `ws-mails-${randomUUID()}`);
 const ADDRESS = "mira.north@mail.example";
 const EMAIL = "/email-address";
-test.use({ wayBack: true, hubEnv: { WS_TEST_HUB_MAILS: mails } });
+test.use({ hubEnv: { WS_TEST_HUB_MAILS: mails } });
 
 /** The code of the newest mail to `address`, once there are `count` of them. */
 async function codeIn(address: string, count = 1): Promise<string> {

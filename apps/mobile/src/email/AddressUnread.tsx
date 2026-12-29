@@ -4,7 +4,6 @@ import { useIntl } from "react-intl";
 import { useRead } from "../money/useRead";
 import type { AccountApi } from "../session/controller";
 import { EMAIL_PATH } from "./email";
-import { WAY_BACK_OFFERED } from "./offered";
 
 /**
  * Stands under a new key for the account that said nothing of the address,
@@ -20,7 +19,7 @@ export function AddressUnread({ api }: { api: AccountApi }) {
     <>
       <Text role="alert">
         {intl.formatMessage({ id: answer.ok ? "email.unconfirmed" : "email.unread" })}{" "}
-        {WAY_BACK_OFFERED && intl.formatMessage({ id: "email.wayOff" })}
+        {intl.formatMessage({ id: "email.wayOff" })}
       </Text>
       <PillButton
         label={intl.formatMessage({ id: "email.look" })}

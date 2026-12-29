@@ -143,7 +143,7 @@ A `~/whitespace-keys` made before `keys.sh new` made a key for web push gets one
 
 ### Emails
 
-**Leave it off for now.** The app cannot begin a way back by mail yet, and no hub may take addresses before its web app has the page that stops one. [Decision 0016](decisions/0016-sign-in.md#7-the-email-address) says which emails the hub writes. With these settings the app offers to add an address on the account page, and the hub takes addresses from any other program that signs as an account.
+With these settings the app asks for an address after the sign-up and on the account page. It brings notices and, unless the person switches that off, a way back into the account that takes 14 days. [Decision 0016](decisions/0016-sign-in.md#7-the-email-address) says which emails the hub writes.
 
 The hub hands its emails to one mail provider, which delivers them. The provider reads each address and each text, so you need a contract with it on processing personal data, and the [privacy statement](legal-texts.md#privacy-statement) names it.
 
@@ -157,7 +157,7 @@ The hub hands its emails to one mail provider, which delivers them. The provider
 
 **`WS_MAIL_PER_DAY`** is the most codes in a day, 1000 without the setting. Raise it when `check.sh` says that emails were held back and people asked for the codes, not one flood of strangers. Notices, such as the one about a new device, do not count.
 
-**Do not switch emails on yet.** The app cannot begin a way back by mail yet, so an address would promise one that nobody can take ([decision 0016](decisions/0016-sign-in.md#4-the-way-back-by-mail), section 4). `keys.sh` writes `WS_MAIL_APP_URL` for the link from `APP_HOST`.
+`keys.sh` writes `WS_MAIL_APP_URL` from `APP_HOST`, for the link with which each mail about a way back can stop it.
 
 `journalctl -u ws@worker -o cat | grep emails` on the hub shows whether it is on. The worker does not start with a part of the settings.
 
@@ -555,7 +555,7 @@ This works as long as the new release brought no migration. An older hub refuses
 
 ## When somebody who cannot sign in asks
 
-Somebody who lost their devices and has no passkey, no key file and no 24 words still has a right to a copy of their data and to its deletion, and an answer within a month. So may a parent or an heir. For an authority read the next section. Whoever has one of the three does both in the app, on the account screen, after signing in with it if need be: send them there. A device that just signed in exports at once, and can delete the account 14 days later. The app names the day. Whoever is signed in and has none of the three exports in the app. Only the device that made the account can then delete it, as long as it still holds the key. Otherwise the deletion is yours to do.
+Somebody who lost their devices and has no passkey, no key file and no 24 words still has a right to a copy of their data and to its deletion, and an answer within a month. So may a parent or an heir. For an authority read the next section. Whoever has one of the three does both in the app, on the account screen, after signing in with it if need be: send them there. A device that just signed in exports at once, and can delete the account 14 days later. The app names the day. Whoever is signed in and has none of the three exports in the app. Only the device that made the account can then delete it, as long as it still holds the key. If the account allows the way back by mail, send them to "I cannot get in" on the sign-in page. It takes 14 days, and the deletion 14 more. Otherwise the deletion is yours to do.
 
 **Know who is asking.** This is the hard part, and the hub helps little: it knows no phone number and no legal name. An account can have a confirmed email address where [emails](#emails) are on, and no command and no screen shows it to you: never ask the person to prove it by a mail you write yourself.
 

@@ -92,11 +92,11 @@ it("gives the account an address with one yes, also after a wrong code", async (
   await press(en["email.confirm"]);
   expect(await says(`Whitespace writes to ${inSentence(NEW)}`)).toBeOnTheScreen();
   expect(did()).toEqual([
-    `sign ${NEW} with the words`,
+    `sign ${NEW} for the way back with the words`,
     `mail a code to ${NEW} in en`,
-    `send ${NEW} with 11112222`,
+    `send ${NEW} for the way back with 11112222`,
     `mail a code to ${NEW} in en`,
-    `send ${NEW} with 33334444`,
+    `send ${NEW} for the way back with 33334444`,
   ]);
 });
 
@@ -109,8 +109,8 @@ it("asks for another address, and signs anew, if no email can go to this one", a
   await give(OLD);
   expect(await screen.findByTestId("email-code")).toBeOnTheScreen();
   expect(did().filter((one) => one.startsWith("sign"))).toEqual([
-    `sign ${NEW} with the words`,
-    `sign ${OLD} with the words`,
+    `sign ${NEW} for the way back with the words`,
+    `sign ${OLD} for the way back with the words`,
   ]);
 });
 
@@ -144,10 +144,13 @@ it("removes the address, and after a lost answer sends the same again", async ()
 
 it("offers to confirm the address with a new key", async () => {
   const { did } = await open(has(null), { holdsKey: true });
-  expect(await screen.findByText(en["email.unconfirmed"])).toBeOnTheScreen();
+  expect(await says(`${en["email.unconfirmed"]} ${en["email.wayOff"]}`)).toBeOnTheScreen();
+  // One thing, and what the key would sign for another address then.
+  expect(screen.getByText(en["email.notices"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["email.wayBack"])).toBeNull();
   await press("Confirm it for notices only");
   await press("Confirm it for notices only");
-  await waitFor(() => expect(screen.queryByText(en["email.unconfirmed"])).toBeNull());
+  await waitFor(() => expect(screen.queryByText(new RegExp(en["email.unconfirmed"]))).toBeNull());
   // This device still has the key, so it asks for nothing.
   expect(did()).toEqual([`sign ${OLD} with the key here`, `send ${OLD} with null`]);
 });
@@ -175,7 +178,7 @@ it("takes a key file, also after the person cancelled while its dialog was open"
   choose.mockResolvedValueOnce({ ok: true, value });
   await begin();
   expect(await screen.findByTestId("email-code")).toBeOnTheScreen();
-  expect(did()[0]).toBe(`sign ${NEW} with whitespace-key-f0.txt`);
+  expect(did()[0]).toBe(`sign ${NEW} for the way back with whitespace-key-f0.txt`);
 });
 
 it("shows no address that the key did not sign", async () => {

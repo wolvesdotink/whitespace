@@ -8,6 +8,7 @@ import { type MemoryPasskeys, memoryPasskeys } from "@whitespace/crypto/test-pas
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
+import * as publicHub from "../session/publicHub";
 import { createAccount, fillProfile, keepWords, openAppAt, press } from "../testing/app";
 import { fakeHub } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
@@ -330,6 +331,8 @@ it("speaks of no passkey where there are none, at the sign-up and at the sign-in
 });
 
 describe("signing in", () => {
+  afterEach(() => jest.restoreAllMocks());
+
   it("opens the sheet from the welcome screen, and says behind it what else there is", async () => {
     const { passkeys, ...place } = newPlace();
     await open({ ...place, passkeys });
@@ -375,6 +378,36 @@ describe("signing in", () => {
     await act(async () => first?.resolve(new TextEncoder().encode("no key")));
     expect(await screen.findByRole("button", { name: en["keyFile.signIn"] })).toBeEnabled();
     expect(screen.queryByText(en["keyFile.error.no_key"])).toBeNull();
+  });
+
+  it.each([
+    ["keeps addresses", true, false, "wayBack.cannot"],
+    ["keeps none", false, false, null],
+    ["keeps none any more, once this device asked", false, true, "wayBack.show"],
+    ["does not answer", null, false, "wayBack.cannot"],
+  ] as const)("offers the way back by email where the hub %s", async (_, keeps, asked, link) => {
+    const answer = JSON.stringify({ sign_up: "everybody", email_addresses: keeps });
+    jest.spyOn(publicHub, "publicHubUrl").mockReturnValue("https://hub.example");
+    jest.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      if (keeps === null) throw new TypeError("connection reset");
+      const headers = { "Content-Type": "application/json" };
+      // At once, since a real body arrives with real timers only.
+      return Object.assign(new Response("", { headers }), { text: async () => answer });
+    });
+    const place = newPlace();
+    if (asked) {
+      const lost = () => Promise.reject(new TypeError("connection reset"));
+      const by = { baseUrl: "https://hub.example", hubRootKey, store: place.device.store };
+      const asks = { account: "aa".repeat(16), handle: null, address: "a@mail.example", code: "" };
+      await core.beginWayBack(crypto, { ...by, ...asks, fetch: lost });
+    }
+    await open(place);
+    await press("link", en["welcome.signIn"]);
+    await screen.findByText(en["passkey.error.dismissed"]);
+    const shown = (["wayBack.cannot", "wayBack.show"] as const).filter(
+      (id) => screen.queryByRole("link", { name: en[id] }) !== null,
+    );
+    expect(shown).toEqual(link === null ? [] : [link]);
   });
 
   it("waits for a press where a visitor's page led there, and says nothing of an earlier try", async () => {

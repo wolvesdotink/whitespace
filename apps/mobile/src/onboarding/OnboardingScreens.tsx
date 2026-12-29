@@ -179,7 +179,8 @@ export function Welcome({
   );
   const pageNeedsAccount = useContext(PageNeedsAccount);
   const { state: terms, retry } = useLegalText("terms");
-  const read = useSignUp(terms.kind !== "error");
+  const hub = useSignUp(terms.kind !== "error");
+  const read = typeof hub === "object" ? hub.sign_up : hub;
   const link = useLocalSearchParams<{ "#"?: string }>();
   const [code, setCode] = useState(link["#"] ?? "");
   const refused = problem?.kind === "invitation" ? problem : null;

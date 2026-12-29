@@ -467,7 +467,13 @@ export type PasskeyFault =
   | "full";
 
 /** Why the hub took no address. `changed`: another device or tab changed it since it was read. */
-export type EmailFault = "invalid" | "code_wrong" | "code_over" | "changed" | "too_new";
+export type EmailFault =
+  | "invalid"
+  | "code_wrong"
+  | "code_over"
+  | "changed"
+  | "too_new"
+  | "unavailable";
 
 /**
  * Why a key file does not do what the person wanted. `no_account` to
@@ -1244,6 +1250,7 @@ export function problemOfOpeners(error: ApiError): Problem {
 /** What the hub says of the address of the account, and what else can go wrong with a signed request. */
 export function problemOfEmail(error: ApiError): Problem {
   if (error.kind === "problem") {
+    if (error.is("email_unavailable")) return { kind: "email", why: "unavailable" };
     if (error.is("email_invalid")) return { kind: "email", why: "invalid" };
     if (error.is("email_code_wrong")) return { kind: "email", why: "code_wrong" };
     if (error.is("email_code_over")) return { kind: "email", why: "code_over" };

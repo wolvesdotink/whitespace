@@ -1,4 +1,3 @@
-import type { OwnAddress } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useEffect, useReducer, useRef, useState } from "react";
@@ -21,7 +20,6 @@ import { storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import { EMAIL_PATH, type EmailState } from "./email";
 import { NewAddress } from "./NewAddress";
-import { WAY_BACK_OFFERED } from "./offered";
 import { isOvertaken, useSigned } from "./useSigned";
 
 /** The way to the page from the account page, where the hub keeps addresses. */
@@ -133,7 +131,7 @@ export function EmailScreen({ api }: { api: AccountApi }) {
                   <PillButton label={say("account.keep")} {...linkTo("/recovery-phrase")} />
                 </>
               ) : (
-                actsOn(state.address.use).map((act) => (
+                OFFERS[state.address.use ?? "unconfirmed"].map((act) => (
                   <Act
                     key={act}
                     {...{ act, api, state, left }}
@@ -167,7 +165,7 @@ function Now({ state: { address, fits } }: { state: EmailState }) {
       {address.use === null && (
         <Text>
           {intl.formatMessage({ id: "email.unconfirmed" })}{" "}
-          {WAY_BACK_OFFERED && intl.formatMessage({ id: "email.wayOff" })}
+          {intl.formatMessage({ id: "email.wayOff" })}
         </Text>
       )}
     </>
@@ -175,11 +173,8 @@ function Now({ state: { address, fits } }: { state: EmailState }) {
 }
 
 /** What the address does, or could do. */
-function meansOf({ address }: EmailState): MessageId {
-  if (address?.use === "way-back") return "email.wayBack";
-  if (!WAY_BACK_OFFERED) return "email.noWayBack";
-  return address?.use === "notices" ? "email.notices" : "email.wayBack";
-}
+const meansOf = ({ address }: EmailState): MessageId =>
+  address === null || address.use === "way-back" ? "email.wayBack" : "email.notices";
 
 /** Each change without a code: what it asks, what the key signs, and what it says once the hub took it. */
 const ACTS = {
@@ -196,11 +191,6 @@ const OFFERS = {
   notices: ["on", "remove"],
   unconfirmed: ["confirmAll", "confirm", "remove"],
 } as const satisfies Record<string, readonly (keyof typeof ACTS)[]>;
-
-const actsOn = (use: OwnAddress["use"]): readonly (keyof typeof ACTS)[] =>
-  OFFERS[use ?? "unconfirmed"].filter(
-    (act) => WAY_BACK_OFFERED || (act !== "on" && act !== "confirmAll"),
-  );
 
 /** Without a way back nothing of it can end, so the page asks for no list. */
 const readNone = async () => ({ ok: true, value: null }) as const;

@@ -48,10 +48,11 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
-const routes = ({ api }: ReturnType<typeof memoryApi>, only?: "takeover") => ({
+const routes = ({ api }: { api: AccountApi }, only?: "takeover") => ({
   index: () => (
     <AccountNotices api={api} {...(only && { only })} onShown={() => {}} onStopped={onStopped} />
   ),
+  inbox: () => <AccountNotices api={api} onShown={() => {}} onStopped={onStopped} />,
   "signed-in-devices": () => (
     <>
       <AccountNotices api={api} onShown={() => {}} onStopped={onStopped} />
@@ -100,7 +101,7 @@ it("says after the 14 days that it can happen at any moment", async () => {
   ).toBeOnTheScreen();
 });
 
-it("goes for good with It was me, but not from the page of the devices, and not for the next one", async () => {
+it("goes with It was me, but not from the page of the devices, and not for the next one", async () => {
   const storage = memoryStorage();
   const memory = memoryApi({ devices: [own], takeover: from(AT) }, { storage });
   const first = await renderScreens(memory.api, routes(memory));
@@ -121,6 +122,31 @@ it("goes for good with It was me, but not from the page of the devices, and not 
   const again = memoryApi({ devices: [own], takeover: from(AT + 2 * DAY) }, { storage });
   await renderScreens(again.api, routes(again));
   expect(await screen.findByText(/^On January 17, 2027 somebody asked/)).toBeOnTheScreen();
+});
+
+it("is back after It was me with each reminder of the hub, where a press on the push leads", async () => {
+  const memory = memoryApi({ devices: [own], takeover: from(AT) });
+  let pushed: Parameters<AccountApi["push"]["listen"]>[0] = () => {};
+  const push: AccountApi["push"] = {
+    ...NO_PUSH,
+    listen: (hears) => {
+      pushed = hears;
+      return () => {};
+    },
+  };
+  const api = { ...memory.api, push };
+  await renderScreens(api, routes({ api }));
+  for (const day of [7, 13, 14]) {
+    await screen.findByTestId("takeover");
+    await press("wayBack.mine");
+    jest.setSystemTime((AT + day * DAY - 1) * 1000);
+    await toFront();
+    expect(notice()).toBeNull();
+    jest.setSystemTime((AT + day * DAY) * 1000);
+    await act(async () => pushed("pressed"));
+    expect(screen).toHavePathname("/inbox");
+    expect(notice()).toBeOnTheScreen();
+  }
 });
 
 it("ends with Stop it, says what to do now, and a look from before does not bring it back", async () => {
