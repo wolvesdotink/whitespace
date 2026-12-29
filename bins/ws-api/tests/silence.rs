@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axum::http::{HeaderValue, StatusCode};
 use common::comments::{comment, comment_id, publish, review, send};
-use common::devices::{Device, request};
-use common::organisations::{b64, open_voices, path, tell, with_account};
+use common::devices::{Device, hex, request};
+use common::organisations::{b64, key_id, open_voices, path, tell, with_account};
 use common::payments::take_payments;
 use common::reports::{Site, id, text};
 use common::storage::{TempDir, set_picture};
@@ -33,6 +33,8 @@ const GONE: &[&str] = &[
     "/comments/by-post/{post_id}",
     "/comments/by-post/{post_id}/hidden",
     "/comments/by-post/{post_id}/in-project",
+    // With a device, what that published.
+    "/comments/mine",
     "/comments/{comment_id}",
     "/media/member-pictures/{page}/{content_id}",
     "/media/pictures/{page}/{content_id}",
@@ -65,6 +67,7 @@ const GONE: &[&str] = &[
     "/social/post-likes/{post_id}/likers",
     "/social/story-likes/{story_id}/likers",
     "/stories/by-account/{account}",
+    "/stories/by-device/{device}",
     "/stories/by-project/{project}",
 ];
 
@@ -296,6 +299,7 @@ impl Hub {
             "post_id" | "post_ids" => [&self.posts[..], &self.twins[3][1..]].concat(),
             "comment_id" => vec![comment_id(&self.comment)],
             "story_id" => self.stories().concat(),
+            "device" => one(&hex(key_id(&self.site.owner).as_bytes())),
             "post_or_story_id" | "ids" => [&self.posts[..1], &self.stories().concat()[..]].concat(),
             "project" => vec![self.project.clone()],
             "content_id" | "object_id" => vec![ContentId::of(&picture()).to_text()],
@@ -346,7 +350,7 @@ impl Hub {
                 let in_path = parameter["in"] == "path";
                 if name == "organisation" {
                     organised = (!required).then_some(true);
-                } else if in_path || required {
+                } else if in_path || required || name == "device" {
                     let names = self.names(path, &name);
                     let fill = |(path, query): &(String, String), value: &String| {
                         if in_path {
@@ -355,10 +359,14 @@ impl Hub {
                             (path.clone(), format!("{query}{name}={value}&"))
                         }
                     };
-                    targets = targets
+                    let named = targets
                         .iter()
-                        .flat_map(|target| names.iter().map(move |value| fill(target, value)))
-                        .collect();
+                        .flat_map(|target| names.iter().map(move |value| fill(target, value)));
+                    let named: Vec<_> = named.collect();
+                    if in_path || required {
+                        targets.clear();
+                    }
+                    targets.extend(named);
                 }
             }
             for (path_named, query) in targets {

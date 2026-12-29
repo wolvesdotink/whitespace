@@ -63,6 +63,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::PostRead, routes!(account_stories)))
         .routes(limited(LimitClass::Feed, routes!(following_stories)))
         .routes(limited(LimitClass::AccountRead, routes!(project_stories)))
+        .routes(limited(LimitClass::AccountRead, routes!(device_stories)))
         .routes(limited(
             LimitClass::AccountRead,
             routes!(get_story_publisher),
@@ -905,7 +906,8 @@ async fn account_stories(
 ) -> Result<Json<StoryPage>, Failure> {
     let account = path_account(account)?;
     nothing_else(query.0.is_some_and(|q| !q.is_empty()), &[])?;
-    Ok(Json(live_page(&state, (&reader, None), account).await?))
+    let of = Of::Page((&reader, None), account);
+    Ok(Json(live_page(&state, of).await?))
 }
 
 /// The live stories of a project, for its members.
@@ -939,26 +941,70 @@ async fn project_stories(
     nothing_else(!signed.query_pairs().is_empty(), signed.body())?;
     let member = signed.caller().account();
     let reader = (&Reader::signed_in(), Some(&member));
-    Ok(Json(live_page(&state, reader, project).await?))
+    Ok(Json(live_page(&state, Of::Page(reader, project)).await?))
 }
 
-async fn live_page(
-    state: &AppState,
-    reader: (&Reader, Option<&AccountId>),
-    account: AccountId,
-) -> Result<StoryPage, Failure> {
+/// The caller's live stories that one of their devices signed.
+///
+/// Every story of the caller that this device key signed and that is neither
+/// ended, deleted nor removed by a moderator, newest first, at most 50, as in
+/// `GET /stories/by-account/{account}`. Also those in a project and those taken
+/// off one, and also after the key stopped acting for the account. Whoever
+/// blocked a device sees here what it published. What it published for an
+/// organisation is signed with the voice key, so it is not there. The same
+/// answer comes for a key of nobody and for one of another account.
+#[utoipa::path(
+    get,
+    path = "/by-device/{device}",
+    tag = "stories",
+    params(("device" = String, Path, description = "The key id of a device of the caller, 64 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The live stories, newest first.", body = StoryPage),
+        (status = 400, description = "`malformed`: the key id does not parse, or the request has a query or a body. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is larger than any body this module reads.", body = Problem, content_type = "application/problem+json"),
+        (status = 500, description = "Internal error.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`hub_key_unusable` or `busy`, as for `GET /stories/by-account/{account}`.", body = Problem, content_type = "application/problem+json", headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only."))),
+    ),
+)]
+async fn device_stories(
+    State(state): State<AppState>,
+    device: PathParam,
+    signed: SignedRequest,
+) -> Result<Json<StoryPage>, Failure> {
+    let device = (device.ok())
+        .and_then(|Path(text)| parse_hex(text.as_bytes()))
+        .map(KeyId::from_bytes)
+        .ok_or_else(|| malformed("A device is named by 64 lowercase hex digits."))?;
+    nothing_else(!signed.query_pairs().is_empty(), signed.body())?;
+    let of = Of::Device(signed.caller().account(), device);
+    Ok(Json(live_page(&state, of).await?))
+}
+
+/// Whose live stories an answer holds.
+#[derive(Clone, Copy)]
+enum Of<'a> {
+    /// Those of a page that this reader, or this member, reads.
+    Page((&'a Reader, Option<&'a AccountId>), AccountId),
+    /// Those of the caller that this device key signed.
+    Device(AccountId, KeyId),
+}
+
+async fn live_page(state: &AppState, of: Of<'_>) -> Result<StoryPage, Failure> {
     let records = manifest_records(state)?;
     for _ in 0..READ_ATTEMPTS {
-        let stories = store::live(
-            state,
-            directory(state)?,
-            hub(state)?,
-            records,
-            standing(state)?,
-            reader,
-            account,
-        )
-        .await?;
+        let (directory, hub, standing) = (directory(state)?, hub(state)?, standing(state)?);
+        let stories = match of {
+            Of::Page(reader, account) => {
+                store::live(state, directory, hub, records, standing, reader, account).await?
+            }
+            Of::Device(account, device) => {
+                let of = (&account, &device);
+                store::live_by_device(state, directory, hub, records, standing, of).await?
+            }
+        };
         if let Some(directory) = directory_answers(state, &stories).await? {
             let mut views: Vec<_> = stories.iter().map(story_view).collect();
             for (view, served) in views.iter_mut().zip(&stories) {

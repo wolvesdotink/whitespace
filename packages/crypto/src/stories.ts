@@ -15,7 +15,7 @@ import {
   type StoryProblemCode,
   storyProblemCodes,
 } from "@whitespace/api-client";
-import { claimedAccount, fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
+import { claimedAccount, fromBase64, fromHex, namesSigner, toBase64Url, toHex } from "./bytes.ts";
 import type {
   DerivedObject,
   DraftBlock,
@@ -28,6 +28,7 @@ import type {
   UnixSeconds,
   VerifiedStory,
   ViewerState,
+  WhitespaceCrypto,
 } from "./core.ts";
 import { addCertificates, checkWithPins, pinAccounts } from "./directory.ts";
 import { checkedHints, type HubHints } from "./download.ts";
@@ -69,6 +70,8 @@ export interface ShownStory {
   readonly paidBy: string | null;
   /** Whether it was taken off its project, so that its author alone reads it: the hub's word, unsigned. */
   readonly takenOff: boolean;
+  /** The project it is in, hex, or `null` for its account's page: the hub's word, unsigned. */
+  readonly project: string | null;
   /** What a player may load for a video story, and the provider ids to load it from. */
   readonly playback: {
     readonly objects: readonly DerivedObject[];
@@ -260,6 +263,38 @@ export async function readAccountStories(options: {
 }
 
 /**
+ * Reads the live stories of the caller, `account` (hex), that the device key
+ * `device` (its key id in hex) signed, also those in projects, and verifies them
+ * as `readAccountStories` does. At most 50, the newest. Signed. A story that
+ * another key signed fails, and one under an id that is not its own, also
+ * where this version cannot show it.
+ */
+export async function readDeviceStories(options: {
+  readonly crypto: Pick<WhitespaceCrypto, "contentIdText">;
+  readonly client: ApiClient;
+  readonly viewer: ViewerState;
+  readonly account: string;
+  readonly device: string;
+  readonly signal?: AbortSignal;
+  readonly refused?: Refused;
+}): Promise<StoryList> {
+  const answer = await options.client.get("/stories/by-device/{device}", {
+    path: { device: options.device },
+    ...(options.signal !== undefined && { signal: options.signal }),
+  });
+  if (!answer.ok) return { ok: false, error: answer.error };
+  const { stories: listed } = answer.data;
+  const stories = listed.filter(
+    ({ story, story_id: id }) =>
+      namesSigner(story, options.device) && options.crypto.contentIdText(fromBase64(story)) === id,
+  );
+  const page = { ...answer.data, stories };
+  const checked = await checkPage(options, page, () => options.account);
+  if (!checked.ok) return checked;
+  return { ...checked, failed: checked.failed + listed.length - stories.length };
+}
+
+/**
  * Reads the live stories in `project` (hex), which come from several accounts,
  * and verifies each as `readAccountStories` does, against the account that
  * its own envelope names. One that fails leaves the others. The hub alone says
@@ -411,6 +446,7 @@ function checkStories(
           markedAsAd: entry.marked_as_ad === true,
           paidBy: isHexString(entry.paid_by) ? entry.paid_by : null,
           takenOff: entry.taken_off === true,
+          project: isHexString(entry.project) ? entry.project : null,
           playback,
         }),
       );

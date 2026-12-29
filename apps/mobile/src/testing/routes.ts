@@ -17,6 +17,7 @@ import CollectionRoute from "../app/collection/[id]";
 import ConversationScreen from "../app/conversation/[account]";
 import DecisionsScreen from "../app/decisions";
 import DeleteAccountScreen from "../app/delete-account";
+import DeviceContentScreen from "../app/device-content/[device]";
 import EditProfileScreen from "../app/edit-profile";
 import ExportDataScreen from "../app/export-data";
 import FollowersScreen from "../app/followers";
@@ -115,6 +116,7 @@ export const ROUTES = {
   following: FollowingScreen,
   "blocked-accounts": BlockedAccountsScreen,
   "signed-in-devices": SignedInDevicesScreen,
+  "device-content/[device]": DeviceContentScreen,
   "add-device": AddDeviceRoute,
   "own-computers": OwnComputersScreen,
   "photo-computer": PhotoComputerRoute,

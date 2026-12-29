@@ -1036,6 +1036,7 @@ export function memoryApi(
         following_limit: 5000,
       },
     }),
+    readPublished: async () => ({ ok: true, value: { items: [], nextCursor: null } }),
     readPosts: async (cursor, organisation) => {
       requests.push(
         organisation === undefined

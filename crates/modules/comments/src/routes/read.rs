@@ -12,8 +12,8 @@ use super::bodies::{
     published_view,
 };
 use super::parse::{
-    COMMENT_ID, POST_ID, PathParam, mine_cursor, no_body, page_limit, path_id, pick, post_cursor,
-    read_mine_cursor, read_post_cursor, unsigned_query,
+    COMMENT_ID, POST_ID, PathParam, device_key, mine_cursor, no_body, page_limit, path_id, pick,
+    post_cursor, read_mine_cursor, read_post_cursor, unsigned_query,
 };
 use super::{cases, directory, hub, posts, standing};
 use crate::error::{Code, Failure};
@@ -275,21 +275,26 @@ pub(super) async fn get_withheld(
 /// them and, within one second, by comment id descending, with the reason
 /// for each one sent back or held. Published and deleted comments are not
 /// in this list.
+///
+/// With `device` every comment that this device key of the caller signed and
+/// that is neither deleted nor withheld, so the published ones too, also after
+/// the key stopped acting for the account.
 #[utoipa::path(
     get,
     path = "/mine",
     tag = "comments",
     params(
+        ("device" = Option<String>, Query, description = "The key id of a device of the caller, 64 lowercase hex digits. A key of nobody or of another account signed nothing here."),
         ("cursor" = Option<String>, Query, description = "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many comments a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
     ),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "One page of the caller's comments that are not published, newest first.", body = MyComments),
+        (status = 200, description = "One page of the caller's comments that are not published, or that the device signed, newest first.", body = MyComments),
         (
             status = 400,
-            description = "`malformed`: the query has another parameter, or one twice, or the \
-                           request has a body. `invalid_cursor`: the cursor is malformed or \
+            description = "`malformed`: the query has another parameter, or one twice, or `device` \
+                           is no key id, or the request has a body. `invalid_cursor`: the cursor is malformed or \
                            belongs to another list. `invalid_limit`: the limit is not a whole \
                            number from 1 to 50. Or the signature header does not parse.",
             body = Problem,
@@ -321,7 +326,9 @@ pub(super) async fn list_mine(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Json<MyComments>, Failure> {
-    let [cursor, limit] = pick(signed.query_pairs(), [b"cursor", b"limit"])?;
+    let allowed: [&[u8]; 3] = [b"cursor", b"limit", b"device"];
+    let [cursor, limit, device] = pick(signed.query_pairs(), allowed)?;
+    let device = device.map(device_key).transpose()?;
     let before = read_mine_cursor(cursor)?;
     let limit = page_limit(limit)?;
     no_body(signed.body())?;
@@ -329,6 +336,7 @@ pub(super) async fn list_mine(
         state.pool(),
         standing(&state)?,
         &signed.caller().account(),
+        device,
         before,
         limit,
     )

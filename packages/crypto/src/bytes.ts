@@ -52,3 +52,17 @@ export function claimedAccount(envelope: Uint8Array, structureType: number): str
   }
   return toHex(envelope.subarray(43, 59));
 }
+
+/**
+ * Whether `envelope` (base64url) names the key `device` (its key id in hex) as
+ * its signer: bytes 6 to 37 of the header (storage protocol section 6.2), read
+ * without any check. It holds only for an envelope whose signature verified.
+ */
+export function namesSigner(envelope: string, device: string): boolean {
+  try {
+    return toHex(fromBase64(envelope).subarray(6, 38)) === device;
+  } catch {
+    // Not base64url: nobody signed it.
+    return false;
+  }
+}

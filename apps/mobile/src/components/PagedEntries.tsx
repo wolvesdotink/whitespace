@@ -12,7 +12,8 @@ import { ProblemNotice } from "./ProblemNotice";
 /** What a list says while it reads, when it is empty, and on the way to its next page. */
 export type EntriesWords = {
   readonly loading: MessageId;
-  readonly empty: MessageId;
+  /** Null where something else says why nothing stands here. */
+  readonly empty: MessageId | null;
   /** How the list is sorted, or null where the page says it in its own words. */
   readonly rule: MessageId | null;
   /** For a list the hub hands out in pages. */
@@ -59,7 +60,7 @@ export function PagedEntries<T extends { readonly id: string }>({
           })}
         />
       )}
-      {first.kind === "ready" && items.length === 0 && (
+      {first.kind === "ready" && items.length === 0 && words.empty !== null && (
         <Text testID={`${testID}-empty`}>{intl.formatMessage({ id: words.empty })}</Text>
       )}
       {words.rule !== null && items.length > 0 && (

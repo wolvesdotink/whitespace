@@ -8,8 +8,10 @@ import {
   CryptoError,
   loadCrypto,
   readAccountStories,
+  readDeviceStories,
   StaffClient,
   toBase64Url,
+  toHex,
   unixSeconds,
   type ViewerState,
   type WhitespaceCrypto,
@@ -61,7 +63,7 @@ function mockClient(body: unknown) {
   const headers = { "content-type": "application/json" };
   const fetch: FetchFunction = async () =>
     new Response(JSON.stringify(body), { status: 200, headers });
-  return createApiClient({ baseUrl: "http://localhost:0", fetch });
+  return createApiClient({ baseUrl: "https://hub.example", fetch, signer: () => "c2ln" });
 }
 
 const validHint = {
@@ -172,6 +174,24 @@ test("readAccountStories names a story this version cannot show, apart from fail
   const list = await readAccountStories({ client, viewer, account });
   const unsupported = [f.imageStory.storyIdText];
   expect(list).toEqual({ ok: true, stories: [], failed: 0, delisted: 0, unsupported });
+});
+
+test("readDeviceStories names a story it cannot show only by its own id and only for the device that signed it", async () => {
+  const viewer = ready();
+  jest.spyOn(viewer, "verifyStory").mockImplementation(() => {
+    throw new CryptoError("unsupported_block");
+  });
+  const { story, storyIdText: own } = f.imageStory;
+  const signer = toHex(story.subarray(6, 38));
+  const read = async (device: string, story_id: string) => {
+    const { stories, ...page } = storyResponse(f.imageStory, {});
+    const client = mockClient({ ...page, stories: stories.map((one) => ({ ...one, story_id })) });
+    const list = await readDeviceStories({ crypto, client, viewer, account, device });
+    return list.ok && [list.unsupported, list.failed];
+  };
+  expect(await read(signer, own)).toEqual([[own], 0]);
+  expect(await read("ab".repeat(32), own)).toEqual([[], 1]);
+  expect(await read(signer, "01".repeat(33))).toEqual([[], 1]);
 });
 
 const ended = 86_400;

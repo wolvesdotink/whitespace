@@ -4942,9 +4942,18 @@
           "comments"
         ],
         "summary": "The caller's comments that are not published.",
-        "description": "The caller's comments that wait for review, were sent back, were held,\ncould not be reviewed or were hidden by the post's author, newest first by the time the hub received\nthem and, within one second, by comment id descending, with the reason\nfor each one sent back or held. Published and deleted comments are not\nin this list.",
+        "description": "The caller's comments that wait for review, were sent back, were held,\ncould not be reviewed or were hidden by the post's author, newest first by the time the hub received\nthem and, within one second, by comment id descending, with the reason\nfor each one sent back or held. Published and deleted comments are not\nin this list.\n\nWith `device` every comment that this device key of the caller signed and\nthat is neither deleted nor withheld, so the published ones too, also after\nthe key stopped acting for the account.",
         "operationId": "list_mine",
         "parameters": [
+          {
+            "name": "device",
+            "in": "query",
+            "description": "The key id of a device of the caller, 64 lowercase hex digits. A key of nobody or of another account signed nothing here.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "cursor",
             "in": "query",
@@ -4969,7 +4978,7 @@
         ],
         "responses": {
           "200": {
-            "description": "One page of the caller's comments that are not published, newest first.",
+            "description": "One page of the caller's comments that are not published, or that the device signed, newest first.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4979,7 +4988,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the query has another parameter, or one twice, or the request has a body. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse.",
+            "description": "`malformed`: the query has another parameter, or one twice, or `device` is no key id, or the request has a body. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27826,13 +27835,22 @@
           "posts"
         ],
         "summary": "The caller's own posts, also those that nobody else reads.",
-        "description": "Every post of the caller that is neither deleted nor removed by a\nmoderator, nor a highlight, newest first as in `GET /posts/by-account/{account}`. Each says\nwho reads it in `readers`, and where it shows: `organisation`, `project` and\n`on_timeline`, also a page\nthat not everyone reads now. With `organisation` every member reads what the\norganisation published in its voice, also while its page is not public. Of\nwhat it published in a project that is not public, those below admin read\nonly what the members of the project read, and nothing of what the\norganisation left behind in one that then went public.",
+        "description": "Every post of the caller that is neither deleted nor removed by a\nmoderator, nor a highlight, newest first as in `GET /posts/by-account/{account}`. Each says\nwho reads it in `readers`, and where it shows: `organisation`, `project` and\n`on_timeline`, also a page\nthat not everyone reads now. With `organisation` every member reads what the\norganisation published in its voice, also while its page is not public. Of\nwhat it published in a project that is not public, those below admin read\nonly what the members of the project read, and nothing of what the\norganisation left behind in one that then went public.\n\nWith `device` only the caller's posts that this device key signed, the\nhighlights among them, also after the key stopped acting for the account.\nWhat the device published for an organisation is signed with the voice key,\nso it is not there.",
         "operationId": "list_own_posts",
         "parameters": [
           {
             "name": "organisation",
             "in": "query",
-            "description": "The id of the organisation whose posts to read, 32 lowercase hex digits.",
+            "description": "The id of the organisation whose posts to read, 32 lowercase hex digits. Not with `device`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device",
+            "in": "query",
+            "description": "The key id of a device of the caller, 64 lowercase hex digits. A key of nobody or of another account signed nothing here.",
             "required": false,
             "schema": {
               "type": "string"
@@ -27872,7 +27890,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the query has another parameter, or one twice, or the request has a body. Or the signature header does not parse. `invalid_cursor`, `invalid_limit`: as for `GET /posts/by-account/{account}`.",
+            "description": "`malformed`: the query has another parameter, or one twice, or `device` beside `organisation`, or a `device` that is no key id, or the request has a body. Or the signature header does not parse. `invalid_cursor`, `invalid_limit`: as for `GET /posts/by-account/{account}`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27892,7 +27910,7 @@
             }
           },
           "404": {
-            "description": "`page_not_found`: this hub has no pages that take posts. `organisation_not_found`: the caller is no member of an organisation with this id that has a voice key.",
+            "description": "`page_not_found`: this hub has no pages that take posts, which refuses no read with `device`. `organisation_not_found`: the caller is no member of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -36730,6 +36748,125 @@
           }
         ],
         "x-whitespace-limit-class": "post_read"
+      }
+    },
+    "/stories/by-device/{device}": {
+      "get": {
+        "tags": [
+          "stories"
+        ],
+        "summary": "The caller's live stories that one of their devices signed.",
+        "description": "Every story of the caller that this device key signed and that is neither\nended, deleted nor removed by a moderator, newest first, at most 50, as in\n`GET /stories/by-account/{account}`. Also those in a project and those taken\noff one, and also after the key stopped acting for the account. Whoever\nblocked a device sees here what it published. What it published for an\norganisation is signed with the voice key, so it is not there. The same\nanswer comes for a key of nobody and for one of another account.",
+        "operationId": "device_stories",
+        "parameters": [
+          {
+            "name": "device",
+            "in": "path",
+            "description": "The key id of a device of the caller, 64 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The live stories, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the key id does not parse, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable` or `busy`, as for `GET /stories/by-account/{account}`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     },
     "/stories/by-project/{project}": {

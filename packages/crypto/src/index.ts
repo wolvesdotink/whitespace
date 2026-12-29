@@ -36,7 +36,7 @@ export {
   type SignInByApprovalResult,
   signInByApproval,
 } from "./approval.ts";
-export { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
+export { fromBase64, fromHex, namesSigner, toBase64Url, toHex } from "./bytes.ts";
 export {
   type AppealState,
   type CommentPage,
@@ -316,6 +316,7 @@ export {
   publishStory,
   publishVideoStory,
   readAccountStories,
+  readDeviceStories,
   readFollowedStories,
   readProjectStories,
   type ShownStory,

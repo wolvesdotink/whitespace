@@ -817,6 +817,10 @@ export interface paths {
          *     them and, within one second, by comment id descending, with the reason
          *     for each one sent back or held. Published and deleted comments are not
          *     in this list.
+         *
+         *     With `device` every comment that this device key of the caller signed and
+         *     that is neither deleted nor withheld, so the published ones too, also after
+         *     the key stopped acting for the account.
          */
         get: operations["list_mine"];
         put?: never;
@@ -5753,6 +5757,11 @@ export interface paths {
          *     what it published in a project that is not public, those below admin read
          *     only what the members of the project read, and nothing of what the
          *     organisation left behind in one that then went public.
+         *
+         *     With `device` only the caller's posts that this device key signed, the
+         *     highlights among them, also after the key stopped acting for the account.
+         *     What the device published for an organisation is signed with the voice key,
+         *     so it is not there.
          */
         get: operations["list_own_posts"];
         put?: never;
@@ -7346,6 +7355,32 @@ export interface paths {
          *     no account has.
          */
         get: operations["account_stories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stories/by-device/{device}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's live stories that one of their devices signed.
+         * @description Every story of the caller that this device key signed and that is neither
+         *     ended, deleted nor removed by a moderator, newest first, at most 50, as in
+         *     `GET /stories/by-account/{account}`. Also those in a project and those taken
+         *     off one, and also after the key stopped acting for the account. Whoever
+         *     blocked a device sees here what it published. What it published for an
+         *     organisation is signed with the voice key, so it is not there. The same
+         *     answer comes for a key of nobody and for one of another account.
+         */
+        get: operations["device_stories"];
         put?: never;
         post?: never;
         delete?: never;
@@ -19544,6 +19579,8 @@ export interface operations {
     list_mine: {
         parameters: {
             query?: {
+                /** @description The key id of a device of the caller, 64 lowercase hex digits. A key of nobody or of another account signed nothing here. */
+                device?: string;
                 /** @description A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page. */
                 cursor?: string;
                 /** @description How many comments a page holds at most: 1 to 50, by default 20. */
@@ -19555,13 +19592,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description One page of the caller's comments that are not published, newest first. */
+            /** @description One page of the caller's comments that are not published, or that the device signed, newest first. */
             200: {
                 content: {
                     "application/json": components["schemas"]["MyComments"];
                 };
             };
-            /** @description `malformed`: the query has another parameter, or one twice, or the request has a body. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse. */
+            /** @description `malformed`: the query has another parameter, or one twice, or `device` is no key id, or the request has a body. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -32533,8 +32570,10 @@ export interface operations {
     list_own_posts: {
         parameters: {
             query?: {
-                /** @description The id of the organisation whose posts to read, 32 lowercase hex digits. */
+                /** @description The id of the organisation whose posts to read, 32 lowercase hex digits. Not with `device`. */
                 organisation?: string;
+                /** @description The key id of a device of the caller, 64 lowercase hex digits. A key of nobody or of another account signed nothing here. */
+                device?: string;
                 /** @description A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page. */
                 cursor?: string;
                 /** @description How many posts a page holds at most: 1 to 50, by default 20. */
@@ -32552,7 +32591,7 @@ export interface operations {
                     "application/json": components["schemas"]["PostPage"];
                 };
             };
-            /** @description `malformed`: the query has another parameter, or one twice, or the request has a body. Or the signature header does not parse. `invalid_cursor`, `invalid_limit`: as for `GET /posts/by-account/{account}`. */
+            /** @description `malformed`: the query has another parameter, or one twice, or `device` beside `organisation`, or a `device` that is no key id, or the request has a body. Or the signature header does not parse. `invalid_cursor`, `invalid_limit`: as for `GET /posts/by-account/{account}`. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -32564,7 +32603,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `page_not_found`: this hub has no pages that take posts. `organisation_not_found`: the caller is no member of an organisation with this id that has a voice key. */
+            /** @description `page_not_found`: this hub has no pages that take posts, which refuses no read with `device`. `organisation_not_found`: the caller is no member of an organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -37387,6 +37426,73 @@ export interface operations {
                 };
             };
             /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key, or a record's media key is outside its certificate window. `busy`: the directory reached its work limit, or a story's eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    device_stories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The key id of a device of the caller, 64 lowercase hex digits. */
+                device: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The live stories, newest first. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["StoryPage"];
+                };
+            };
+            /** @description `malformed`: the key id does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error. */
+            500: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable` or `busy`, as for `GET /stories/by-account/{account}`. */
             503: {
                 headers: {
                     /** @description Seconds to wait before asking again. Sent with `busy` only. */

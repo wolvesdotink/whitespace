@@ -154,6 +154,11 @@ async fn unended(
     .bind(member.map(|member| member.as_bytes().to_vec()))
     .fetch_all(&mut *conn)
     .await?;
+    live_rows(rows)
+}
+
+/// The stories of `rows`, their manifests not read yet.
+fn live_rows(rows: Vec<LiveRow>) -> Result<Vec<Live>, Failure> {
     rows.into_iter()
         .map(|row| {
             let (story_id, account, published_at, signer, manifest_id, project, taken_off, marked) =
@@ -331,6 +336,63 @@ pub(crate) async fn live(
     let stories = unended(&mut tx, &[account], (member, &read), now, MAX_LIVE_STORIES).await?;
     let stories = servable(&mut tx, directory, hub, manifest_records, stories, now).await?;
     let stories = by_shown_authors(&mut tx, state, standing, reader, stories).await?;
+    let served = with_bodies(state, &mut tx, manifest_records, standing, stories).await?;
+    tx.commit().await?;
+    Ok(served)
+}
+
+/// The live stories of `account` that its device key `device` signed, for itself:
+/// as [`live`], but in whatever project they are, also taken off it. The caller
+/// has refused an account that a moderator closed. One snapshot.
+///
+/// # Errors
+///
+/// `account_deleted` if the hub deleted `account`.
+pub(crate) async fn live_by_device(
+    state: &AppState,
+    directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
+    manifest_records: &dyn ManifestRecords,
+    standing: &dyn AccountStanding,
+    (account, device): (&AccountId, &KeyId),
+) -> Result<Vec<Served>, Failure> {
+    let mut tx = begin_snapshot(state.pool()).await?;
+    let ids = std::slice::from_ref(account);
+    if !standing.deleted(&mut tx, ids).await?.is_empty() {
+        return Err(account_deleted());
+    }
+    let now = directory.peek_hub_clock(&mut tx).await?;
+    let rows: Vec<LiveRow> = sqlx::query_as(
+        "SELECT story_id, account, published_at, signer_key_id, manifest_id, project,
+                taken_off, marked_as_ad
+         FROM stories.stories
+         WHERE account = $1 AND signer_key_id = $2 AND NOT deleted AND withheld_by IS NULL
+               AND published_at > $3
+         ORDER BY published_at DESC, story_id DESC
+         LIMIT $4",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(&device.as_bytes()[..])
+    .bind(ended_by(now)?)
+    .bind(MAX_LIVE_STORIES)
+    .fetch_all(&mut *tx)
+    .await?;
+    let stories = live_rows(rows)?;
+    let stories = servable(&mut tx, directory, hub, manifest_records, stories, now).await?;
+    let served = with_bodies(state, &mut tx, manifest_records, standing, stories).await?;
+    tx.commit().await?;
+    Ok(served)
+}
+
+/// `stories` with what the hub serves beside each. A mention of an account that
+/// is closed or deleted is left out.
+async fn with_bodies(
+    state: &AppState,
+    conn: &mut PgConnection,
+    manifest_records: &dyn ManifestRecords,
+    standing: &dyn AccountStanding,
+    stories: Vec<Live>,
+) -> Result<Vec<Served>, Failure> {
     let ids: Vec<Vec<u8>> = stories
         .iter()
         .map(|s| s.story_id.to_bytes().to_vec())
@@ -341,27 +403,25 @@ pub(crate) async fn live(
          WHERE story_id = ANY($1)",
     )
     .bind(&ids)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut *conn)
     .await?;
     let openings = rows
         .iter()
         .filter_map(|(.., mention, _)| mention.as_deref());
     let mentioned = openings.map(mentioned_in).collect::<Result<Vec<_>, _>>()?;
-    let hidden = standing.hidden(&mut tx, &mentioned).await?;
+    let hidden = standing.hidden(&mut *conn, &mentioned).await?;
     let payers = rows.iter().filter_map(|(.., payer)| payer.as_deref());
     let payers = payers.map(account_from_db).collect::<Result<Vec<_>, _>>()?;
-    let public = public_pages(&state.pages(), &mut tx, &payers).await?;
+    let public = public_pages(&state.pages(), &mut *conn, &payers).await?;
     let manifests = manifest_ids(&stories);
     let (hints, delisted) = if manifests.is_empty() {
         (Vec::new(), Vec::new())
     } else {
         (
-            manifest_records.image_hints(&mut tx, &manifests).await?,
-            manifest_records.delisted(&mut tx, &manifests).await?,
+            manifest_records.image_hints(&mut *conn, &manifests).await?,
+            manifest_records.delisted(&mut *conn, &manifests).await?,
         )
     };
-    tx.commit().await?;
-
     let mut bodies: HashMap<Vec<u8>, _> = rows
         .into_iter()
         .map(|(id, envelope, record, mention, payer)| (id, (envelope, record, mention, payer)))

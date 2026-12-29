@@ -158,13 +158,32 @@ pub(crate) async fn read_withheld(
 /// the last comment a page served.
 pub(crate) type MinePlace = (UnixTime, ContentId);
 
+/// The query of a page of the writer's list, as a literal: the rows for which
+/// `$which` holds.
+macro_rules! mine_query {
+    ($which:literal) => {
+        concat!(
+            "SELECT ",
+            own_columns!(),
+            " FROM comments.comments
+             WHERE account = $1 AND ",
+            $which,
+            " AND (received_at, comment_id) < ($2, $3)
+             ORDER BY received_at DESC, comment_id DESC
+             LIMIT $4"
+        )
+    };
+}
+
 /// One page of the comments of `account` that are not published or
-/// deleted, newest first, below `before`, with the place of the last one
+/// deleted, or of all that `device` signed and that are neither deleted nor
+/// withheld, newest first, below `before`, with the place of the last one
 /// if the list goes on.
 pub(crate) async fn mine(
     pool: &PgPool,
     standing: &dyn AccountStanding,
     account: &AccountId,
+    device: Option<KeyId>,
     before: Option<MinePlace>,
     limit: u32,
 ) -> Result<(Vec<Own>, Option<MinePlace>), Failure> {
@@ -181,22 +200,19 @@ pub(crate) async fn mine(
         // Above every row: no time reaches the largest bigint.
         None => (i64::MAX, vec![0xff; 33]),
     };
-    let rows: Vec<OwnRow> = sqlx::query_as(concat!(
-        "SELECT ",
-        own_columns!(),
-        " FROM comments.comments
-         WHERE account = $1
-           AND state IN ('waiting', 'rephrase', 'held', 'unreviewable', 'hidden')
-           AND (received_at, comment_id) < ($2, $3)
-         ORDER BY received_at DESC, comment_id DESC
-         LIMIT $4"
-    ))
-    .bind(&account.as_bytes()[..])
-    .bind(at)
-    .bind(id)
-    .bind(i64::from(limit).saturating_add(1))
-    .fetch_all(&mut *tx)
-    .await?;
+    let sql = match device {
+        None => mine_query!("state IN ('waiting', 'rephrase', 'held', 'unreviewable', 'hidden')"),
+        Some(_) => mine_query!("state NOT IN ('deleted', 'withheld') AND signer_key_id = $5"),
+    };
+    let mut query = sqlx::query_as(sql)
+        .bind(&account.as_bytes()[..])
+        .bind(at)
+        .bind(id)
+        .bind(i64::from(limit).saturating_add(1));
+    if let Some(device) = &device {
+        query = query.bind(&device.as_bytes()[..]);
+    }
+    let rows: Vec<OwnRow> = query.fetch_all(&mut *tx).await?;
     tx.commit().await?;
     let mut list = Vec::with_capacity(rows.len());
     for row in rows {

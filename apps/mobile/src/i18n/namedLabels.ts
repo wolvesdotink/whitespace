@@ -97,6 +97,9 @@ export const NAMED_LABELS = {
   /** The buttons beside a post whose place the hub did not take, with the place in their names. */
   placeAgain: { label: "area.placeAgain", name: "area.placeAgainName" },
   leaveUnplaced: { label: "area.leaveUnplaced", name: "area.leaveUnplacedName" },
+  /** The way to something that a device published, and the button that deletes it, with its first words in their names. */
+  openPublished: { label: "devices.published.open", name: "devices.published.openName" },
+  deletePublished: { label: "devices.published.delete", name: "devices.published.deleteName" },
   appealComment: { label: "comments.appeal", name: "comments.appealName" },
   /** The same beside the decision about it, with the time of the decision in its name. */
   askPerson: { label: "comments.appeal", name: "statements.review.askName" },

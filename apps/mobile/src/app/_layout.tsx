@@ -410,6 +410,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "devices.title" }) }}
         />
         <Stack.Screen
+          name="device-content/[device]"
+          options={{ title: intl.formatMessage({ id: "devices.published.title" }) }}
+        />
+        <Stack.Screen
           name="add-device"
           options={{ title: intl.formatMessage({ id: "approval.addTitle" }) }}
         />

@@ -16,6 +16,7 @@ import { DecisionsPage, type DecisionsWords } from "../statements/DecisionsPage"
 import { dateOf } from "../statements/sentences";
 import { OwnCode } from "../voice/OwnCode";
 import { blockableFrom, blockedId, type Device } from "./devices";
+import { deviceContentHref } from "./published";
 import { REPLACE_PATH } from "./replacement";
 
 const WORDS: DecisionsWords = {
@@ -72,6 +73,7 @@ export function DevicePanel({
   asked?: boolean;
 }) {
   const intl = useIntl();
+  const linkTo = useLinkTo();
   const { signedInAt, pausedUntil, endedAt } = device;
   const from = blockableFrom(device, own);
   return (
@@ -96,6 +98,12 @@ export function DevicePanel({
         <Text>{intl.formatMessage({ id: "devices.blockLater" }, { date: dateOf(from) })}</Text>
       ) : (
         <Block device={device.id} api={api} asked={asked} />
+      )}
+      {(endedAt !== null || pausedUntil !== null) && !device.own && (
+        <PillButton
+          label={intl.formatMessage({ id: "devices.published.title" })}
+          {...linkTo(deviceContentHref(device.id))}
+        />
       )}
     </Panel>
   );

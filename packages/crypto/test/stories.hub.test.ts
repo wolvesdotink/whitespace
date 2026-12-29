@@ -3,7 +3,7 @@
 // served twice, left out once it ended by the viewer's clock, and gone
 // once deleted; a mention read back until the mentioned person took it out; an
 // image story published once though its answers were lost, read back and
-// downloaded; one held past the window signed anew; a video story read back
+// downloaded; one held past the window signed anew; the stories that one device signed; a video story read back
 // with what a player may load, and withheld without it; and the story row,
 // which names a followed account with a live story and not one without.
 
@@ -23,15 +23,18 @@ import {
   publishImageStory,
   publishStory,
   readAccountStories,
+  readDeviceStories,
   readFollowedStories,
   readPlayback,
   readProjectStories,
   StaffClient,
   systemClock,
   toBase64Url,
+  toHex,
   unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
+import { withSecondDevice } from "./accounts.ts";
 import { filmStory, imageAuthor } from "./author.ts";
 import { startHub, stopAllHubs, type TestHub, withHandlers } from "./hub.ts";
 import { png } from "./png.ts";
@@ -316,6 +319,41 @@ async function imageStory(hub: TestHub, seed: number) {
 const UPLOAD = "POST /hosted-storage/v1/uploads";
 const REGISTER = "PUT /media/manifests/{id}";
 const PUBLISH = "PUT /stories/{id}";
+
+test("the stories of one device are those that it signed, wherever they show", async () => {
+  const hub = await startHub({ env: { WS_TEST_HUB_PAID_WORK: "yes" } });
+  const { first, second, viewer } = await withSecondDevice(crypto, hub);
+  const body = { name: "Night Atlas", creation_key: "01".repeat(16) };
+  const made = await first.client.post("/projects", { body });
+  if (!made.ok) throw made.error;
+  const tell = async ({ client, session }: typeof first, text: string, project?: string) => {
+    const story = session.signStory(text, { language: "en", createdAt: systemClock() });
+    const place = project === undefined ? {} : { project, membersOnly: true };
+    expect(await publishStory({ client, story, ...place })).toEqual({ ok: true });
+  };
+  await tell(first, "By the first.");
+  await tell(second, "By the second.");
+  await tell(second, "In a project.", made.data.id);
+  const list = await readDeviceStories({
+    crypto,
+    client: first.client,
+    viewer,
+    account: first.session.accountText,
+    device: toHex(second.session.deviceKeyId),
+  });
+  if (!list.ok) throw list.error;
+  const texts = list.stories.map(({ story: { content }, project }) => [
+    content.kind === "text" && content.text,
+    project,
+  ]);
+  expect(new Map(texts as [string, string | null][])).toEqual(
+    new Map([
+      ["By the second.", null],
+      ["In a project.", made.data.id],
+    ]),
+  );
+  expect(list.failed).toBe(0);
+});
 
 test("an image story is published once though each answer was lost, read back and downloaded", async () => {
   const { bytes, sent, lose, publish, read, addresses } = await imageStory(
