@@ -154,6 +154,16 @@ async function hold(page: Page, url: string) {
 const time =
   "\\w{3} \\d{1,2}, \\d{4}, \\d{1,2}:\\d{2}:\\d{2} [AP]M [A-Z]{2,5}(?:[+-]\\d{1,2}(?::\\d{2})?)?";
 
+/**
+ * After a decision the page says so, and puts the focus on the heading of the
+ * decision, which scrolls there. A press while it scrolls hits nothing.
+ */
+async function expectDecided(page: Page): Promise<void> {
+  await expectAnnounced(page, "announcement", en["decide.done"]);
+  const decision = page.getByRole("heading", { name: en["case.decision"], level: 2 });
+  await expect(decision.locator("..")).toBeFocused();
+}
+
 /** Opens the staff log, whose newest entries say `sentences`, under the hub's head hash. Answers that hash. */
 async function expectLogged(page: Page, admin: Admin, sentences: string[]) {
   const hubLog = await admin.owner.log();
@@ -691,10 +701,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
   await expect(page.getByRole("button", { name: en["decide.sending"] })).toBeDisabled();
   release();
-  await expectAnnounced(page, "announcement", en["decide.done"]);
-  await expect(
-    page.getByRole("heading", { name: en["case.decision"], level: 2 }).locator(".."),
-  ).toBeFocused();
+  await expectDecided(page);
   await expect(page.getByText(of("post", "case.withheld"))).toBeVisible();
   await expect(page.getByText(of("post", "case.delist_media"))).toBeVisible();
   // The post was read before the decision, so the page no longer names its state.
@@ -1014,7 +1021,7 @@ test("a moderator removes a reported comment and a reported story, and gives eac
     `Decide: remove the comment as against the guideline, rule: harassment. ${en["decide.question_once"]}`,
   );
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
-  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expectDecided(page);
   await expect(page.getByText(of("comment", "case.withheld"))).toBeVisible();
   await expect(page.getByText(commentState("published"))).toHaveCount(0);
   const listed = async () => {
@@ -1093,7 +1100,7 @@ test("a moderator removes a reported comment and a reported story, and gives eac
   await checkStep(page, "story case, picture shown", shoot);
   await page.getByRole("button", { name: en["decide.submit"] }).click();
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
-  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expectDecided(page);
   await expect(page.getByText(of("story", "case.withheld"))).toBeVisible();
   await expect(page.getByText(storyState("live"))).toHaveCount(0);
   const liveStories = async () => {
@@ -1287,7 +1294,7 @@ test("a moderator shows a reported video, plays it to the end, looks closer, and
     .fill("The video calls for violence.");
   await page.getByRole("button", { name: en["decide.submit"] }).click();
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
-  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expectDecided(page);
   await expect(page.getByText(words("case.recording_delisted"))).toBeVisible();
   await expect(media).toHaveCount(0);
 
@@ -1390,7 +1397,7 @@ test("a moderator enters an order of an authority and removes a post by it, and 
   await checkStep(page, "ordered case", shoot);
   await page.getByRole("button", { name: en["decide.submit"] }).click();
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
-  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expectDecided(page);
   await expect(page.getByText(en["case.terrorist"])).toBeVisible();
   await expect(page.getByText(/^An authority forbids telling anybody of this /)).toBeVisible();
 
@@ -1405,7 +1412,7 @@ test("a moderator enters an order of an authority and removes a post by it, and 
   await checkStep(page, "order not followed", shoot);
   await page.getByRole("button", { name: en["decide.submit"] }).click();
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
-  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expectDecided(page);
   await expect(page.getByText(`${en["not_followed.unclear"]}.`)).toBeVisible();
 
   // With both decided, the page writes the answer, and the moderator says that it is sent.
@@ -1590,7 +1597,7 @@ test("a moderator removes the bio of a reported profile, which says other words 
   await page.getByRole("button", { name: en["decide.submit"] }).click();
   await checkStep(page, "profile removal question", shoot);
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
-  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expectDecided(page);
   const bioAlone = { kind: "profile", fields: en["case.profile_bio"], handle: "no", closed: "no" };
   const withheldBio = intl.formatMessage({ id: "case.withheld" }, bioAlone);
   await expect(page.getByText(withheldBio)).toBeVisible();
@@ -2247,7 +2254,7 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   await without.click();
   await expect(question).not.toContainText("suspend");
   await confirm.click();
-  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expectDecided(page);
 
   // The second post's removal suspends. The hub records it, and its answer is lost.
   // The third post's case opens before that, so the suspension does not count for it.
@@ -2272,7 +2279,7 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   await expect(page.getByText(en["decide.lost"])).toBeVisible();
   await page.unroute(decision);
   await page.getByRole("button", { name: en["decide.retry"] }).click();
-  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expectDecided(page);
   const suspended = intl.formatMessage({ id: "case.suspended" }, { kind: "post", until });
   await expect(page.getByText(suspended)).toBeVisible();
   await expect(page.getByText(en["case.prior_warning"])).toBeVisible();
@@ -2395,7 +2402,7 @@ test("a moderator removes an organisation's page, which says something else by t
   await page.getByRole("button", { name: en["decide.submit"] }).click();
   await checkStep(page, "organisation removal question", shoot);
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
-  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expectDecided(page);
   await expect(page.getByText(of("organisation", "case.withheld"))).toBeVisible();
   await expect(state("shown")).toHaveCount(0);
   expect(await isPublic()).toBe(false);
@@ -2624,7 +2631,7 @@ test("a moderator reads reported messages and warns who wrote them for one", asy
   const again = page.waitForResponse(`**/moderation/cases/${reported.caseId}/messages`);
   await button(en["decide.confirm"]).press("Enter");
   await again;
-  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expectDecided(page);
   const warned = intl.formatMessage({ id: "case.warned" }, { count: 1, numbers: "2" });
   await expect(page.getByText(warned)).toBeVisible();
   for (const hidden of reported.hidden) await expect(page.getByText(hidden)).toHaveCount(0);
