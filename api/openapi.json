@@ -8307,7 +8307,7 @@
             }
           },
           "400": {
-            "description": "The account id, the body, the change or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`.",
+            "description": "The account id, the body, the change or the signature header does not parse, or `opened` names no opener of the list: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -48810,6 +48810,13 @@
               "null"
             ],
             "description": "The salt of the hash in that consent, 32 bytes in base64url without\npadding."
+          },
+          "opened": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The hash of the public key of an opener in that list, 64 lowercase hex\ndigits, which opened its copy of the new root key on the device before\nthis request. The hub notes the day, as for one that a device names\nlater."
           },
           "openers": {
             "oneOf": [

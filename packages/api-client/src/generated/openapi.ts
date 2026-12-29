@@ -12941,6 +12941,13 @@ export interface components {
              *     padding.
              */
             email_salt?: string | null;
+            /**
+             * @description The hash of the public key of an opener in that list, 64 lowercase hex
+             *     digits, which opened its copy of the new root key on the device before
+             *     this request. The hub notes the day, as for one that a device names
+             *     later.
+             */
+            opened?: string | null;
             openers?: components["schemas"]["NewOpeners"] | null;
         };
         /** @description A sign-out. */
@@ -21782,7 +21789,7 @@ export interface operations {
                     "application/json": components["schemas"]["RootKeyChangeReceipt"];
                 };
             };
-            /** @description The account id, the body, the change or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
+            /** @description The account id, the body, the change or the signature header does not parse, or `opened` names no opener of the list: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

@@ -470,6 +470,68 @@ async fn a_new_root_key_takes_the_openers_along_that_stay(pool: PgPool) {
         .assert_refused(StatusCode::NOT_FOUND, "opener_not_found");
 }
 
+/// Whoever took the only passkey signs in with it and pauses the owner's
+/// device, which may then add no opener. The new root key brings one.
+#[sqlx::test(migrations = false)]
+async fn a_paused_device_replaces_the_root_key_with_an_opener_of_its_own(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let account = hub.create_account().await;
+    let taken = entry(&hub, &account, 1);
+    let before = list(&hub, &account, &[&taken], 1);
+    let reply = put(&hub, &account, &account.device, &before, &[&taken]).await;
+    reply.assert_status(NO_CONTENT);
+    let thief = device_key();
+    hub.add_device(&account, &thief).await;
+    let blocks = revocation(
+        &account.root,
+        account.id,
+        key_id(&account.device),
+        hub.now(),
+    );
+    let request = hub.revocation_request(&account, &blocks, &thief);
+    hub.send(request).await.assert_status(StatusCode::ACCEPTED);
+    let two = [&taken, &entry(&hub, &account, 2)];
+    let added = list(&hub, &account, &two, 2);
+    let reply = put(&hub, &account, &account.device, &added, &two).await;
+    reply.assert_refused(FORBIDDEN, "device_paused");
+
+    let new = Account {
+        id: account.id,
+        root: root_key(),
+        device: device_key(),
+    };
+    let own = entry(&hub, &new, 3);
+    let change = hub.root_key_change(&account, &new.root, None, &[&account.device], &[&thief]);
+    let after = list(&hub, &new, &[&own], 1);
+    let copy = share(&new, &new.root, &own);
+    let send = async |opened: &OpenerEntry| {
+        let along = json!({"change": b64(&change), "openers": body(&after, &[&copy]),
+                           "opened": id(opened)});
+        let path = format!("/identity/accounts/{}/root-key-changes", account.hex());
+        hub.send(hub.signed_post(&path, &along, &account.device, account.id))
+            .await
+    };
+    send(&taken).await.assert_refused(BAD, "malformed");
+    // The second time is the answer that got lost.
+    for status in [StatusCode::CREATED, StatusCode::OK] {
+        send(&own).await.assert_status(status);
+    }
+
+    let view = read(&hub, &account).await;
+    let noted = note(&own, &account.device, TODAY, Some(TODAY));
+    assert_eq!(view["notes"], json!([noted]));
+    let found = find(&hub, &own).await;
+    let found = found.assert_status(StatusCode::OK);
+    assert_eq!(found["share"], b64(copy.as_bytes()));
+    let gone = find(&hub, &taken).await;
+    gone.assert_refused(StatusCode::NOT_FOUND, "opener_not_found");
+    // The pause is over, and the thief's device with it.
+    let same = put(&hub, &new, &account.device, &after, &[&own]).await;
+    same.assert_status(NO_CONTENT);
+    let late = put(&hub, &new, &thief, &after, &[&own]).await;
+    late.assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_new_root_key_can_end_every_opener(pool: PgPool) {
     let hub = Hub::start(pool).await;

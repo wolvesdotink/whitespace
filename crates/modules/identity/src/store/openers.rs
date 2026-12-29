@@ -117,20 +117,30 @@ pub(crate) async fn note_opened(
     env: &Env,
 ) -> Result<(), Failure> {
     let mut tx = begin(pool).await?;
-    let today = day(hub_clock(&mut tx, env).await?)?;
+    let clock = hub_clock(&mut tx, env).await?;
+    note(&mut tx, account, opener, clock).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn note(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    opener: &KeyId,
+    clock: UnixTime,
+) -> Result<(), Failure> {
     let noted = sqlx::query(
         "UPDATE identity.openers SET first_opened_on = COALESCE(first_opened_on, $3)
          WHERE opener = $1 AND account = $2",
     )
     .bind(&opener.as_bytes()[..])
     .bind(&account.as_bytes()[..])
-    .bind(today)
-    .execute(&mut *tx)
+    .bind(day(clock)?)
+    .execute(conn)
     .await?;
     if noted.rows_affected() == 0 {
         return Err(not_found());
     }
-    tx.commit().await?;
     Ok(())
 }
 
@@ -362,6 +372,7 @@ async fn check_put<'a>(
         before: held,
         list,
         shares: &new.shares,
+        opened: None,
     };
     Ok(Some((next, changes)))
 }
@@ -371,22 +382,28 @@ pub(crate) struct NextOpeners<'a> {
     before: Option<VerifiedOpeners>,
     list: VerifiedOpeners,
     shares: &'a [OpenerShare],
+    /// The one that opened its copy before the list was sent.
+    opened: Option<&'a KeyId>,
 }
 
 /// Checks the openers that come with the change from `old` to `new` root key:
 /// the first list of the new one, and a copy for each opener in it. Without a
 /// list the change is refused if the account has one, because nobody could sign
-/// in with an opener any more.
+/// in with an opener any more. `opened` has to be an opener of the list.
 pub(super) async fn check_change<'a>(
     conn: &mut PgConnection,
     account: &AccountId,
     (old, new): (&VerifyingKey, &VerifyingKey),
     audience: &Audience,
-    openers: Option<&'a NewList>,
+    (openers, opened): (Option<&'a NewList>, Option<&'a KeyId>),
     clock: UnixTime,
 ) -> Result<Option<NextOpeners<'a>>, Failure> {
     let before = held(conn, account, old, audience, clock).await?;
+    let not_listed = || malformed("The opener that opened its copy is not in the list.");
     let Some(openers) = openers else {
+        if opened.is_some() {
+            return Err(not_listed());
+        }
         return match before {
             None => Ok(None),
             Some(_) => Err(Failure::refuse(
@@ -397,7 +414,15 @@ pub(super) async fn check_change<'a>(
             )),
         };
     };
-    check_first(account, new, audience, openers, before, clock).map(Some)
+    let next = check_first(account, new, audience, openers, before, clock)?;
+    let entries = next.list.contents().entries();
+    let is_listed = |opener: &KeyId| {
+        (entries.iter()).any(|entry| entry.public_key_hash().as_bytes() == opener.as_bytes())
+    };
+    if !opened.is_none_or(is_listed) {
+        return Err(not_listed());
+    }
+    Ok(Some(NextOpeners { opened, ..next }))
 }
 
 /// Checks the first list of the root key `new`, which follows `before` or no
@@ -418,6 +443,7 @@ pub(super) fn check_first<'a>(
         before,
         list,
         shares: &openers.shares,
+        opened: None,
     })
 }
 
@@ -446,7 +472,11 @@ impl NextOpeners<'_> {
         clock: UnixTime,
     ) -> Result<(), Failure> {
         let before = self.before.as_ref().map(VerifiedOpeners::contents);
-        write(tx, before, &self.list, self.shares, signer, clock).await
+        write(tx, before, &self.list, self.shares, signer, clock).await?;
+        match self.opened {
+            Some(opener) => note(tx, &self.list.contents().account(), opener, clock).await,
+            None => Ok(()),
+        }
     }
 }
 

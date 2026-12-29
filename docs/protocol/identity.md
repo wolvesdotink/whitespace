@@ -1375,7 +1375,9 @@ The hub also takes a list only with a share for each entry that is new in it. Ea
 
 The hub MUST take an opener into one account only. Otherwise a key file that somebody put into two accounts opens one of them, and nobody can say why it does not open the other.
 
-**A root key change takes the openers along.** The request with the change (section 9.6) carries the first list of the new root key and a share for every entry in it. The hub MUST record both in the same step, and MUST refuse a change without them for an account that has a list: nobody could sign in with an opener afterwards. If no opener stays, the list is empty.
+**A root key change takes the openers along.** The request with the change (section 9.6) carries the first list of the new root key and a share for every entry in it. The hub MUST record both in the same step, and MUST refuse a change without them for an account that has a list: nobody could sign in with an opener afterwards. If no opener stays, the list is empty. An entry can also be new in it. That is the only way to a new opener for a paused device, whose lists the hub refuses otherwise: whoever took the only passkey of an account pauses its other devices on the first day.
+
+The request can name one opener of that list, by the hash of its public key, that opened its copy on the device before anything was sent. The hub notes the day, as for one that a device names later. A name that is not in the list is `malformed`. Like every such note it is a device's word, and no proof.
 
 **What a thief with a stolen passkey can still do on the first day:** hold the root secret and read the backups with it, enrol devices, pause older ones, and add openers up to that limit under names and days of their choice. So the hub MUST keep the day on which it took each entry and the device that sent it, and the app shows these beside the name and the day that the maker chose. An entry that stays keeps both, also in the list of a new root key.
 
