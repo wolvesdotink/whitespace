@@ -1505,6 +1505,8 @@ export interface StoredReplacement {
     readonly shares: readonly string[];
     /** The new root key's public half, base64url, with which an opener opens its copy. */
     readonly root_key: string;
+    /** The id in hex of the one that opened its copy here, before the change was stored. */
+    readonly opened?: string;
   };
   /** Nobody has a phrase of the new root key, so an opener alone opens the account. */
   readonly only_openers?: true;
@@ -1651,7 +1653,8 @@ function isSealed(value: unknown): boolean {
     typeof value.root_key === "string" &&
     "shares" in value &&
     Array.isArray(value.shares) &&
-    value.shares.every((share: unknown) => typeof share === "string")
+    value.shares.every((share: unknown) => typeof share === "string") &&
+    (!("opened" in value) || typeof value.opened === "string")
   );
 }
 
