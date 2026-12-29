@@ -10,7 +10,7 @@ import {
   useTheme,
 } from "@whitespace/ui";
 import { LocaleProvider, Slot, useGlobalSearchParams } from "expo-router";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { IntlProvider } from "react-intl";
 import { View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -45,11 +45,17 @@ export default function PicturesLayout() {
   );
 }
 
+/**
+ * Draws the board once both weights of the typeface are there. The app shows
+ * its text in another face until then, in which a board has another height.
+ */
 function Frame() {
-  const { colors } = useTheme();
-  return (
-    <View style={{ flex: 1, backgroundColor: colors.frame }}>
-      <Slot />
-    </View>
-  );
+  const { colors, fontFamily } = useTheme();
+  const [hasTypeface, setHasTypeface] = useState(false);
+  useEffect(() => {
+    if (fontFamily === undefined) return;
+    // The browser itself loads a weight only when the first text shows in it.
+    Promise.all(Array.from(document.fonts, (face) => face.load())).then(() => setHasTypeface(true));
+  }, [fontFamily]);
+  return <View style={{ flex: 1, backgroundColor: colors.frame }}>{hasTypeface && <Slot />}</View>;
 }
