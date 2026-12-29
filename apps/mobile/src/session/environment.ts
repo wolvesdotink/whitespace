@@ -5,6 +5,7 @@ import { browserPasskeys, type Passkeys, passkeyHost } from "@whitespace/crypto/
 import { webDecoder } from "@whitespace/crypto/web-decoder";
 import { download } from "@whitespace/ui";
 import { storedDismissed } from "../devices/devices";
+import { storedTakeover } from "../devices/takeover";
 import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
@@ -53,6 +54,7 @@ export function defaultEnvironment(): SessionEnvironment {
     dismissed: storedDismissed(storage),
     knownPasskeys: storedKnown(storage),
     passkeyWish: storedWish(storage),
+    takeover: storedTakeover(storage),
     pushChoice: storedPushChoice(storage),
     payment: storedPayment(storage),
     hub: hub.config,

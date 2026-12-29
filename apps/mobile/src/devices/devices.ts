@@ -46,7 +46,12 @@ export type DeviceList = {
 };
 
 /** What the replacements of the recovery words say of this device (`AccountApi.readReplacements`). */
-export type Replacements = { readonly kept: readonly number[]; readonly endedAt: number | null };
+export type Replacements = {
+  readonly kept: readonly number[];
+  readonly endedAt: number | null;
+  /** When somebody came back into the account by mail, which signed out every device before. */
+  readonly recoveredAt: number | null;
+};
 
 /**
  * From when `own`, this device, can block `device`, or `null` if it can now.

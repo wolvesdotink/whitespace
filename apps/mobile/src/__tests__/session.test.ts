@@ -518,6 +518,21 @@ describe("a record the app cannot use", () => {
 });
 
 describe("signed in", () => {
+  it("takes only the hub's word that nobody asks by mail for the account", async () => {
+    const { device, hub } = setup();
+    const controller = await start(device, hub);
+    await controller.create();
+    const { api } = signedIn(controller.getState());
+    const running = { started_at: 1, opens_at: 2, ends_at: 3 };
+    const route = "GET /identity/accounts/{account}/recovery";
+    hub.queue(route, { status: 200, body: running }, "lost", problem(404, "not_found"));
+    expect(await api.readTakeover()).toEqual({ ok: true, value: running });
+    // A connection that broke and a server without the route say nothing.
+    expect(await api.readTakeover()).toMatchObject({ ok: false });
+    expect(await api.readTakeover()).toMatchObject({ ok: false });
+    expect(await api.readTakeover()).toEqual({ ok: true, value: null });
+  });
+
   async function signedInDevice() {
     const { device, hub } = setup();
     const controller = await start(device, hub);

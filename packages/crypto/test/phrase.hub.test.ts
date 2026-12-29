@@ -246,8 +246,8 @@ test.each([
       await of(await copyOf(tablet, new MemorySecretStore())),
       await of(laptop),
     ];
-    expect(kept).toEqual({ ok: true, changes: 1, kept: [at], endedAt: null });
-    expect(ended).toEqual({ ok: true, changes: 1, kept: [], endedAt: at });
+    expect(kept).toEqual({ ok: true, changes: 1, kept: [at], endedAt: null, recoveredAt: null });
+    expect(ended).toEqual({ ok: true, changes: 1, kept: [], endedAt: at, recoveredAt: null });
 
     // The kept device learns of it, and from then on knows the new phrase.
     const elsewhere = { ok: false, step: "replaced_elsewhere" };

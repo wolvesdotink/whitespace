@@ -33,7 +33,7 @@ import {
   type ViewerState,
   type WhitespaceCrypto,
 } from "./core.ts";
-import { addCertificates, keyHash, pinServedRootKey } from "./directory.ts";
+import { addCertificates, keyHash, pinServedRootKey, servedRecovery } from "./directory.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
 import {
   type KeyFrom,
@@ -193,6 +193,14 @@ interface Seen {
   readonly answeredAt: UnixSeconds;
 }
 
+/** The account came back by mail with a root key that this device does not take. */
+interface Recovered {
+  readonly ok: false;
+  readonly step: "unverified";
+  readonly code: "root_key_recovered";
+  readonly known: OwnReplacements;
+}
+
 /**
  * Reads what a person needs to see before they replace the phrase: steps 1
  * and 3 of section 6.5. It signs and changes nothing, except that it takes
@@ -219,6 +227,13 @@ export interface OwnReplacements {
   readonly kept: readonly number[];
   /** When the change was signed that signed this device out, or `null`. */
   readonly endedAt: number | null;
+  /**
+   * When the account came back by mail with a root key that this device does
+   * not know, in the words of whoever did it, or `null`. That signed out every
+   * device, and this one never takes over the new root key: whoever reads the
+   * person's mail can have made it (section 23).
+   */
+  readonly recoveredAt: number | null;
 }
 
 /**
@@ -232,12 +247,19 @@ export async function readReplacements(
 ): Promise<OwnReplacements | Extract<NotReady, { step: "not_signed_in" | "read" | "unverified" }>> {
   return signedIn(crypto, options, async (own) => {
     const seen = await lookUp(crypto, options, own);
+    if ("known" in seen) return seen.known;
     if ("ok" in seen) return seen;
     if (own.replacement === null) await follow(crypto, options, own, seen);
-    const { changes, kept, ended } = seen;
-    return { ok: true, changes: changes.length, kept, endedAt: ended.at(-1) ?? null };
+    return replacementsOf(seen, null);
   });
 }
+
+const replacementsOf = (
+  { changes, kept, ended }: Pick<Seen, "changes" | "kept" | "ended">,
+  recoveredAt: UnixSeconds | null,
+): OwnReplacements => ({
+  ...{ ok: true, changes: changes.length, kept, endedAt: ended.at(-1) ?? null, recoveredAt },
+});
 
 /**
  * Replaces the account's root key, and with it the recovery phrase: section
@@ -432,13 +454,14 @@ export async function blockDevice(
  * Reads the root key statement and the changes, follows them from the own
  * pin, and stores what it learned. The pin decides which changes there were:
  * an answer with others is refused, because a change that this device signs
- * names the last one.
+ * names the last one. It follows no way back by mail: it is refused too, with
+ * what this device knew before.
  */
 async function lookUp(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
   own: Own,
-): Promise<Seen | Extract<NotReady, { readonly step: "read" | "unverified" }>> {
+): Promise<Seen | Recovered | Extract<NotReady, { readonly step: "read" | "unverified" }>> {
   const hub = directory(options);
   const keys = await hub.get("/directory/hub-keys");
   if (!keys.ok) return { ok: false, step: "read", error: keys.error };
@@ -451,17 +474,26 @@ async function lookUp(
       const { account, deviceKeyId } = own.session;
       if (viewer.pinnedRootKey(account) === null) viewer.pinOwnRootKey(account, own.rootPublic);
       addCertificates(viewer, keys.data.certificates);
+      const past = () => ({
+        changes: viewer.rootKeyChanges(account),
+        kept: viewer.rootKeyChangesNaming(account, deviceKeyId, false),
+        ended: viewer.rootKeyChangesNaming(account, deviceKeyId, true),
+      });
+      const recovery = servedRecovery(viewer, account, answer.data);
+      if (recovery !== null) {
+        const known = replacementsOf(past(), recovery.recoveredAt);
+        recovery.dispose();
+        return { ok: false, step: "unverified", code: "root_key_recovered", known };
+      }
       const answeredAt = pinServedRootKey(viewer, account, answer.data);
-      const changes = viewer.rootKeyChanges(account);
+      const seen = past();
       const served = answer.data.changes.map(fromBase64);
-      if (served.map(toHex).join() !== changes.map(toHex).join()) {
+      if (served.map(toHex).join() !== seen.changes.map(toHex).join()) {
         return { ok: false, step: "unverified", code: "broken_chain" };
       }
       return {
+        ...seen,
         current: viewer.pinnedRootKey(account) ?? own.rootPublic,
-        changes,
-        kept: viewer.rootKeyChangesNaming(account, deviceKeyId, false),
-        ended: viewer.rootKeyChangesNaming(account, deviceKeyId, true),
         answeredAt,
       };
     } catch (error: unknown) {

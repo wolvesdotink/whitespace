@@ -3929,5 +3929,14 @@
   "stop.over": "Für diesen Link läuft keine Anfrage. Sie wurde gestoppt, ihre Zeit ist abgelaufen, oder jemand hat sie abgeschlossen. Wenn deine Geräte abgemeldet wurden, hat jemand das Konto. Wenn die E-Mail neu ist, kopiere den ganzen Link von dort und öffne ihn.",
   "stop.mailbox": "Wenn du das nicht warst, ändere jetzt das Passwort deines Postfachs. Wer deine E-Mails lesen kann, kann noch einmal fragen.",
   "stop.again": "Wenn du selbst nicht in dein Konto kommst, bitte danach in der App per E-Mail um dein Konto.",
-  "stop.never": "Diese Seite fragt nie nach einem Code, einem Passwort oder einem Passkey."
+  "stop.never": "Diese Seite fragt nie nach einem Code, einem Passwort oder einem Passkey.",
+  "wayBack.help": "Die Person konnte deine E-Mails lesen. Wenn niemand das stoppt, werden deine Geräte abgemeldet, und deine Nachrichten sind weg. Wenn du es warst, brauchst du es nicht mehr: Du bist hier angemeldet.",
+  "wayBack.mine": "Das war ich",
+  "wayBack.stopping": "Wird gestoppt…",
+  "wayBack.lostMailbox": "Wenn du selbst nicht mehr in dein Postfach kommst, gib deinem Konto eine andere Adresse oder schalte den Weg zurück aus.",
+  "stopped.blockedWayBack": "Solange es gesperrt ist, kann es auch keine Anfrage per E-Mail zeigen oder stoppen, mit der jemand dein Konto übernehmen will. Das kann ein anderes Gerät von dir oder der Link in der E-Mail.",
+  "stopped.recovered": "Dein Konto hat am {date, date, long} per E-Mail einen neuen Schlüssel bekommen, und dieses Gerät wurde abgemeldet.",
+  "stopped.recoveredHelp": "Wenn du das warst, melde dich hier ab. Wenn du das nicht warst, hat jetzt jemand dein Konto, der deine E-Mails lesen kann. Ändere das Passwort deines Postfachs. Sag dann den Menschen, mit denen du schreibst, auf einem anderen Weg Bescheid, zum Beispiel am Telefon.",
+  "stopped.lastMessages": "Die Nachrichten auf diesem Gerät sind vielleicht die letzte Kopie. Wenn du dich hier abmeldest, werden sie endgültig gelöscht.",
+  "stopped.confirmMessages": "Abmelden und die Nachrichten auf diesem Gerät endgültig löschen? Niemand kann sie zurückholen."
 }

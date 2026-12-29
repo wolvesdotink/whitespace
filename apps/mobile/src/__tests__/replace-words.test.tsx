@@ -78,7 +78,8 @@ function account(
       if (wrong === "old") counts = stored === null ? "theirs" : (change.fresh ?? "");
       stored = wrong === "new" ? { kind: "waiting", problem: null } : null;
       if (answer.kind === "refused") stored = answer;
-      if (answer.kind === "replaced") memory.world.replacements = { kept: [AT], endedAt: null };
+      if (answer.kind === "replaced")
+        memory.world.replacements = { kept: [AT], endedAt: null, recoveredAt: null };
       return answer;
     },
     ...more,
@@ -363,7 +364,7 @@ it("says at the next start which words count, and then no more of the own replac
   await renderScreens(api, routes(api));
   expect(await screen.findByText(en["replace.waiting"])).toBeOnTheScreen();
   answered = true;
-  memory.world.replacements = { kept: [AT], endedAt: null };
+  memory.world.replacements = { kept: [AT], endedAt: null, recoveredAt: null };
   await press("common.tryAgain");
   expect(await screen.findByText(en["replace.replaced"])).toBeOnTheScreen();
   expect(screen.queryByTestId("account-notice")).toBeNull();
@@ -382,12 +383,12 @@ it.each<[string, number | null, Steps, number[]]>([
     "a change that waited until its answer came",
     AT,
     async ({ memory, api }) => {
-      memory.world.replacements = { kept: [AT], endedAt: null };
+      memory.world.replacements = { kept: [AT], endedAt: null, recoveredAt: null };
       const resume = async (): Promise<Settled> => ({ kind: "waiting", problem: null });
       const waits = { ...api, replacement: { ...api.replacement, resume } };
       await store(waits).look();
       Object.assign(waits.replacement, { resume: api.replacement.resume });
-      memory.world.replacements = { kept: [AT, LATER], endedAt: null };
+      memory.world.replacements = { kept: [AT, LATER], endedAt: null, recoveredAt: null };
       await store(waits).look();
     },
     [LATER],
@@ -409,7 +410,7 @@ it.each<[string, number | null, Steps, number[]]>([
   ],
 ])("keeps the notice of every replacement but its own after %s", async (_, at, steps, left) => {
   const { api, memory } = account([], { resume: async () => ({ kind: "replaced", at }) });
-  memory.world.replacements = { kept: [OTHER, AT], endedAt: null };
+  memory.world.replacements = { kept: [OTHER, AT], endedAt: null, recoveredAt: null };
   await steps({ api, memory });
   const dismissed = api.dismissedStorage().read() ?? [];
   const [notice] = noticesOf([device("own")], memory.world.replacements, dismissed);

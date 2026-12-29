@@ -118,6 +118,20 @@ async function openDeletion(m = en) {
   await fireEvent.press(await button(m["deleteAccount.delete"]));
 }
 
+it("looks again whether somebody asks for the account after the page of the link in the mail", async () => {
+  const { hub } = await accountScreen("quill");
+  hub.askForAccount({ started_at: 1, opens_at: 2, ends_at: 3 });
+  await act(async () => {
+    for (const [, changed] of jest.mocked(AppState.addEventListener).mock.calls) changed("active");
+  });
+  expect(await screen.findByTestId("takeover")).toBeOnTheScreen();
+  await act(() => router.push(STOP_PATH));
+  expect(screen.getByTestId("takeover")).toBeOnTheScreen();
+  hub.askForAccount(null);
+  await act(() => router.back());
+  await waitFor(() => expect(screen.queryByTestId("takeover")).toBeNull());
+});
+
 it("a blocked device shows that in place of the app, until the block is lifted or it signs out", async () => {
   const { device, hub } = await accountScreen("quill");
   const toFront = () =>
@@ -128,6 +142,7 @@ it("a blocked device shows that in place of the app, until the block is lifted o
   hub.pause(1_800_000_000);
   await toFront();
   expect(await screen.findByText(en["stopped.blocked"])).toBeOnTheScreen();
+  expect(screen.getByText(en["stopped.blockedWayBack"])).toBeOnTheScreen();
   // Nothing of the app is left for a screen reader.
   expect(screen.queryByRole("heading", { name: en["account.title"] })).toBeNull();
   // It created the account, so it is not new and can replace the words.

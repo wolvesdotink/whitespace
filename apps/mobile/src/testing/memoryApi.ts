@@ -38,6 +38,7 @@ import {
   type Replacements,
   storedDismissed,
 } from "../devices/devices";
+import { storedTakeover, type Takeover } from "../devices/takeover";
 import { storedFeedSeen } from "../feed/rules";
 import type { DecodedImage, ImageRead, PostImage } from "../images/read";
 import type { LegalText } from "../legal/useLegalText";
@@ -361,6 +362,8 @@ export type World = {
   passkeyRequests: readonly PasskeyRequest[];
   /** Whether this device still holds the key to the account. */
   holdsRootKey: boolean;
+  /** The way back by mail that runs. */
+  takeover: Takeover | null;
   /** The versions of the terms, if the own account accepted none of them. */
   changedTerms: string[];
   /** What the replacements of the words say of this device. */
@@ -574,6 +577,7 @@ export function memoryApi(
   const dismissed = storedDismissed(options.storage ?? memoryStorage());
   const knownPasskeys = storedKnown(options.storage ?? memoryStorage());
   const passkeyWish = storedWish(options.storage ?? memoryStorage());
+  const takeover = storedTakeover(options.storage ?? memoryStorage());
   const pushChoice = storedPushChoice(options.storage ?? memoryStorage());
   const payment = storedPayment(options.storage ?? memoryStorage());
   const state: World = {
@@ -608,8 +612,9 @@ export function memoryApi(
     passkeys: world.passkeys ?? null,
     passkeyRequests: world.passkeyRequests ?? [],
     holdsRootKey: world.holdsRootKey ?? false,
+    takeover: world.takeover ?? null,
     changedTerms: world.changedTerms ?? [],
-    replacements: world.replacements ?? { kept: [], endedAt: null },
+    replacements: world.replacements ?? { kept: [], endedAt: null, recoveredAt: null },
     organisations: world.organisations ?? new Map(),
     sharedDrafts: world.sharedDrafts ?? new Map(),
     projects: world.projects ?? new Map(),
@@ -1999,6 +2004,13 @@ export function memoryApi(
       const value = { devices: [...state.devices], changedTerms: state.changedTerms };
       return queued<DeviceList>("readDevices") ?? { ok: true, value };
     },
+    readTakeover: async () =>
+      queued<Takeover | null>("readTakeover") ?? { ok: true, value: state.takeover },
+    stopTakeover: async () => {
+      const refusal = await queued<null>("stopTakeover");
+      if (refusal === undefined) state.takeover = null;
+      return refusal ?? { ok: true, value: null };
+    },
     readReplacements: async () =>
       queued<Replacements>("readReplacements") ?? { ok: true, value: state.replacements },
     // It pauses the device for a day, as a new device does.
@@ -2107,6 +2119,7 @@ export function memoryApi(
     dismissedStorage: () => dismissed.of(OWN),
     knownPasskeys: () => knownPasskeys.of(OWN),
     passkeyWish: () => passkeyWish.of(OWN),
+    takeoverStorage: () => takeover.of(OWN),
     // A hub that sends no push. The push tests bring their own.
     readPush: async () => ({ ok: true, value: { kinds: [], news, messages: messagePushes } }),
     registerPush: async () => ({ ok: true, value: false }),

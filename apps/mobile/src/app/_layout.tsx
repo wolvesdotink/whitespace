@@ -253,6 +253,8 @@ function Navigation() {
   // plain cover lies over the tabs, so they do not flash up before onboarding.
   const onboarding = needsOnboarding(state);
   const signedIn = state.status === "signed_in" && !onboarding;
+  // An account that is set up, whose key this device still has to hand over.
+  const isKeeping = state.status === "signed_in" && state.step === "recovery";
   const { status } = state;
   const needsAccount = useWantedPage(
     status === "loading" ? status : isVisitor(state) ? "visitor" : "other",
@@ -281,10 +283,11 @@ function Navigation() {
   return (
     <NavigationThemeProvider value={theme}>
       <StatusBar style={STATUS_BAR_STYLE} />
-      {signedIn && (
+      {(signedIn || isKeeping) && (
         <AccountNotices
           key={state.record}
           api={state.api}
+          {...(isKeeping && { only: "takeover" })}
           onShown={setNotice}
           onStopped={setStopped}
         />

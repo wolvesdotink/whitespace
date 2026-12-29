@@ -18,6 +18,7 @@ import { OwnCode } from "../voice/OwnCode";
 import { blockableFrom, blockedId, type Device } from "./devices";
 import { deviceContentHref } from "./published";
 import { REPLACE_PATH } from "./replacement";
+import { TakeoverNotice } from "./TakeoverNotice";
 
 const WORDS: DecisionsWords = {
   title: "devices.title",
@@ -34,13 +35,15 @@ const WORDS: DecisionsWords = {
 export function DevicesScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const { devices } = storesFor(api);
+  const { devices, takeover } = storesFor(api);
+  useEffect(() => void takeover.look(), [takeover]);
   const own = useSnapshot(devices).meta?.devices.find((device) => device.own);
   return (
     <DecisionsPage
       list={devices}
       words={WORDS}
       testID="devices"
+      first={<TakeoverNotice api={api} isMine={null} />}
       action={
         <>
           <PillButton

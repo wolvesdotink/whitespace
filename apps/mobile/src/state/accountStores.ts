@@ -6,6 +6,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { RequestLists } from "../collaborations/requests";
 import { type Device, type DeviceList, devicesList } from "../devices/devices";
 import { ReplacementStore } from "../devices/replacement";
+import { TakeoverStore } from "../devices/takeover";
 import type { SeenUntil } from "../feed/rules";
 import type { Pictured, PublicWords } from "../members/api";
 import { PROJECTS_OFFERED, VOICES_OFFERED } from "../members/offered";
@@ -183,6 +184,8 @@ export type AccountStores = {
   readonly passkeys: PagedList<Passkey, PasskeyList>;
   /** What became of a replacement of the recovery words. */
   readonly replacement: ReplacementStore;
+  /** The way back by mail into this account, while one runs. */
+  readonly takeover: TakeoverStore;
   /** Whether the hub wakes this browser. */
   readonly push: PushStore;
   /** The conversations of this device. Nothing loads them before a page that shows them. */
@@ -394,6 +397,7 @@ export function storesFor(api: AccountApi): AccountStores {
     replacement: new ReplacementStore(api, async () => {
       await Promise.all([devices.refresh(), passkeys.refresh()]);
     }),
+    takeover: new TakeoverStore(api),
     push: new PushStore(api),
     conversations: new ConversationStore(api, (accounts, known) => bylinesOf(api, accounts, known)),
   };

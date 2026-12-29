@@ -263,10 +263,14 @@ it("gives the reason instead of a visitor's page when another tab ends the sessi
 it("keeps a link that reaches the running app while the 24 words are still to confirm", async () => {
   Object.assign(process.env, { EXPO_PUBLIC_WEB_APP_URL: "https://app.example.org" });
   const links = jest.spyOn(Linking, "addEventListener");
-  await open("/");
+  const hub = hubWithAuthor();
+  hub.askForAccount({ started_at: 1, opens_at: 2, ends_at: 3 });
+  await open("/", hub);
   await createAccount(en);
   await fillProfile(en, "quill", "Quill");
   await screen.findByTestId("recovery");
+  // Whoever takes the account over does not wait for the words.
+  expect(await screen.findByTestId("takeover")).toBeOnTheScreen();
   await act(async () => {
     for (const [, opened] of links.mock.calls) opened({ url: `https://app.example.org${PAGE}` });
   });
