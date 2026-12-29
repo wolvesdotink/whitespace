@@ -11,6 +11,7 @@ import {
   expectTabs,
   newProfile,
   openApp,
+  openWords,
   shownPhrase,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
@@ -34,7 +35,7 @@ test("new words lock out whoever learned the old ones", async ({ page, newContex
   const startSignIn = async () => {
     const on = await (await newContext()).newPage();
     await openApp(on);
-    await on.getByRole("link", { name: text("welcome.signIn") }).click();
+    await openWords(on);
     return on;
   };
   await openApp(page);

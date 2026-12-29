@@ -1,7 +1,7 @@
 {
   "permission.photos": "Whitespace takes only the photos you pick, and never needs to see the others.",
-  "permission.camera": "Whitespace opens the camera when you take a photo for a post or a story, and gets only that photo.",
-  "permission.cameraAndFilm": "Whitespace opens the camera when you take a photo or record a video to publish, and gets only what you take there and keep.",
+  "permission.camera": "Whitespace opens the camera when you take a photo for a post or a story, and gets only that photo. It also looks through the camera for the code of your other device, and keeps no picture then.",
+  "permission.cameraAndFilm": "Whitespace opens the camera when you take a photo or record a video to publish, and gets only what you take there and keep. It also looks through the camera for the code of your other device, and keeps no picture then.",
   "permission.microphone": "The microphone is for the sound of a video that you record to publish.",
   "push.heading": "Know when someone signs in",
   "push.title": "Please check your account",

@@ -10,10 +10,11 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import type { Problem } from "../session/problems";
 
 /**
- * Signs in with a passkey. The button that leads here opened the system's
+ * The ways into an account: a passkey, another device or the 24 words. Where
+ * this device can use passkeys, the button that leads here opened the system's
  * sheet already, so the page shows behind it, and says after it why nobody is
- * signed in and what else there is. The way to the words stays open meanwhile.
- * It stands in the page and not in the bar of the actions, which Android
+ * signed in and what else there is. The other ways stay open meanwhile.
+ * They stand in the page and not in the bar of the actions, which Android
  * covers with its own bar when it knows no passkey.
  */
 export function SignInPasskey({
@@ -27,7 +28,8 @@ export function SignInPasskey({
   /** Whether the system's sheet is open. Leaving the page closes it. */
   isAsked: boolean;
   problem: Problem | null;
-  onUse: () => void;
+  /** Left out where this device cannot use a passkey. */
+  onUse?: () => void;
   onBack: () => void;
 }) {
   const intl = useIntl();
@@ -44,15 +46,17 @@ export function SignInPasskey({
       testID="sign-in-passkey"
       back={onBack}
       backDisabled={isOff}
-      actions={
-        <PillButton
-          ref={use}
-          variant="primary"
-          label={say(isAsked ? "passkey.busy" : busy ? "signIn.busy" : "passkey.signIn.use")}
-          onPress={onUse}
-          disabled={busy}
-        />
-      }
+      {...(onUse && {
+        actions: (
+          <PillButton
+            ref={use}
+            variant="primary"
+            label={say(isAsked ? "passkey.busy" : busy ? "signIn.busy" : "passkey.signIn.use")}
+            onPress={onUse}
+            disabled={busy}
+          />
+        ),
+      })}
     >
       <Panel gap="lg">
         <Icon name="key" decorative />
@@ -61,13 +65,18 @@ export function SignInPasskey({
         </Text>
         {/* First, since the rest can be longer than the screen. */}
         {problem !== null && !busy && <ProblemNotice problem={problem} />}
-        <Text>{say("passkey.signIn.body")}</Text>
+        <Text>{say(onUse ? "passkey.signIn.body" : "signIn.choose")}</Text>
+        <PillButton
+          label={say("approval.use")}
+          {...linkTo("/sign-in-with-device")}
+          disabled={isOff}
+        />
         <PillButton
           label={say("passkey.signIn.words")}
           {...linkTo("/sign-in-with-phrase")}
           disabled={isOff}
         />
-        {Platform.OS === "web" && <Text>{say("passkey.signIn.phone")}</Text>}
+        {onUse && Platform.OS === "web" && <Text>{say("passkey.signIn.phone")}</Text>}
       </Panel>
     </ActionScreen>
   );

@@ -258,7 +258,7 @@ test("a jump loads what plays there, a broken network stops with a way on, and l
   await page.getByRole("link", { name: "sign in", exact: true }).click();
   await stopped;
   const before = fetched.length;
-  await expect(page.getByTestId("phrase")).toBeVisible();
+  await expect(page.getByRole("link", { name: text("passkey.signIn.words") })).toBeVisible();
   const left = await page
     .locator("video")
     .evaluateAll((all) => all.map((one) => one instanceof HTMLVideoElement && one.src));

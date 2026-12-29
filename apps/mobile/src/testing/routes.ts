@@ -9,6 +9,7 @@ import HomeScreen from "../app/(tabs)/index";
 import ProfileScreen from "../app/(tabs)/profile";
 import AccountScreen from "../app/account";
 import StoriesScreen from "../app/account-stories/[account]";
+import AddDeviceRoute from "../app/add-device";
 import AskScreen from "../app/ask/[handle]";
 import AskOrganisationScreen from "../app/ask-organisation/[organisation]";
 import BlockedAccountsScreen from "../app/blocked-accounts";
@@ -84,7 +85,9 @@ import ObjectionScreen from "../app/request-objection/[request]";
 import PartsScreen from "../app/request-parts/[request]";
 import TermsScreen from "../app/request-terms/[request]";
 import SignInScreen from "../app/sign-in";
+import SignInWithDeviceScreen from "../app/sign-in-with-device";
 import SignInWithPhraseScreen from "../app/sign-in-with-phrase";
+import SignedInDevicesScreen from "../app/signed-in-devices";
 import StoryLikersScreen from "../app/story-likes/[story]";
 import SupportersScreen from "../app/supporters/[account]";
 import TopicRoute from "../app/topic/[topic]";
@@ -111,6 +114,8 @@ export const ROUTES = {
   followers: FollowersScreen,
   following: FollowingScreen,
   "blocked-accounts": BlockedAccountsScreen,
+  "signed-in-devices": SignedInDevicesScreen,
+  "add-device": AddDeviceRoute,
   "own-computers": OwnComputersScreen,
   "photo-computer": PhotoComputerRoute,
   "u/[handle]": AccountPageScreen,
@@ -192,6 +197,7 @@ export const ROUTES = {
   "recovery-phrase": RecoveryPhraseScreen,
   "sign-in": SignInScreen,
   "sign-in-with-phrase": SignInWithPhraseScreen,
+  "sign-in-with-device": SignInWithDeviceScreen,
   welcome: WelcomeScreen,
   "+not-found": NotFoundScreen,
 };

@@ -13,6 +13,7 @@ import {
   expectTabs,
   newProfile,
   openApp,
+  openWords,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
@@ -75,7 +76,7 @@ test("a browser that turned pushes on shows one for a sign-in elsewhere, and it 
 
   const other = await (await newContext()).newPage();
   await openApp(other);
-  await other.getByRole("link", { name: text("welcome.signIn") }).click();
+  await openWords(other);
   await other.getByTestId("phrase").fill(phrase);
   await other.getByRole("button", { name: text("signIn.submit") }).click();
   await expectTabs(other);

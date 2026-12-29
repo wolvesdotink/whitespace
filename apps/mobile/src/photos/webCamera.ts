@@ -29,20 +29,50 @@ export function webCamera(): Camera | undefined {
 }
 
 async function open(devices: MediaDevices, facing: Facing): Promise<Shot> {
+  const shot = await openVideo({
+    facingMode: facing,
+    width: { ideal: 3840 },
+    height: { ideal: 2160 },
+  });
+  if (shot.kind !== "video") return shot;
+  try {
+    const cameras = (await devices.enumerateDevices()).filter(({ kind }) => kind === "videoinput");
+    return { kind: "viewfinder", finder: finderOf(shot, cameras.length) };
+  } catch {
+    shot.stop();
+    return { kind: "none" };
+  }
+}
+
+/** A camera that is on, and what it sees. */
+export type Video = {
+  readonly kind: "video";
+  readonly video: HTMLVideoElement;
+  readonly track: MediaStreamTrack | undefined;
+  /** Turns the camera off. */
+  readonly stop: () => void;
+};
+
+/** Turns on the camera that fits `wanted`, once the person allows it. */
+export async function openVideo(
+  wanted: MediaTrackConstraints,
+): Promise<Video | { readonly kind: "refused" | "none" }> {
+  const devices: MediaDevices | undefined = navigator.mediaDevices;
+  if (devices?.getUserMedia === undefined) return { kind: "none" };
   let stream: MediaStream;
   try {
     // Without sound: the browser then does not ask for the microphone.
-    stream = await devices.getUserMedia({
-      video: { facingMode: facing, width: { ideal: 3840 }, height: { ideal: 2160 } },
-    });
+    stream = await devices.getUserMedia({ video: wanted });
   } catch (error) {
     const name = error instanceof DOMException ? error.name : "";
     return { kind: name === "NotAllowedError" || name === "SecurityError" ? "refused" : "none" };
   }
+  const video = document.createElement("video");
   const stop = () => {
     for (const track of stream.getTracks()) track.stop();
+    video.srcObject = null;
+    video.remove();
   };
-  const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
   video.autoplay = true;
@@ -55,40 +85,37 @@ async function open(devices: MediaDevices, facing: Facing): Promise<Shot> {
       // iPhones start a detached one only when told to.
       void video.play().catch(() => undefined);
     });
-    const cameras = (await devices.enumerateDevices()).filter(({ kind }) => kind === "videoinput");
-    const [track] = stream.getVideoTracks();
-    return { kind: "viewfinder", finder: finderOf(video, track, cameras.length, stop) };
+    return { kind: "video", video, track: stream.getVideoTracks()[0], stop };
   } catch {
     stop();
     return { kind: "none" };
   }
 }
 
-function finderOf(
-  video: HTMLVideoElement,
-  track: MediaStreamTrack | undefined,
-  cameras: number,
-  stop: () => void,
-): Viewfinder {
+/** Draws what the camera sees into `place`, from now on. */
+export function showVideo({ video, track }: Video, place: HTMLElement, label: string): void {
+  video.setAttribute("aria-label", label);
+  const mirrored = track?.getSettings().facingMode !== "environment";
+  Object.assign(video.style, {
+    display: "block",
+    width: "100%",
+    // The shape of the picture, also after the phone turns, up to the place's.
+    maxHeight: "inherit",
+    objectFit: "contain",
+    // As in a mirror. A photo is as others see the person.
+    transform: mirrored ? "scaleX(-1)" : "",
+  });
+  place.append(video);
+  // Moving it in the page paused it.
+  void video.play().catch(() => undefined);
+}
+
+function finderOf(shot: Video, cameras: number): Viewfinder {
+  const { video, track, stop } = shot;
   // A computer's camera names no way it looks, and has no other side.
   const looks = track?.getSettings().facingMode;
   return {
-    show: (place, label) => {
-      video.setAttribute("aria-label", label);
-      const mirrored = looks !== "environment";
-      Object.assign(video.style, {
-        display: "block",
-        width: "100%",
-        // The shape of the picture, also after the phone turns, up to the place's.
-        maxHeight: "inherit",
-        objectFit: "contain",
-        // As in a mirror. The photo is as others see the person.
-        transform: mirrored ? "scaleX(-1)" : "",
-      });
-      place.append(video);
-      // Moving it in the page paused it.
-      void video.play().catch(() => undefined);
-    },
+    show: (place, label) => showVideo(shot, place, label),
     shoot: async () => {
       const canvas = document.createElement("canvas");
       canvas.width = video.videoWidth;
@@ -104,10 +131,6 @@ function finderOf(
     },
     other: cameras < 2 || looks === undefined ? null : looks === "user" ? "environment" : "user",
     onEnd: (listener) => track?.addEventListener("ended", listener, { once: true }),
-    stop: () => {
-      stop();
-      video.srcObject = null;
-      video.remove();
-    },
+    stop,
   };
 }

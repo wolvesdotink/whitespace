@@ -13,6 +13,7 @@ import {
   type ProjectProblemCode,
 } from "@whitespace/api-client";
 import type {
+  NotApproved,
   NotOpened,
   NotOwn,
   OpenerEnds,
@@ -455,6 +456,18 @@ export type PasskeyFault =
   | "too_new"
   | "full";
 
+/**
+ * Why nobody was signed in with the help of another device: the results of
+ * `signInByApproval` and `approveDevice` by their names, and for a code of the
+ * same side, whether both devices are new or both are signed in.
+ */
+export type ApprovalFault =
+  | Exclude<NotApproved["step"], "stopped" | "code" | "read">
+  | "not_a_code"
+  | "newer"
+  | "both_new"
+  | "both_signed_in";
+
 export type Problem =
   /** No answer: offline, a dropped connection or a timeout. */
   | { readonly kind: "unreachable" }
@@ -515,6 +528,8 @@ export type Problem =
   /** Newer words replaced these ones, at `at` in seconds since the Unix epoch. */
   | { readonly kind: "phrase_replaced"; readonly at: number }
   | { readonly kind: "passkey"; readonly why: PasskeyFault }
+  /** Why a device let no other one in, or was not let in itself. */
+  | { readonly kind: "approval"; readonly why: ApprovalFault }
   /** The hub deleted the account. */
   | { readonly kind: "account_deleted" }
   /**
@@ -1169,6 +1184,23 @@ export function problemOfOpeners(error: ApiError): Problem {
   return problemOf(error, "signed");
 }
 
+/** Why nobody was signed in from `side`, or `null` if the person left. */
+export function problemOfApproval(result: NotApproved, side: "new" | "signed_in"): Problem | null {
+  switch (result.step) {
+    case "stopped":
+      return null;
+    case "read":
+      return problemOf(result.error);
+    case "code":
+      return {
+        kind: "approval",
+        why: result.fault === "same_side" ? `both_${side}` : result.fault,
+      };
+    default:
+      return { kind: "approval", why: result.step };
+  }
+}
+
 /** Why the words or a passkey do not open the account of this device for an act. Nothing was done. */
 export function problemOfOwnKey(
   result: NotOwn | OpenerEnds | Exclude<OpenRootKeyResult, { readonly ok: true }>,
@@ -1288,6 +1320,8 @@ export function messageOf(problem: Problem): {
       return { id: `signIn.error.${problem.why}` };
     case "passkey":
       return { id: `passkey.error.${problem.why}` };
+    case "approval":
+      return { id: `approval.error.${problem.why}` };
     case "account_deleted":
       return { id: "problem.accountDeleted" };
     case "account_closed":

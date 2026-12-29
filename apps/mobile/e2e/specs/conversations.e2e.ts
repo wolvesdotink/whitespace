@@ -14,6 +14,7 @@ import {
   openAccountPage,
   openApp,
   openProfile,
+  openWords,
   type Profile,
   secondAccount,
   signedInAccount,
@@ -207,7 +208,7 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
     .poll(async () => (await stored(tab)).keys.filter((key) => key.includes("messages/rows")))
     .toEqual([]);
 
-  await tab.getByRole("link", { name: text("welcome.signIn") }).click();
+  await openWords(tab);
   await tab.getByTestId("phrase").fill(phrase);
   await tab.getByRole("button", { name: text("signIn.submit") }).click();
   await openProfile(tab);

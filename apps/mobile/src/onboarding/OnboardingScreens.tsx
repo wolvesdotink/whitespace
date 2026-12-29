@@ -146,10 +146,10 @@ export function Welcome({
    */
   onCreate: (terms?: LegalText, invitation?: string) => void;
   /**
-   * Signs in with a passkey. Without it, the button leads to the 24 words. A
-   * browser opens its sheet only in the press itself. On a phone the page of
-   * the sign-in opens first and then asks: Android draws no other page while
-   * its question is open, and this one has nothing for who has no passkey.
+   * Signs in with a passkey, where this device can use one. A browser opens its
+   * sheet only in the press itself. On a phone the page of the sign-in opens
+   * first and then asks: Android draws no other page while its question is
+   * open, and this one has nothing for who has no passkey.
    */
   onSignIn?: () => void;
 }) {
@@ -157,11 +157,9 @@ export function Welcome({
   const linkTo = useLinkTo();
   const inPress = Platform.OS === "web";
   const signIn = linkTo(
-    onSignIn === undefined
-      ? "/sign-in-with-phrase"
-      : inPress
-        ? "/sign-in"
-        : { pathname: "/sign-in", params: { pressed: "1" } },
+    onSignIn === undefined || inPress
+      ? "/sign-in"
+      : { pathname: "/sign-in", params: { pressed: "1" } },
   );
   const pageNeedsAccount = useContext(PageNeedsAccount);
   const { state: terms, retry } = useLegalText("terms");

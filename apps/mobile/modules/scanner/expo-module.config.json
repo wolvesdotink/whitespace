@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["ScannerModule"] },
+  "android": { "modules": ["ink.wolves.whitespace.scanner.ScannerModule"] }
+}

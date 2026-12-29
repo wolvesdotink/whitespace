@@ -238,7 +238,7 @@ it("shows the words to somebody who has no handle yet to name a passkey by, and 
   expect(screen).toHavePathname("/account");
 });
 
-it("speaks of the words alone where there are no passkeys, at the sign-up and at the sign-in", async () => {
+it("speaks of no passkey where there are none, at the sign-up and at the sign-in", async () => {
   const { device, hub } = newPlace();
   const first = await open({ device, hub });
   await createAccount(en);
@@ -251,11 +251,8 @@ it("speaks of the words alone where there are no passkeys, at the sign-up and at
 
   await open({ device: newDevice(), hub });
   await press("link", en["welcome.signIn"]);
-  expect(await screen.findByTestId("phrase")).toBeOnTheScreen();
-  // The address of the page for passkeys leads there too.
-  await act(async () => router.replace("/sign-in"));
-  expect(await screen.findByTestId("phrase")).toBeOnTheScreen();
-  expect(screen).toHavePathname("/sign-in-with-phrase");
+  expect(await screen.findByText(en["signIn.choose"])).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["passkey.signIn.use"] })).toBeNull();
 });
 
 describe("signing in", () => {

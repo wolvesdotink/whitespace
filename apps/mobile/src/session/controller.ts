@@ -54,6 +54,7 @@ import type {
   ShownStory,
   SignedComment,
   SignedStory,
+  SignInByApprovalResult,
   SignInResult,
   StoryWords,
   TermsRead,
@@ -73,6 +74,7 @@ import {
 } from "@whitespace/crypto/feed";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
 import type { PasskeyQuestion } from "@whitespace/crypto/passkey";
+import type { AddDeviceAsks, Codes, NewDeviceAsks } from "../approval/approval";
 import type { Area, Areas } from "../areas/areas";
 import {
   collaborationsApi,
@@ -149,6 +151,7 @@ import {
   type PageKind,
   type Problem,
   problemOf,
+  problemOfApproval,
   problemOfDeletion,
   problemOfExport,
   problemOfOpening,
@@ -1249,6 +1252,11 @@ export interface AccountApi extends BlocksApi {
    * time that this answers, and then for good.
    */
   blockDevice(device: string, from: KeyFrom): Promise<Outcome<number | null>>;
+  /**
+   * Lets a new device in from this one. Resolves why it did not, or `null`
+   * once the new device has the answer, or the person left the page.
+   */
+  approveDevice(asks: AddDeviceAsks): Promise<Problem | null>;
   readonly passkeys: PasskeyApi;
   /**
    * Opens the conversations of this device. The first call loads the
@@ -1559,6 +1567,8 @@ export class SessionController {
   /** The reads of a person without an account, the same object for the controller's lifetime. */
   #visitor: VisitorApi | undefined;
   #running = false;
+  /** The approval that began last. */
+  #approval: Promise<void> | undefined;
   /** Another tab wrote the record while an action ran here. */
   #stale = false;
   /** How the account left, as another tab said, until this tab acts, reads a record or shows it. */
@@ -1932,6 +1942,52 @@ export class SessionController {
       await forgetViewerState(env);
       await this.#afterCreation(env, crypto, result);
     });
+  }
+
+  /** Draws and reads the codes of an approval, once the client core is there. */
+  codes(): Codes | null {
+    return this.#crypto ?? null;
+  }
+
+  /**
+   * Signs in with the help of a device that is signed in. Resolves why nobody
+   * was, or `null` once the session has moved on or the person left the page.
+   * One that ends counts until its last request is through, so another one
+   * waits for it.
+   */
+  async signInByApproval({ onTrouble, ...asks }: NewDeviceAsks): Promise<Problem | null> {
+    let problem: Problem | null = null;
+    const before = this.#approval;
+    this.#approval = (async () => {
+      await before;
+      if (asks.signal.aborted) return;
+      await this.#action("none", async (env, crypto) => {
+        const { ended } = this.#state.status === "none" ? this.#state : {};
+        const rest = { status: "none", problem: null, ...(ended && { ended }) } as const;
+        this.#set({ ...rest, busy: true });
+        let result: SignInByApprovalResult;
+        try {
+          result = await env.core.signInByApproval(crypto, {
+            ...this.#options(env),
+            ...asks,
+            onTrouble: (error) => onTrouble(error && problemOf(error)),
+          });
+        } catch (error: unknown) {
+          problem = raceOrProblem(error);
+          await this.#settle({ resumePending: false });
+          return;
+        }
+        if (!result.ok) {
+          problem = problemOfApproval(result, "new");
+          return this.#set({ ...rest, busy: false });
+        }
+        // As in `create`: this call holds the record slot now.
+        await forgetViewerState(env);
+        await this.#afterCreation(env, crypto, result);
+      });
+    })();
+    await this.#approval;
+    return problem;
   }
 
   /**
@@ -2946,22 +3002,30 @@ export class SessionController {
       if (this.#othersPins !== undefined) return this.#othersPins;
       return this.#newOthersPins(env, crypto, hub, account, live, stored).catch(() => null);
     };
+    /** The root key that `from` opens and which passkey that was, or this device's own key for `null`. The caller disposes of it. */
+    const openKey = async (
+      from: KeyFrom | null,
+    ): Promise<Outcome<{ readonly rootKey: RootKey | null; readonly opener: string | null }>> => {
+      if (from === null) {
+        const rootKey = await env.core.loadRootKey(crypto, env.store);
+        return { ok: true, value: { rootKey, opener: null } };
+      }
+      const opened = await env.core.openRootKeyFrom(crypto, this.#options(env), from);
+      if (opened.ok) return { ok: true, value: opened };
+      if (opened.step === "not_signed_in") throw new Error("no session");
+      return { ok: false, problem: problemOfOwnKey(opened) };
+    };
     /** `AccountApi.withRootKey`, and `use` learns which passkey `from` was. */
     const withRootKey = async <T>(
       from: KeyFrom | null,
       use: (rootKey: RootKey | null, opener: string | null) => Promise<T>,
     ): Promise<Outcome<T>> => {
       let rootKey: RootKey | null = null;
-      let opener: string | null = null;
       try {
-        if (from === null) rootKey = await env.core.loadRootKey(crypto, env.store);
-        else {
-          const opened = await env.core.openRootKeyFrom(crypto, this.#options(env), from);
-          if (opened.ok) ({ rootKey, opener } = opened);
-          else if (opened.step === "not_signed_in") throw new Error("no session");
-          else return { ok: false, problem: problemOfOwnKey(opened) };
-        }
-        return { ok: true, value: await use(rootKey, opener) };
+        const opened = await openKey(from);
+        if (!opened.ok) return opened;
+        rootKey = opened.value.rootKey;
+        return { ok: true, value: await use(rootKey, opened.value.opener) };
       } catch (error: unknown) {
         return { ok: false, problem: problemOfThrown(error) };
       } finally {
@@ -4659,6 +4723,30 @@ export class SessionController {
             ? problemOf(blocked.error, "signed")
             : { kind: "unexpected" };
         return { ok: false, problem };
+      },
+      approveDevice: async ({ askKey, onTrouble, ...asks }) => {
+        if (!live() || !(await stored())) return { kind: "unexpected" };
+        const openRootKey = async () => {
+          for (let problem: Problem | null = null; ; ) {
+            const key = await askKey(problem);
+            if (key === null) return null;
+            const opened = await spending(key.from, () => openKey(key.from));
+            if (opened.ok && opened.value.rootKey !== null) return opened.value.rootKey;
+            problem = opened.ok ? { kind: "unexpected" } : opened.problem;
+          }
+        };
+        try {
+          const result = await env.core.approveDevice(crypto, {
+            ...this.#options(env),
+            ...asks,
+            account: env.core.fromHex(account),
+            openRootKey,
+            onTrouble: (error) => onTrouble(error && problemOf(error)),
+          });
+          return result.ok ? null : problemOfApproval(result, "signed_in");
+        } catch (error: unknown) {
+          return problemOfThrown(error);
+        }
       },
       passkeys: {
         offered: env.passkeys !== undefined,

@@ -1,4 +1,4 @@
-import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect } from "react";
 import { Platform } from "react-native";
 import { SignInPasskey } from "../onboarding/SignInPasskey";
@@ -26,13 +26,12 @@ export default function SignInScreen() {
   }, [asks, actions, router]);
   const isAsked = useIsAsked(actions.passkeyQuestion());
   if (state.status !== "none") return null;
-  if (!actions.hasPasskeys()) return <Redirect href="/sign-in-with-phrase" />;
   return (
     <SignInPasskey
       busy={state.busy}
       isAsked={isAsked}
       problem={state.passkey?.problem ?? null}
-      onUse={() => void signInWithPasskey(actions)}
+      {...(actions.hasPasskeys() && { onUse: () => void signInWithPasskey(actions) })}
       onBack={leave}
     />
   );

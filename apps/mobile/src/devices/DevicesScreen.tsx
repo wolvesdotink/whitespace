@@ -2,6 +2,7 @@ import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
+import { ADD_DEVICE_PATH } from "../approval/approval";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { VOICES_OFFERED } from "../members/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -41,6 +42,10 @@ export function DevicesScreen({ api }: { api: AccountApi }) {
       testID="devices"
       action={
         <>
+          <PillButton
+            label={intl.formatMessage({ id: "approval.addTitle" })}
+            {...linkTo(ADD_DEVICE_PATH)}
+          />
           <PillButton
             label={intl.formatMessage({ id: "replace.title" })}
             {...linkTo(REPLACE_PATH)}
