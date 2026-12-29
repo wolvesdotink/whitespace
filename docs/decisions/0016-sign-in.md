@@ -296,7 +296,7 @@ The settings can switch the way back off, with a touch, on a device that is not 
 | The hub | No root secret, no message. Can lie to a first contact | The same, thanks to the tag of section 2, and section 4 for accounts that allowed the way back. It can read the address of everybody who gave one. It keeps sealed copies, also those it should have deleted: a passkey that leaks later opens old backups with them | **Worse** |
 | A false build of the web app | Takes the words when somebody types them | Takes the root secret at the next touch, and people touch more often than they type 24 words. Without any touch, if the browser still holds the secret: before the passkey opened its copy once, or for an account without a passkey | **Worse** |
 
-Against the rows with a screen code, a shared account and a managed device, only an opener that is not on the phone helps: a security key or the key file as the only one. The settings say this in one sentence. The screen for the address asks for one that no school or employer manages.
+Against the rows with a screen code, a shared account and a managed device, only an opener that is not on the phone helps: a security key or the key file as the only one. The settings say this in one sentence, and a page leads there (step 17). The screen for the address asks for one that no school or employer manages.
 
 ## 7. The email address
 
@@ -386,13 +386,17 @@ Two authors: **C** for core and hub, **S** for the screens and native code. Each
 | 15 | S | Key file, as identity section 21.9 defines it: settings, sign-in and each question that blocks, deletes, adds or removes | 300 | 6 |
 | 15b | S | The key file on the page for a new root key, beside the passkey. Without it somebody whose only way in is a key file could never replace a stolen key | 50 | 15 |
 | 16 | C | Plan, crypto review, 0009, texts for law, stores and operation | texts | 12, 14, 15 |
-| 17 | S | "Important changes need a second passkey", see below. May come after the opening | | 15 |
+| 17 | S | The page "Keep your key off your phone", see below. Before the opening | 250 | 15b |
 
 Side by side: 1 with 2 and 3, 4 with 3, 10 and 7 with 5 to 6a, 11 with 8 and 9, 13 with 12. Nobody may sign up in public before step 12: until then, somebody without a passkey has an address that does not bring them back.
 
 **Why the switch and the exchange wait for step 12.** While the way back does not exist, a switch for it would promise something that is not there, and somebody who gave their last passkey away for an address would have no way in at all. For the exchange the device also has to take the root key back into its record, because the hub then has no opener that holds it. Rejected: to sign for the way back from step 8 on and to say so later. The statement would then allow something that the person never read about.
 
-**Step 17** answers the row with the screen code in section 6, for those who want it: a setting with which blocking a device, a new root key, another address and deleting the account need the touch of two openers, one of which is not on the phone. It needs a record of its own, since an owner who loses one of the two stands before the same wall as a thief.
+**Step 17** answers the row with the screen code in section 6, for those who want it: a page that leads to an account which nothing on the phone opens. It says first what that costs. Then it asks for two key files or security keys that the phone cannot get at, each of which has opened the account once, and last for a new root key that only these two open. Removing the passkey instead is not enough: somebody may have used it already, and a hub that lies could have kept its sealed copy. The person ticks which openers lie elsewhere, because neither the app nor the hub can know it. The tick is stored nowhere. The page never says that the phone is safe: whoever has it unlocked still reads and writes.
+
+Until step 9 the 24 words end with that new root key too, and the page says so. Whether the mailbox opens on the phone is a question of the page once step 12 exists: with it, a thief can begin the way back there. Until then the page says that nobody can bring the account back.
+
+This was a second passkey for important changes. The page was chosen on 29 December 2026, in the owner's place. "A second key for important changes", below, says why, and when it would be worth its price.
 
 ## What the owner decided
 
@@ -423,5 +427,10 @@ Open: **which mail provider?** One in the EU that takes SMTP and signs the contr
 - **A code from a mail signs in at once.** The mail provider, and everybody who gets into the mailbox, would have the account the same minute.
 - **An address for every account.** The hub would know something of everybody that names them, for a loss that few have.
 - **A delay of 14 days for a new address and for switching the way back off, with a mail that can undo it.** It was meant against a thief with the phone and its screen code. The hub sees the same picture in two cases: a device and a passkey on one side, the mailbox on the other. In one the owner has the mailbox and a thief the phone. In the other the owner has the phone and a thief the mailbox. A rule that lets the mailbox win helps the second thief as much as it stops the first, and lets them keep the owner from ever changing the address. The first thief loses nothing either, since they can replace the root key or delete the account at once. A mail tells of both changes, and undoes neither.
+- **A second key for important changes** (step 17 until 29 December 2026): blocking a device, a new root key, another address and deleting the account need two openers, one of them not on the phone. Whoever has one opener has the root key, so no signature shows whether there were two. That left these ways:
+  - The app asks for two touches. One changed line of code skips it.
+  - A second signing key, which another opener gives and the hub asks for. It needs a statement of its own, a door for the owner who lost that key, which has to take 14 days and is the thief's door too, and a rule for each act. So "at once" becomes "after 14 days" and no more. Adding devices and reading old messages stay open at once. The page takes both from the thief, with a tenth of the code. The second key would be worth it if people who use the page lose both keys, or if many want the passkey on the phone for signing in alone. It can come later without a change to what exists. **Type code 31 of the identity protocol stays free for it.**
+  - A delay that any other opener stops. A thief stops the owner's new root key with it as well.
+  - A root key in two halves. Signing in needs the root key too, so it would take both openers.
 - **Staff decide who gets an account back.** They cannot know it, and could be deceived or forced.
 - **Keeping the words as an option.** The owner decided against it, and two ways cost twice the screens and tests.

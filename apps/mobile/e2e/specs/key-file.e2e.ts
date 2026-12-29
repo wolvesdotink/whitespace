@@ -74,6 +74,15 @@ test("a key file signs in a browser that knows nothing, until another one remove
   await expect(listed).toContainText(download.suggestedFilename());
   await check(page, "key file on the list");
 
+  // The page for somebody whose phone has another reader. One file is not enough for it.
+  await page.getByRole("link", { name: text("away.title") }).click();
+  await page.getByRole("checkbox", { name: download.suggestedFilename() }).click();
+  await check(page, "key off the phone");
+  await choose(page, "away.tryFile", path);
+  await expect(page.getByRole("button", { name: text("away.tryFile") })).toBeHidden();
+  await expect(page.getByText(text("away.newNotYet"))).toBeVisible();
+  await openApp(page, "/passkeys");
+
   const signIn = async () => {
     const other = await (await newContext()).newPage();
     await openApp(other);
