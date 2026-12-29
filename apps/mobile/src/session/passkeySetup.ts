@@ -23,6 +23,7 @@ import type { Outcome } from "./controller";
 import { deviceName } from "./deviceName";
 import type { CryptoCore, OneTab } from "./environment-types";
 import {
+  isNamed,
   type Problem,
   problemOfOpeners,
   problemOfOwnKey,
@@ -58,16 +59,34 @@ export interface SetupState {
 type Settings = Parameters<CryptoCore["readOpeners"]>[1];
 
 /**
+ * `provePasskey`, or `changed` where another tab wrote the account record during
+ * the proof. This device keeps the root key then, and the person checks again:
+ * what the other tab did can have taken this way in off the account.
+ */
+async function prove(
+  { core, crypto, settings }: Pick<SetupParts, "core" | "crypto" | "settings">,
+  passkey: OpenedPasskey | OpenedKeyFile,
+) {
+  try {
+    return await core.provePasskey(crypto, { ...settings, passkey });
+  } catch (error: unknown) {
+    if (!isNamed(error, "AccountRecordChangedError")) throw error;
+    return { ok: false, step: "changed" } as const;
+  }
+}
+
+/**
  * Lets `file` open the hub's copy of the root key, and then takes the root key
  * off this device. After anything else than a yes the device keeps it.
  */
 export async function proveKeyFile(
-  { core, crypto, settings }: Pick<SetupParts, "core" | "crypto" | "settings">,
+  parts: Pick<SetupParts, "core" | "crypto" | "settings">,
   file: OpenedKeyFile,
 ): Promise<Outcome<null>> {
-  const proven = await core.provePasskey(crypto, { ...settings, passkey: file });
+  const proven = await prove(parts, file);
   // Without a root key here, another tab saw something open the account first.
   if (proven.ok || proven.step === "no_root_key") return { ok: true, value: null };
+  if (proven.step === "changed") return { ok: false, problem: problemOfCheck(proven) };
   return { ok: false, problem: problemWith(file, problemOfOwnKey(proven)) };
 }
 
@@ -367,8 +386,8 @@ export class PasskeySetup {
   }
 
   async #prove(used: OpenedPasskey): Promise<SetupState> {
-    const { core, crypto, settings } = this.#parts;
-    const proven = await core.provePasskey(crypto, { ...settings, passkey: used });
+    const { core } = this.#parts;
+    const proven = await prove(this.#parts, used);
     if (proven.ok) return this.#at("kept");
     // The hub confirmed it a moment ago, so it is the answer that is wrong and
     // not the passkey. Nobody makes another one over it.
@@ -404,7 +423,7 @@ const isBehind = (error: ApiError) => error.kind === "problem" && error.is("brok
 
 /** What kept the crypto package from the next step, on a device that is signed in. */
 type Failure = Exclude<
-  Awaited<ReturnType<CryptoCore["provePasskey" | "signPasskey" | "readOpeners"]>>,
+  Awaited<ReturnType<typeof prove | CryptoCore["signPasskey" | "readOpeners"]>>,
   { readonly ok: true }
 >;
 
@@ -418,6 +437,8 @@ function problemOfCheck(result: Failure): Problem {
       return { kind: "passkey", why: "not_opening" };
     case "other_account":
       return { kind: "passkey", why: "other_account" };
+    case "changed":
+      return { kind: "passkey", why: "other_tab" };
     case "no_root_key":
     case "not_signed_in":
       return { kind: "unexpected" };

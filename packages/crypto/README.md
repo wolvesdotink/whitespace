@@ -63,7 +63,7 @@ await forgetRootKey(crypto, store, record);
 
 ### Creating an account safely
 
-The hub can create the account even when its answer never arrives: a timeout, a dropped connection or an unreadable body can all come after the commit. The keys of a new account exist only on this device. Before the creation request is sent, the account helpers store both keys together under `account`. Once the record exists, only the app's own call to `discardPendingAccount` or `discardDamagedAccountRecord` removes it, but for the cases under "Where the root key is" and "Signing in with the recovery phrase".
+The hub can create the account even when its answer never arrives: a timeout, a dropped connection or an unreadable body can all come after the commit. The keys of a new account exist only on this device. Before the creation request is sent, the account helpers store both keys together under `account`. Once the record exists, only the app's own call to `discardPendingAccount` or `discardDamagedAccountRecord` removes it, but for the cases under "Where the root key is" and "Signing in with the recovery phrase". After `signInAgain`, `discardPendingAccount` puts the `signed_out` record back instead.
 
 1. `createAccount` reserves an account, then makes the device key, the certificate and the enrolment body.
 2. It creates the account record in the `pending` state with no recorded attempts, with `replace("account", null, record)`. If another call claims the slot first, `createAccount` throws `StoreOccupiedError` before sending an enrolment request. If saving the record rejects, no enrolment request has been sent. A store that wrote the record before reporting failure leaves it available for `resumeAccount`.
@@ -82,7 +82,7 @@ The helpers that change a record take the `AccountRecord` the app read. `finaliz
 
 Discarding a version with zero attempts prevents any helper from sending its enrolment. With a recorded attempt, a sender may still invoke the transport after discard, or its request may already have reached the hub. A call whose result processing observes the missing or replaced record throws `AccountRecordChangedError` without writing an acknowledgement. Concurrent resumes can both succeed if they obtain send permission and observe a compatible record while processing their responses.
 
-A write must leave enough revision increments through `2^32 - 1` for the remaining transitions. That is three after an attempt on a pending record that holds the root key (acknowledge, finalize, and sign out or forget the root key), two after acknowledgement and one after finalization, one less in each state without the root key, and one more while a root key change is stored. A write that would break this throws a `RangeError`, and an attempt write throws it before sending.
+A write must leave enough revision increments through `2^32 - 1` for the remaining transitions. That is three after an attempt on a pending record that holds the root key (acknowledge, finalize, and sign out or forget the root key), two after acknowledgement and one after finalization, one less in each state without the root key, and one more while a root key change or a list without the last opener is stored. A write that would break this throws a `RangeError`, and an attempt write throws it before sending.
 
 The device key and the root key, or its public half, share one record. The record ends in a CRC-32 checksum of its bytes, which finds accidental damage such as a changed seed byte. Helpers that parse stored bytes check the structure and checksum, and `createAccount` treats any occupied slot as occupied without parsing it. `loadRootKey` and `loadRootPublicKey` read any record that is not pending, and `loadSession` checks the keys only of a finalized record. `resumeAccount` and a finalization that advances a pending or acknowledged record also reconstruct the enrolment body from the verified certificate. `finalizeAccount` returns an already finalized record only after the same check of the keys. All three check the public half of the root key, restore the session and compare its account, and leave the root key closed. Only `loadRootKey` opens it, and compares it with the public half. A session restoration for another hub fails with `wrong_hub`.
 
@@ -96,15 +96,30 @@ No helper deletes a damaged record on its own. A record that does not read still
 
 `AccountRecord.rootKey` says it (identity protocol section 6.2):
 
-- `held`: in the record of the device that created the account, until the app calls `forgetRootKey`. `loadRootKey` returns it.
+- `held`: in the record of the device that created the account, until the app calls `forgetRootKey`, and in that of the device that took the last opener off. `loadRootKey` returns it.
 - `phrase_only`: only in the person's phrase. The record holds the public half. A device that signed in with the phrase starts here, and `forgetRootKey` leads here.
 
 `loadRootPublicKey` works in both, and is what pins the own account in a viewer. To delete the account or block a device in `phrase_only`, the app asks for the phrase and calls `openRootKey`, which refuses a phrase of another account.
 
 - `forgetRootKey` refuses a `pending` record. A creation can be discarded and made again with another root key, and a phrase kept for the first one would open nothing.
 - A sign-out removes a `phrase_only` record, so the next `signInWithPhrase` finds a free slot. Rejected: a `signed_out` record without keys, which holds nothing and stands in the way.
-- A sign-out of a `held` record keeps the root key in a `signed_out` record, because it can be the only copy. It still occupies the slot: the app lets the person confirm the phrase, and `forgetRootKey` then removes the record. Rejected: removing it with the device key, which would lose the account of a person who never saw the phrase.
+- A sign-out of a `held` record keeps the root key in a `signed_out` record, because it can be the only copy. It still occupies the slot: the app lets the person confirm the phrase, and `forgetRootKey` then removes the record, or it calls `signInAgain`. Rejected: removing it with the device key, which would lose the account of a person who never saw the phrase.
 - A record of an earlier format version reads as damaged. Nothing is deployed, so no record needs converting. Rejected: reading both formats, code that no stored record would use.
+
+### Signing in again with the kept root key
+
+`signInAgain` enrols a new device with the root key of a `signed_out` record, for an account that nothing else opens. It first checks that the hub's directory states this root key. Then one compare-and-write puts a `pending` record with the root key, a new device key and the enrolment body in the place of the `signed_out` one, and only then the request goes out. `resumeAccount` and `finalizeAccount` go on from there, with the same body and device key.
+
+| What ends it | The store holds afterwards |
+|---|---|
+| The hub states another root key, or gives no statement (`replaced`, `recovered`, `unverified`, `lookup`) | The `signed_out` record as it was |
+| No answer, or a refusal that is not one of the next two | The `pending` record, for `resumeAccount` |
+| `account_deleted` (`deleted`) | A `signed_out` record with the root key |
+| The hub refuses the certificate, and its signed statement names another root key (`outcome: "ended"`, with `why`) | A `signed_out` record with the root key |
+| `discardPendingAccount` | A `signed_out` record with the root key |
+
+- No answer of the hub deletes the root key, only `forgetRootKey` does. Rejected: deleting it at `account_deleted`, as the sign-in with the phrase does. Nobody signed that answer, and here the key can be the only copy.
+- The `pending` record has a new id. A tab that still shows the signed-out device therefore ends nothing, and a second `signInAgain` throws `AccountRecordChangedError` before it sends anything. Rejected: the old id with the next revision, because `forgetRootKey` goes by the id alone.
 
 ### Signing in with the recovery phrase
 
@@ -275,9 +290,10 @@ The account helpers:
 | `resumeAccount(crypto, options)` | Sends the enrolment of a `pending` or `acknowledged` record again. `null` without such a record. |
 | `signInWithPhrase(crypto, options)` | Signs in to an existing account, see "Signing in with the recovery phrase". |
 | `finalizeAccount(crypto, store, hubRootKey, record)` | Checks the keys, marks a `pending` or `acknowledged` record `finalized` and drops the enrolment body. Returns the finalized record, including an already finalized record with the same ID, or `null` if the requested version is unavailable. |
-| `discardPendingAccount(store, record)` | Returns `true` if the supplied unfinalized version was deleted and `false` otherwise. |
+| `signInAgain(crypto, options)` | Enrols a new device with the root key of the `signed_out` record (see "Signing in again with the kept root key"). `not_signed_out` if the store holds no such record. |
+| `discardPendingAccount(store, record)` | Returns `true` if the supplied unfinalized version was deleted, or went back to `signed_out` after `signInAgain`, and `false` otherwise. |
 | `markSignedOut(store, record)` | Ends a `finalized` record: removes a `phrase_only` one and returns `"removed"`, or takes the device key out of a `held` one and returns the `signed_out` record, also when it was signed out before. `null` if there is no such record. |
-| `forgetRootKey(crypto, store, record)` | Replaces the root key by its public half and returns the `phrase_only` record, also when it was gone before. Removes a `signed_out` record and returns `"removed"`. `null` for a `pending` record or if there is no such record. |
+| `forgetRootKey(crypto, store, record)` | Replaces the root key by its public half and returns the `phrase_only` record, also when it was gone before. Removes a `signed_out` record and returns `"removed"`. `null` for a `pending` record, while a list of `removeLastOpener` waits, or if there is no such record. |
 | `discardDamagedAccountRecord(crypto, store, hubRootKey, snapshot)` | Deletes the stored bytes `snapshot` if they fail the record checks. Returns whether it deleted. |
 | `readAccountRecord(store)` | Returns the record's ID, revision, attempts, state, `rootKey` and account, or `null` if the slot is empty. |
 | `loadRootKey(crypto, store)` | The root key while the record holds it, otherwise `null`, also for a `pending` record. |
@@ -813,9 +829,24 @@ An opener is a passkey or a key file that opens the account (identity protocol s
 | `requestPasskey` | Asks the other devices of the account to put a new passkey of this one on the list, for 7 days. Asking again takes the place of the last request, so after a lost answer do that |
 | `endPasskeyRequest` | Ends the request of a device: a no, or the device takes back its own. A new device gets `device_too_new` for that of another one |
 | `provePasskey` | Runs a whole sign-in with a used passkey, up to the enrolment, from what the hub answers now. If it ends at the root key of this device, and the hub confirms the list, the device forgets its root key |
+| `removeLastOpener` | Takes off the last opener that opens the account, for an account with another way back. The device stores the root key first, see below |
+| `resumeLastOpener` | Sends that list again, at a start of the app, if its answer never came |
 
 - The device that made the account keeps its root key until `provePasskey` succeeded. Each step before can fail or be cut off, and `readOpeners` says at the next start how far it got.
 - `closed` is the answer for a passkey whose account is there and does not have it, and `no_account` for one whose account is not there. Both follow from what the hub says, unsigned.
+
+**Taking the last opener off.** The person opens the root key with that opener, and `removeLastOpener` gets it. One write puts the root key and the signed list into the account record, and only then the list goes out.
+
+| The app ends | What opens the account |
+|---|---|
+| Before the write | The opener. Nothing was sent |
+| After it, or without an answer | The device. If the list did not arrive, the opener too. `resumeLastOpener` sends the same list |
+| After the hub took the list | The device |
+| After the hub refused it | The device and the opener. The person proves the opener again (`provePasskey`), or tries again |
+
+- While the list is in the record, `provePasskey` and `forgetRootKey` leave the root key, and `replaceRootKey` throws `AccountRecordChangedError`. `provePasskey` also leaves it if anything wrote the record since it began. Else another tab, which saw the opener on the hub's list a moment ago, could delete the root key while the list without the opener is on its way. Rejected: storing the root key alone, which leaves that gap.
+- The record holds either such a list or a root key change. A new root key drops the list, because the old one signed it.
+- The caller asks whether the account may be without an opener. These calls do not.
 
 The rest of this section is what these calls do, for an opener of another kind.
 
@@ -854,7 +885,7 @@ fresh.dispose();
 | The person | Call |
 |---|---|
 | adds a passkey | `keep` with all ids, `add` with the new entry |
-| removes one | `keep` without its id, `add: null` |
+| removes one | `keep` without its id, `add: null`. For the last one see "Taking the last opener off" |
 | replaces the root key | The same call on the **new** root key, with the list of the old one as `before`. `shares` then holds a copy for every opener in the new list. An `add` has to be made for the new root key |
 
 - Show the person every opener of `before` first, and sign only because they changed something. A hub can hand out an old list, so what they do not recognise is for them to see.
@@ -936,7 +967,7 @@ The record of a way back belongs to no account of the device, so a sign-in to an
 | gives the account its first passkey | Reads the openers. `passkeys.create`, `entry`, `signOpeners` with all ids and the new entry, `PUT /identity/openers`. Then a second touch with the new passkey, on the copy that the hub gives out now, and `PUT /identity/openers/opened`. Only after that the last other way in may go. Wipes |
 | signs in | Touch without `openShare`: `POST /identity/opener-lookups`, `GET /directory/accounts/{account}/root-key`, `signIn`. Then it certifies and enrols the device, `PUT /identity/openers/opened`. Wipes |
 | adds another passkey | Reads the openers and shows them all. `passkeys.create`, then a touch with one that is on the list, `entry`, `signOpeners` with all ids and the new entry, `PUT /identity/openers`. Wipes. In this order nothing holds the root key between two presses. No other way in goes, so the new one needs no second touch: the list shows that no device has seen it open the account |
-| removes an opener | Reads the openers and shows them all. Asks whether somebody else may have it: then they may hold the root key too, and only a new one helps. Otherwise a touch with one that stays, `signOpeners` without the id, `PUT /identity/openers`. The last one goes only with the 24 words. Wipes |
+| removes an opener | Reads the openers and shows them all. Asks whether somebody else may have it: then they may hold the root key too, and only a new one helps. Otherwise a touch with one that stays, `signOpeners` without the id, `PUT /identity/openers`. Wipes. The last one takes a touch with itself and `removeLastOpener`, see "Taking the last opener off", and only for an account with another way back |
 | wants a passkey on a device that was let in without one | `passkeys.create`, `entry`, `session.requestOpener`, `PUT /identity/opener-request`. It shows that another device has to agree within 7 days |
 | answers such a request | Reads the openers with their `requests`. `verifyOpenerRequest` with the standing of the device that asks, from the directory. Shows which device asks and the opener's name. Yes: touch, `signOpeners` with all ids and the entry, `PUT /identity/openers`, which ends the request. No: `DELETE /identity/opener-requests/{device}`. Wipes |
 | replaces the root key | Reads the openers and the devices. The person picks which of both stay. Touch, which gives the old root key. `old.backupKeys(account, earlier)`, `crypto.generateRootKey()`, then on the new one `signOpeners` with those that stay, `signBackupKey` with number 1 and, if the account has an address, `signRecoveryConsent` with the consent of the old one as `before`, the same address and the same `wayBack`, `keys.sealFor(new)`, and `old.change`. It stores the whole body, sends it as `POST /identity/accounts/{account}/root-key-changes`, and sends the same bytes again until the directory shows the change. Then it seals the backups anew, as in the next row. Wipes |

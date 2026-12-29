@@ -439,7 +439,8 @@ export type SignInFault = "no_account" | "other_root_key" | "unverified" | "dele
  * - `not_ticked`: a new key without words, and it is not one of those that stay.
  * - `not_chosen`: the same key once more, and it was not one of those that
  *   stayed at the first try.
- * - `other_tab`: another tab of this browser is at the passkey right now.
+ * - `other_tab`: another tab of this browser is at the passkey right now, or
+ *   changed the account record while the passkey was checked.
  * - `list_changed`, `in_use`, `too_new`, `full`: the hub took no list with it,
  *   see `problemOfOpeners`.
  */
@@ -1207,6 +1208,14 @@ export const problemOfPasskey = ({ reason }: PasskeyFailure): Problem => ({
 /** Why a passkey signed nobody in. */
 export function problemOfOpening(result: NotOpened): Problem {
   return result.step === "read" ? problemOf(result.error) : { kind: "passkey", why: result.step };
+}
+
+export const isOtherTab = (problem: Problem): boolean =>
+  problem.kind === "passkey" && problem.why === "other_tab";
+
+/** Whether `error` is the one of the crypto package with this name. */
+export function isNamed(error: unknown, name: string): boolean {
+  return error instanceof Error && error.name === name;
 }
 
 /** `problem` of what `from` was to open, which speaks of a key file if it was one. */

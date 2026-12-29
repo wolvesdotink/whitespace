@@ -159,6 +159,8 @@ import { NO_PASSKEYS, PasskeySetup, proveKeyFile } from "./passkeySetup";
 import {
   collaborationRefusal,
   isCommentTextCode,
+  isNamed,
+  isOtherTab,
   isPostTextCode,
   mayBeDeleted,
   type PageKind,
@@ -5000,10 +5002,10 @@ export class SessionController {
             const settings = this.#options(env);
             const proven = await proveKeyFile({ core: env.core, crypto, settings }, file);
             if (proven.ok) this.passkeyDone("kept");
+            // Another tab changed the record meanwhile: the screen follows.
+            else if (isOtherTab(proven.problem)) this.#heard();
             return proven;
           } catch (error: unknown) {
-            // Another tab can have changed the record meanwhile: the screen follows.
-            this.#heard();
             return { ok: false, problem: problemOfThrown(error) };
           }
         },
@@ -6171,10 +6173,6 @@ function isEnrolment(input: string): boolean {
   } catch {
     return false;
   }
-}
-
-function isNamed(error: unknown, name: string): boolean {
-  return error instanceof Error && error.name === name;
 }
 
 /** The blocks of the account that signs for `hub`, or of `organisation`. */
