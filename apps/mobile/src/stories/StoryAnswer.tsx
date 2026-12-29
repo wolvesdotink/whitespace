@@ -5,7 +5,7 @@ import { View } from "react-native";
 import { type FocusTarget, focus } from "../components/focus";
 import { MessageField } from "../messages/MessageField";
 import { conversationHref } from "../messages/routes";
-import type { StoryAnswer as Answer } from "../messages/store";
+import { type StoryAnswer as Answer, answerTo } from "../messages/store";
 import { OpeningState, useConversations } from "../messages/useConversations";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { useStateOf } from "../people/FollowControl";
@@ -88,7 +88,7 @@ export function StoryAnswer({
         <MessageField
           ref={field}
           label={intl.formatMessage({ id: "stories.answerLabel" }, { name })}
-          draft={story}
+          draft={answerTo(story)}
           store={store}
           ready={phase === "ready"}
           send={async (text) => {
@@ -109,7 +109,7 @@ export function StoryAnswer({
               disabled={busy}
               onPress={() => {
                 // Nobody can open an ended story again, and its words with it.
-                if (ended) store.write(story, "");
+                if (ended) store.write(answerTo(story), "");
                 onClose();
               }}
             />

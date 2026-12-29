@@ -99,7 +99,7 @@ export function MessageWriter({
         ready={chosen?.kind !== "making"}
         mayBeEmpty={photo !== null}
         send={(text) =>
-          photo === null ? store.send(open, text) : store.sendPhoto(open, place, text)
+          photo === null ? store.send(open, place, text) : store.sendPhoto(open, place, text)
         }
         beside={(busy) =>
           kit !== undefined && (

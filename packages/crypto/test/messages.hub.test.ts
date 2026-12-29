@@ -33,6 +33,7 @@ import {
   type ViewerState,
   type WhitespaceCrypto,
 } from "../src/index.ts";
+import { HEAD } from "../src/messageStore.ts";
 import { type Account, addDevice, clientOf, newAccount, withSecondDevice } from "./accounts.ts";
 import { startHub, stopAllHubs, type TestHub, withHandlers } from "./hub.ts";
 import { png } from "./png.ts";
@@ -512,6 +513,66 @@ test("no lost request, lost answer or stop at a write loses or doubles a message
   // Five kinds of request, but Bob creates no group, each lost twice.
   expect(losses).toBeGreaterThanOrEqual(14);
   expect(stops).toBeGreaterThan(10);
+});
+
+test("a stop while a message is written down leaves it unsent or sent, and never both", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const bob = new Device(await newAccount(crypto, hub));
+  const store = new SharedStore();
+  alice.store = store;
+  await bob.sync();
+  const id = await alice.start(bob.session.accountText);
+  const words = { name: "bob", onWritten: () => {} };
+  const began = () => new Map([["bob", "Hello."]]);
+  const after = async () => {
+    alice.stop();
+    return [Object.keys(await (await alice.messages()).unsent()), await alice.shown(id)];
+  };
+  const stop = async () => {
+    throw new Error("stopped");
+  };
+  await (await alice.messages()).keepUnsent(began);
+  store.meanwhile = stop;
+  await expect((await alice.messages()).send(id, "Hello.", null, words)).rejects.toThrow("stopped");
+  expect(await after()).toEqual([["bob"], []]);
+
+  // What another tab keeps meanwhile stays.
+  const tab = await alice.tab();
+  store.meanwhile = () => tab.keepUnsent(() => new Map([["ada", "Hi."]]));
+  await (await alice.messages()).send(id, "Hello.", null, words);
+  expect(await after()).toEqual([["ada"], ["waiting: Hello."]]);
+});
+
+test("unsent words that do not open keep no message from going, and leave the store", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const bob = new Device(await newAccount(crypto, hub));
+  const { store } = alice;
+  await bob.sync();
+  const id = await alice.start(bob.session.accountText);
+  const messages = await alice.messages();
+  const device = Buffer.from(alice.session.deviceKeyId).toString("hex");
+  const write = jest.spyOn(store, "write");
+  await messages.keepUnsent(() => new Map([["bob", "Hello."]]));
+  const row = [...(write.mock.calls[0]?.[2].keys() ?? [])].find((name) => name !== HEAD) ?? "";
+  const stored = async () => (await store.read(device, [row]))[0];
+  const words = { name: "bob", onWritten: () => {} };
+  const noSeal = async () => {
+    const [head = null] = await store.read(device, [HEAD]);
+    await store.write(device, head, new Map([[row, new Uint8Array(64)]]));
+  };
+  // Another version of the app sealed something else.
+  const noText = () => messages.keepUnsent(() => new Map([["bob", JSON.parse("5")]]));
+  for (const damage of [noSeal, noText]) {
+    await damage();
+    expect(await stored()).not.toBeNull();
+    expect(await messages.unsent()).toEqual({});
+    expect(await messages.send(id, "Hello.", null, words)).not.toBeNull();
+    expect(await stored()).toBeNull();
+    await damage();
+    await messages.keepUnsent(() => new Map());
+    expect(await stored()).toBeNull();
+  }
+  expect(await alice.shown(id)).toEqual(["waiting: Hello.", "waiting: Hello."]);
 });
 
 test("a device that comes later is added, and one that is signed out is removed", async () => {

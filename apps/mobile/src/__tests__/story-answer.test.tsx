@@ -66,8 +66,11 @@ async function viewer(account = B, organisation: string | null = null) {
     ...noMessages,
     conversations: [open],
     start: async () => ({ ok: true, id: "1" }),
-    send: async (_, text, replyTo = null) =>
-      sent.push({ kind: "message", id: "1", account: OWN, at: NOW, text, replyTo, state: "sent" }),
+    send: async (_, text, replyTo = null, words) => {
+      words?.onWritten();
+      const made = { kind: "message", id: "1", account: OWN, at: NOW } as const;
+      return sent.push({ ...made, text, replyTo, state: "sent" });
+    },
     lines: async (_, from, to) => sent.slice(from - 1, to),
   };
   const organisations = {

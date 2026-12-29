@@ -1,6 +1,6 @@
 // What the store of conversations holds, without a hub.
 
-import { createApiClient } from "@whitespace/api-client";
+import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
   type ConversationState,
   loadCrypto,
@@ -16,10 +16,15 @@ import { loadFixture } from "./helpers.ts";
 const f = loadFixture();
 const idOf = (session: Session) => Buffer.from(session.deviceKeyId).toString("hex");
 
-async function opening(session: Session, store: MemoryMessageStore) {
+async function opening(session: Session, store: MemoryMessageStore, fetch?: FetchFunction) {
   const crypto = await loadCrypto();
   const viewer = crypto.createViewerState(f.hubRootKey);
-  const client = createApiClient({ baseUrl: "http://127.0.0.1:9" });
+  const client = createApiClient({
+    baseUrl: "http://127.0.0.1:9",
+    signer: session.signer(),
+    allowCleartextSigning: true,
+    ...(fetch !== undefined && { fetch }),
+  });
   return Messages.open({ crypto, client, session, viewer, store, clock: () => f.now });
 }
 
@@ -42,6 +47,37 @@ test("a tab of an ended session writes nothing any more and leaves the next one 
   const sealed = new Map([...rows].filter(([name]) => name !== HEAD));
   const open = await loadMessenger();
   expect(() => before.openMessenger(open, sealed, f.now)).toThrow("state_corrupt");
+});
+
+test("unsent words are kept sealed while a look for messages hangs, until the session ends", async () => {
+  const session = (await loadCrypto()).generateSession(f.account, f.hubRootKey);
+  const store = new MemoryMessageStore();
+  let isAsked = () => {};
+  const asked = new Promise<void>((resolve) => {
+    isAsked = resolve;
+  });
+  const messages = await opening(session, store, () => {
+    isAsked();
+    return new Promise(() => {});
+  });
+  void messages.sync();
+  await asked;
+  const write = jest.spyOn(store, "write");
+  await messages.keepUnsent(() => new Map(Object.entries({ ada: "I began", ben: "Dear Ben" })));
+  await messages.keepUnsent(() => new Map([["ben", ""]]));
+  expect(await (await opening(session, store)).unsent()).toEqual({
+    ada: { text: "I began", at: f.now },
+  });
+  const rows = write.mock.calls.flatMap(([, , changes]) => [...changes]);
+  expect(rows).toHaveLength(4);
+  for (const [name, bytes] of rows) {
+    expect(name + Buffer.from(bytes ?? []).toString("latin1")).not.toMatch(/ada|ben|began/i);
+  }
+
+  await store.erase();
+  const late = messages.keepUnsent(() => new Map([["ada", "A late word"]]));
+  await expect(late).rejects.toMatchObject({ code: "signed_out" });
+  expect((await store.load(idOf(session))).size).toBe(0);
 });
 
 test("an entry of the queue that this version cannot read is refused, not an error", async () => {

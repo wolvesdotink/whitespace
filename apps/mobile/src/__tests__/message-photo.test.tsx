@@ -52,8 +52,12 @@ async function open(
     ...noMessages,
     conversations: now(),
     lines: async (_, from, to) => lines.slice(from - 1, to),
-    send: async (_, text) => write({ text }),
-    sendPhoto: async (_, { bytes, mediaType }, caption) => {
+    send: async (_, text, _to, words) => {
+      words?.onWritten();
+      return write({ text });
+    },
+    sendPhoto: async (_, { bytes, mediaType }, caption, words) => {
+      words?.onWritten();
       written.push({ bytes, mediaType, caption });
       return write({ text: caption ?? "", photo: photo("own", []) });
     },

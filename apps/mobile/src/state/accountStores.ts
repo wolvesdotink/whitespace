@@ -446,6 +446,7 @@ export function endStores(api: AccountApi): void {
   for (const story of ended?.projectStories.all() ?? []) story.end();
   ended?.keeper.end();
   ended?.storyDraft.end();
+  ended?.conversations.stopKeeping();
   ended?.conversations.close();
   ended?.replacement.close();
   ended?.kept.end();
