@@ -6,6 +6,7 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use ws_core::{KeyRecords, RecordedRevocation};
 use ws_crypto::{ContentHash, SigningKey};
 use ws_protocol::identity::{
     DeviceState, RootKeyChangeFields, RootKeyRecovery, SignedRecoveryConsent,
@@ -18,6 +19,7 @@ use super::common::{
 };
 use super::emails::{MIRA, Post, notices_only, subjects, way_back};
 use super::recoveries::with_address;
+use crate::IdentityDirectory;
 use crate::hooks::Point;
 use crate::store::emails::DAY;
 
@@ -389,6 +391,68 @@ async fn a_last_step_that_does_not_fit_changes_nothing(pool: PgPool) {
     let done = post.finish(&account, &back.device, &good).await;
     done.assert_status(StatusCode::CREATED);
     assert_eq!(kept().await, (0, 1));
+}
+
+/// Whoever holds a device that another device blocked may be a thief, and the
+/// key directory goes on saying so after the way back ended every device.
+#[sqlx::test(migrations = false)]
+async fn a_block_that_waits_ends_its_device_and_not_the_last_step_that_comes_first(pool: PgPool) {
+    let (post, account) = with_address(pool.clone()).await;
+    let hub = &post.hub;
+    let back = Back::after_two_weeks(&post, &account).await;
+    let laptop = device_key();
+    hub.add_device(&account, &laptop).await;
+    let to_sign = post.to_sign(&account, &back.device).await;
+    let phone = key_id(&account.device);
+    let block = revocation(&account.root, account.id, phone, hub.now());
+    let asked = hub.send(hub.revocation_request(&account, &block, &laptop));
+    asked.await.assert_status(StatusCode::ACCEPTED);
+    let paused = hub.read_keys(&account, &laptop).await;
+    let paused = paused.assert_status(StatusCode::OK).clone();
+
+    // The device that finishes signs the same as without the block.
+    assert_eq!(post.to_sign(&account, &back.device).await, to_sign);
+    let code = post.last_step_code(&account, &back.device).await;
+    let good = back.body(&post, &account, &to_sign, &code);
+    let mut few = to_sign.clone();
+    few["devices"].as_array_mut().unwrap().pop();
+    for (member, value, refusal) in [
+        ("code", "1".to_owned(), "email_code_wrong"),
+        (
+            "recovery",
+            back.recovery(&post, &account, &few, |_| {}),
+            "devices_changed",
+        ),
+    ] {
+        let mut wrong = good.clone();
+        wrong[member] = value.into();
+        let refused = post.finish(&account, &back.device, &wrong).await;
+        assert_eq!(refused.body["code"], refusal);
+        let read = hub.read_keys(&account, &laptop).await;
+        assert_eq!(read.assert_status(StatusCode::OK), &paused);
+    }
+
+    hub.clock.advance(10);
+    let at = hub.now();
+    for status in [StatusCode::CREATED, StatusCode::OK] {
+        let done = post.finish(&account, &back.device, &good).await;
+        assert_eq!(done.assert_status(status), &json!({"recorded_at": at}));
+        hub.clock.advance(10);
+    }
+    let directory = IdentityDirectory::with_clock(hub.clock.clone());
+    let mut tx = pool.begin().await.unwrap();
+    let recovery = unb64(good["recovery"].as_str().unwrap());
+    for (device, envelope) in [(&account.device, block), (&laptop, recovery)] {
+        let key = key_id(device);
+        let recorded = directory.lock_recorded_devices(&mut tx, &[key]).await;
+        let recorded = recorded.unwrap().into_iter().next().unwrap().1;
+        let revoked_at = UnixTime::from_secs(at);
+        let expected = RecordedRevocation {
+            envelope,
+            revoked_at,
+        };
+        assert_eq!(recorded.revocation, Some(expected));
+    }
 }
 
 /// Somebody else enrolled the same device key meanwhile, and gives their account

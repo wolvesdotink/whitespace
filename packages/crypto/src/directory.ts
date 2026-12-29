@@ -117,6 +117,34 @@ function pinToRead(viewer: ViewerState, account: Uint8Array, answer: ServedRootK
   }
 }
 
+/**
+ * Whether the way back by mail is what ended the device key `keyId` (hex) of
+ * `account`, by `standing`, the hub's signed answer about that key. The answer
+ * holds, byte for byte, whatever ended the key first: a block or a sign-out
+ * from before the way back is there in its place (identity protocol, section
+ * 23.4). Throws a `CryptoError` for an answer that does not verify.
+ *
+ * `viewer` knows nothing of the account. It takes the root key from `served`,
+ * of which the caller checked that it follows the pin of this device.
+ */
+export function endedByWayBack(
+  crypto: WhitespaceCrypto,
+  viewer: ViewerState,
+  account: Uint8Array,
+  keyId: string,
+  served: ServedRootKey,
+  standing: Uint8Array,
+): boolean {
+  pinToRead(viewer, account, served);
+  const verified = viewer.keyStandings(account, [standing], "asked");
+  if (!deviceKeys(crypto, verified).has(keyId)) return false;
+  // Whatever else the account signed in the answer is older, so none of it holds the recovery.
+  const answer = toHex(standing);
+  return viewer
+    .rootKeyChanges(account)
+    .some((change) => change[5] === RECOVERY_TYPE && answer.includes(toHex(change)));
+}
+
 /** A root key that took the place of a lost one, and what the replacement says about when. */
 export interface Replacement {
   readonly rootKey: Uint8Array;

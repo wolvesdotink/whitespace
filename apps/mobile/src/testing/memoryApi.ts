@@ -1324,6 +1324,13 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       return { ok: true, value: state.profiles.get(account) ?? null };
     },
+    unsigned: {
+      account: null,
+      readProfileOf: async (account) => {
+        requests.push(`unsigned GET /profiles/by-account/${account}`);
+        return { ok: true, value: state.profiles.get(account) ?? null };
+      },
+    },
     readDeleted: async (account) => {
       requests.push(`GET /identity/accounts/${account}/deletion`);
       return { ok: true, value: state.deleted.has(account) };

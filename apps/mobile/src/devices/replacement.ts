@@ -303,8 +303,10 @@ export class ReplacementStore {
   /** Reads the replacements and shows them with `change`, once `beside` is read too. */
   async #read(change: Partial<Snapshot>, beside?: Promise<void>): Promise<void> {
     const [read] = await Promise.all([this.#api.readReplacements().catch(() => null), beside]);
-    // Without an answer the next look asks again.
-    this.#set({ ...change, ...(read?.ok && { seen: read.value }) });
+    // Without an answer the next look asks again. What the hub signed once about
+    // the end of this device stays true, so a later read without it takes nothing back.
+    const ended = this.#snapshot.seen?.endedByWayBack === true && { endedByWayBack: true as const };
+    this.#set({ ...change, ...(read?.ok && { seen: { ...read.value, ...ended } }) });
   }
 
   #set(change: Partial<Snapshot>): void {

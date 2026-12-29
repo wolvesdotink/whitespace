@@ -54,7 +54,8 @@
 //! [`write_due_revocations`] ran. [`key_state`] compares the two for a
 //! request, an enrolment and the key that asks for a revocation or a deletion.
 //! A revocation, a sign-out and a root key change first write down the due ones
-//! among the keys they lock, with [`write_due`].
+//! among the keys they lock, with [`write_due`]. The last step of the way back
+//! by mail ends every key, and writes down those that are not due yet too.
 //!
 //! Another module that takes content asks with [`lock_key_standing`] about
 //! the key that signed it, which need not be the one that signs the request.
@@ -117,8 +118,9 @@
 //! crosses the order of a device's end, Postgres ends one of the two. So it is
 //! with `voice_losses`: a root key change writes losses in two steps, for the
 //! revocations that were due and then for the keys it ends, each in the order of
-//! the organisations. Where the second step of one crosses another transaction's
-//! losses, Postgres ends one of the two.
+//! the organisations, and the last step of the way back by mail in three, with
+//! the revocations that were not due yet between the two. Where a later step of
+//! one crosses another transaction's losses, Postgres ends one of the two.
 //! Rows of `opener_requests` come after the clock and after those of `openers`.
 //! Whoever takes several holds the account's row, and the end of a device takes
 //! its one alone. The row of `earlier_backups` is one for each account, and
@@ -1600,16 +1602,39 @@ async fn write_due(
     keys: &[Vec<u8>],
     clock: UnixTime,
 ) -> Result<(), Failure> {
+    write_waiting(tx, account, keys, to_db(clock.as_secs())?, clock).await
+}
+
+/// Writes down the revocations of `keys` that wait, also those that are not due
+/// yet, as [`write_due`] does.
+async fn write_undue(
+    tx: &mut Transaction<'_, Postgres>,
+    account: &AccountId,
+    keys: &[Vec<u8>],
+    clock: UnixTime,
+) -> Result<(), Failure> {
+    write_waiting(tx, account, keys, i64::MAX, clock).await
+}
+
+/// Writes down the revocations of `keys` that are due at `last` or before.
+async fn write_waiting(
+    tx: &mut Transaction<'_, Postgres>,
+    account: &AccountId,
+    keys: &[Vec<u8>],
+    last: i64,
+    clock: UnixTime,
+) -> Result<(), Failure> {
     sharing::lock_shares(tx, keys).await?;
     let due: Vec<Vec<u8>> = sqlx::query_scalar(
         "INSERT INTO identity.revocations (key_id, kind, envelope, recorded_at)
          SELECT key_id, $3, envelope, $2 FROM identity.waiting_revocations
-         WHERE key_id = ANY($1) AND due_at <= $2
+         WHERE key_id = ANY($1) AND due_at <= $4
          RETURNING key_id",
     )
     .bind(keys)
     .bind(to_db(clock.as_secs())?)
     .bind(RevocationKind::DeviceRevocation.as_str())
+    .bind(last)
     .fetch_all(&mut **tx)
     .await?;
     end_keys(tx, account, &due, RevocationKind::DeviceRevocation, clock).await

@@ -59,13 +59,15 @@ export class WayBack {
 
   /**
    * Gives the account of `old` a new root key by mail, for a person who has
-   * neither that device nor `lost`. Answers the new device and `root`, and the date it signed.
+   * neither that device nor `lost`. `meanwhile` runs while the way back is
+   * open. Answers the new device and `root`, and the date it signed.
    */
   async comeBack(
     crypto: WhitespaceCrypto,
     hub: TestHub,
     old: Account,
     lost: RootKey,
+    meanwhile: () => Promise<void> = async () => {},
   ): Promise<{ readonly device: Account; readonly root: RootKey; readonly signedAt: UnixSeconds }> {
     const { account, accountText } = old.session;
     const path = { account: accountText };
@@ -89,6 +91,7 @@ export class WayBack {
     const code = await this.#code(address, 2);
     const begins = { address, code, device_key: toBase64Url(session.deviceKey) };
     done(await client.put("/identity/accounts/{account}/recovery", { path, body: begins }));
+    await meanwhile();
     const { to_sign } = done(await client.get("/identity/accounts/{account}/recovery", { path }));
     if (!to_sign) throw new Error("the way back is not open");
     done(await client.post("/identity/accounts/{account}/recovery/codes", { path }));

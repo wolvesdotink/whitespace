@@ -221,6 +221,11 @@ export function LineView({
           {line.picture !== undefined && (
             <LinePhoto api={api} picture={line.picture} front={front} />
           )}
+          {line.photo !== undefined && line.picture === undefined && (
+            <Text variant="caption" tone="muted">
+              {intl.formatMessage({ id: "messages.photo.notHere" })}
+            </Text>
+          )}
           {line.text !== "" && (
             // A screen reader reads the words of a photo as its name.
             <Text

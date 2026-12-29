@@ -2,15 +2,21 @@
 // until the hub says that nobody does any more, and any device can stop it.
 // And what a device from before says once somebody did take it over.
 
+import type { Conversation, MessageLine } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen } from "expo-router/testing-library";
 import { AppState } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
 import { DevicesScreen } from "../devices/DevicesScreen";
+import type { Replacements } from "../devices/devices";
 import { StoppedDevice } from "../devices/StoppedDevice";
 import type { Takeover } from "../devices/takeover";
-import { deferred, memoryApi, refused } from "../testing/memoryApi";
+import { NO_PUSH } from "../push/push";
+import type { AccountApi } from "../session/controller";
+import { inSentence } from "../testing/fixtures";
+import { deferred, memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
+import { noMessages } from "../testing/noMessages";
 import { renderScreens } from "../testing/screens";
 
 jest.mock("../messages/offered", () => ({ MESSAGES_OFFERED: true }));
@@ -19,6 +25,7 @@ const en = MESSAGES.en;
 /** January 15, 2027, 08:00 UTC. */
 const AT = 1_800_000_000;
 const DAY = 86_400;
+const ADA = "e".repeat(32);
 
 const from = (started_at: number): Takeover => ({
   started_at,
@@ -172,31 +179,65 @@ it("is all that shows while a device still asks the person to keep the key to th
   expect(screen.queryByTestId("push-offer")).toBeNull();
 });
 
+it("keeps that the way back itself ended the device, also after a look that does not say so", async () => {
+  const known = { kept: [], endedAt: null, recoveredAt: AT };
+  const memory = memoryApi({ devices: [own] });
+  const first = deferred<{ ok: true; value: Replacements }>();
+  memory.queue("readReplacements", first.promise, { ok: true, value: known });
+  await renderScreens(memory.api, routes(memory));
+  await toFront();
+  await act(async () => first.resolve({ ok: true, value: { ...known, endedByWayBack: true } }));
+  expect(onStopped).toHaveBeenLastCalledWith({ kind: "recovered", at: AT, reads: true });
+  const before = memory.requests.length;
+  await toFront();
+  expect(onStopped).toHaveBeenLastCalledWith({ kind: "recovered", at: AT, reads: true });
+  expect(memory.requests.slice(before)).toEqual([]);
+});
+
 it("tells a device from before the way back at its start, whatever the hub says of its key", async () => {
   const memory = memoryApi({
     devices: [own],
     replacements: { kept: [], endedAt: null, recoveredAt: AT },
   });
   memory.queue("readDevices", refused({ kind: "unreachable" }));
-  await renderScreens(memory.api, routes(memory));
-  expect(onStopped).toHaveBeenLastCalledWith({ kind: "recovered", at: AT });
+  const readPush: AccountApi["readPush"] = () => {
+    memory.requests.push("GET /notifications/push");
+    return memory.api.readPush();
+  };
+  const push: AccountApi["push"] = { ...NO_PUSH, permission: async () => "default" };
+  const api = { ...memory.api, push, readPush };
+  await renderScreens(api, routes({ ...memory, api }));
+  expect(onStopped).toHaveBeenLastCalledWith({ kind: "recovered", at: AT, reads: false });
+  expect(memory.requests).toContain("GET /notifications/push");
+  const before = memory.requests.length;
   await toFront();
-  expect(onStopped).toHaveBeenLastCalledWith({ kind: "recovered", at: AT });
+  expect(onStopped).toHaveBeenLastCalledWith({ kind: "recovered", at: AT, reads: false });
+  expect(memory.requests.slice(before)).toEqual([]);
 });
 
 describe("the page of a device from before a way back by mail", () => {
   const signOut = jest.fn();
   beforeEach(() => signOut.mockClear());
 
-  async function open(holdsMessages: () => Promise<boolean>) {
-    const api = { ...memoryApi().api, holdsMessages };
+  async function open(
+    holdsMessages: () => Promise<boolean>,
+    reads = false,
+    more: Partial<AccountApi> = {},
+  ) {
+    const ada = { ...profileOf(ADA, "ada", "Ada Example"), picture: `01${"4".repeat(64)}` };
+    const memory = memoryApi({ profiles: new Map([[ADA, ada]]) });
+    const api = { ...memory.api, holdsMessages, ...more };
     const state = {
       ...({ status: "signed_in", record: "r", account: "a", step: "done" } as const),
       ...{ api, storageKept: null, phraseDue: false, busy: null, problem: null },
     };
     await renderScreens(api, {
       index: () => (
-        <StoppedDevice stopped={{ kind: "recovered", at: AT }} state={state} signOut={signOut} />
+        <StoppedDevice
+          stopped={{ kind: "recovered", at: AT, reads }}
+          state={state}
+          signOut={signOut}
+        />
       ),
     });
     expect(
@@ -204,7 +245,66 @@ describe("the page of a device from before a way back by mail", () => {
     ).toBeOnTheScreen();
     expect(screen.getByText(en["stopped.recoveredHelp"])).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: en["replace.title"] })).toBeNull();
+    return memory;
   }
+
+  const read = () => screen.queryByRole("button", { name: en["stopped.readMessages"] });
+
+  it("shows its messages for reading alone, and signs nothing for it", async () => {
+    const common = { state: "open", at: AT, unread: true, group: null } as const;
+    const chat: Conversation = { ...common, id: "1".repeat(64), with: ADA, lines: 3 };
+    const said = { kind: "message", id: null, at: AT, replyTo: null } as const;
+    const photo = {
+      ...{ content_id: `01${"2".repeat(64)}`, key: "3".repeat(64), size: 9 },
+      ...{ media_type: "image/png", locations: ["https://photos.example/1"] },
+    };
+    const lines: MessageLine[] = [
+      { ...said, account: ADA, text: "See you on Monday.", state: "received" },
+      { ...said, account: ADA, text: "The garden.", state: "received", photo },
+      { ...said, account: OWN, text: "I am late.", state: "waiting" },
+    ];
+    const asks = jest.fn();
+    const messages = {
+      ...noMessages,
+      conversations: [chat],
+      lines: async (_: string, from: number, to: number) => lines.slice(from - 1, to),
+      sync: async () => asks("sync"),
+      seen: async () => asks("seen"),
+      uploadPhotos: async () => asks("uploadPhotos") ?? [],
+      openPhoto: async () => asks("openPhoto") ?? { ok: false, reason: "damaged" },
+      backup: { ...noMessages.backup, run: async () => asks("backup") },
+    };
+    const { requests } = await open(async () => true, true, {
+      openMessages: async () => messages,
+    });
+    const before = requests.length;
+    await press("stopped.readMessages");
+    expect(screen.getByText(en["messages.kept.only"])).toBeOnTheScreen();
+    const name = `Read: ${inSentence("Ada Example")}`;
+    await fireEvent.press(await screen.findByRole("button", { name }));
+    expect(await screen.findByText("See you on Monday.")).toBeOnTheScreen();
+    expect(screen.getByText(en["messages.photo.notHere"])).toBeOnTheScreen();
+    // What waited never goes out, and nothing can be written.
+    expect(screen.getByText(/Whitespace did not confirm this message/)).toBeOnTheScreen();
+    expect(screen.queryByTestId("message-text")).toBeNull();
+    await act(() => jest.advanceTimersByTimeAsync(10 * 60_000));
+    expect(asks).not.toHaveBeenCalled();
+    expect(requests.slice(before).filter((one) => !one.startsWith("unsigned GET "))).toEqual([]);
+
+    await press("common.back");
+    expect(screen.getByRole("button", { name })).toBeOnTheScreen();
+    await press("common.back");
+    expect(read()).toBeOnTheScreen();
+  });
+
+  it.each([
+    ["something else may have ended the device", async () => true, false],
+    ["it holds none", async () => false, true],
+    ["nobody knows whether it holds any", () => Promise.reject(new Error("gone")), true],
+  ])("offers no messages to read if %s", async (_, holds, reads) => {
+    await open(holds, reads);
+    expect(read()).toBeNull();
+  });
 
   it.each([
     ["it holds messages", async () => true],

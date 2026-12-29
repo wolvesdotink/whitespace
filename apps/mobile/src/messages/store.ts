@@ -266,7 +266,7 @@ export class ConversationStore {
   readonly backup: BackupStore;
   readonly #drafts = new Map<string, string>();
   readonly #api: Api;
-  readonly #namesOf: NamesOf;
+  #namesOf: NamesOf;
   readonly #after: DraftClock["after"];
   #snapshot: MessagesSnapshot = {
     phase: "loading",
@@ -292,6 +292,8 @@ export class ConversationStore {
   /** Drops the next look, if one waits. */
   #drop = () => {};
   #quick = QUICK_LOOKS;
+  /** See `rest`. */
+  #rests = false;
 
   constructor(api: Api, namesOf: NamesOf, after = platformClock.after) {
     this.#api = api;
@@ -405,6 +407,20 @@ export class ConversationStore {
     };
   }
 
+  /**
+   * From now on this only shows what the device holds: for a device that the
+   * hub takes nothing from any more. It asks the hub for nothing but the names
+   * that `namesOf` reads, and loads no photo. A page that is still open below
+   * makes it look no more and marks nothing as seen.
+   */
+  rest(namesOf: NamesOf): Promise<void> {
+    this.#rests = true;
+    this.#namesOf = namesOf;
+    this.close();
+    this.#set({ uploads: new Map() });
+    return this.look();
+  }
+
   /** The messages, once the first call loaded the messenger. The next call tries again if one fails. */
   async #open(): Promise<Messages> {
     this.#opening ??= this.#api.openMessages();
@@ -426,7 +442,7 @@ export class ConversationStore {
       // What this device holds shows before the hub answers. That it holds
       // nothing says nothing yet.
       if (messages.conversations.length > 0) this.#tell(this.#snapshot.problem);
-      const error = await messages.sync();
+      const error = this.#rests ? null : await messages.sync();
       if (messages.conversations !== conversations) this.#quick = QUICK_LOOKS;
       this.#tell(error === null ? null : problemOf(error, "signed"));
     } catch (error: unknown) {
@@ -434,12 +450,14 @@ export class ConversationStore {
       else this.#tell(problemOfThrown(error));
     }
     if (this.#messages !== null) {
-      void this.#upload(this.#messages);
-      void this.backup.run(this.#messages);
+      if (!this.#rests) {
+        void this.#upload(this.#messages);
+        void this.backup.run(this.#messages);
+      }
       await this.#names();
     }
     this.#drop();
-    if (this.#watchers.size === 0 || this.#messages === null) return;
+    if (this.#rests || this.#watchers.size === 0 || this.#messages === null) return;
     const quick = this.#quick > 0 && this.#snapshot.problem === null;
     this.#quick -= 1;
     this.#drop = this.#after(quick ? QUICK_MS : SLOW_MS, () => void this.look());
@@ -495,9 +513,15 @@ export class ConversationStore {
         const place = { conversation: id, number: from + n };
         const key = `${id}-${place.number}`;
         const shown =
-          line.kind === "message" && line.text !== null
-            ? { ...line, text: shownText(line.text), ...pictureOf(messages, line, loads) }
-            : line;
+          line.kind !== "message"
+            ? line
+            : {
+                ...line,
+                ...(line.text !== null && { text: shownText(line.text) }),
+                ...(line.text !== null && !this.#rests && pictureOf(messages, line, loads)),
+                // It never goes out.
+                ...(this.#rests && line.state === "waiting" && { state: "late" as const }),
+              };
         lines.push({ at, line: { ...shown, ...place, key } });
       }
       ends.set(id, at);
@@ -551,6 +575,7 @@ export class ConversationStore {
 
   /** The person saw every line on the page of `place` that the snapshot has. */
   async seen(place: string): Promise<void> {
+    if (this.#rests) return;
     const { conversations } = this.#snapshot;
     for (const one of conversations) {
       if (this.placeOf(one) === place && one.unread) await this.#ready().seen(one.id, one.lines);

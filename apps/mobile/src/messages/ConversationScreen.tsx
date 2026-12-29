@@ -53,7 +53,29 @@ const NEAR = 40;
  */
 export function useThread(api: AccountApi, place: string, account: string | null) {
   const page = useConversations(api, account);
-  const { store, front, phase, conversations } = page;
+  const { store, front } = page;
+  const { thread, scroll, toEnd, earlier } = useLines(page, place);
+  useEffect(() => {
+    if (front && thread !== null) store.seen(place).catch(() => {});
+  }, [store, place, front, thread]);
+  const last = thread?.lines.at(-1);
+  const wroteLast = last?.kind === "message" && last.account === api.account ? last.key : null;
+  // Before the view tells of the new line: who writes wants to see it, from wherever they read.
+  useLayoutEffect(() => {
+    if (wroteLast !== null) toEnd();
+  }, [wroteLast, toEnd]);
+  return { page, thread, scroll, earlier };
+}
+
+/** The newest lines of what stands on the page of `place`, and more of them after `earlier`. */
+export function useLines(
+  {
+    store,
+    phase,
+    conversations,
+  }: Pick<ReturnType<typeof useConversations>, "store" | "phase" | "conversations">,
+  place: string,
+) {
   const [most, setMost] = useState(LINES);
   const [thread, setThread] = useState<Thread | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another array of conversations has other lines.
@@ -69,47 +91,50 @@ export function useThread(api: AccountApi, place: string, account: string | null
       live = false;
     };
   }, [store, place, phase, most, conversations]);
-  useEffect(() => {
-    if (front && thread !== null) store.seen(place).catch(() => {});
-  }, [store, place, front, thread]);
   const { scroll, keep, toEnd } = useEnd();
-  const last = thread?.lines.at(-1);
-  const wroteLast = last?.kind === "message" && last.account === api.account ? last.key : null;
-  // Before the view tells of the new line: who writes wants to see it, from wherever they read.
-  useLayoutEffect(() => {
-    if (wroteLast !== null) toEnd();
-  }, [wroteLast, toEnd]);
   const earlier = () => {
     keep.current = true;
     setMost(most + LINES);
   };
-  return { page, thread, scroll, earlier };
+  return { thread, scroll, toEnd, earlier };
 }
 
+type LinesProps = {
+  api: AccountApi;
+  page: Pick<ReturnType<typeof useConversations>, "store" | "front" | "uploads">;
+  thread: Thread;
+  earlier: () => void;
+  among: Among;
+  stories: readonly Story[];
+};
+
 /** The lines, with a button for older ones if there are any, and the question about a backup. */
-export function ThreadLines({
+export function ThreadLines(props: LinesProps) {
+  const { api, page, thread } = props;
+  return (
+    <>
+      {/* Above the lines, or the newest one would leave the sight of who did not answer yet. */}
+      {(thread.open !== null || thread.lines.length > 0) && (
+        <BackupAsk api={api} store={page.store.backup} />
+      )}
+      <Lines {...props} />
+    </>
+  );
+}
+
+/** The lines, with a button for older ones if there are any. */
+export function Lines({
   api,
   page: { store, front, uploads },
   thread,
   earlier,
   among,
   stories,
-}: {
-  api: AccountApi;
-  page: ReturnType<typeof useConversations>;
-  thread: Thread;
-  earlier: () => void;
-  among: Among;
-  stories: readonly Story[];
-}) {
+}: LinesProps) {
   const intl = useIntl();
   const theme = useTheme();
   return (
     <>
-      {/* Above the lines, or the newest one would leave the sight of who did not answer yet. */}
-      {(thread.open !== null || thread.lines.length > 0) && (
-        <BackupAsk api={api} store={store.backup} />
-      )}
       {thread.earlier && (
         <PillButton label={intl.formatMessage({ id: "messages.earlier" })} onPress={earlier} />
       )}
