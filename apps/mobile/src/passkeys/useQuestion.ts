@@ -15,7 +15,8 @@ export function useIsAsked(question: PasskeyQuestion | undefined): boolean {
  * The question that one act of a page asks. It ends with `close`, and once
  * another page is in front, which leaves this one in its place below: a
  * question can stay open over the page that comes next, and its answer would
- * still do the act.
+ * still do the act. An act that asks only later, or not at all, runs in `ask`
+ * as a whole: what another act of the app asks is not this page's to close.
  */
 export function useQuestion(question: PasskeyQuestion | undefined) {
   // An act that was called off can end after the next one began.

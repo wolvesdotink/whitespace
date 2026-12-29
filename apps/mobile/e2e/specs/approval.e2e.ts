@@ -1,6 +1,7 @@
 // A browser that is signed in lets a new one in, against a real hub, with the
 // code of one before the camera of the other: Chromium plays a film of one
-// picture in place of a camera. Once each way round.
+// picture in place of a camera. Once each way round: with the words, and with
+// the key that the first browser still holds, which then also blocks the new one.
 
 import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +19,7 @@ import {
   newProfile,
   openApp,
   openProfile,
+  putPhraseOff,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
@@ -106,8 +108,10 @@ for (const byNew of [true, false]) {
     await openApp(page);
     await createAccount(page);
     await chooseProfile(page, profile);
-    const phrase = await confirmRecovery(page);
+    const phrase = byNew ? await confirmRecovery(page) : null;
     await openApp(page, "/signed-in-devices");
+    // Every start asks again for as long as this browser holds the key.
+    if (phrase === null) await putPhraseOff(page);
     await page.getByRole("link", { name: text("approval.addTitle") }).click();
     const other = await (await newContext()).newPage();
     await openNewDevice(other);
@@ -131,8 +135,9 @@ for (const byNew of [true, false]) {
     await expect(page.getByText(text("approval.question"))).toBeVisible();
     await check(page, "approval question");
     await expect(page.getByTestId("viewfinder")).toHaveCount(0);
-    // The words were typed back at the sign-up, so this browser has no key any more.
-    await page.getByTestId("phrase").fill(phrase);
+    // Once the words were typed back at the sign-up, this browser has no key any more.
+    if (phrase === null) await expect(page.getByTestId("phrase")).toHaveCount(0);
+    else await page.getByTestId("phrase").fill(phrase);
     await press(page, "approval.yes");
     await expect(page.getByText(text("approval.added"))).toBeVisible();
 
@@ -145,5 +150,12 @@ for (const byNew of [true, false]) {
     await expectProfileHeader(other, profile);
     await press(page, "approval.done");
     await expect(page.getByTestId("device")).toHaveCount(2);
+    if (phrase !== null) return;
+    await press(page, "devices.block");
+    await expect(page.getByTestId("confirm-question")).toContainText(text("devices.blockHere"));
+    await expect(page.getByTestId("phrase")).toHaveCount(0);
+    await check(page, "blocking a device with the key of this browser");
+    await press(page, "devices.block");
+    await expect(page.getByText(/^No longer signed in since /)).toBeVisible();
   });
 }

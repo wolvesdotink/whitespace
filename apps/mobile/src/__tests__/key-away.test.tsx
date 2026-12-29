@@ -38,7 +38,7 @@ async function open(passkeys: Passkey[], world: Partial<World> = {}, url = KEY_A
   const opens = (id: string) =>
     jest.spyOn(api, "withRootKey").mockImplementationOnce(async (_, use) => {
       listed = listed.map((one) => (one.id === id ? { ...one, opened: true } : one));
-      return { ok: true, value: await use(null) };
+      return { ok: true, value: await use({} as never) };
     });
   await renderScreens(
     api,

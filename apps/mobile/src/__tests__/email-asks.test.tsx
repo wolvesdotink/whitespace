@@ -38,13 +38,13 @@ describe("after a sign-up", () => {
   const step = async (memory: ReturnType<typeof memoryApi>) => {
     const onDone = jest.fn();
     await renderScreens(memory.api, {
-      index: () => <EmailStep api={memory.api} holdsKey onDone={onDone} />,
+      index: () => <EmailStep api={memory.api} onDone={onDone} />,
     });
     return onDone;
   };
 
   it("asks for an address, and goes on once the code came back", async () => {
-    const memory = memoryApi({ email: none, devices: [own] });
+    const memory = memoryApi({ email: none, devices: [own], holdsRootKey: true });
     const onDone = await step(memory);
     expect(await screen.findByText(en["email.stepTitle"])).toBeOnTheScreen();
     await fireEvent.changeText(screen.getByTestId("email-address"), ADDRESS);
@@ -85,7 +85,9 @@ describe("after a new key that said nothing of the address", () => {
   });
 
   async function replaced(email: Outcome<EmailState | null>, onRead = () => {}) {
-    const { api, queue } = memoryApi({ email: email.ok ? email.value : null, devices: [own] });
+    const { api, queue } = memoryApi({
+      ...{ email: email.ok ? email.value : null, devices: [own], holdsRootKey: true },
+    });
     if (!email.ok) queue("readEmail", email);
     const { read } = api.email;
     jest.spyOn(api.email, "read").mockImplementation(() => read().finally(onRead));
@@ -94,7 +96,7 @@ describe("after a new key that said nothing of the address", () => {
     await store.replace({ from: null, fresh: null, keep: [], keepPasskeys: [] });
     await renderScreens(api, {
       index: () => <Said api={api} />,
-      "email-address": () => <EmailScreen api={api} holdsKey />,
+      "email-address": () => <EmailScreen api={api} />,
     });
     expect(await screen.findByText(en["replace.replaced"])).toBeOnTheScreen();
     return store;

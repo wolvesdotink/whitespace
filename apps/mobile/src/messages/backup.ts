@@ -125,8 +125,7 @@ export class BackupStore {
 
   /**
    * Turns the backup on and starts to write it. `from` is what the person used
-   * or typed, or `null` while nobody asked them. `needs_key`: it does not go
-   * without.
+   * or typed, or `null` for the key that this device holds.
    */
   async start(from: KeyFrom | null): Promise<Problem | "needs_key" | null> {
     const messages = await this.#open().catch((error: unknown) => {
@@ -151,18 +150,18 @@ export class BackupStore {
 
   /**
    * Brings back what other devices of the account backed up. `from` is what
-   * the person used or typed. It answers as soon as that opened the key to the
+   * the person used or typed, or `null` for the key that this device holds. It answers as soon as that opened the key to the
    * account, or says what is wrong with it; what became of the restore is in
    * the snapshot. The key is opened once, since a passkey does it once.
    */
-  restore = (from: KeyFrom): Promise<Problem | null> => {
+  restore = (from: KeyFrom | null): Promise<Problem | null> => {
     // Words of a try before are for one more.
     const isAgain = from === this.#words.get();
     return new Promise((answer) => {
       const opened = this.#api.withRootKey(from, async (rootKey) => {
         if (typeof from === "string" && !isAgain) this.#words.hold(from);
         answer(null);
-        if (rootKey !== null) await this.#restore(rootKey);
+        await this.#restore(rootKey);
         const { restore } = this.#snapshot;
         if (isAgain || !restore?.missing) this.#words.drop();
       });
@@ -226,7 +225,7 @@ export class BackupStore {
    * opens, and says what is wrong. `behind`: it did what it could, and some are
    * left, also those that nothing opens any more.
    */
-  async reseal(from: KeyFrom): Promise<Problem | "behind" | null> {
+  async reseal(from: KeyFrom | null): Promise<Problem | "behind" | null> {
     const answer = await this.#api.replacement.reseal(from);
     if ("problem" in answer) return answer.problem;
     const isKnown = (await this.look()) === null;

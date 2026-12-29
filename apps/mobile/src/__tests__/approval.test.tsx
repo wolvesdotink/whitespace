@@ -363,7 +363,7 @@ describe("the device that is signed in", () => {
 
     /** The page alone, on a device whose system answers with `used`. */
     async function alone(holdsKey: boolean, used: Promise<Used>) {
-      const memory = memoryApi({ passkeys: [] });
+      const memory = memoryApi({ passkeys: [], holdsRootKey: holdsKey });
       const use = jest.fn(() => used);
       const api: AccountApi = {
         ...memory.api,
@@ -375,7 +375,7 @@ describe("the device that is signed in", () => {
       // It came since the list was read.
       memory.world.passkeys = [passkey];
       const nothing = () => {};
-      const page = { api, codes: crypto, holdsKey, onDone: nothing, onBack: nothing };
+      const page = { api, codes: crypto, onDone: nothing, onBack: nothing };
       await renderScreens(api, { index: () => <AddDevice {...page} /> });
       await see(pictureOf(code()));
       return use;

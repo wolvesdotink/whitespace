@@ -40,9 +40,12 @@ async function open(
 ) {
   const devices = [{ ...own, newUntil: newUntil || null }];
   const passkeys = keyFile === undefined ? null : [listedFile];
-  const memory = memoryApi({ email, devices, passkeys }, keyFile && { keyFile });
+  const memory = memoryApi(
+    { email, devices, passkeys, holdsRootKey: holdsKey },
+    keyFile && { keyFile },
+  );
   await storesFor(memory.api).devices.load();
-  const page = () => <EmailScreen api={memory.api} holdsKey={holdsKey} />;
+  const page = () => <EmailScreen api={memory.api} />;
   const routes = {
     _layout: () => <Stack screenOptions={{ headerShown: false }} />,
     "email-address": page,

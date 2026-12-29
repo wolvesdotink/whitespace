@@ -3,7 +3,6 @@ import { usePathname } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { useStep } from "../passkeys/useChange";
 import { useOwnKey } from "../passkeys/useOwnKey";
-import { useQuestion } from "../passkeys/useQuestion";
 import type { AccountApi, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import type { EmailChange } from "./email";
@@ -22,13 +21,12 @@ const LEFT = { ok: false, problem: { kind: "unexpected" } } as const;
  * One change of the address: the key to the account, then the hub. What the key
  * signed stays here, with the salt that only the hub may have, until the hub
  * took it or the person leaves the page, also for one that opens over it. So a
- * wrong code and a lost answer cost no second touch. `holdsKey`: this device
- * still has the key, so at most the lock of the phone asks.
+ * wrong code and a lost answer cost no second touch. `device` is that of
+ * `useOwnKey`.
  */
-export function useSigned(api: AccountApi, holdsKey: boolean) {
+export function useSigned(api: AccountApi, device: "alone" | "always" = "alone") {
   const { busy, problem, setProblem, during } = useStep();
-  const key = useOwnKey(api, { problem, busy });
-  const locked = useQuestion(api.screenLock?.question);
+  const key = useOwnKey(api, { problem, busy, device });
   const [signed, setSigned] = useState<SignedAddress | null>(null);
   /** How often the person left. What the key signs for an act from before that counts no more. */
   const left = useRef(0);
@@ -46,11 +44,9 @@ export function useSigned(api: AccountApi, holdsKey: boolean) {
   /** The sheet opens at once, so call it straight from a press. */
   const sign = async (change: EmailChange): Promise<Outcome<SignedAddress>> => {
     const before = left.current;
-    const answer = await locked.ask(() =>
-      during(async () => {
-        const from = holdsKey ? ({ ok: true, value: null } as const) : await key.take();
-        if (!from.ok) return from;
-        const made = await api.email.sign(from.value, change);
+    const answer = await during(() =>
+      key.take(async (from) => {
+        const made = await api.email.sign(from, change);
         if (before !== left.current) return LEFT;
         if (made.ok) {
           setSigned(made.value);
@@ -72,9 +68,9 @@ export function useSigned(api: AccountApi, holdsKey: boolean) {
     });
   return {
     ...{ busy, problem, signed, drop, sign, tell },
-    confirm: holdsKey ? {} : key.confirm,
-    by: holdsKey || key.byWords || key.byFile ? "words" : "passkey",
+    confirm: key.confirm,
+    by: key.byPasskey ? "passkey" : "words",
     /** What to say above the question, unless the field for the words says it. */
-    shown: busy || (!holdsKey && key.told) ? null : problem,
+    shown: busy || key.told ? null : problem,
   };
 }

@@ -15,6 +15,7 @@ import { storedWish } from "../passkeys/wish";
 import { PushControl } from "../push/PushControl";
 import { NO_PUSH, type PushMessage } from "../push/push";
 import type { AccountApi, Outcome } from "../session/controller";
+import type { ScreenLock } from "../session/screenLock";
 import { storesFor } from "../state/accountStores";
 import { type Page, PagedList } from "../state/pagedList";
 import { deferred, memoryApi, OWN, refused, requestFrom } from "../testing/memoryApi";
@@ -169,7 +170,11 @@ it("someone else's device is blocked with the words, and the app says so until n
   const routes = { index: notices, "new-recovery-words": page };
   const { unmount } = await renderScreens(memory.api, routes);
   await fireEvent.press(await screen.findByRole("button", { name: en["devices.someoneElse"] }));
-  expect(await screen.findByText(en["devices.blockConfirm"])).toBeOnTheScreen();
+  expect(
+    await screen.findByText(
+      /^Block the device that signed in on January 15, 2027, .*\? It can then/,
+    ),
+  ).toBeOnTheScreen();
   const confirm = () => fireEvent.press(screen.getByRole("button", { name: en["devices.block"] }));
   memory.queue("blockDevice", refused({ kind: "sign_in", why: "other_root_key" }));
   await fireEvent.changeText(screen.getByTestId("phrase"), "other words");
@@ -195,6 +200,65 @@ it("someone else's device is blocked with the words, and the app says so until n
   await renderScreens(memory.api, routes);
   expect(await screen.findByText(/^Your account got a new key on/)).toBeOnTheScreen();
   expect(screen.queryByTestId("someone-else")).toBeNull();
+});
+
+/** The page of a device that still holds the key, with the block of another one open. */
+async function blocking(screenLock?: ScreenLock) {
+  const memory = memoryApi({
+    ...{ devices: [own, device("a", AT + 1)], passkeys: [], holdsRootKey: true },
+  });
+  const api = { ...memory.api, ...(screenLock && { screenLock }) };
+  await renderScreens(api, { index: () => <DevicesScreen api={api} /> });
+  await fireEvent.press(await screen.findByRole("button", { name: en["devices.block"] }));
+  const isAsked = () => screen.getByTestId("confirm-question");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: en["devices.block"] })).toBeEnabled(),
+  );
+  const yes = () => fireEvent.press(screen.getByRole("button", { name: en["devices.block"] }));
+  return { memory, isAsked, yes };
+}
+
+const unlocked = { isMissing: () => false } as ScreenLock;
+it.each<[string, ScreenLock | undefined]>([
+  ["a browser, whose question says that nothing asks who sits there", undefined],
+  ["a phone, whose lock asks", unlocked],
+])("a device is blocked with the key that this one holds: %s", async (_, lock) => {
+  const { memory, isAsked, yes } = await blocking(lock);
+  expect(isAsked()).toHaveTextContent(/^Block the device that signed in on January 15, 2027, /);
+  const says = screen.queryByText(new RegExp(`${en["devices.blockHere"]}$`)) !== null;
+  expect(says).toBe(lock === undefined);
+  expect(screen.queryByTestId("phrase")).toBeNull();
+  await yes();
+  expect(await screen.findByText(/^Blocked, and signed out for good from/)).toBeOnTheScreen();
+  expect(memory.requests).toContain("block a with the key it holds");
+});
+
+it("a block waits until this device knows whether something opens the account", async () => {
+  const listed = deferred<Outcome<never>>();
+  const memory = memoryApi({
+    ...{ devices: [own, device("a", AT + 1)], passkeys: [], holdsRootKey: true },
+  });
+  memory.queue("readPasskeys", listed.promise);
+  await renderScreens(memory.api, { index: () => <DevicesScreen api={memory.api} /> });
+  await fireEvent.press(await screen.findByRole("button", { name: en["devices.block"] }));
+  expect(screen.getByRole("button", { name: en["devices.block"] })).toBeDisabled();
+  expect(screen.queryByTestId("phrase")).toBeNull();
+  await act(async () => listed.resolve(refused({ kind: "unreachable" })));
+  // It cannot know, so it asks for more than its own key.
+  const touch = await screen.findByRole("button", { name: en["devices.blockPasskey"] });
+  expect(touch).toBeEnabled();
+});
+
+it("a block goes on with the words where another tab let the key go meanwhile", async () => {
+  const { memory, yes } = await blocking();
+  memory.queue("blockDevice", refused({ kind: "passkey", why: "key_gone" }));
+  await yes();
+  await act(async () => memory.forgetKey());
+  expect(screen.getByText(en["passkey.error.key_gone"])).toBeOnTheScreen();
+  await fireEvent.changeText(await screen.findByTestId("phrase"), "the words");
+  await yes();
+  expect(await screen.findByText(/^Blocked, and signed out for good from/)).toBeOnTheScreen();
+  expect(memory.requests).toContain("block a with the words");
 });
 
 it("a device is blocked with a passkey, or with the words by who asks for them", async () => {

@@ -35,8 +35,8 @@ it.each([
   ["another address keeps it on", has("way-back"), " for the way back", "wayBack"],
   ["another address keeps it off", has("notices"), "", "notices"],
 ] as const)("%s", async (_, email, use, says) => {
-  const { api, requests } = memoryApi({ email });
-  const page = () => <EmailScreen api={api} holdsKey />;
+  const { api, requests } = memoryApi({ email, holdsRootKey: true });
+  const page = () => <EmailScreen api={api} />;
   await renderScreens(api, { "email-address": page }, EMAIL_PATH);
   expect(await screen.findByText(en[`email.${says}`])).toBeOnTheScreen();
   await fireEvent.changeText(await screen.findByTestId("email-address"), "new@mail.example");
@@ -53,17 +53,17 @@ const passkey: Passkey = {
 };
 
 async function open(email: EmailState, passkeys: Passkey[], holdsKey = false) {
-  const memory = memoryApi({ email, passkeys });
-  await show(memory, EMAIL_PATH, holdsKey);
+  const memory = memoryApi({ email, passkeys, holdsRootKey: holdsKey });
+  await show(memory, EMAIL_PATH);
   return () => memory.requests.filter((one) => /^(sign|send)/.test(one));
 }
 
-async function show({ api }: ReturnType<typeof memoryApi>, path: string, holdsKey = false) {
+async function show({ api }: ReturnType<typeof memoryApi>, path: string) {
   await renderScreens(
     api,
     {
       _layout: () => <Stack />,
-      "email-address": () => <EmailScreen api={api} holdsKey={holdsKey} />,
+      "email-address": () => <EmailScreen api={api} />,
       "key-off-phone": () => <KeyAway api={api} leave={() => {}} />,
     },
     path,

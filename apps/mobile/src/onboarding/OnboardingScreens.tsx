@@ -31,6 +31,8 @@ type Actions = SessionController;
 export function Onboarding({ state, actions }: { state: SessionState; actions: Actions }) {
   // The button that saved the profile said that the passkey comes next.
   const [named, setNamed] = useState(false);
+  /** The record of the account whose passkey was made here a moment ago, before any reload. */
+  const [made, setMade] = useState<string | null>(null);
   switch (state.status) {
     case "store_failed":
       return (
@@ -76,7 +78,7 @@ export function Onboarding({ state, actions }: { state: SessionState; actions: A
           <EmailStep
             key={state.record}
             api={state.api}
-            holdsKey={state.phraseDue}
+            afterPasskey={made === state.record}
             onDone={() => actions.finishOnboarding()}
           />
         );
@@ -89,6 +91,7 @@ export function Onboarding({ state, actions }: { state: SessionState; actions: A
           pressed={named}
           askLater
           onLater={() => actions.putPhraseOff()}
+          onDone={() => setMade(state.record)}
         />
       ) : (
         // Keyed by the account, so the answer for one account never shows

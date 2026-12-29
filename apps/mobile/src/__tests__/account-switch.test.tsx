@@ -103,12 +103,12 @@ it.each<[string, ComponentType, string]>([
 
 it("closes the question that deletes an account when another takes its place", async () => {
   const en = MESSAGES.en;
-  const first = memoryApi();
+  const first = memoryApi({ holdsRootKey: true });
   mockSession.api = first.api;
   await renderScreens(first.api, { index: DeleteAccountScreen });
   await fireEvent.press(await screen.findByRole("button", { name: en["deleteAccount.delete"] }));
   expect(screen.getByTestId("delete-confirm-field")).toBeOnTheScreen();
-  mockSession.api = { ...memoryApi().api, account: "f".repeat(32) };
+  mockSession.api = { ...memoryApi({ holdsRootKey: true }).api, account: "f".repeat(32) };
   await act(async () => mockSession.changed());
   expect(screen.queryByTestId("delete-confirm-field")).toBeNull();
 });

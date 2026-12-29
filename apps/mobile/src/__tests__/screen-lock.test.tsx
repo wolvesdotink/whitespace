@@ -7,14 +7,21 @@ import { MESSAGES } from "@whitespace/i18n";
 import { router, Stack } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { type ReactElement, useEffect } from "react";
-import { Text } from "react-native";
+import { AppState, Text } from "react-native";
 import { DeleteScreen } from "../account/DeleteScreen";
+import { AccountNotices } from "../devices/AccountNotices";
+import { DevicePanel } from "../devices/DevicesScreen";
+import type { Device } from "../devices/devices";
 import { ReplaceWords } from "../devices/ReplaceWords";
+import { EmailScreen } from "../email/EmailScreen";
+import type { EmailState } from "../email/email";
 import { KeepPhrase } from "../onboarding/KeepPhrase";
+import { KeyAct } from "../passkeys/KeyAct";
 import { AddKeyFile } from "../passkeys/KeyFile";
+import type { Passkey, PasskeyList } from "../passkeys/passkeys";
 import { RequestPanel } from "../passkeys/Requests";
 import { useQuestion } from "../passkeys/useQuestion";
-import type { AccountApi, SessionController } from "../session/controller";
+import type { AccountApi, Outcome, SessionController } from "../session/controller";
 import type { Problem } from "../session/problems";
 import {
   type LockAnswer,
@@ -22,8 +29,9 @@ import {
   phoneLock,
   type ScreenLock,
 } from "../session/screenLock";
+import { storesFor } from "../state/accountStores";
 import { type FakeHub, fakeHub } from "../testing/fakeHub";
-import { deferred, memoryApi, requestFrom } from "../testing/memoryApi";
+import { deferred, memoryApi, refused, requestFrom, type World } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 import { environmentFor, newDevice, startedController } from "../testing/session";
 
@@ -114,7 +122,9 @@ describe("an act with the key on this phone", () => {
         return api.passkeys.sign(null, { before: null, add });
       },
     ],
-    ["an act of the messages", ({ api }) => api.withRootKey(null, async (key) => key !== null)],
+    ["an act of the messages", ({ api }) => api.withRootKey(null, async () => "done")],
+    ["blocking a device", ({ api }) => api.blockDevice("a".repeat(64), null)],
+    ["changing old backups", ({ api }) => api.replacement.reseal(null)],
     [
       "a new key",
       ({ api }) => {
@@ -163,26 +173,38 @@ describe("an act with the key on this phone", () => {
   it.each<LockAnswer>(["yes", "cannot"])("goes on after: %s", async (answer) => {
     const { controller, api, hub } = await account(answer);
     expect(await controller.readPhrase()).toMatchObject({ ok: true });
-    expect(await api.withRootKey(null, async (key) => key !== null)).toEqual({
-      ok: true,
-      value: true,
-    });
+    expect(await api.withRootKey(null, async () => "done")).toEqual({ ok: true, value: "done" });
     await controller.deleteAccount(null);
     expect(hub.count(DELETION)).toBe(1);
   });
 
-  it("asks nothing where the words open the key, or the phone holds none", async () => {
+  it("wipes the key after the act", async () => {
+    const { api } = await account("yes");
+    const used: core.RootKey[] = [];
+    await api.withRootKey(null, async (key) => {
+      expect(key.verifyingKey).toHaveLength(hubRootKey.length);
+      used.push(key);
+    });
+    expect(() => used[0]?.verifyingKey).toThrow();
+  });
+
+  it("asks nothing where the words open the key, or once another tab let it go, and then says so", async () => {
     const { controller, api, device, module } = await account("yes");
     const phrase = await controller.readPhrase();
     if (!phrase.ok) throw new Error(phrase.problem.kind);
     module.ask.mockClear();
-    const isThere = async (key: core.RootKey | null) => key !== null;
+    const done = async () => "done";
     const words = phrase.value.join(" ");
-    expect(await api.withRootKey(words, isThere)).toEqual({ ok: true, value: true });
+    expect(await api.withRootKey(words, done)).toEqual({ ok: true, value: "done" });
+    expect(api.heldKey.isHere()).toBe(true);
     const record = await core.readAccountRecord(device.store);
     if (record === null) throw new Error("no record");
     await core.forgetRootKey(crypto, device.store, record);
-    expect(await api.withRootKey(null, isThere)).toEqual({ ok: true, value: false });
+    const told = new Promise<void>((resolve) => api.heldKey.subscribe(resolve));
+    const gone = { ok: false, problem: { kind: "passkey", why: "key_gone" } };
+    expect(await api.withRootKey(null, done)).toEqual(gone);
+    await told;
+    expect(api.heldKey.isHere()).toBe(false);
     expect(module.ask).not.toHaveBeenCalled();
   });
 });
@@ -268,36 +290,263 @@ it("closes the question of a page also where an act that was called off ends aft
   expect(answer).toHaveBeenCalledWith("no");
 });
 
+/** Brings the app to the front, or away from it. The Jest preset records who listens for it. */
+const turn = (to: "active" | "background") =>
+  act(async () => {
+    for (const [, changed] of jest.mocked(AppState.addEventListener).mock.calls) changed(to);
+  });
+
 describe("the other pages of such an act", () => {
   const deletion = { status: "signed_in", record: "r", account: "a", step: "done" } as const;
   const rest = { storageKept: null, busy: null, problem: null } as const;
   const request = requestFrom({ id: "d", own: false, signedInAt: 0 }, new Uint8Array());
-  const pages: [string, (api: AccountApi, phraseDue: boolean) => ReactElement][] = [
+  const other: Device = {
+    ...{ id: "d", own: false, signedInAt: 0, newUntil: null, pausedUntil: null, endedAt: null },
+  };
+  const own: Device = { ...other, id: "own", own: true, signedInAt: 1 };
+  const email = { address: null, fits: true, consent: null };
+  /** A page whose act takes the key that the phone holds, and what to press before it asks. */
+  type Page = [string, (api: AccountApi) => ReactElement, press?: string];
+  const pages: Page[] = [
     [
       "deleting the account",
-      (api, phraseDue) => (
-        <DeleteScreen state={{ ...deletion, ...rest, phraseDue, api }} onDelete={async () => {}} />
+      (api) => (
+        <DeleteScreen
+          state={{ ...deletion, ...rest, phraseDue: api.heldKey.isHere(), api }}
+          onDelete={async () => {}}
+        />
       ),
     ],
-    ["a new key", (api) => <ReplaceWords api={api} leave={() => {}} />],
     [
       "agreeing to the passkey of a device",
       (api) => <RequestPanel request={request} devices={[]} api={api} onGone={() => {}} />,
     ],
+    [
+      "blocking a device",
+      (api) => <DevicePanel device={other} own={own} api={api} />,
+      en["devices.block"],
+    ],
+    [
+      "an act of the messages",
+      (api) => (
+        <KeyAct
+          api={api}
+          ask="messages.restore.bring"
+          why="messages.backup.words"
+          act={async () => null}
+        />
+      ),
+    ],
+    ["another address", (api) => <EmailScreen api={api} />, "Remove the address"],
   ];
+  const passkey: Passkey = {
+    ...{ id: "p", credentialId: new Uint8Array([7]), name: "phone", madeAt: 0, opened: true },
+    ...{ takenAt: 0, takenBy: null },
+  };
 
-  it.each(pages)("say where the phone cannot ask, if it holds the key: %s", async (_, page) => {
+  /** Whether the page says that the phone, which has no lock, cannot ask who holds it. */
+  async function saysSo(
+    [, page, button]: Page,
+    world: Partial<World>,
+    { isUnread = false, since = [] as Passkey[] } = {},
+  ) {
+    const address = { text: "mira@mail.example", language: "en", confirmedOn: 0, use: "notices" };
+    const devices = [own, other];
+    const memory = memoryApi({
+      ...{ email: { ...email, address, consent: "notices" } as EmailState, devices },
+      ...world,
+    });
+    if (since.length > 0) {
+      await storesFor(memory.api).passkeys.load();
+      memory.world.passkeys = since;
+    }
+    if (isUnread) memory.queue("readPasskeys", refused({ kind: "unreachable" }));
+    const { lock: screenLock } = phone(async () => "cannot", false);
+    const api = Object.assign(memory.api, { screenLock });
+    await storesFor(api).devices.load();
+    const { unmount } = await renderScreens(api, { index: () => page(api) });
+    if (button !== undefined) {
+      await fireEvent.press(await screen.findByRole("button", { name: button }));
+    }
+    await screen.findAllByRole("button");
+    await act(async () => {});
+    const says = screen.queryByText(en["passkey.noLock"]) !== null;
+    await unmount();
+    return says;
+  }
+
+  it.each(pages)(
+    "take the key on it only if nothing opens the account, and say that the phone cannot ask: %s",
+    async (...page) => {
+      const isHeld = { holdsRootKey: true };
+      expect({
+        alone: await saysSo(page, { ...isHeld, passkeys: [] }),
+        notHeld: await saysSo(page, { passkeys: [] }),
+        withPasskey: await saysSo(page, { ...isHeld, passkeys: [passkey] }),
+        withKeyFile: await saysSo(page, {
+          ...isHeld,
+          passkeys: [{ ...passkey, credentialId: null }],
+        }),
+        unread: await saysSo(page, { ...isHeld, passkeys: [] }, { isUnread: true }),
+        madeSince: await saysSo(page, { ...isHeld, passkeys: [] }, { since: [passkey] }),
+      }).toEqual({
+        ...{ alone: true, notHeld: false, withPasskey: false, withKeyFile: false, unread: false },
+        madeSince: false,
+      });
+    },
+  );
+
+  const inBackground = async (made: () => void) => {
+    await turn("background");
+    made();
+    await turn("active");
+  };
+  it.each<[string, (made: () => void) => Promise<void>, boolean?]>([
+    [
+      "while another page was in front",
+      async (made) => {
+        await act(async () => router.push("/account"));
+        made();
+        await act(async () => router.back());
+      },
+    ],
+    ["while the app was not in front", inBackground],
+    ["while the app was not in front and had no notices, as in the sign-up", inBackground, false],
+  ])("ask for the passkey that was made %s, over one read", async (_, away, hasNotices = true) => {
+    const { api, world } = memoryApi({ passkeys: [], holdsRootKey: true, devices: [own] });
+    const read = jest.spyOn(api.passkeys, "read");
+    const did = jest.fn(async () => null);
+    await renderScreens(api, {
+      _layout: () => (
+        <>
+          {hasNotices && <AccountNotices api={api} onShown={() => {}} onStopped={() => {}} />}
+          <Stack screenOptions={{ headerShown: false }} />
+        </>
+      ),
+      index: () => (
+        <>
+          <KeyAct api={api} ask="messages.restore.bring" why="messages.backup.words" act={did} />
+          <KeyAct api={api} ask="replace.reseal" why="messages.backup.words" act={did} />
+        </>
+      ),
+      account: () => null,
+    });
+    const bring = () => screen.getByRole("button", { name: en["messages.restore.bring"] });
+    await waitFor(() => expect(bring()).toBeEnabled());
+    await away(() => {
+      read.mockClear();
+      world.passkeys = [passkey];
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    await fireEvent.press(bring());
+    await waitFor(() => expect(did).toHaveBeenCalledWith(expect.objectContaining({ ok: true })));
+    expect(did).toHaveBeenCalledTimes(1);
+  });
+
+  it("go by no read that began before the page", async () => {
+    const { api, world, queue } = memoryApi({ passkeys: [], holdsRootKey: true });
+    const early = deferred<Outcome<PasskeyList>>();
+    queue("readPasskeys", early.promise);
+    void storesFor(api).passkeys.load();
+    world.passkeys = [passkey];
+    const did = jest.fn(async () => null);
+    await renderScreens(api, {
+      index: () => (
+        <KeyAct api={api} ask="messages.restore.bring" why="messages.backup.words" act={did} />
+      ),
+    });
+    const value = { passkeys: [], requests: [], list: null, holdsRootKey: true };
+    await act(async () => early.resolve({ ok: true, value }));
+    await fireEvent.press(
+      await screen.findByRole("button", { name: en["messages.restore.bring"] }),
+    );
+    await waitFor(() => expect(did).toHaveBeenCalledWith(expect.objectContaining({ ok: true })));
+  });
+
+  it("offer the passkey once the list turned out to have one", async () => {
+    const { api, world, queue } = memoryApi({ passkeys: [], holdsRootKey: true });
+    await renderScreens(api, {
+      index: () => <RequestPanel request={request} devices={[]} api={api} onGone={() => {}} />,
+    });
+    const agree = await screen.findByRole("button", { name: en["passkeys.agree"] });
+    await waitFor(() => expect(agree).toBeEnabled());
+    world.passkeys = [passkey];
+    queue("signPasskeys", refused({ kind: "passkey", why: "list_changed" }));
+    await fireEvent.press(agree);
+    expect(await screen.findByRole("button", { name: en["passkeys.agreeWith"] })).toBeEnabled();
+    expect(screen.getByText(en["passkey.error.list_changed"])).toBeOnTheScreen();
+  });
+
+  it.each<[string, LockAnswer | null]>([
+    ["nobody confirmed", "no"],
+    ["never asked", null],
+  ])("close only the question of their own act, after one where %s", async (_, first) => {
+    const asked = deferred<LockAnswer>();
+    const { module, lock: screenLock } = phone(() => asked.promise);
+    if (first !== null) module.ask.mockResolvedValueOnce(first);
+    const memory = memoryApi({ passkeys: [], holdsRootKey: true, devices: [own, other] });
+    let isFirst = true;
+    const blockDevice: AccountApi["blockDevice"] = async (id, from) => {
+      const asks = !isFirst || first !== null;
+      isFirst = false;
+      return asks && (await screenLock.ask()) !== "no"
+        ? memory.api.blockDevice(id, from)
+        : refused({ kind: "passkey", why: asks ? "not_confirmed" : "key_gone" });
+    };
+    const api = { ...memory.api, screenLock, blockDevice };
+    await renderScreens(api, {
+      index: () => (
+        <>
+          <DevicePanel device={other} own={own} api={api} />
+          <DevicePanel device={{ ...other, id: "e" }} own={own} api={api} />
+        </>
+      ),
+      account: () => null,
+    });
+    const button = (at: number, label = en["devices.block"]) => {
+      const found = screen.getAllByRole("button", { name: label })[at];
+      if (found === undefined) throw new Error(`no button ${at}`);
+      return found;
+    };
+    const press = (at: number) => act(async () => fireEvent.press(button(at)));
+    await press(0);
+    await waitFor(() => expect(button(0)).toBeEnabled());
+    await press(0);
+    await press(1);
+    await waitFor(() => expect(button(1)).toBeEnabled());
+    await press(1);
+    await waitFor(() => expect(screenLock.question.isOpen()).toBe(true));
+    await fireEvent.press(button(0, en["common.cancel"]));
+    expect(module.closeQuestion).not.toHaveBeenCalled();
+    await act(async () => router.push("/account"));
+    expect(module.closeQuestion).toHaveBeenCalledTimes(1);
+    expect(memory.requests.filter((one) => one.startsWith("block"))).toEqual([]);
+  });
+
+  it("say of the deletion that this device holds the key and still asks for a passkey", async () => {
+    const { api } = memoryApi({ passkeys: [passkey], holdsRootKey: true });
+    await renderScreens(api, {
+      index: () => (
+        <DeleteScreen
+          state={{ ...deletion, ...rest, phraseDue: true, api }}
+          onDelete={async () => {}}
+        />
+      ),
+    });
+    expect(await screen.findByText(en["deleteAccount.held"])).toBeOnTheScreen();
+  });
+
+  it("say so for a new key whether or not something opens the account", async () => {
     for (const isHeld of [true, false]) {
       const { api } = memoryApi({ passkeys: [], holdsRootKey: isHeld });
       const { lock: screenLock } = phone(async () => "cannot", false);
       const prepare = async () =>
         ({ kind: "ready", devices: [], passkeys: [], held: isHeld }) as const;
-      const replacement = { ...api.replacement, prepare };
-      const { unmount } = await renderScreens(api, {
-        index: () => page({ ...api, replacement, screenLock }, isHeld),
+      const own = { ...api, replacement: { ...api.replacement, prepare }, screenLock };
+      const { unmount } = await renderScreens(own, {
+        index: () => <ReplaceWords api={own} leave={() => {}} />,
       });
       await screen.findAllByRole("button");
-      await act(async () => {});
       expect([isHeld, screen.queryByText(en["passkey.noLock"]) !== null]).toEqual([isHeld, isHeld]);
       await unmount();
     }

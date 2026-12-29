@@ -63,8 +63,11 @@ export type ReplacementApi = {
   replace(change: Change): Promise<Settled | NotSent>;
   /** Sends a stored change again. `null` if none is stored, and then it asks nobody. */
   resume(): Promise<Settled | NotSent | null>;
-  /** Changes the backups of the keys before to the one that counts, which `from` opens. */
-  reseal(from: KeyFrom): Promise<Resealed>;
+  /**
+   * Changes the backups of the keys before to the one that counts, which
+   * `from` opens, or `null` for the key that this device holds.
+   */
+  reseal(from: KeyFrom | null): Promise<Resealed>;
 };
 
 export type Change = {
@@ -263,10 +266,11 @@ export class ReplacementStore {
   held = (): string | null => this.#words.get();
 
   /**
-   * Tries again to change the backups to the new key, which `from` opens.
+   * Tries again to change the backups to the new key, which `from` opens, or
+   * `null` for the key that this device holds.
    * `behind`: it did what it could, and some are left.
    */
-  reseal = (from: KeyFrom): Promise<Problem | "behind" | null> =>
+  reseal = (from: KeyFrom | null): Promise<Problem | "behind" | null> =>
     this.#next(async () => {
       const answer = await this.#api.replacement.reseal(from);
       if ("problem" in answer) return answer.problem;

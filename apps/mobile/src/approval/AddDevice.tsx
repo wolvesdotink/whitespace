@@ -6,12 +6,11 @@ import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { Confirm } from "../onboarding/Confirm";
-import { LockNote } from "../passkeys/LockNote";
 import { useOwnKey } from "../passkeys/useOwnKey";
-import { useOneAtATime, useQuestion } from "../passkeys/useQuestion";
+import { useOneAtATime } from "../passkeys/useQuestion";
 import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
-import { storesFor, useSnapshot } from "../state/accountStores";
+import { storesFor } from "../state/accountStores";
 import type { Codes } from "./approval";
 import { CodePicture } from "./CodePicture";
 import { Scanner } from "./Scanner";
@@ -33,7 +32,8 @@ type Asked = {
   readonly problem: Problem | null;
   /** The answer is on its way. */
   readonly busy: boolean;
-  readonly answer: (key: { readonly from: KeyFrom | null } | null) => void;
+  /** Ends once the key opened something or did not, and with the exchange at the latest. */
+  readonly answer: (key: { readonly from: KeyFrom | null } | null) => Promise<void>;
 };
 
 /**
@@ -44,14 +44,11 @@ type Asked = {
 export function AddDevice({
   api,
   codes,
-  holdsKey,
   onDone,
   onBack,
 }: {
   api: AccountApi;
   codes: Codes;
-  /** Whether this device still holds the key to the account. A yes is enough then, if nothing else opens it. */
-  holdsKey: boolean;
   onDone: () => void;
   onBack: () => void;
 }) {
@@ -60,51 +57,50 @@ export function AddDevice({
   const exchange = useExchange();
   const [at, setAt] = useState<At>({ kind: "scan" });
   const [trouble, setTrouble] = useState<Problem | null>(null);
-  const { passkeys } = storesFor(api);
-  const listed = useSnapshot(passkeys);
-  // Whoever has a passkey is asked for it, also while this device holds the
-  // key. Each start reads the list again, so none that is new is missed.
-  const isEnough = holdsKey && listed.first.kind === "ready" && listed.items.length === 0;
-  const locked = useQuestion(api.screenLock?.question);
   const start = async (code: string | null) => {
     const signal = exchange();
-    void passkeys.refresh();
+    // The question goes by the list, so none that is new is missed.
+    void storesFor(api).passkeys.refresh();
     const show = (next: At) => {
       if (!signal.aborted) setAt(next);
     };
     show({ kind: "waiting" });
     setTrouble(null);
-    const problem = await locked.ask(() =>
-      api.approveDevice({
-        code,
-        signal,
-        showCode: ({ text }) => show({ kind: "code", text }),
-        askDigits: (again) =>
-          new Promise((resolve) => {
-            const answer = (digits: string) => {
-              show({ kind: "waiting" });
-              resolve(digits);
-            };
-            show({ kind: "digits", again, answer });
-          }),
-        askKey: (problem) =>
-          new Promise((resolve) => {
-            const asked = { kind: "question", problem } as const;
-            let isAnswered = false;
-            const answer: Asked["answer"] = (key) => {
-              // One answer counts. A passkey that comes after it opens nothing.
-              if (isAnswered) return forget(key);
-              isAnswered = true;
-              show(key === null ? { kind: "waiting" } : { ...asked, busy: true, answer });
-              resolve(key);
-            };
-            show({ ...asked, busy: false, answer });
-          }),
-        onTrouble: (why) => {
-          if (!signal.aborted) setTrouble(why);
-        },
-      }),
-    );
+    let tried = () => {};
+    const problem = await api.approveDevice({
+      code,
+      signal,
+      showCode: ({ text }) => show({ kind: "code", text }),
+      askDigits: (again) =>
+        new Promise((resolve) => {
+          const answer = (digits: string) => {
+            show({ kind: "waiting" });
+            resolve(digits);
+          };
+          show({ kind: "digits", again, answer });
+        }),
+      askKey: (problem) =>
+        new Promise((resolve) => {
+          tried();
+          const asked = { kind: "question", problem } as const;
+          let isAnswered = false;
+          const answer: Asked["answer"] = async (key) => {
+            // One answer counts. A passkey that comes after it opens nothing.
+            if (isAnswered) return forget(key);
+            isAnswered = true;
+            show(key === null ? { kind: "waiting" } : { ...asked, busy: true, answer });
+            resolve(key);
+            await new Promise<void>((end) => {
+              tried = end;
+            });
+          };
+          show({ ...asked, busy: false, answer });
+        }),
+      onTrouble: (why) => {
+        if (!signal.aborted) setTrouble(why);
+      },
+    });
+    tried();
     show(problem === null ? { kind: "done" } : { kind: "failed", problem });
   };
   const scan = () => {
@@ -168,8 +164,7 @@ export function AddDevice({
         {at.kind === "question" && (
           <>
             <Text>{say("approval.addNew")}</Text>
-            {isEnough && <LockNote lock={api.screenLock} />}
-            <Question api={api} holdsKey={isEnough} asked={at} />
+            <Question api={api} asked={at} />
           </>
         )}
         {at.kind === "done" && <Text role="alert">{say("approval.added")}</Text>}
@@ -219,32 +214,27 @@ function Digits({ again, answer }: { again: boolean; answer: (digits: string) =>
  * "Sign in a new device?", which the key to the account answers. It stands in
  * the page: Android's own bar for a passkey covers the bar of the actions.
  */
-function Question({
-  api,
-  holdsKey,
-  asked: { problem, busy, answer },
-}: {
-  api: AccountApi;
-  holdsKey: boolean;
-  asked: Asked;
-}) {
+function Question({ api, asked: { problem, busy, answer } }: { api: AccountApi; asked: Asked }) {
   const intl = useIntl();
   const say = (id: MessageId) => intl.formatMessage({ id });
   // Why the sheet gave no passkey. The rest comes from the last try.
   const [unopened, setUnopened] = useState<Problem | null>(null);
   const [open, setOpen] = useState(false);
   const why = unopened ?? problem;
-  const key = useOwnKey(api, { problem: why, busy });
-  const asks = open && !key.byWords;
+  const key = useOwnKey(api, { problem: why, busy, device: "alone" });
+  const asks = open && !key.byWords && !key.byDevice;
   const once = useOneAtATime();
   const yes = async () => {
     setUnopened(null);
-    if (holdsKey) return answer({ from: null });
     setOpen(true);
-    const taken = await key.take();
+    const taken = await key.take(async (from) => {
+      setOpen(false);
+      await answer({ from });
+      return { ok: true, value: null };
+    });
+    if (taken.ok) return;
     setOpen(false);
-    if (taken.ok) answer({ from: taken.value });
-    else setUnopened(taken.problem);
+    setUnopened(taken.problem);
   };
   return (
     <Confirm
@@ -254,20 +244,20 @@ function Question({
           ? "approval.approving"
           : asks
             ? "passkey.busy"
-            : holdsKey || key.byWords
-              ? "approval.yes"
-              : "approval.yesPasskey",
+            : key.byPasskey
+              ? "approval.yesPasskey"
+              : "approval.yes",
       )}
       cancelLabel={say("common.cancel")}
       onConfirm={() => void once(yes)}
-      onCancel={() => answer(null)}
+      onCancel={() => void answer(null)}
       busy={busy}
       inScroll
       {...(why !== null &&
         !busy &&
         !asks &&
         !key.told && { refused: <ProblemNotice problem={why} /> })}
-      {...(!holdsKey && key.confirm)}
+      {...key.confirm}
       // "Cancel" stays on while the system asks. Its question ends with this one.
       {...(asks && { gate: { field: null, ready: false } })}
     />
