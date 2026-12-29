@@ -31,6 +31,7 @@ use crate::error::{Code, Failure, Place};
 use crate::invitations::{self, SignUp};
 use crate::openers::{self, NewOpeners};
 use crate::readers;
+use crate::recovery;
 use crate::sharing;
 use crate::store::organisations;
 use crate::store::{self, Creation, Device, NewDevice, NewRevocationRecord, RevocationKind};
@@ -168,6 +169,26 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(
             LimitClass::AccountCreation,
             routes!(email::ask_way_back),
+        ))
+        .routes(limited(
+            LimitClass::AccountCreation,
+            routes!(recovery::recovery_accounts),
+        ))
+        .routes(limited(
+            LimitClass::AccountCreation,
+            routes!(recovery::start_recovery),
+        ))
+        .routes(open_to_closed(limited(
+            LimitClass::OwnKeys,
+            routes!(recovery::get_recovery, recovery::stop_recovery),
+        )))
+        .routes(limited(
+            LimitClass::AccountCreation,
+            routes!(recovery::read_link),
+        ))
+        .routes(limited(
+            LimitClass::AccountCreation,
+            routes!(recovery::stop_by_link),
         ))
         .layer(Extension(Shared { env }))
 }

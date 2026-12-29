@@ -12,7 +12,7 @@ use crate::email::EmailView;
 use crate::email_key::EmailKey;
 use crate::error::Failure;
 use crate::sharing::SharedKeyKind;
-use crate::store::{self, Device, opener_requests, openers};
+use crate::store::{self, Device, opener_requests, openers, recoveries};
 use crate::text;
 
 /// Writes what the hub records about the account's keys: the account with
@@ -121,6 +121,16 @@ async fn write(
     let email = email.map_err(export_error)?;
     if email.email.is_some() || email.consent.is_some() {
         sink.record("email", &email).await?;
+    }
+
+    let attempt = recoveries::held(conn, account).await;
+    if let Some(attempt) = attempt.map_err(export_error)? {
+        let record = json!({
+            "started_at": attempt.started_at,
+            "opens_at": attempt.opens_at(),
+            "ends_at": attempt.ends_at(),
+        });
+        sink.record("way_back", &record).await?;
     }
 
     if let Some(list) = openers::list(conn, account).await.map_err(export_error)? {

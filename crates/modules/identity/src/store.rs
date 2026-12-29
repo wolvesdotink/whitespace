@@ -124,8 +124,9 @@
 //! whoever takes it holds the account's row.
 //! The row of `recovery_consents` is one for each account too, and whoever
 //! takes it holds the account's row.
-//! Rows of `emails`, `mails`, `email_codes` and `mail_days` come last, in this
-//! order. The worker takes a mail with `SKIP LOCKED`, holds it for no longer than
+//! Rows of `recoveries`, `emails`, `mails`, `email_codes` and `mail_days` come
+//! last, in this order, and whoever takes one of the first holds the account's
+//! row. The worker takes a mail with `SKIP LOCKED`, holds it for no longer than
 //! a claim takes, and asks for no row of the others before it.
 //! The tasks that delete expired approvals and expired requests hold neither, so
 //! they skip a locked row and wait for none. A reversal, which lifts without
@@ -215,6 +216,7 @@ pub(crate) mod emails;
 pub(crate) mod opener_requests;
 pub(crate) mod openers;
 pub(crate) mod organisations;
+pub(crate) mod recoveries;
 pub(crate) mod sharing;
 
 /// How long a reserved account id waits for its first device certificate, and
@@ -346,7 +348,7 @@ pub(crate) fn to_db(secs: u64) -> Result<i64, Failure> {
     i64::try_from(secs).map_err(|_| Failure::Internal("time beyond the range of the database"))
 }
 
-fn from_db(secs: i64) -> Result<u64, Failure> {
+pub(crate) fn from_db(secs: i64) -> Result<u64, Failure> {
     u64::try_from(secs).map_err(|_| Failure::Internal("negative time in the database"))
 }
 
@@ -1901,6 +1903,7 @@ pub(crate) async fn record_root_key_change(
         .await
         .map_err(unpublished)?;
     emails::write_change(&mut tx, account, email, env.email_key()).await?;
+    recoveries::end(&mut tx, account).await?;
     emails::notify(&mut tx, account, Notice::NewRootKey, clock).await?;
     hook!(env, ChangeRecorded);
     tx.commit().await?;

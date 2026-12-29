@@ -3,7 +3,10 @@
 //!
 //! The mail provider reads them, and so does whoever holds the mailbox. So
 //! none names an account, and none has a link: a mail with one teaches people
-//! to follow the next.
+//! to follow the next. The one about a way back that runs has the only one,
+//! because somebody without a device has nothing else to stop it with. No hub
+//! may take addresses before the web app has the page behind it (step 12 of
+//! that decision).
 
 use time::{Date, OffsetDateTime};
 
@@ -33,6 +36,14 @@ pub(crate) enum Message<'a> {
     AddressRemoved(OffsetDateTime),
     WayBackOff(OffsetDateTime),
     AccountDeleted(OffsetDateTime),
+    /// Somebody began the way back by mail, and `link` stops it.
+    WayBackRuns {
+        began: OffsetDateTime,
+        opens: OffsetDateTime,
+        link: &'a str,
+    },
+    WayBackStopped(OffsetDateTime),
+    WayBackLapsed(OffsetDateTime),
 }
 
 const MONTHS_EN: [&str; 12] = [
@@ -206,6 +217,40 @@ fn english(message: Message<'_>) -> (&'static str, String) {
                 at(when)
             ),
         ),
+        Message::WayBackRuns { began, opens, link } => (
+            "Somebody wants to take over your account",
+            format!(
+                "On {} somebody asked to take over a Whitespace account with this address. They \
+                 had a code from this mailbox.\n\n\
+                 If nobody stops it, they can have the account from {}. Until then it goes on as it \
+                 is.\n\n\
+                 If this was you, do nothing.\n\n\
+                 If it was not you, stop it on a device where you are signed in, or on this page: \
+                 {link}\n\n\
+                 Then change the password of this mailbox. Somebody else can read it.\n",
+                at(began),
+                at(opens)
+            ),
+        ),
+        Message::WayBackStopped(when) => (
+            "Nobody takes over your account",
+            format!(
+                "Somebody wanted to take over a Whitespace account with this address. It was \
+                 stopped on {}.\n\n\
+                 If somebody else began it, change the password of this mailbox. Whoever can read \
+                 it can begin again.\n",
+                at(when)
+            ),
+        ),
+        Message::WayBackLapsed(when) => (
+            "The way back into your account has ended",
+            format!(
+                "Somebody wanted to get back into a Whitespace account with this address and did \
+                 not finish in time. It ended on {}. The account is as it was.\n\n\
+                 If this was you, you can begin again in the Whitespace app.\n",
+                at(when)
+            ),
+        ),
     }
 }
 
@@ -317,6 +362,40 @@ fn german(message: Message<'_>) -> (&'static str, String) {
                 at(when)
             ),
         ),
+        Message::WayBackRuns { began, opens, link } => (
+            "Jemand will dein Konto übernehmen",
+            format!(
+                "Am {} wollte jemand ein Whitespace-Konto mit dieser Adresse übernehmen. Dafür \
+                 hatte die Person einen Code aus diesem Postfach.\n\n\
+                 Wenn niemand es stoppt, kann sie das Konto ab dem {} haben. Bis dahin bleibt es, \
+                 wie es ist.\n\n\
+                 Wenn du das warst, musst du nichts tun.\n\n\
+                 Wenn nicht, stoppe es auf einem Gerät, auf dem du angemeldet bist, oder auf \
+                 dieser Seite: {link}\n\n\
+                 Ändere dann das Passwort dieses Postfachs. Jemand anderes kann es lesen.\n",
+                at(began),
+                at(opens)
+            ),
+        ),
+        Message::WayBackStopped(when) => (
+            "Niemand übernimmt dein Konto",
+            format!(
+                "Jemand wollte ein Whitespace-Konto mit dieser Adresse übernehmen. Das wurde am {} \
+                 gestoppt.\n\n\
+                 Wenn jemand anderes damit angefangen hat, ändere das Passwort dieses Postfachs. \
+                 Wer es lesen kann, kann wieder anfangen.\n",
+                at(when)
+            ),
+        ),
+        Message::WayBackLapsed(when) => (
+            "Der Weg zurück in dein Konto ist abgelaufen",
+            format!(
+                "Jemand wollte wieder in ein Whitespace-Konto mit dieser Adresse kommen und wurde \
+                 nicht rechtzeitig fertig. Das ist am {} abgelaufen. Das Konto ist, wie es war.\n\n\
+                 Wenn du das warst, kannst du in der Whitespace-App neu anfangen.\n",
+                at(when)
+            ),
+        ),
     }
 }
 
@@ -327,7 +406,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_mail_says_when_in_its_language_and_links_nowhere() {
+    fn every_mail_says_when_in_its_language_and_only_one_has_a_link() {
         let when = OffsetDateTime::from_unix_timestamp(1_804_410_360).unwrap();
         let code = "01234567";
         let codes = [
@@ -341,6 +420,8 @@ mod tests {
             Message::AddressRemoved(when),
             Message::WayBackOff(when),
             Message::AccountDeleted(when),
+            Message::WayBackStopped(when),
+            Message::WayBackLapsed(when),
         ];
         let mut subjects = HashSet::new();
         for (language, time, day, never) in [
@@ -371,6 +452,13 @@ mod tests {
             }
             texts.push(words(Message::NoAccount, language));
             texts.push(words(Message::NoWayBack, language));
+            let link = "https://app.example/stop#abc";
+            let opens = when + time::Duration::days(14);
+            let began = when;
+            let runs = words(Message::WayBackRuns { began, opens, link }, language);
+            assert_eq!(runs.1.matches(link).count(), 1, "{}", runs.1);
+            assert!(runs.1.contains(&format!("{day} {time}")), "{}", runs.1);
+            texts.push((runs.0, runs.1.replace(link, "")));
             for (subject, text) in texts {
                 assert!(subjects.insert(subject), "{subject} twice");
                 for link in ["http", "www.", "://", "  "] {

@@ -139,7 +139,7 @@ pack)
     # Never a new one here: it would lose the addresses under the one before.
     has email.key || stop "$dir/secrets/email.key is missing or empty. If the hub had one, bring it back. If not, make it with keys.sh email"
     email="WS_HUB_EMAIL_KEY=$(secret email.key)"
-    mail="$(settings ^WS_MAIL_)"$'\n'"WS_MAIL_PASSWORD=\"$(secret mail.password | sed 's/[\\"]/\\&/g')\""
+    mail="$(settings ^WS_MAIL_)"$'\n'"WS_MAIL_APP_URL=https://$APP_HOST"$'\n'"WS_MAIL_PASSWORD=\"$(secret mail.password | sed 's/[\\"]/\\&/g')\""
   elif [ -n "$(settings ^WS_MAIL_)" ]; then
     stop "the site file has WS_MAIL settings, and $dir/secrets/mail.password is missing or empty"
   else

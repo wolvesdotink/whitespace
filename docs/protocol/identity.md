@@ -1006,6 +1006,7 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | root key changes of an account | 32, one a year for a working life. A change that lists ten devices takes 15 KB, and 32 of the largest ones 1.8 MB, extensions included. Replacements and recoveries count, and of an organisation's 32 places the last 8 are for them alone (section 20.6) |
 | age of a root key change or replacement when it is recorded | 86400 seconds, plus the skew |
 | a device key is new | 1209600 seconds (14 days) |
+| a way back by mail waits, then can finish | 1209600 seconds (14 days), then 2592000 seconds (30 days) (section 23.4) |
 | clock skew | 300 seconds |
 | replay record lifetime | until the replay clock passes the request time plus 300 seconds |
 
@@ -1594,3 +1595,15 @@ Decisions:
 - **Invent the way back for an account that allowed it.** It has the consent, makes a root key of its own and signs a recovery at once, without mail and without 14 days. What shows it: the old devices end, and every app that is not lied to marks the account (directory section 8.8).
 - **Hide that the consent was withdrawn.** It keeps an old consent and uses it. Only a new root key makes an old consent worthless, for everybody who knows of it.
 - **Not invent it for an account that never allowed it,** before everybody who knows the root key.
+
+### 23.4 The 14 days at the hub
+
+No signature shows these rules, so they bind an honest hub alone. All times are of the hub clock.
+
+1. **Beginning.** A device that is not signed in makes a device key and sends its public half, the address and the code from a mail there, signed with that key. The hub MUST refuse it without the right code, if the account has not allowed the way back to this address, if an attempt runs, and if the account has all 32 changes. The key is not a device key of the account and gives no right but to read this attempt and to finish it.
+2. **Waiting.** The attempt can finish from 1209600 seconds (14 days) after its beginning on, and for 2592000 seconds (30 days) from then. After that it is over. The account goes on as it is, and nothing of it is changed or handed out.
+3. **Telling.** The hub MUST send a mail to the address and wake every device of the account when an attempt begins, on days 7 and 13 and when it is stopped. No daily limit of an account may hold these mails back. Each mail about an attempt that runs has a link that stops it.
+4. **Stopping.** Every device key of the account that is not paused can stop it, a new one too, and so can whoever has the link. Reading what the link names stops nothing, because programs open the links in mails. A new root key, another address, an address without the way back and the end of the account end it too.
+5. **A stop that the hub confirmed holds.** The hub decides a stop and the last step one after the other. After a confirmed stop, no request signed with that device key reads or finishes that attempt. The same key can begin a new one, with a new code.
+
+What a guess gets somebody: a code has 8 digits and ends after 5 wrong tries, wherever it is given, and an address gets at most 10 a day. So a day of guessing hits once in two million days, and a hit only begins the 14 days, with a mail and a push.

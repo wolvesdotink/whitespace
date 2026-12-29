@@ -17,7 +17,9 @@ use ws_protocol::identity::{
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
 use super::openers::{check_acts, lock_for};
-use super::{KeyState, begin, from_db, hub_clock, is_new, key_state, signer_too_new, to_db};
+use super::{
+    KeyState, begin, from_db, hub_clock, is_new, key_state, recoveries, signer_too_new, to_db,
+};
 use crate::email_key::{Address, EmailKey, ID_LEN, Purpose, bound_to};
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
@@ -55,6 +57,10 @@ pub(crate) enum Notice {
     /// The address stays for notices.
     WayBackOff,
     AccountDeleted,
+    /// Somebody began the way back by mail, or it still runs.
+    WayBackRuns,
+    WayBackStopped,
+    WayBackLapsed,
 }
 
 impl Notice {
@@ -67,6 +73,9 @@ impl Notice {
             Self::AddressRemoved => "address_removed",
             Self::WayBackOff => "way_back_off",
             Self::AccountDeleted => "account_deleted",
+            Self::WayBackRuns => "way_back_runs",
+            Self::WayBackStopped => "way_back_stopped",
+            Self::WayBackLapsed => "way_back_lapsed",
         }
     }
 
@@ -78,12 +87,15 @@ impl Notice {
             Self::AddressRemoved,
             Self::WayBackOff,
             Self::AccountDeleted,
+            Self::WayBackRuns,
+            Self::WayBackStopped,
+            Self::WayBackLapsed,
         ];
         all.into_iter().find(|notice| notice.kind() == kind)
     }
 }
 
-fn new_id() -> Result<[u8; ID_LEN], Failure> {
+pub(super) fn new_id() -> Result<[u8; ID_LEN], Failure> {
     ws_crypto::random_bytes().map_err(|_| Failure::Internal("the random source failed"))
 }
 
@@ -424,7 +436,8 @@ async fn take(
         return Ok(());
     }
     let says = consent.contents().address();
-    match (says, new.salt, code) {
+    // An attempt goes on only if the same address still opens the way back.
+    let goes_on = match (says, new.salt, code) {
         (RecoveryAddress::None, None, None) => {
             notify(tx, account, Notice::AddressRemoved, clock).await?;
             end_codes(tx, account).await?;
@@ -432,6 +445,7 @@ async fn take(
                 .bind(&account.as_bytes()[..])
                 .execute(&mut **tx)
                 .await?;
+            false
         }
         (RecoveryAddress::NoticesOnly(_) | RecoveryAddress::WayBack(_), Some(salt), code) => {
             let search: Option<Vec<u8>> =
@@ -454,6 +468,7 @@ async fn take(
             }
             let had_way_back = before
                 .is_some_and(|before| matches!(before.address(), RecoveryAddress::WayBack(_)));
+            let is_same = search.as_ref() == Some(&next.1);
             match search {
                 Some(search) if search != next.1 => {
                     notify(tx, account, Notice::AddressChanged, clock).await?;
@@ -467,6 +482,7 @@ async fn take(
             if code.is_some() {
                 end_codes(tx, account).await?;
             }
+            is_same && matches!(says, RecoveryAddress::WayBack(_))
         }
         _ => {
             return Err(Failure::refuse(
@@ -476,6 +492,9 @@ async fn take(
                  and without a code.",
             ));
         }
+    };
+    if !goes_on {
+        recoveries::end(tx, account).await?;
     }
     write_consent(tx, account, &consent).await
 }
@@ -633,6 +652,14 @@ pub(super) async fn write_change(
 /// The id, the search hash and the text of an address.
 type NextAddress = ([u8; ID_LEN], Vec<u8>, Address);
 
+fn wrong_code() -> Failure {
+    Failure::refuse(
+        Code::EmailCodeWrong,
+        Place::Content,
+        "This is not the code that the hub sent last.",
+    )
+}
+
 type CodeRow = (Vec<u8>, Vec<u8>, Option<Vec<u8>>, i32, i64);
 
 /// The address to which the last code of `account` went, if `code` is that
@@ -683,15 +710,103 @@ async fn read_code(
     .execute(&mut **tx)
     .await?;
     let left = TRIES.saturating_sub(tries).saturating_sub(1);
-    Err(if left > 0 {
-        Failure::refuse(
-            Code::EmailCodeWrong,
-            Place::Content,
-            "This is not the code that the hub sent last.",
-        )
+    Err(if left > 0 { wrong_code() } else { over() })
+}
+
+/// Checks the code of somebody who did not sign in, for the address that has
+/// the keyed hash `search`. Each code of the address counts, because a stranger
+/// who asks for one must not end the one of the person. A wrong try counts for
+/// all of them, so an address never gives more than the tries of one code.
+///
+/// The refusal follows from the requests, the tries and the time alone. It is
+/// the same whether the code of a row went out, was used or never was one:
+/// otherwise it would tell a stranger whether an account has the address.
+pub(super) async fn check_unsigned(
+    conn: &mut PgConnection,
+    search: &[u8; 32],
+    code: &str,
+    key: &EmailKey,
+    clock: UnixTime,
+) -> Result<(), Failure> {
+    let rows: Vec<(Vec<u8>, i32, bool)> = sqlx::query_as(
+        "SELECT id, tries, sealed IS NOT NULL AND NOT unknown FROM identity.email_codes
+         WHERE account IS NULL AND search = $1 AND asked_at > $2
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(&search[..])
+    .bind(to_db(clock.as_secs().saturating_sub(CODE_SECS))?)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (id, _, holds) in &rows {
+        if *holds && key.is_code(code, Purpose::WayBack, &row_id(id)?) {
+            return Ok(());
+        }
+    }
+    sqlx::query(
+        "UPDATE identity.email_codes SET tries = tries + 1,
+             sealed = CASE WHEN tries + 1 < $2 THEN sealed END
+         WHERE id = ANY($1)",
+    )
+    .bind(rows.iter().map(|(id, ..)| id.clone()).collect::<Vec<_>>())
+    .bind(TRIES)
+    .execute(conn)
+    .await?;
+    let stays = rows
+        .iter()
+        .any(|(_, tries, _)| tries.saturating_add(1) < TRIES);
+    Err(if stays {
+        wrong_code()
     } else {
-        over()
+        Failure::refuse(
+            Code::EmailCodeOver,
+            Place::Content,
+            "The address waits for no code, or the last one is over.",
+        )
     })
+}
+
+/// Ends the codes that people who did not sign in asked for, for the address
+/// that has the keyed hash `search`: one of them did what it is for.
+pub(super) async fn end_unsigned(
+    conn: &mut PgConnection,
+    search: &[u8; 32],
+) -> Result<(), Failure> {
+    sqlx::query(
+        "UPDATE identity.email_codes SET sealed = NULL
+         WHERE account IS NULL AND search = $1 AND sealed IS NOT NULL",
+    )
+    .bind(&search[..])
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Tells the holder of the address of `account` that a way back into it runs,
+/// with the link that stops it.
+pub(super) async fn tell_of_attempt(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    clock: UnixTime,
+) -> Result<(), Failure> {
+    notify_always(conn, account, Notice::WayBackRuns, clock).await
+}
+
+/// As [`notify`], and without its number for a day: whoever makes noise first
+/// must not keep this one from the person.
+pub(super) async fn notify_always(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    notice: Notice,
+    clock: UnixTime,
+) -> Result<(), Failure> {
+    let row: Option<(Vec<u8>, Vec<u8>)> =
+        sqlx::query_as("SELECT id, sealed FROM identity.emails WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some(row) = row else { return Ok(()) };
+    let ends_at = clock.as_secs().saturating_add(NOTICE_SECS);
+    write_notice(conn, (account, Some(account)), row, notice, clock, ends_at).await
 }
 
 /// Tells the holder of the address of `account`, if it has one, what happened
@@ -726,6 +841,7 @@ pub(crate) async fn erase(
     clock: UnixTime,
 ) -> Result<(), Failure> {
     let owner = &account.as_bytes()[..];
+    recoveries::end(conn, account).await?;
     let row: Option<(Vec<u8>, Vec<u8>)> =
         sqlx::query_as("DELETE FROM identity.emails WHERE account = $1 RETURNING id, sealed")
             .bind(owner)
@@ -759,8 +875,9 @@ async fn write_notice(
 ) -> Result<(), Failure> {
     sqlx::query(
         "INSERT INTO identity.mails
-             (id, kind, account, bound_to, sealed, happened_at, next_try_at, ends_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $6, $7)",
+             (id, kind, account, bound_to, sealed, happened_at, next_try_at, ends_at, recovery)
+         VALUES ($1, $2, $3, $4, $5, $6, $6, $7,
+             (SELECT id FROM identity.recoveries WHERE account = $3 AND $8))",
     )
     .bind(&new_id()?[..])
     .bind(notice.kind())
@@ -769,6 +886,7 @@ async fn write_notice(
     .bind(sealed)
     .bind(to_db(clock.as_secs())?)
     .bind(to_db(ends_at)?)
+    .bind(notice == Notice::WayBackRuns)
     .execute(conn)
     .await?;
     Ok(())

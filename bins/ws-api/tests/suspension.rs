@@ -906,8 +906,10 @@ async fn a_closed_account_reaches_only_what_it_reads_contests_and_leaves_with(po
         }
     }
     let expected = [
+        "DELETE /identity/accounts/{account}/recovery",
         "GET /comments/withheld/{comment_id}",
         "GET /identity/accounts/{account}/keys",
+        "GET /identity/accounts/{account}/recovery",
         // It hears of a new device and of its deletion by email, as others do.
         "GET /identity/email",
         "GET /identity/openers",
@@ -928,6 +930,8 @@ async fn a_closed_account_reaches_only_what_it_reads_contests_and_leaves_with(po
         "POST /identity/email/codes",
         "POST /moderation/complaints",
         "POST /projects/{id}/leave",
+        // Whoever lost every device comes back, to contest the decision.
+        "PUT /identity/accounts/{account}/recovery",
         "PUT /identity/email",
     ];
     assert_eq!(open, BTreeSet::from(expected.map(str::to_owned)));

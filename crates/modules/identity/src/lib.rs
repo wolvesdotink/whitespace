@@ -37,6 +37,11 @@
 //! | `GET /identity/email` | a device key of this account | The address names the mailbox to break into next. |
 //! | `POST /identity/email/codes`, `PUT /identity/email` | a device key of this account that is not new | Whoever stole a passkey must not turn the notices away from the owner. |
 //! | `POST /identity/email-requests` | nobody | A person who lost every device has no key. The answer says nothing about the address. |
+//! | `POST /identity/recovery-accounts` | nobody | The code from the mail shows that somebody reads the address. |
+//! | `PUT /identity/accounts/{account}/recovery` | the new device key in the body | The account has no device to sign with. The code says who may begin. |
+//! | `GET /identity/accounts/{account}/recovery` | a device key of this account, or the one that began it | Whether somebody comes back is nobody else's business. |
+//! | `DELETE /identity/accounts/{account}/recovery` | a device key of this account | Every device can stop somebody who has the mailbox. |
+//! | `POST /identity/recovery-links`, `/stop` | nobody | The link from the mail stops it for somebody without a device, and does nothing else. |
 //! | `POST /identity/accounts/{account}/export` | a device key of this account | Only the account exports its own data, sealed for the device that asks. |
 //!
 //! An account is created in two steps, because the hub assigns account ids
@@ -80,7 +85,8 @@
 //! `not_a_recipient`, `opener_not_found`, `opener_in_use`, `openers_missing`,
 //! `approval_used`, `approval_not_found`, `earlier_backups_missing`,
 //! `email_unavailable`, `email_invalid`, `email_code_wrong`,
-//! `email_code_over`, `email_consent_missing` and `email_consent_wrong`. The status
+//! `email_code_over`, `email_consent_missing`, `email_consent_wrong`,
+//! `way_back_off`, `recovery_running` and `recovery_over`. The status
 //! depends on the code and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
@@ -93,8 +99,8 @@
 //! | `device_paused` | 403 | |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
-//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient`, `opener_in_use`, `openers_missing`, `approval_used`, `earlier_backups_missing`, `email_code_over`, `email_consent_missing`, `email_consent_wrong` | | 409 |
-//! | `unknown_account`, `not_deleted`, `organisation_not_found`, `opener_not_found`, `approval_not_found` | | 404 |
+//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient`, `opener_in_use`, `openers_missing`, `approval_used`, `earlier_backups_missing`, `email_code_over`, `email_consent_missing`, `email_consent_wrong`, `way_back_off`, `recovery_running` | | 409 |
+//! | `unknown_account`, `not_deleted`, `organisation_not_found`, `opener_not_found`, `approval_not_found`, `recovery_over` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
 //! | `export_unavailable`, `email_unavailable` | | 503 |
@@ -192,6 +198,7 @@ mod mail_queue;
 mod mail_texts;
 mod openers;
 mod readers;
+mod recovery;
 mod routes;
 mod sharing;
 mod store;
@@ -224,8 +231,12 @@ pub use env::DELETION_LOCK_TIMEOUT;
 pub use error::{Code, Place, Refusal, status};
 pub use export_route::{NewExport, SealedExportBytes};
 pub use invitations::{SignUp, invite};
-pub use mail_queue::MailsPerDay;
+pub use mail_queue::{AppUrl, MailsPerDay};
 pub use readers::{Readers, ReadersSetting};
+pub use recovery::{
+    EmailProof, NewRecovery, RecoveryAccount, RecoveryAccounts, RecoveryLink, RecoveryLinkView,
+    RecoveryView,
+};
 pub use routes::{
     AccountCreated, AccountKeysView, AccountLookup, DeletionView, DeviceView, FoundAccount,
     ListedDevice, NewAccount, NewAccountDeletion, NewCertificate, NewRevocation, NewRootKeyChange,
@@ -318,8 +329,9 @@ async fn write_due_revocations(env: Env, state: AppState, shutdown: Cancellation
             let cleaned = store::organisations::delete_expired_approvals(state.pool(), &env).await;
             let boxes = approval::delete_expired(state.pool(), &env).await;
             let ended = store::opener_requests::delete_expired(state.pool(), &env).await;
+            let recoveries = store::recoveries::remind(state.pool(), &env).await;
             let mails = mail_queue::delete_expired(state.pool(), &env).await;
-            for done in [written, cleaned, boxes, ended, mails] {
+            for done in [written, cleaned, boxes, ended, recoveries, mails] {
                 match done {
                     Ok(()) => {}
                     Err(error::Failure::Database(error)) => tracing::warn!(
@@ -476,6 +488,11 @@ impl Module for Identity {
                 30,
                 "what the root key says of the email address and the way back",
                 include_str!("../migrations/0030_recovery_consents.sql"),
+            ),
+            Migration::new(
+                31,
+                "ways back by mail that run",
+                include_str!("../migrations/0031_recoveries.sql"),
             ),
         ]
     }

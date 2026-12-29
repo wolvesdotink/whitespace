@@ -9,7 +9,7 @@ use ws_payments::{GoalWordSources, PaymentService, SupportKind};
 use ws_stripe::{Mode, SecretKey, SetupError, Stripe, WebhookSecret};
 use zeroize::Zeroizing;
 
-use crate::config::{ConfigError, Vars};
+use crate::config::{ConfigError, Vars, is_host};
 use crate::legal::{LEGAL_TEXTS_DIR, LegalDocument, LegalLanguage, LegalTexts};
 
 const KEY: &str = "WS_STRIPE_KEY";
@@ -217,8 +217,7 @@ fn refused(var: &'static str, reason: &str) -> ConfigError {
 fn is_origin(url: &str, mode: Mode) -> bool {
     let local = (mode == Mode::Test).then(|| url.strip_prefix("http://"));
     let host = url.strip_prefix("https://").or(local.flatten());
-    let is_fine = |byte: u8| byte.is_ascii_alphanumeric() || b".-:".contains(&byte);
-    host.is_some_and(|host| !host.is_empty() && host.bytes().all(is_fine))
+    host.is_some_and(is_host)
 }
 
 #[cfg(test)]

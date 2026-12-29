@@ -12,6 +12,8 @@ use ws_crypto::{ContentHash, SymmetricKey, derive_key, keyed_hash};
 use ws_protocol::AccountId;
 use ws_protocol::identity::RECOVERY_SALT_LEN;
 
+use crate::text;
+
 /// The longest address, in bytes (RFC 5321, section 4.5.3.1.3).
 pub(crate) const MAX_ADDRESS: usize = 254;
 /// The longest part before the `@`, in bytes (RFC 5321, section 4.5.3.1.1).
@@ -107,7 +109,7 @@ pub(crate) enum Purpose {
     WayBack,
 }
 
-/// The one key of the hub for email addresses, as the three that follow from
+/// The one key of the hub for email addresses, as the four that follow from
 /// it. The hub keeps it beside its other keys and never in the database:
 /// without it every stored address is lost, and with it and the database
 /// everybody can read them.
@@ -115,6 +117,7 @@ pub struct EmailKey {
     seal: SymmetricKey,
     search: SymmetricKey,
     codes: SymmetricKey,
+    stops: SymmetricKey,
 }
 
 impl fmt::Debug for EmailKey {
@@ -141,6 +144,7 @@ impl EmailKey {
             seal: derive_key("whitespace/hub/email/v1/seal", &[bytes]),
             search: derive_key("whitespace/hub/email/v1/search", &[bytes]),
             codes: derive_key("whitespace/hub/email/v1/code", &[bytes]),
+            stops: derive_key("whitespace/hub/email/v1/stop", &[bytes]),
         }
     }
 
@@ -218,6 +222,22 @@ impl EmailKey {
             .as_bytes()
             .ct_eq(given.as_bytes())
             .into()
+    }
+
+    /// What the link in a mail holds that stops the attempt `id`. No table
+    /// holds it, so a stolen one stops nothing.
+    pub(crate) fn stop_token(&self, id: &[u8; ID_LEN]) -> String {
+        let mut token = id.to_vec();
+        token.extend_from_slice(&keyed_hash(&self.stops, id));
+        text::base64(&token)
+    }
+
+    /// The attempt that `token` stops, or `None` if the hub never made it.
+    pub(crate) fn stops(&self, token: &str) -> Option<[u8; ID_LEN]> {
+        let bytes = text::parse_base64(token)?;
+        let (id, proof) = bytes.split_first_chunk::<ID_LEN>()?;
+        let right: bool = keyed_hash(&self.stops, id).ct_eq(proof).into();
+        right.then_some(*id)
     }
 }
 

@@ -24,26 +24,26 @@ use super::common::{
 };
 use crate::email_key::{Address, EmailKey, Language};
 use crate::env::Env;
-use crate::mail_queue::{MailsPerDay, delete_expired, run, send_next};
+use crate::mail_queue::{AppUrl, MailsPerDay, delete_expired, run, send_next};
 use crate::store::emails::{DAY, HOUR};
 
-const MIRA: &str = "Mira.North@mail.example";
-const OTHER: &str = "mira@other.example";
+pub(super) const MIRA: &str = "Mira.North@mail.example";
+pub(super) const OTHER: &str = "mira@other.example";
 const MINUTE: u64 = 60;
 
 /// A mail as the provider got it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Letter {
-    to: String,
-    subject: String,
-    text: String,
+pub(super) struct Letter {
+    pub(super) to: String,
+    pub(super) subject: String,
+    pub(super) text: String,
     id: [u8; 16],
     written_at: SystemTime,
 }
 
 impl Letter {
     /// The code in it.
-    fn code(&self) -> String {
+    pub(super) fn code(&self) -> String {
         let mut words = self.text.split(|c: char| !c.is_ascii_digit());
         let code = words.find(|word| word.len() == 8);
         code.unwrap_or_else(|| panic!("{}", self.text)).to_owned()
@@ -53,7 +53,7 @@ impl Letter {
 /// A provider that keeps what it gets, also what it refuses. The first mail
 /// waits at the gate.
 #[derive(Clone, Default)]
-struct Provider(Arc<Mutex<(Vec<Letter>, bool)>>, Option<Arc<Gate>>);
+pub(super) struct Provider(Arc<Mutex<(Vec<Letter>, bool)>>, Option<Arc<Gate>>);
 
 impl Provider {
     fn refuse(&self, refuses: bool) {
@@ -93,32 +93,32 @@ impl MailSender for Provider {
 
 /// What a root key says: the address of the account, and whether it opens the
 /// way back. `None` is no address.
-type Says<'a> = Option<(&'a str, bool)>;
+pub(super) type Says<'a> = Option<(&'a str, bool)>;
 
-fn way_back(address: &str) -> Says<'_> {
+pub(super) fn way_back(address: &str) -> Says<'_> {
     Some((address, true))
 }
 
-fn notices_only(address: &str) -> Says<'_> {
+pub(super) fn notices_only(address: &str) -> Says<'_> {
     Some((address, false))
 }
 
 /// A hub that keeps addresses, and the worker beside it.
-struct Post {
+pub(super) struct Post {
     /// The number of the next consent.
     number: AtomicU32,
-    hub: Hub,
+    pub(super) hub: Hub,
     provider: Provider,
-    state: AppState,
-    env: Env,
+    pub(super) state: AppState,
+    pub(super) env: Env,
 }
 
-fn key() -> EmailKey {
+pub(super) fn key() -> EmailKey {
     EmailKey::from_random_bytes(&[9; 32])
 }
 
 impl Post {
-    async fn open(pool: PgPool) -> Self {
+    pub(super) async fn open(pool: PgPool) -> Self {
         let hub = Hub::start_with(pool.clone(), |identity, verifier| {
             (identity.with_email_key(Some(key())), verifier)
         })
@@ -126,7 +126,9 @@ impl Post {
         let provider = Provider::default();
         Self {
             number: AtomicU32::new(1),
-            state: AppState::new(pool).with_mail_sender(provider.clone()),
+            state: AppState::new(pool)
+                .with_mail_sender(provider.clone())
+                .with_extension(AppUrl("https://app.example".to_owned())),
             env: Env::new(hub.clock.clone()).with_email_key(Some(key())),
             provider,
             hub,
@@ -134,12 +136,12 @@ impl Post {
     }
 
     /// What the worker sends now.
-    async fn deliver(&self) -> Vec<Letter> {
+    pub(super) async fn deliver(&self) -> Vec<Letter> {
         while send_next(&self.state, &self.env).await.unwrap() {}
         self.provider.take()
     }
 
-    async fn signed(
+    pub(super) async fn signed(
         &self,
         (method, path): (&str, &str),
         body: &Value,
@@ -168,11 +170,11 @@ impl Post {
     }
 
     /// What the root key of `account` says now, as the body of a request.
-    fn says(&self, account: &Account, says: Says<'_>) -> Value {
+    pub(super) fn says(&self, account: &Account, says: Says<'_>) -> Value {
         self.says_by(&account.root, account, says)
     }
 
-    fn says_by(&self, root: &SigningKey, account: &Account, says: Says<'_>) -> Value {
+    pub(super) fn says_by(&self, root: &SigningKey, account: &Account, says: Says<'_>) -> Value {
         let number = self.number.fetch_add(1, Ordering::Relaxed);
         let salt = [u8::try_from(number).unwrap(); 32];
         let address = says.map_or(RecoveryAddress::None, |(address, way_back)| {
@@ -192,7 +194,7 @@ impl Post {
         body
     }
 
-    async fn put(&self, account: &Account, body: &Value) -> Reply {
+    pub(super) async fn put(&self, account: &Account, body: &Value) -> Reply {
         let route = ("PUT", "/identity/email");
         self.signed(route, body, account, &account.device).await
     }
@@ -205,7 +207,7 @@ impl Post {
     }
 
     /// Sends a change of the root key with what the new one says, or nothing.
-    async fn change(&self, account: &Account, change: &[u8], says: &Value) -> Reply {
+    pub(super) async fn change(&self, account: &Account, change: &[u8], says: &Value) -> Reply {
         let path = format!("/identity/accounts/{}/root-key-changes", account.hex());
         let mut body = json!({"change": b64(change)});
         if !says.is_null() {
@@ -222,13 +224,13 @@ impl Post {
     }
 
     /// Somebody who did not sign in asks.
-    async fn stranger(&self, address: &str) -> Reply {
+    pub(super) async fn stranger(&self, address: &str) -> Reply {
         let body = json!({"address": address, "language": "en"});
         self.hub.post("/identity/email-requests", body).await
     }
 
     /// Gives `account` the address. Returns what went out, the code left out.
-    async fn give(&self, account: &Account, address: &str) -> Vec<Letter> {
+    pub(super) async fn give(&self, account: &Account, address: &str) -> Vec<Letter> {
         self.ask(account, address)
             .await
             .assert_status(StatusCode::ACCEPTED);
@@ -242,7 +244,7 @@ impl Post {
         self.deliver().await
     }
 
-    async fn rows(&self, table: &str) -> i64 {
+    pub(super) async fn rows(&self, table: &str) -> i64 {
         sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT count(*) FROM identity.{table}"
         )))
@@ -252,7 +254,7 @@ impl Post {
     }
 }
 
-fn subjects(letters: &[Letter]) -> Vec<&str> {
+pub(super) fn subjects(letters: &[Letter]) -> Vec<&str> {
     letters.iter().map(|letter| &*letter.subject).collect()
 }
 

@@ -11,7 +11,7 @@ pub use ws_process::config::*;
 use std::num::NonZeroU32;
 
 use ws_core::{AppState, MAX_REVIEWS_AT_ONCE};
-use ws_identity::{EmailKey, MailsPerDay};
+use ws_identity::{AppUrl, EmailKey, MailsPerDay};
 use ws_mail::Smtp;
 pub use ws_moderation::ContactRetention;
 use ws_phone_push::{ApplePush, GooglePush};
@@ -26,6 +26,7 @@ const REVIEWER_CONCURRENCY: &str = "WS_REVIEWER_CONCURRENCY";
 const REPORTER_CONTACT_DAYS: &str = "WS_REPORTER_CONTACT_DAYS";
 const EMAIL_KEY: &str = "WS_HUB_EMAIL_KEY";
 const MAIL_PER_DAY: &str = "WS_MAIL_PER_DAY";
+const MAIL_APP_URL: &str = "WS_MAIL_APP_URL";
 const WEB_PUSH_KEY: &str = "WS_WEB_PUSH_KEY";
 const WEB_PUSH_CONTACT: &str = "WS_WEB_PUSH_CONTACT";
 
@@ -134,6 +135,8 @@ pub struct Emails {
     pub key: EmailKey,
     /// The most codes in a day.
     pub per_day: MailsPerDay,
+    /// Where the page is that stops a way back.
+    pub app: AppUrl,
 }
 
 /// The settings of the hub's emails, or `None` without any setting of the
@@ -149,10 +152,11 @@ pub fn emails(vars: &Vars<'_>) -> Result<Option<Emails>, ConfigError> {
         reason: err.reason.to_owned(),
     })?;
     let Some(sender) = sender else {
-        return match vars.get(MAIL_PER_DAY) {
+        let mut others = [MAIL_PER_DAY, MAIL_APP_URL].into_iter();
+        return match others.find(|var| vars.get(var).is_some()) {
             None => Ok(None),
-            Some(_) => Err(ConfigError {
-                var: MAIL_PER_DAY,
+            Some(var) => Err(ConfigError {
+                var,
                 reason: "is set, and the provider's settings are not".to_owned(),
             }),
         };
@@ -161,11 +165,18 @@ pub fn emails(vars: &Vars<'_>) -> Result<Option<Emails>, ConfigError> {
         var: EMAIL_KEY,
         reason: "is not set, and the WS_MAIL_ settings are".to_owned(),
     })?;
+    let app = vars.get(MAIL_APP_URL);
+    let is_app = |url: &String| url.strip_prefix("https://").is_some_and(is_host);
+    let app = app.filter(is_app).ok_or_else(|| ConfigError {
+        var: MAIL_APP_URL,
+        reason: "is not `https://` and a host, without a path or a slash at the end".to_owned(),
+    })?;
     let MailsPerDay(default) = MailsPerDay::default();
     Ok(Some(Emails {
         sender,
         key,
         per_day: MailsPerDay(vars.integer(MAIL_PER_DAY, default, NonZeroU32::MIN..=A_MILLION)?),
+        app: AppUrl(app),
     }))
 }
 
@@ -186,6 +197,12 @@ pub fn email_key(vars: &Vars<'_>) -> Result<Option<EmailKey>, ConfigError> {
             reason: "is not 64 lowercase hex digits".to_owned(),
         })?;
     Ok(Some(EmailKey::from_random_bytes(&key)))
+}
+
+/// Whether this is a host, perhaps with a port, and nothing after it.
+pub(crate) fn is_host(text: &str) -> bool {
+    let is_fine = |byte: u8| byte.is_ascii_alphanumeric() || b".-:".contains(&byte);
+    !text.is_empty() && text.bytes().all(is_fine)
 }
 
 const A_MILLION: NonZeroU32 = NonZeroU32::MIN.saturating_add(999_999);
@@ -361,19 +378,36 @@ mod tests {
             ("WS_MAIL_PASSWORD", "x"),
             ("WS_MAIL_FROM", "hub@example.org"),
         ];
+        let app = (MAIL_APP_URL, "https://app.example.org");
         let with = |more: &[(&str, &str)]| emails(&vars(&[&provider, more].concat()));
         let key_alone = vars(&[(EMAIL_KEY, EMAIL)]);
         assert!(matches!(emails(&key_alone), Ok(None)));
         assert!(matches!(email_key(&key_alone), Ok(Some(_))));
-        let alone = emails(&vars(&[(MAIL_PER_DAY, "10")])).unwrap_err();
-        assert_eq!(alone.var, MAIL_PER_DAY);
-        let read = with(&[(EMAIL_KEY, EMAIL)]).unwrap().unwrap();
-        assert_eq!(read.per_day.0.get(), 1000);
+        for alone in [(MAIL_PER_DAY, "10"), app] {
+            assert_eq!(emails(&vars(&[alone])).unwrap_err().var, alone.0);
+        }
+        let read = with(&[(EMAIL_KEY, EMAIL), app]).unwrap().unwrap();
+        assert_eq!((read.per_day.0.get(), &*read.app.0), (1000, app.1));
         let short = &EMAIL[1..];
         for (more, var) in [
             (vec![], EMAIL_KEY),
             (vec![(EMAIL_KEY, short)], EMAIL_KEY),
-            (vec![(EMAIL_KEY, EMAIL), (MAIL_PER_DAY, "0")], MAIL_PER_DAY),
+            (vec![(EMAIL_KEY, EMAIL)], MAIL_APP_URL),
+            (
+                vec![(EMAIL_KEY, EMAIL), (MAIL_APP_URL, "http://app.example.org")],
+                MAIL_APP_URL,
+            ),
+            (
+                vec![
+                    (EMAIL_KEY, EMAIL),
+                    (MAIL_APP_URL, "https://app.example.org/"),
+                ],
+                MAIL_APP_URL,
+            ),
+            (
+                vec![(EMAIL_KEY, EMAIL), app, (MAIL_PER_DAY, "0")],
+                MAIL_PER_DAY,
+            ),
         ] {
             let err = with(&more).unwrap_err();
             assert_eq!(err.var, var);
@@ -405,6 +439,7 @@ mod tests {
                     REPORTER_CONTACT_DAYS => "365",
                     "WS_MAIL_PORT" => "587",
                     MAIL_PER_DAY => "1",
+                    MAIL_APP_URL => "https://app.example.org",
                     EMAIL_KEY => EMAIL,
                     "WS_MAIL_FROM" => "hub@example.org",
                     _ => "x",

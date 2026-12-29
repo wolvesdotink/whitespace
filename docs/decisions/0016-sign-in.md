@@ -225,12 +225,14 @@ For somebody who lost every passkey and every device.
 |---|---|
 | Start | "I cannot get in", address, code from the mail. The app shows the accounts of this address by handle, and the person picks one. The device makes its device key, and the hub notes the attempt with this key |
 | At once | A mail to the address and a push to every device: "Somebody asked to take over your account. If it was not you, stop it." |
-| Days 1 to 14 | The account goes on as it is. Every signed-in device that is not paused, also a new one, and a page linked in each mail, can stop it. More mails on days 7 and 13 |
+| Days 1 to 14 | The account goes on as it is. Every signed-in device that is not paused, also a new one, and a page linked in each mail, can stop it. More mails and pushes on days 7 and 13 |
 | From day 14 | The person asks for a new code by mail and types it on the same device. Only now the device makes the passkey and the new root secret, and signs. All old devices and openers end. If it can make no passkey, it keeps the root secret as after a sign-up without one (section 1). The device is new for 14 days, as every one. After 30 more days without this step the attempt lapses |
 
 The hub takes the last step only with both: the code, and a request signed with the device key from the start. So whoever had the mailbox for one day has nothing on day 14. Whoever loses the device in between starts again. No secret of the account exists before day 14.
 
 **One attempt at a time.** While one runs, a second start gets a mail that says so and links the page that stops it. A thief and an owner who both have the mailbox can stop each other for ever, and this record has no answer to that.
+
+**The page behind the link comes before the first address.** It works signed out and in any browser. On a phone the link may open the app, and the part behind the `#` has to survive that. No hub may take addresses before this page exists.
 
 **What ends an attempt:** a stop, a new root key, another address, switching the way back off, and the end of the account. The hub looks again in the step that records the new root key (identity section 9.6).
 
@@ -238,7 +240,7 @@ The hub takes the last step only with both: the code, and a request signed with 
 
 **A suspended account** can do everything in this record: sign in, stop an attempt, take the way back, change passkeys, address and root key, as it can block a device and delete the account today [code]. A closed one can sign in, stop an attempt and take the way back, to read the decision and contest it. A suspension or a closing stays with the account.
 
-**What comes back:** the handle, the profile, posts, followers, memberships. **What does not:** private messages. Their backup is sealed to the old root key, and the hub deletes it. Old posts still verify, because the statement lists the old devices as ended, as a replacement for an organisation does (identity section 20.6). As there, the hub refuses a planned change of the root key once the account has 24 changes, so that a thief cannot use up all 32. Eight stay for the way back. Payouts are not touched. An organisation whose only owner this was needs its website, see "Losing a device".
+**What comes back:** the handle, the profile, posts, followers, memberships. **What does not:** private messages. Their backup is sealed to the old root key, and the hub deletes it. Old posts still verify, because the statement lists the old devices as ended, as a replacement for an organisation does (identity section 20.6). As there, the hub refuses a planned change of the root key once the account has 24 changes, so that a thief cannot use up all 32. Eight stay for the way back. A new device cannot open or correct the payout account for its first 14 days, so nobody who took an account this way sends the money elsewhere before that. An organisation whose only owner this was needs its website, see "Losing a device".
 
 **What others see:**
 
@@ -308,7 +310,7 @@ Against the rows with a screen code, a shared account and a managed device, only
 | Does the hub tell strangers who has an account | No. "I cannot get in" always answers "If an account has this address, a mail is on its way", after the same work. If there is none, for example because it was deleted, a mail goes out too: "No account has this address. If you had one, it was deleted or has another address." So only the mailbox learns it. It goes out once a day for an address at most, and the hub keeps the keyed hash of the address for that day. These mails have a ceiling of their own, so that nobody uses up the one for the real codes with invented addresses |
 | Mails | Code, no account with this address, this address opens no way back, new device, new root key, way back, way back switched off, address changed, address removed, account deleted. Plain text in the language the person had, no picture, no tracking. Only the page that stops the way back is linked, and it stops nothing without a press |
 | Limits | Codes have 8 digits, hold 10 minutes and 5 tries. A code for one purpose never counts for another. Somebody who did not sign in gets 3 an hour and 10 a day for each address, an account 3 an hour and 5 a day, whatever the address. The two counts are apart, so nobody can use up the codes that a person asks for on their own device. A ceiling for the whole hub, which `check.sh` reports. Notices are not under it, or a flood of codes would keep the one about a thief from its owner. An account gets 20 of them a day at most |
-| What a stranger can still do | Ask 10 times a day for somebody's address. The person gets up to 10 mails, and cannot begin a way back before a day has passed since the first. An attempt that has begun gets a count of its own, for its device key |
+| What a stranger can still do | Ask 10 times a day for somebody's address. The person gets up to 10 mails, and cannot begin a way back before a day has passed since the first. An attempt that has begun gets a count of its own, for its device key, so nobody can hold up its last step |
 | Deletion | At once with the account. The last notice keeps it for up to an hour |
 | What the texts say | None names an account, because the provider and whoever holds the mailbox read them. A code says what it is for, and that nobody from Whitespace ever asks for it |
 | Export | In the person's own file, with the day it was confirmed |
@@ -377,8 +379,8 @@ Two authors: **C** for core and hub, **S** for the screens and native code. Each
 | 7 | C | Hub: mail sender, queue, address with codes, limits and the consent | 750 | 4, 10 |
 | 8 | S | Address: sign-up, settings, notices, texts. The consent goes into the root key change of step 6, and the address counts for the last way in | 450 | 6, 7 |
 | 9 | S | **The words go,** with core, screens, texts and flows. Identity 6 anew. Not before a passkey has opened an account on a real iPhone and a real Android phone | 200, minus 3,000 | 3, 6, 6a, 8 |
-| 11 | C | Hub: the 14 days, stopping, finishing. It takes the certificate of the new device in the same transaction as the recovery, or an account could stand without a device and never come back again | 650 | 7 |
-| 12 | S | The way back, the mark on the profile, the question in conversations and on the page of an organisation's members, where a member who came back gets no key before a yes. What an old device of the account says after a way back | 700 | 9, 11 |
+| 11 | C | Hub: the 14 days. 11a: beginning, stopping, the notices. 11b: finishing. It takes the certificate of the new device in the same transaction as the recovery, or an account could stand without a device and never come back again | 650 | 7 |
+| 12 | S | First the page behind the link of the mails. Then the way back, the mark on the profile, the question in conversations and on the page of an organisation's members, where a member who came back gets no key before a yes. What an old device of the account says after a way back | 700 | 9, 11 |
 | 13 | C | Approval: box at the hub, core, decoder for QR codes | 650 | 1 |
 | 14 | S | Approval: screens on both sides, the opener request and its question | 600 | 9, 13 |
 | 15 | S | Key file | 300 | 9 |
