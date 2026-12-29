@@ -1609,11 +1609,11 @@ async fn a_root_key_change_refuses_what_section_9_6_refuses(pool: PgPool) {
         let reply = hub.change_root_key(&account, &envelope, device).await;
         reply.assert_refused(CONFLICT, code);
     }
-    // 31 more, each a copy of it, so that the last one is named alike.
+    // 23 more, each a copy of it, so that the last one is named alike.
     sqlx::query(
         "INSERT INTO identity.root_key_changes
          SELECT account, n, envelope, hash, recorded_at, sha256(n::text::bytea)
-         FROM identity.root_key_changes, generate_series(2, 32) n WHERE account = $1",
+         FROM identity.root_key_changes, generate_series(2, 24) n WHERE account = $1",
     )
     .bind(&account.id.as_bytes()[..])
     .execute(&hub.pool)
@@ -1621,7 +1621,7 @@ async fn a_root_key_change_refuses_what_section_9_6_refuses(pool: PgPool) {
     .unwrap_or_else(|err| panic!("{err}"));
     let envelope = next(&root_key(), Some(&good));
     let reply = hub.change_root_key(&account, &envelope, device).await;
-    reply.assert_refused(BAD, "over_limit");
+    reply.assert_refused(CONFLICT, "root_key_changes_over");
 }
 
 /// 3360 is what a thief can add in the 14 days in which their devices are new.

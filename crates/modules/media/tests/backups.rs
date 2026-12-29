@@ -9,7 +9,7 @@ use sqlx::PgPool;
 use ws_crypto::{DecapsulationKey, KemAlgorithm};
 use ws_media::RENEW_MARGIN_SECS;
 use ws_protocol::limits::{ATTACHMENT_LEASE_SECS, MAX_BACKUP_PART_SIZE};
-use ws_protocol::{ContentId, UnixTime};
+use ws_protocol::{ContentId, KeyId, UnixTime};
 
 use common::*;
 
@@ -45,6 +45,16 @@ impl World {
         let site = Site::start(pool).await;
         site.creator(account(1), 1).await;
         site.creator(account(2), 2).await;
+        for device in [0x5a_u8, 0x5b] {
+            let row = "INSERT INTO test_directory.devices (key_id, account, device_key)
+                       VALUES ($1, $2, '')";
+            sqlx::query(row)
+                .bind(&[device; 32][..])
+                .bind(&account(1).as_bytes()[..])
+                .execute(&site.pool)
+                .await
+                .expect("a device");
+        }
         Self { site }
     }
 
@@ -270,6 +280,18 @@ async fn parts_and_backups_have_limits_of_their_own(pool: PgPool) {
     fill.execute(&pool).await.expect("20 devices");
     let refused = world.put(PHONE, 7, &[]).await;
     refused.assert_refused(StatusCode::BAD_REQUEST, "over_limit");
+}
+
+/// The hub deletes the backups of the devices that a way back ended. One that is
+/// still on its way must not come after that.
+#[sqlx::test(migrations = false)]
+async fn a_device_that_ended_meanwhile_brings_no_backup(pool: PgPool) {
+    let world = World::start(pool).await;
+    let phone = KeyId::from_bytes([0x5a; 32]);
+    world.site.revoke(phone).await;
+    let late = world.put(PHONE, 7, &[]).await;
+    late.assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
+    assert_eq!(world.list().await, []);
 }
 
 /// The renewal saw no backup that names the part, and one names it before the

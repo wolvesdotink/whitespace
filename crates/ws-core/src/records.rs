@@ -1972,6 +1972,18 @@ pub trait PublishedProfiles: Any + Send + Sync + 'static {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    /// The handle of each of `accounts` that has a profile whose handle no
+    /// decision removed, in no particular order, also where only signed-in
+    /// people may read the profile. Locks nothing. An implementation that has
+    /// none leaves the default.
+    fn handles_among<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<(AccountId, String)>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// The words of the profile of `account` as the public routes show
     /// them, or `None` when they show none. Every change of the profile
     /// waits until the caller's transaction ends.

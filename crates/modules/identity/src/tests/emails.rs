@@ -18,10 +18,10 @@ use ws_protocol::UnixTime;
 use ws_protocol::identity::{RecoveryAddress, RecoveryConsent, recovery_address_hash};
 use ws_protocol::limits::NEW_DEVICE_SECS;
 
-use super::Gate;
 use super::common::{
     Account, Hub, Reply, b64, deletion, device_key, hex, key_id, revocation, root_key,
 };
+use super::{Gate, Gates};
 use crate::email_key::{Address, EmailKey, Language};
 use crate::env::Env;
 use crate::mail_queue::{AppUrl, MailsPerDay, delete_expired, run, send_next};
@@ -105,8 +105,8 @@ pub(super) fn notices_only(address: &str) -> Says<'_> {
 
 /// A hub that keeps addresses, and the worker beside it.
 pub(super) struct Post {
-    /// The number of the next consent.
-    number: AtomicU32,
+    /// How many consents there are. The next one has a higher number.
+    consents: AtomicU32,
     pub(super) hub: Hub,
     provider: Provider,
     pub(super) state: AppState,
@@ -119,13 +119,23 @@ pub(super) fn key() -> EmailKey {
 
 impl Post {
     pub(super) async fn open(pool: PgPool) -> Self {
+        Self::open_with(pool, None).await
+    }
+
+    /// One whose module stops at the points that `gates` arms.
+    pub(super) async fn open_with(pool: PgPool, gates: Option<Arc<Gates>>) -> Self {
         let hub = Hub::start_with(pool.clone(), |identity, verifier| {
-            (identity.with_email_key(Some(key())), verifier)
+            let identity = identity.with_email_key(Some(key()));
+            let identity = match gates {
+                Some(gates) => identity.with_hooks(gates),
+                None => identity,
+            };
+            (identity, verifier)
         })
         .await;
         let provider = Provider::default();
         Self {
-            number: AtomicU32::new(1),
+            consents: AtomicU32::new(0),
             state: AppState::new(pool)
                 .with_mail_sender(provider.clone())
                 .with_extension(AppUrl("https://app.example".to_owned())),
@@ -171,12 +181,24 @@ impl Post {
 
     /// What the root key of `account` says now, as the body of a request.
     pub(super) fn says(&self, account: &Account, says: Says<'_>) -> Value {
-        self.says_by(&account.root, account, says)
+        let number = self.consents.load(Ordering::Relaxed) + 1;
+        self.says_with(number, &account.root, account, says)
     }
 
+    /// The first that `root` says, which is to be the root key of `account`.
     pub(super) fn says_by(&self, root: &SigningKey, account: &Account, says: Says<'_>) -> Value {
-        let number = self.number.fetch_add(1, Ordering::Relaxed);
-        let salt = [u8::try_from(number).unwrap(); 32];
+        self.says_with(1, root, account, says)
+    }
+
+    fn says_with(
+        &self,
+        number: u32,
+        root: &SigningKey,
+        account: &Account,
+        says: Says<'_>,
+    ) -> Value {
+        let salt = self.consents.fetch_add(1, Ordering::Relaxed);
+        let salt = [u8::try_from(salt).unwrap(); 32];
         let address = says.map_or(RecoveryAddress::None, |(address, way_back)| {
             let hash = recovery_address_hash(&salt, address).unwrap();
             if way_back {
@@ -218,7 +240,7 @@ impl Post {
             .await
     }
 
-    async fn read(&self, account: &Account, device: &SigningKey) -> Reply {
+    pub(super) async fn read(&self, account: &Account, device: &SigningKey) -> Reply {
         let route = ("GET", "/identity/email");
         self.signed(route, &Value::Null, account, device).await
     }
@@ -573,6 +595,12 @@ async fn a_new_root_key_signs_for_the_same_address_and_choice(pool: PgPool) {
             post.says(&account, way_back(MIRA)),
             StatusCode::FORBIDDEN,
             "wrong_signer",
+        ),
+        // Otherwise the address could never change again under this root key.
+        (
+            post.says_with(u32::MAX, &root, &account, way_back(MIRA)),
+            StatusCode::CONFLICT,
+            "broken_chain",
         ),
     ] {
         let reply = post.change(&account, &change, &says).await;

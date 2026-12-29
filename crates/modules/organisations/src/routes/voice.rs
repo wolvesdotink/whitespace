@@ -188,8 +188,7 @@ pub(super) async fn revoke_voice_key(
             body = RootKeyRecorded),
         (status = 200, description = "The hub recorded this change before.",
             body = RootKeyRecorded),
-        (status = 400, description = "`malformed`, a format error of the envelope, or \
-            `over_limit`: the organisation has 24 changes, for a planned one, or 32.",
+        (status = 400, description = "`malformed`, or a format error of the envelope.",
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
@@ -206,7 +205,8 @@ pub(super) async fn revoke_voice_key(
         (status = 409, description = "`broken_chain`: the change does not name the last one. \
             `root_key_in_use`: the new root key has an account, or had one. \
             `voice_key_replaced`: the change does not keep the current voice key alone, or \
-            leaves another one out. For a replacement: `website_unproven`: no website \
+            leaves another one out. `root_key_changes_over`: the organisation has 24 changes, \
+            for a planned one, or 32. For a replacement: `website_unproven`: no website \
             verifies the organisation. `website_too_new`: the hub has known the website as the \
             organisation's for less than 14 days. `website_changed`: it changed during the \
             check.",

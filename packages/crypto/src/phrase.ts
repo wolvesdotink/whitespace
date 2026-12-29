@@ -180,7 +180,8 @@ export type ReplaceRootKeyResult =
 
 /** After this many seconds the hub cannot record a change any more (section 6.5, step 7). */
 const changeLifetime = 86_700;
-const maxChanges = 32;
+/** The hub leaves the other 8 of 32 for the way back by mail (section 9.6). */
+const maxChanges = 24;
 const maxListed = 1024;
 
 /** What the directory says of the account, verified from its pinned root key. */

@@ -35,6 +35,15 @@ pub(crate) async fn record(
     let mut tx = begin(state.pool()).await?;
     lock_issuance(&mut tx, &account).await?;
     lock_standing(&mut tx, crate::routes::standing(state)?, &account).await?;
+    // The device ended since it signed the request, or it ends after this
+    // backup, which `end_before` then finds.
+    let device = directory.lock_device_key(&mut tx, &key).await?;
+    if device.is_none_or(|device| device.revoked_at.is_some()) {
+        return Err(Failure::refuse(
+            Code::WrongSigner,
+            "The device was signed out while the request ran.",
+        ));
+    }
     let now = directory.hub_clock(&mut tx).await?;
     // Shared until the commit, so a renewal that would end a part waits, and
     // then finds it named.
@@ -197,6 +206,46 @@ pub(crate) async fn delete(
         .execute(&mut *tx)
         .await?;
     end_unnamed(&mut tx, &account, &parts, now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Deletes the backups that the devices of `account` other than `device` brought
+/// until `at`, when all of them ended. Again, it changes nothing.
+///
+/// One that a second new device brings in that same second goes too, and its
+/// next one stays.
+pub(crate) async fn end_before(
+    pool: &PgPool,
+    account: &AccountId,
+    device: &KeyId,
+    at: UnixTime,
+) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    lock_issuance(&mut tx, account).await?;
+    let ended: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT device_key_id FROM media.backups
+         WHERE account = $1 AND device_key_id <> $2 AND written_at <= $3",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(&device.as_bytes()[..])
+    .bind(db_time(at)?)
+    .fetch_all(&mut *tx)
+    .await?;
+    let parts: Vec<Vec<u8>> = sqlx::query_scalar(
+        "DELETE FROM media.backup_parts WHERE account = $1 AND device_key_id = ANY($2)
+         RETURNING content_id",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(&ended)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM media.backups WHERE account = $1 AND device_key_id = ANY($2)")
+        .bind(&account.as_bytes()[..])
+        .bind(&ended)
+        .execute(&mut *tx)
+        .await?;
+    end_unnamed(&mut tx, account, &parts, at).await?;
     tx.commit().await?;
     Ok(())
 }

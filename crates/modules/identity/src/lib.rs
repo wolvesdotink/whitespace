@@ -40,6 +40,7 @@
 //! | `POST /identity/recovery-accounts` | nobody | The code from the mail shows that somebody reads the address. |
 //! | `PUT /identity/accounts/{account}/recovery` | the new device key in the body | The account has no device to sign with. The code says who may begin. |
 //! | `GET /identity/accounts/{account}/recovery` | a device key of this account, or the one that began it | Whether somebody comes back is nobody else's business. |
+//! | `POST /identity/accounts/{account}/recovery/codes`, `/finish` | the device key that began it | Whoever finishes has both: the mailbox and the device that waited. |
 //! | `DELETE /identity/accounts/{account}/recovery` | a device key of this account | Every device can stop somebody who has the mailbox. |
 //! | `POST /identity/recovery-links`, `/stop` | nobody | The link from the mail stops it for somebody without a device, and does nothing else. |
 //! | `POST /identity/accounts/{account}/export` | a device key of this account | Only the account exports its own data, sealed for the device that asks. |
@@ -86,8 +87,9 @@
 //! `approval_used`, `approval_not_found`, `earlier_backups_missing`,
 //! `email_unavailable`, `email_invalid`, `email_code_wrong`,
 //! `email_code_over`, `email_consent_missing`, `email_consent_wrong`,
-//! `way_back_off`, `recovery_running` and `recovery_over`. The status
-//! depends on the code and on where the check failed, see [`status`]:
+//! `way_back_off`, `recovery_running`, `recovery_over`, `recovery_not_ready`,
+//! `devices_changed` and `root_key_changes_over`. The status depends on the
+//! code and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
 //! |---|---|---|
@@ -99,7 +101,7 @@
 //! | `device_paused` | 403 | |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
-//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient`, `opener_in_use`, `openers_missing`, `approval_used`, `earlier_backups_missing`, `email_code_over`, `email_consent_missing`, `email_consent_wrong`, `way_back_off`, `recovery_running` | | 409 |
+//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient`, `opener_in_use`, `openers_missing`, `approval_used`, `earlier_backups_missing`, `email_code_over`, `email_consent_missing`, `email_consent_wrong`, `way_back_off`, `recovery_running`, `recovery_not_ready`, `devices_changed`, `root_key_changes_over` | | 409 |
 //! | `unknown_account`, `not_deleted`, `organisation_not_found`, `opener_not_found`, `approval_not_found`, `recovery_over` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
@@ -199,6 +201,7 @@ mod mail_texts;
 mod openers;
 mod readers;
 mod recovery;
+mod recovery_finish;
 mod routes;
 mod sharing;
 mod store;
@@ -235,8 +238,9 @@ pub use mail_queue::{AppUrl, MailsPerDay};
 pub use readers::{Readers, ReadersSetting};
 pub use recovery::{
     EmailProof, NewRecovery, RecoveryAccount, RecoveryAccounts, RecoveryLink, RecoveryLinkView,
-    RecoveryView,
+    RecoveryToSign, RecoveryView,
 };
+pub use recovery_finish::RecoveryFinish;
 pub use routes::{
     AccountCreated, AccountKeysView, AccountLookup, DeletionView, DeviceView, FoundAccount,
     ListedDevice, NewAccount, NewAccountDeletion, NewCertificate, NewRevocation, NewRootKeyChange,
@@ -493,6 +497,11 @@ impl Module for Identity {
                 31,
                 "ways back by mail that run",
                 include_str!("../migrations/0031_recoveries.sql"),
+            ),
+            Migration::new(
+                32,
+                "the codes for the last step of a way back",
+                include_str!("../migrations/0032_recovery_codes.sql"),
             ),
         ]
     }

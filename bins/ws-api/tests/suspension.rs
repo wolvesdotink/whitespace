@@ -925,6 +925,8 @@ async fn a_closed_account_reaches_only_what_it_reads_contests_and_leaves_with(po
         "POST /identity/accounts/{account}/certificates",
         "POST /identity/accounts/{account}/deletion",
         "POST /identity/accounts/{account}/export",
+        "POST /identity/accounts/{account}/recovery/codes",
+        "POST /identity/accounts/{account}/recovery/finish",
         "POST /identity/accounts/{account}/revocations",
         "POST /identity/accounts/{account}/root-key-changes",
         "POST /identity/email/codes",

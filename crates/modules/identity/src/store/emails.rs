@@ -59,8 +59,12 @@ pub(crate) enum Notice {
     AccountDeleted,
     /// Somebody began the way back by mail, or it still runs.
     WayBackRuns,
+    /// It can finish now.
+    WayBackReady,
     WayBackStopped,
     WayBackLapsed,
+    /// A new device has the account.
+    WayBackDone,
 }
 
 impl Notice {
@@ -74,8 +78,10 @@ impl Notice {
             Self::WayBackOff => "way_back_off",
             Self::AccountDeleted => "account_deleted",
             Self::WayBackRuns => "way_back_runs",
+            Self::WayBackReady => "way_back_ready",
             Self::WayBackStopped => "way_back_stopped",
             Self::WayBackLapsed => "way_back_lapsed",
+            Self::WayBackDone => "way_back_done",
         }
     }
 
@@ -88,8 +94,10 @@ impl Notice {
             Self::WayBackOff,
             Self::AccountDeleted,
             Self::WayBackRuns,
+            Self::WayBackReady,
             Self::WayBackStopped,
             Self::WayBackLapsed,
+            Self::WayBackDone,
         ];
         all.into_iter().find(|notice| notice.kind() == kind)
     }
@@ -123,7 +131,10 @@ pub(crate) struct NewConsent {
 }
 
 /// The last consent of `account` under its current root key, as received.
-async fn consent(conn: &mut PgConnection, account: &AccountId) -> Result<Option<Vec<u8>>, Failure> {
+pub(super) async fn consent(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<Vec<u8>>, Failure> {
     let envelope = "SELECT envelope FROM identity.recovery_consents WHERE account = $1";
     Ok(sqlx::query_scalar(envelope)
         .bind(&account.as_bytes()[..])
@@ -218,10 +229,14 @@ fn wait(asked: &[i64], a_day: usize, clock: UnixTime) -> Option<Duration> {
     Some(Duration::from_secs(wait))
 }
 
+/// What a code is for: an account, or somebody who did not sign in, and the way
+/// back that it finishes.
+type For<'a> = (Option<&'a AccountId>, Option<&'a [u8; ID_LEN]>);
+
 /// Writes a code for `address` and the mail that brings it.
 async fn write_code(
     conn: &mut PgConnection,
-    account: Option<&AccountId>,
+    (account, recovery): For<'_>,
     (address, search): (&Address, &[u8; 32]),
     key: &EmailKey,
     clock: UnixTime,
@@ -234,14 +249,15 @@ async fn write_code(
     let account = account.map(|account| account.as_bytes().to_vec());
     let now = to_db(clock.as_secs())?;
     sqlx::query(
-        "INSERT INTO identity.email_codes (id, account, search, sealed, asked_at)
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO identity.email_codes (id, account, search, sealed, asked_at, recovery)
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(&id[..])
     .bind(&account)
     .bind(&search[..])
     .bind(&sealed)
     .bind(now)
+    .bind(recovery.map(|id| id.to_vec()))
     .execute(&mut *conn)
     .await?;
     sqlx::query(
@@ -261,19 +277,57 @@ async fn write_code(
     Ok(())
 }
 
-/// Ends the codes that `account` waits for, and the mails that would bring
-/// them. The rows stay for the limits.
-async fn end_codes(conn: &mut PgConnection, account: &AccountId) -> Result<(), Failure> {
+/// Ends the codes that `account` waits for, for the way back `recovery` or for
+/// an address, and the mails that would bring them. The rows stay for the
+/// limits.
+async fn end_codes(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    recovery: Option<&[u8; ID_LEN]>,
+) -> Result<(), Failure> {
     for statement in [
-        "DELETE FROM identity.mails WHERE account = $1 AND kind = 'code'",
-        "UPDATE identity.email_codes SET sealed = NULL WHERE account = $1 AND sealed IS NOT NULL",
+        "DELETE FROM identity.mails WHERE code IN (
+             SELECT id FROM identity.email_codes
+             WHERE account = $1 AND recovery IS NOT DISTINCT FROM $2)",
+        "UPDATE identity.email_codes SET sealed = NULL
+         WHERE account = $1 AND recovery IS NOT DISTINCT FROM $2 AND sealed IS NOT NULL",
     ] {
         sqlx::query(statement)
             .bind(&account.as_bytes()[..])
+            .bind(recovery.map(|id| id.to_vec()))
             .execute(&mut *conn)
             .await?;
     }
     Ok(())
+}
+
+/// Sends a code for `account` to `address`, for the way back `recovery` or to
+/// confirm the address. The one before it ends. Each of the two has limits of
+/// its own.
+pub(super) async fn send_code(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    recovery: Option<&[u8; ID_LEN]>,
+    address: &Address,
+    key: &EmailKey,
+    clock: UnixTime,
+) -> Result<(), Failure> {
+    let asked: Vec<i64> = sqlx::query_scalar(
+        "SELECT asked_at FROM identity.email_codes
+         WHERE account = $1 AND recovery IS NOT DISTINCT FROM $2
+         ORDER BY asked_at DESC LIMIT $3",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(recovery.map(|id| id.to_vec()))
+    .bind(i64::try_from(A_DAY).unwrap_or(i64::MAX))
+    .fetch_all(&mut *conn)
+    .await?;
+    if let Some(wait) = wait(&asked, A_DAY, clock) {
+        return Err(Failure::RateLimited(RateLimited::new(wait)));
+    }
+    end_codes(conn, account, recovery).await?;
+    let found = (address, &key.search(address));
+    write_code(conn, (Some(account), recovery), found, key, clock).await
 }
 
 /// Sends a code to `address`, which the caller wants for their account. The
@@ -288,29 +342,16 @@ pub(crate) async fn ask(
     let account = caller.account();
     let mut tx = begin(pool).await?;
     let (_, clock) = lock_for(&mut tx, caller, env).await?;
-    let checked = async {
+    let sent = async {
         check_names(&mut tx, &caller.key_id(), clock).await?;
-        let asked: Vec<i64> = sqlx::query_scalar(
-            "SELECT asked_at FROM identity.email_codes WHERE account = $1
-             ORDER BY asked_at DESC LIMIT $2",
-        )
-        .bind(&account.as_bytes()[..])
-        .bind(i64::try_from(A_DAY).unwrap_or(i64::MAX))
-        .fetch_all(&mut *tx)
-        .await?;
-        match wait(&asked, A_DAY, clock) {
-            Some(wait) => Err(Failure::RateLimited(RateLimited::new(wait))),
-            None => Ok(()),
-        }
+        send_code(&mut tx, &account, None, address, key, clock).await
     };
-    let checked = checked.await;
-    if checked.is_ok() {
-        end_codes(&mut tx, &account).await?;
-        let found = (address, &key.search(address));
-        write_code(&mut tx, Some(&account), found, key, clock).await?;
+    let sent = sent.await;
+    if let Err(Failure::Database(_) | Failure::Internal(_)) = sent {
+        return sent;
     }
     tx.commit().await?;
-    checked
+    sent
 }
 
 /// Notes that somebody who did not sign in wants a code sent to `address`. The
@@ -344,7 +385,7 @@ pub(crate) async fn ask_unsigned(
     .fetch_all(&mut *tx)
     .await?;
     if wait(&asked, A_DAY_UNSIGNED, clock).is_none() {
-        write_code(&mut tx, None, (address, &search), key, clock).await?;
+        write_code(&mut tx, (None, None), (address, &search), key, clock).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -440,7 +481,7 @@ async fn take(
     let goes_on = match (says, new.salt, code) {
         (RecoveryAddress::None, None, None) => {
             notify(tx, account, Notice::AddressRemoved, clock).await?;
-            end_codes(tx, account).await?;
+            end_codes(tx, account, None).await?;
             sqlx::query("DELETE FROM identity.emails WHERE account = $1")
                 .bind(&account.as_bytes()[..])
                 .execute(&mut **tx)
@@ -456,7 +497,7 @@ async fn take(
             // Only without a code does the hub open the address it has, so a new
             // one can follow an address that does not open any more.
             let (next, confirmed_at) = if let Some(code) = code {
-                let next = read_code(tx, account, code, key, clock).await?;
+                let next = read_code(tx, account, None, code, key, clock).await?;
                 (next, clock.as_secs())
             } else {
                 let held = held(tx, account, Some(key)).await?;
@@ -480,7 +521,7 @@ async fn take(
             }
             write(tx, account, next, &salt, key, confirmed_at).await?;
             if code.is_some() {
-                end_codes(tx, account).await?;
+                end_codes(tx, account, None).await?;
             }
             is_same && matches!(says, RecoveryAddress::WayBack(_))
         }
@@ -602,6 +643,14 @@ pub(super) async fn check_change(
     let consent = (brought.consent)
         .verify(new, account, audience, None, clock)
         .map_err(|err| Failure::protocol(err, Place::Content, "consent"))?;
+    // After the highest number of all the root key could sign no other one.
+    if consent.contents().number() != 1 {
+        return Err(Failure::refuse(
+            Code::BrokenChain,
+            Place::Content,
+            "The first consent of a root key has the number 1.",
+        ));
+    }
     let says = consent.contents().address();
     let before = last_consent(conn, of, clock).await?;
     // An address without a consent opens no way back.
@@ -662,11 +711,12 @@ fn wrong_code() -> Failure {
 
 type CodeRow = (Vec<u8>, Vec<u8>, Option<Vec<u8>>, i32, i64);
 
-/// The address to which the last code of `account` went, if `code` is that
-/// code. A wrong one counts.
-async fn read_code(
+/// The address to which the last code of `account` went, for the way back
+/// `recovery` or for an address, if `code` is that code. A wrong one counts.
+pub(super) async fn read_code(
     tx: &mut Transaction<'_, Postgres>,
     account: &AccountId,
+    recovery: Option<&[u8; ID_LEN]>,
     code: &str,
     key: &EmailKey,
     clock: UnixTime,
@@ -679,10 +729,12 @@ async fn read_code(
         )
     };
     let last: Option<CodeRow> = sqlx::query_as(
-        "SELECT id, search, sealed, tries, asked_at FROM identity.email_codes WHERE account = $1
+        "SELECT id, search, sealed, tries, asked_at FROM identity.email_codes
+         WHERE account = $1 AND recovery IS NOT DISTINCT FROM $2
          ORDER BY asked_at DESC, sealed NULLS LAST LIMIT 1",
     )
     .bind(&account.as_bytes()[..])
+    .bind(recovery.map(|id| id.to_vec()))
     .fetch_optional(&mut **tx)
     .await?;
     let Some((id, search, Some(sealed), tries, asked_at)) = last else {
@@ -693,7 +745,8 @@ async fn read_code(
         return Err(over());
     }
     let id = row_id(&id)?;
-    if key.is_code(code, Purpose::Confirm, &id) {
+    let purpose = recovery.map_or(Purpose::Confirm, |_| Purpose::Finish);
+    if key.is_code(code, purpose, &id) {
         let address = key.open(&sealed, &bound_to(Some(account), &id));
         let address = address.ok_or(Failure::Internal(
             "an email address does not open with the key of this hub",
@@ -779,16 +832,6 @@ pub(super) async fn end_unsigned(
     .execute(conn)
     .await?;
     Ok(())
-}
-
-/// Tells the holder of the address of `account` that a way back into it runs,
-/// with the link that stops it.
-pub(super) async fn tell_of_attempt(
-    conn: &mut PgConnection,
-    account: &AccountId,
-    clock: UnixTime,
-) -> Result<(), Failure> {
-    notify_always(conn, account, Notice::WayBackRuns, clock).await
 }
 
 /// As [`notify`], and without its number for a day: whoever makes noise first
@@ -886,7 +929,7 @@ async fn write_notice(
     .bind(sealed)
     .bind(to_db(clock.as_secs())?)
     .bind(to_db(ends_at)?)
-    .bind(notice == Notice::WayBackRuns)
+    .bind(matches!(notice, Notice::WayBackRuns | Notice::WayBackReady))
     .execute(conn)
     .await?;
     Ok(())

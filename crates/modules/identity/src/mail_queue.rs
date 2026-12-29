@@ -282,13 +282,13 @@ async fn write(
     };
     let language = address.language();
     let (kind, (subject, text)) = if let Some(code) = code {
-        let Some(unsigned) = open_code(conn, &code).await? else {
+        let Some((purpose, search)) = open_code(conn, &code).await? else {
             return Ok(None);
         };
         let mut way_back = None;
-        let (kind, purpose) = match unsigned {
-            None => (CODE, Some(Purpose::Confirm)),
-            Some(search) => {
+        let (kind, purpose) = match purpose {
+            Purpose::Confirm | Purpose::Finish => (CODE, Some(purpose)),
+            Purpose::WayBack => {
                 way_back = opens_way_back(conn, &search).await?;
                 if way_back == Some(true) {
                     (CODE, Some(Purpose::WayBack))
@@ -317,6 +317,7 @@ async fn write(
                     match purpose {
                         Purpose::Confirm => Message::Confirm { code, until },
                         Purpose::WayBack => Message::WayBack { code, until },
+                        Purpose::Finish => Message::Finish { code, until },
                     },
                     language,
                 )
@@ -334,24 +335,27 @@ async fn write(
             Notice::AddressRemoved => Message::AddressRemoved(when),
             Notice::WayBackOff => Message::WayBackOff(when),
             Notice::AccountDeleted => Message::AccountDeleted(when),
-            Notice::WayBackRuns => {
+            Notice::WayBackRuns | Notice::WayBackReady => {
                 let app = app.ok_or(Failure::Internal("the hub has no address of its web app"))?;
                 let Some((attempt, started_at)) = attempt_of(conn, &id).await? else {
                     return Ok(None);
                 };
-                let opens_at = Attempt {
+                let times = Attempt {
                     started_at: from_db(started_at)?,
-                }
-                .opens_at();
+                };
                 link = format!("{}/stop#{}", app.0, key.stop_token(&attempt));
-                Message::WayBackRuns {
-                    began: at(started_at)?,
-                    opens: at(to_db(opens_at)?)?,
-                    link: &link,
+                let (began, link) = (at(started_at)?, &*link);
+                if notice == Notice::WayBackRuns {
+                    let opens = at(to_db(times.opens_at())?)?;
+                    Message::WayBackRuns { began, opens, link }
+                } else {
+                    let ends = at(to_db(times.ends_at())?)?;
+                    Message::WayBackReady { began, ends, link }
                 }
             }
             Notice::WayBackStopped => Message::WayBackStopped(when),
             Notice::WayBackLapsed => Message::WayBackLapsed(when),
+            Notice::WayBackDone => Message::WayBackDone(when),
         };
         (notice.kind(), words(message, language))
     };
@@ -382,17 +386,27 @@ async fn attempt_of(
         .transpose()
 }
 
-/// Whether the code of the row `id` still counts. Inside, the keyed hash of
-/// its address if nobody signed for it.
-async fn open_code(conn: &mut PgConnection, id: &[u8]) -> Result<Option<Option<Vec<u8>>>, Failure> {
-    let row: Option<(bool, Vec<u8>)> = sqlx::query_as(
-        "SELECT account IS NOT NULL, search FROM identity.email_codes
+/// What the code of the row `id` is for, and the keyed hash of its address.
+/// `None` if it does not count any more.
+async fn open_code(
+    conn: &mut PgConnection,
+    id: &[u8],
+) -> Result<Option<(Purpose, Vec<u8>)>, Failure> {
+    let row: Option<(bool, bool, Vec<u8>)> = sqlx::query_as(
+        "SELECT account IS NOT NULL, recovery IS NOT NULL, search FROM identity.email_codes
          WHERE id = $1 AND sealed IS NOT NULL",
     )
     .bind(id)
     .fetch_optional(conn)
     .await?;
-    Ok(row.map(|(signed, search)| (!signed).then_some(search)))
+    Ok(row.map(|(signed, finishes, search)| {
+        let purpose = match (signed, finishes) {
+            (false, _) => Purpose::WayBack,
+            (true, false) => Purpose::Confirm,
+            (true, true) => Purpose::Finish,
+        };
+        (purpose, search)
+    }))
 }
 
 /// Whether the address opens the way back into an account. `None` if no account

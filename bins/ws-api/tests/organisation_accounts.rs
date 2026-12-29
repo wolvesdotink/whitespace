@@ -5805,23 +5805,32 @@ const ONE_DAY: i64 = 24 * 60 * 60;
 const MONTH: i64 = 30 * ONE_DAY;
 
 /// A hub that takes payments, with an organisation whose page is public.
-struct Till {
-    site: Site,
+pub(crate) struct Till {
+    pub(crate) site: Site,
     provider: Arc<InMemoryProvider>,
-    service: PaymentService,
+    pub(crate) service: PaymentService,
     /// What ws-api runs with, but for the service.
-    state: AppState,
+    pub(crate) state: AppState,
     /// What the worker runs with.
-    worker: AppState,
+    pub(crate) worker: AppState,
     /// The version of the terms the app shows, as the app computes it.
     terms: String,
-    org: Device,
+    pub(crate) org: Device,
     /// Who gets what somebody gives, and which member of the request says so.
-    to: (&'static str, String),
+    pub(crate) to: (&'static str, String),
     now: i64,
 }
 
 fn with_payments(state: &AppState, service: &PaymentService) -> axum::Router {
+    with_modules(&ws_app::registry().unwrap(), state, service)
+}
+
+/// A hub of the modules in `registry` that takes payments.
+pub(crate) fn with_modules(
+    registry: &ws_core::ModuleRegistry,
+    state: &AppState,
+    service: &PaymentService,
+) -> axum::Router {
     let limits = Limits {
         rate: RateLimits::off(),
         ..Limits::default()
@@ -5829,7 +5838,7 @@ fn with_payments(state: &AppState, service: &PaymentService) -> axum::Router {
     let shares = ShareOffers(Arc::new(service.clone()));
     let state = state.clone().with_extension(service.clone());
     let state = state.with_extension(shares);
-    ws_api::app(&ws_app::registry().unwrap(), state, limits).unwrap()
+    ws_api::app(registry, state, limits).unwrap()
 }
 
 impl Till {
@@ -5896,7 +5905,7 @@ impl Till {
     }
 
     /// The same once the organisation can receive money.
-    async fn open(pool: PgPool) -> (Self, ConnectedAccountId) {
+    pub(crate) async fn open(pool: PgPool) -> (Self, ConnectedAccountId) {
         let till = Self::start(pool).await;
         let path = till.of_org(ONBOARDING);
         let set_up = till.set_up(&till.site.owner, &path, true).await;
@@ -5906,7 +5915,7 @@ impl Till {
     }
 
     /// Everybody who set up can receive money now.
-    async fn enable(&self) -> Vec<ConnectedAccountId> {
+    pub(crate) async fn enable(&self) -> Vec<ConnectedAccountId> {
         let accounts = self.provider.list_connected_accounts(0).await.unwrap();
         let accounts: Vec<_> = accounts.into_iter().map(|account| account.id).collect();
         for account in &accounts {
@@ -5971,14 +5980,14 @@ impl Till {
         format!("{path}?organisation={}", id(&self.org))
     }
 
-    async fn set_up(&self, by: &Device, path: &str, may_act: bool) -> Reply {
+    pub(crate) async fn set_up(&self, by: &Device, path: &str, may_act: bool) -> Reply {
         let body = json!({"adult": true, "legal_notice_read": true, "words": 1,
                           "country": "DE", "may_act": may_act});
         self.site.send(by, "POST", path, &body).await
     }
 
     /// `by` gives the organisation 30.00 euros in the payment `payment`.
-    async fn give(&self, by: &Device, payment: &str, monthly: bool) -> Reply {
+    pub(crate) async fn give(&self, by: &Device, payment: &str, monthly: bool) -> Reply {
         self.give_towards(by, payment, monthly, None).await
     }
 
@@ -6077,7 +6086,7 @@ impl Till {
     }
 
     /// What the worker does for monthly support `after` seconds after the start.
-    async fn renew(&self, after: i64) {
+    pub(crate) async fn renew(&self, after: i64) {
         self.provider.set_time(self.now + after);
         let now = UnixTime::from_secs((self.now + after).unsigned_abs());
         while monthly_step(&self.worker, &self.service, now)
@@ -6106,7 +6115,7 @@ impl Till {
     }
 
     /// They pay in it, and the hub hears of it.
-    async fn pay(&self, session: &CheckoutId) -> ChargeId {
+    pub(crate) async fn pay(&self, session: &CheckoutId) -> ChargeId {
         let charge = self.provider.complete_checkout(session).unwrap();
         let fee = Money::new(50, Currency::Eur);
         self.provider.settle_charge(&charge, fee).unwrap();
@@ -6128,7 +6137,7 @@ impl Till {
     }
 
     /// What the worker does `after` seconds after the start.
-    async fn work(&self, after: i64) {
+    pub(crate) async fn work(&self, after: i64) {
         let (pool, service) = (self.site.setup.state.pool(), &self.service);
         self.provider.set_time(self.now + after);
         let now = UnixTime::from_secs((self.now + after).unsigned_abs());

@@ -131,6 +131,7 @@ const IDENTITY_CODES = [
   "not_approved",
   "voice_key_replaced",
   "not_a_recipient",
+  "root_key_changes_over",
 ] as const;
 /** The refusals of each of the two modules, with the words that name what it is about. */
 const PAGE_MESSAGES = {
@@ -168,6 +169,7 @@ const PAGE_MESSAGES = {
     not_approved: "organisations.error.voiceApproval",
     voice_key_replaced: "organisations.error.voiceRenewed",
     not_a_recipient: "organisations.error.voiceDevice",
+    root_key_changes_over: "organisations.error.keyChangesOver",
     // The app's own: see `share` in voice/api.ts.
     other_code: "organisations.error.voiceCode",
   } as const satisfies Partial<

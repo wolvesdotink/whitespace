@@ -763,10 +763,14 @@ impl Hub {
 
     /// The entry of the key file whose bytes are all `byte`, for `account`.
     pub fn key_file(&self, account: &Account, byte: u8) -> OpenerEntry {
-        let (root, now) = (account.root.verifying_key(), self.at_now());
+        self.key_file_for(account.id, &account.root, byte)
+    }
+
+    fn key_file_for(&self, account: AccountId, root: &SigningKey, byte: u8) -> OpenerEntry {
+        let (root, now) = (root.verifying_key(), self.at_now());
         let kind = OpenerKind::KeyFile;
         Opener::from_secret(&[byte; 32])
-            .entry(&self.audience, account.id, root, kind, "file", now)
+            .entry(&self.audience, account, root, kind, "file", now)
             .unwrap_or_else(|err| panic!("{err}"))
     }
 
@@ -777,17 +781,29 @@ impl Hub {
     /// The body with the list of `account` that has this `number` and a key file
     /// for each of `files`, whose bytes are all that one, with a copy for each.
     pub fn openers(&self, account: &Account, files: &[u8], number: u32) -> Value {
-        let (root, now) = (&account.root, self.at_now());
+        self.openers_for(account.id, [&account.root; 2], files, number)
+    }
+
+    /// As [`openers`](Self::openers), with key files that were made for the root
+    /// key `made_for`, signed by `root`.
+    pub fn openers_for(
+        &self,
+        account: AccountId,
+        [made_for, root]: [&SigningKey; 2],
+        files: &[u8],
+        number: u32,
+    ) -> Value {
+        let now = self.at_now();
         let entries: Vec<_> = files
             .iter()
-            .map(|file| self.key_file(account, *file))
+            .map(|file| self.key_file_for(account, made_for, *file))
             .collect();
         let shares = entries.iter().map(|entry| {
-            let share = OpenerShare::seal(account.id, root, entry.public_key());
+            let share = OpenerShare::seal(account, root, entry.public_key());
             b64(share.unwrap_or_else(|err| panic!("{err}")).as_bytes())
         });
         let shares: Vec<String> = shares.collect();
-        let list = Openers::new(self.audience, account.id, entries, number, now)
+        let list = Openers::new(self.audience, account, entries, number, now)
             .and_then(|list| list.sign(root))
             .unwrap_or_else(|err| panic!("{err}"));
         json!({"openers": b64(list.as_bytes()), "shares": shares})

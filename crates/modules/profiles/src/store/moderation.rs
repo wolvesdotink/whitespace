@@ -88,6 +88,27 @@ impl PublishedProfiles for ProfileRecords {
         })
     }
 
+    fn handles_among<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<(AccountId, String)>> {
+        Box::pin(async move {
+            let ids: Vec<&[u8]> = accounts.iter().map(|a| &a.as_bytes()[..]).collect();
+            let found: Vec<([u8; 16], String)> = sqlx::query_as(concat!(
+                "SELECT account, handle FROM profiles.profiles WHERE account = ANY($1) AND ",
+                shown!()
+            ))
+            .bind(ids)
+            .fetch_all(conn)
+            .await?;
+            let found = found.into_iter();
+            Ok(found
+                .map(|(account, handle)| (AccountId::from_bytes(account), handle))
+                .collect())
+        })
+    }
+
     fn lock_shown<'a>(
         &'a self,
         conn: &'a mut PgConnection,

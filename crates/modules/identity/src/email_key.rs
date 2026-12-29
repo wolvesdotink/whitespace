@@ -105,8 +105,10 @@ fn is_label(label: &str) -> bool {
 pub(crate) enum Purpose {
     /// To confirm the address of an account.
     Confirm,
-    /// To get back into an account.
+    /// To begin the way back into an account.
     WayBack,
+    /// For the last step of one.
+    Finish,
 }
 
 /// The one key of the hub for email addresses, as the four that follow from
@@ -204,6 +206,7 @@ impl EmailKey {
         let purpose = match purpose {
             Purpose::Confirm => 0,
             Purpose::WayBack => 1,
+            Purpose::Finish => 2,
         };
         let mut row = vec![purpose];
         row.extend_from_slice(id);
@@ -314,7 +317,11 @@ mod tests {
             "{code}"
         );
         assert_eq!(code, key.code(Purpose::Confirm, &[7; 16]));
-        assert_ne!(code, key.code(Purpose::WayBack, &[7; 16]));
+        for other in [Purpose::WayBack, Purpose::Finish] {
+            assert_ne!(code, key.code(other, &[7; 16]));
+        }
+        let begins = key.code(Purpose::WayBack, &[7; 16]);
+        assert_ne!(begins, key.code(Purpose::Finish, &[7; 16]));
         assert_ne!(code, key.code(Purpose::Confirm, &[8; 16]));
     }
 }

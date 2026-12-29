@@ -26,7 +26,8 @@ pub(crate) const WAIT_SECS: u64 = 14 * DAY;
 /// How long it can finish after that.
 const FINISH_SECS: u64 = 30 * DAY;
 /// On which days the hub reminds of it, after the day it began.
-const REMINDERS: [u64; 2] = [7, 13];
+/// On the last one it can finish.
+const REMINDERS: [u64; 3] = [7, 13, WAIT_SECS / DAY];
 /// How many accounts of one address somebody can choose from, the ones that
 /// confirmed it last.
 const MOST_ACCOUNTS: i64 = 100;
@@ -62,7 +63,7 @@ pub(crate) struct Beginner<'a> {
     pub(crate) request: &'a VerifiedRequest,
 }
 
-fn refuse<T>(code: Code, detail: &str) -> Result<T, Failure> {
+pub(super) fn refuse<T>(code: Code, detail: &str) -> Result<T, Failure> {
     Err(Failure::refuse(code, Place::Content, detail))
 }
 
@@ -75,7 +76,7 @@ pub(crate) fn over() -> Failure {
 }
 
 /// Holds the row of `account` until `tx` ends.
-async fn lock_account(tx: &mut Tx, account: &AccountId) -> Result<(), Failure> {
+pub(super) async fn lock_account(tx: &mut Tx, account: &AccountId) -> Result<(), Failure> {
     let known: Option<i32> =
         sqlx::query_scalar("SELECT 1 FROM identity.accounts WHERE account = $1 FOR NO KEY UPDATE")
             .bind(&account.as_bytes()[..])
@@ -253,9 +254,9 @@ async fn begin_attempt(
             "The way back by mail is off for this account.",
         );
     }
-    if running.is_some() {
+    if let Some((running, _)) = running {
         emails::end_unsigned(tx, search).await?;
-        emails::tell_of_attempt(tx, account, clock).await?;
+        tell(tx, account, running, clock).await?;
         return refuse(
             Code::RecoveryRunning,
             "A way back into this account runs already. The mail about it can stop it.",
@@ -268,7 +269,7 @@ async fn begin_attempt(
             .await?;
     if usize::try_from(changes).is_ok_and(|changes| changes >= MAX_ROOT_KEY_CHANGES) {
         return refuse(
-            Code::OverLimit,
+            Code::RootKeyChangesOver,
             "The account has as many root key changes as it can have.",
         );
     }
@@ -293,10 +294,11 @@ async fn begin_attempt(
         return refuse(Code::KeyInUse, "The hub knows this device key already.");
     }
     emails::end_unsigned(tx, search).await?;
-    emails::tell_of_attempt(tx, account, clock).await?;
-    wake(tx, account, &signer).await?;
     let started_at = clock.as_secs();
-    Ok((Attempt { started_at }, true))
+    let attempt = Attempt { started_at };
+    tell(tx, account, attempt, clock).await?;
+    wake(tx, account, &signer).await?;
+    Ok((attempt, true))
 }
 
 /// Wakes every device of `account` but `signer`. They ask the hub what is new.
@@ -407,17 +409,17 @@ pub(crate) async fn end(conn: &mut PgConnection, account: &AccountId) -> Result<
 /// Writes the reminders that are due, and ends the attempts whose time is over.
 pub(crate) async fn remind(pool: &PgPool, env: &Env) -> Result<(), Failure> {
     let clock = peek_hub_clock(&mut *pool.acquire().await?, env).await?;
-    let [first, second] = REMINDERS.map(|day| clock.as_secs().saturating_sub(day * DAY));
-    let [first_day, second_day] = REMINDERS.map(|day| i32::try_from(day).unwrap_or(i32::MAX));
+    let days = REMINDERS.map(|day| i32::try_from(day).unwrap_or(i32::MAX));
+    let began = REMINDERS.map(|day| to_db(clock.as_secs().saturating_sub(day * DAY)));
+    let began = began.into_iter().collect::<Result<Vec<i64>, _>>()?;
     let due: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT account FROM identity.recoveries
-         WHERE started_at <= $1 AND reminded < $2 OR started_at <= $3 AND reminded < $4
-            OR started_at <= $5",
+         WHERE started_at <= $3 OR EXISTS (
+             SELECT 1 FROM unnest($1::int[], $2::bigint[]) AS reminder (day, began)
+             WHERE started_at <= reminder.began AND reminded < reminder.day)",
     )
-    .bind(to_db(first)?)
-    .bind(first_day)
-    .bind(to_db(second)?)
-    .bind(second_day)
+    .bind(&days[..])
+    .bind(began)
     .bind(to_db(lapsed_before(clock))?)
     .fetch_all(pool)
     .await?;
@@ -432,6 +434,22 @@ pub(crate) async fn remind(pool: &PgPool, env: &Env) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+/// Tells the holder of the address of `account` how `attempt` stands, with the
+/// link that stops it.
+async fn tell(
+    tx: &mut Tx,
+    account: &AccountId,
+    attempt: Attempt,
+    clock: UnixTime,
+) -> Result<(), Failure> {
+    let notice = if clock.as_secs() < attempt.opens_at() {
+        Notice::WayBackRuns
+    } else {
+        Notice::WayBackReady
+    };
+    emails::notify_always(tx, account, notice, clock).await
 }
 
 async fn remind_one(tx: &mut Tx, account: &AccountId, clock: UnixTime) -> Result<(), Failure> {
@@ -453,7 +471,7 @@ async fn remind_one(tx: &mut Tx, account: &AccountId, clock: UnixTime) -> Result
     .execute(&mut **tx)
     .await?;
     if reminded.rows_affected() > 0 {
-        emails::tell_of_attempt(tx, account, clock).await?;
+        tell(tx, account, attempt, clock).await?;
         wake(tx, account, &signer).await?;
     }
     Ok(())

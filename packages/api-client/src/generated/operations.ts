@@ -564,6 +564,23 @@ export const operationTable = {
       }
     }
   },
+  "/identity/accounts/{account}/recovery/codes": {
+    "post": {
+      "signed": true,
+      "success": {
+        "202": "none"
+      }
+    }
+  },
+  "/identity/accounts/{account}/recovery/finish": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/identity/accounts/{account}/revocations": {
     "post": {
       "signed": true,
