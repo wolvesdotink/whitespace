@@ -1,5 +1,5 @@
-// What the app says and signs once an email address opens a way back into the
-// account. Only the build of the browser suite does (`email/offered.ts`).
+// What an email address means for the way back into the account, and what the
+// app says and signs for it.
 
 import { MESSAGES } from "@whitespace/i18n";
 import { router, Stack } from "expo-router";
@@ -13,11 +13,6 @@ import type { Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { deferred, memoryApi, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
-
-jest.mock("../email/offered", () => {
-  const isOn = (state: EmailState | null) => state?.address?.use === "way-back";
-  return { WAY_BACK_OFFERED: true, countsAsWayIn: isOn };
-});
 
 const en = MESSAGES.en;
 const has = (use: "notices" | "way-back" | null): EmailState => ({

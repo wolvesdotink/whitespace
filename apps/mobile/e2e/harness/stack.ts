@@ -58,8 +58,6 @@ export interface StackOptions {
   readonly pages?: boolean;
   /** Whether the app offers requests to work together. */
   readonly collaborations?: boolean;
-  /** Whether the app offers the way back by mail. */
-  readonly wayBack?: boolean;
   /**
    * Whether the hub takes payments, through the provider double whose pages
    * `support/provider.ts` leads to. The app then calls the hub at its own
@@ -152,7 +150,6 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
       messages: options.messages === true,
       pages: options.pages === true,
       collaborations: options.collaborations === true,
-      wayBack: options.wayBack === true,
       ...(early !== null && { dir: paidDir }),
     });
     const server = early ?? (await serveApp(build.dir, other ? null : hub.url));

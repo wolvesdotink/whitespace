@@ -5,7 +5,6 @@ import { ActionScreen } from "../components/ActionScreen";
 import type { AccountApi } from "../session/controller";
 import type { EmailState } from "./email";
 import { NewAddress } from "./NewAddress";
-import { WAY_BACK_OFFERED } from "./offered";
 
 /**
  * What the step has to ask, or `null` where it asks nothing: the hub keeps no
@@ -61,9 +60,7 @@ export function EmailStep({
         ) : (
           <>
             <Text>{intl.formatMessage({ id: "email.what" })}</Text>
-            <Text>
-              {intl.formatMessage({ id: WAY_BACK_OFFERED ? "email.wayBack" : "email.noWayBack" })}
-            </Text>
+            <Text>{intl.formatMessage({ id: "email.wayBack" })}</Text>
             <Text>{intl.formatMessage({ id: "email.stepLater" })}</Text>
             <NewAddress {...{ api, state, afterPasskey }} onDone={() => onDone()} />
           </>

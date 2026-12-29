@@ -21,7 +21,7 @@ Lines are code in Rust, TypeScript, Swift and Kotlin without comments, blank lin
 | **8. Upload grants, leases and signed manifests** | Media is swapped, or a provider keeps or deletes what it should not | [storage](protocol/storage.md#6-encoding-and-signatures), sections 6 to 10 and 16 | `P/manifest.rs`, `P/grant.rs`, `P/lease.rs`, `P/derivation.rs`, `P/delist.rs` | 900 | `cargo test -p ws-protocol` |
 | **9. The core in the clients:** WebAssembly on the web, a native library on phones | A key leaves the device, or a check that the core makes is lost on the way to the screen | [`packages/crypto`](../packages/crypto/README.md#keys-and-what-each-platform-protects) | `crates/ws-ffi`, `crates/ws-native`, `C/core.ts`, `C/account.ts`, `C/nativeModule.ts`, `apps/mobile/modules/vault` | 7,000 + 5,100 | `cargo test -p ws-ffi -p ws-native`, `pnpm --filter @whitespace/crypto test`, the same with `test:native` |
 
-If one review cannot hold all of it: private messages need parts 0, 1, 3, 4, 5, 6, 7 and 9 before they open, organisations part 2. Everybody who signs up relies on parts 0, 1, 4, 5, 8 and 9. In part 5 the hub has all of the way back by mail, but the app does not offer it yet.
+If one review cannot hold all of it: private messages need parts 0, 1, 3, 4, 5, 6, 7 and 9 before they open, organisations part 2. Everybody who signs up relies on parts 0, 1, 4, 5, 8 and 9.
 
 Our own rules in part 3, which no standard covers and where we expect mistakes first:
 
@@ -76,4 +76,4 @@ Our own rules in part 3, which no standard covers and where we expect mistakes f
 - What travels in the same signed envelope but holds no key: posts, stories, comments and the terms of a collaboration.
 - The servers, their network and backups, the storage programs beyond their checks of grants and leases, and everything about money.
 - The admin app and the staff's keys, which use the same signed requests as part 1.
-- Moderation by people, the law, and the review of code that is not written yet, such as [a device key in the chip of an iPhone](PLAN.md#what-nobody-has-built-yet) and the rest of the screens for the way back by mail.
+- Moderation by people, the law, and the review of code that is not written yet, such as [a device key in the chip of an iPhone](PLAN.md#what-nobody-has-built-yet).

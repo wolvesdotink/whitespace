@@ -15,7 +15,7 @@ import { showScheme } from "../support/scheme";
 import { accountWith, mailed, openWayBack, START_CODE } from "../support/wayBack";
 
 const mails = join(tmpdir(), `ws-mails-${randomUUID()}`);
-test.use({ wayBack: true, hubEnv: { WS_TEST_HUB_MAILS: mails } });
+test.use({ hubEnv: { WS_TEST_HUB_MAILS: mails } });
 test.afterAll(() => rmSync(mails, { force: true }));
 
 test("somebody who can sign in with nothing asks for the account, and the link in the mail stops it", async ({

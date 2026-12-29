@@ -214,6 +214,15 @@ it("says that a request is over, and forgets it at a press and not before", asyn
   expect(did).toEqual([["forget", MINE]]);
 });
 
+it("lets the person remove a request where the hub keeps no addresses any more", async () => {
+  const did = await open([{ account: MINE, handle: "mira", times: TIMES }], {
+    read: async () => ({ ok: false, problem: { kind: "email", why: "unavailable" } }),
+  });
+  await screen.findByText(/^This server keeps no email addresses/);
+  await press("Remove from this device");
+  expect(did).toEqual([["forget", MINE]]);
+});
+
 const READY = { times: TIMES, address: PROOF.address, taken: false };
 
 it("takes the account only with the code, after it said what is deleted", async () => {

@@ -47,6 +47,7 @@ describe("after a sign-up", () => {
     const memory = memoryApi({ email: none, devices: [own], holdsRootKey: true });
     const onDone = await step(memory);
     expect(await screen.findByText(en["email.stepTitle"])).toBeOnTheScreen();
+    expect(screen.getByText(en["email.wayBack"])).toBeOnTheScreen();
     await fireEvent.changeText(screen.getByTestId("email-address"), ADDRESS);
     await press(en["email.add"]);
     await press("Add this address");
@@ -54,7 +55,7 @@ describe("after a sign-up", () => {
     expect(onDone).not.toHaveBeenCalled();
     await press(en["email.confirm"]);
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
-    expect(memory.requests).toContain(`send ${ADDRESS} with 11112222`);
+    expect(memory.requests).toContain(`send ${ADDRESS} for the way back with 11112222`);
   });
 
   it("lets the person go on without one, also while the hub does not answer", async () => {
@@ -104,7 +105,8 @@ describe("after a new key that said nothing of the address", () => {
 
   it("leads to the page that confirms the address, and says it no more after that", async () => {
     const store = await replaced({ ok: true, value: has(null) });
-    expect(await screen.findByText(new RegExp(en["email.unconfirmed"]))).toBeOnTheScreen();
+    const says = `${en["email.unconfirmed"]} ${en["email.wayOff"]}`;
+    expect(await screen.findByText(says)).toBeOnTheScreen();
     await press(en["email.look"]);
     await press("Confirm it for notices only");
     await press("Confirm it for notices only");

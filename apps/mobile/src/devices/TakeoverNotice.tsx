@@ -21,7 +21,7 @@ export function TakeoverNotice({
   isMine,
 }: {
   api: AccountApi;
-  /** Puts this one away for good on this device. `null` where the page always shows it. */
+  /** Puts this one away on this device until the hub's next reminder. `null` where the page always shows it. */
   isMine: (() => void) | null;
 }) {
   const intl = useIntl();

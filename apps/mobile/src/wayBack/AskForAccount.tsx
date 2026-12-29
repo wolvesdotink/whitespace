@@ -114,7 +114,8 @@ export function AskForAccount({
     setAt(next);
   };
 
-  const fault = problem?.kind === "email" ? problem.why : null;
+  // What is wrong in a field. Without addresses at the hub no field is.
+  const fault = problem?.kind === "email" && problem.why !== "unavailable" ? problem.why : null;
   const error = (here: boolean) =>
     problem !== null && fault !== null && here
       ? { error: intl.formatMessage({ id: messageOf(problem).id }), errorKey: faults }

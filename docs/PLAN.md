@@ -136,7 +136,7 @@ How somebody gets into their account, by [decision 0016](decisions/0016-sign-in.
 
 - **A passkey, a key file or a recovery phrase of 24 words gives the account's root key.** From a passkey or a key file the device makes an ML-KEM-1024 key, and the hub keeps the root key's secret sealed to it, which the hub cannot open. The device that created the account keeps that secret until a passkey has opened the account once or the person has confirmed the 24 words. Every other device holds its own key alone, and cannot add or block another one without one of the three.
 - **A device that is signed in lets a new one in** with a QR code.
-- **An email address, if the person gives one, brings notices.** The way back by mail, which takes 14 days, is not in the app yet.
+- **An email address, if the person gives one, brings notices and a way back that takes 14 days.** Every device of the account that is not blocked can stop it, and the person can switch it off.
 - **If somebody else may have one of the three,** a device that signed in at least 14 days ago, or created the account, gives it a new root key. Only the passkeys and key files that the person picked open the account then.
 
 The owner decided that the 24 words go. They stay at least until a passkey has opened an account on a real iPhone and a real Android phone.
@@ -548,7 +548,7 @@ A part of the platform is open to people only once its switch is on. None of the
 |---|---|
 | Private messages, one to one and in groups | `EXPO_PUBLIC_MESSAGES` in the build of the app |
 | Videos and sound in posts | `EXPO_PUBLIC_RECORDINGS` in the build. As stories also `EXPO_PUBLIC_VIDEO_STORIES`, and `WS_API_VIDEO_STORIES` at the hub |
-| The way back into an account by mail | `EXPO_PUBLIC_WAY_BACK` in the build. What is missing before it goes on stands in `apps/mobile/src/email/offered.ts` ([0016](decisions/0016-sign-in.md), step 12) |
+| Emails, and the way back into an account by mail | `WS_MAIL_HOST`, `WS_MAIL_USER` and `WS_MAIL_FROM` at the hub ([what they need](deploy.md#emails)) |
 | Requests, terms, work without a price and the directory of creators | `EXPO_PUBLIC_COLLABORATIONS` in the build |
 | Following organisations and posting as one, public projects, paid work and partnerships | `WS_OPEN_PROJECTS`, `WS_OPEN_VOICES` and `WS_OPEN_PAID_WORK`, in this order ([what has to be true before each](deploy.md#open-the-closed-parts)). After each, `EXPO_PUBLIC_PROJECTS`, `EXPO_PUBLIC_VOICES` and, for paid work, `EXPO_PUBLIC_COLLABORATIONS` in the build |
 | Support | `WS_STRIPE_KEY` opens one-off gifts to people, `WS_PAYMENTS_ALSO` each other kind. Nothing has been sent to Stripe yet |
@@ -565,7 +565,7 @@ A part of the platform is open to people only once its switch is on. None of the
 This plan describes these as if they were there. No code does them.
 
 - **Keys:** the device key in the chip of an iPhone, see "Cryptography". It is a software key that the phone's key store seals.
-- **Sign-in:** the way back by mail in the app. The hub has it, and the web app has the page that stops one. The recovery phrase is still there, see "Cryptography".
+- **Sign-in:** an account without the 24 words. The recovery phrase is still there, see "Cryptography".
 - **Money:** invoices with VAT, the check of VAT IDs, and the report to the tax office.
 - **Servers:** no server has been rented. Changing servers from the admin app comes after the first version, see "Infrastructure in the admin app".
 - **Tests:** flows on an iOS simulator, and a walk through the app on real phones, with their own recordings.

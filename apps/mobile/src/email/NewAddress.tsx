@@ -12,7 +12,6 @@ import type { AccountApi } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 import type { EmailState } from "./email";
-import { WAY_BACK_OFFERED } from "./offered";
 import { isOvertaken, isRefused, useSigned } from "./useSigned";
 
 /** What no mail can go to. The hub knows more, but only after the touch. */
@@ -75,7 +74,7 @@ export function NewAddress({
   const sign = async () => {
     // Who has an address chose what it is for. Nothing turns that on beside a new one.
     const { address: had, consent: before } = state;
-    const wayBack = had === null ? WAY_BACK_OFFERED : had.use === "way-back";
+    const wayBack = had === null || had.use === "way-back";
     const made = await change.sign({ before, address: { text, wayBack } });
     if (!made.ok) {
       if (isOvertaken(made.problem)) onDone(true);

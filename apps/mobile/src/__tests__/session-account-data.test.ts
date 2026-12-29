@@ -574,6 +574,7 @@ describe("the email address", () => {
     if (!signed.ok) throw new Error("not signed");
     const cases = [
       [problem(400, "email_invalid"), "invalid"],
+      [problem(503, "email_unavailable"), "unavailable"],
       [problem(403, "email_code_wrong"), "code_wrong"],
       [problem(409, "email_code_over"), "code_over"],
       [problem(409, "broken_chain"), "changed"],

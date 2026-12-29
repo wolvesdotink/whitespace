@@ -86,6 +86,8 @@ function Request({
     setOver(answer.value.times === null);
   }, [api, account]);
   useEffect(() => void read(), [read]);
+  // Nothing can bring the account back here then, and nobody else would end it.
+  const isUseless = over || (problem?.kind === "email" && problem.why === "unavailable");
   const forget = async () => {
     const gone = await api.forget(account);
     if (gone.ok) onForgotten();
@@ -126,7 +128,7 @@ function Request({
           onPress={() => onReady({ account, handle, address })}
         />
       )}
-      {over && (
+      {isUseless && (
         <PillButton
           label={intl.formatMessage({ id: "wayBack.forget" })}
           onPress={() => void forget()}

@@ -1,9 +1,9 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { Platform } from "react-native";
-import { WAY_BACK_OFFERED } from "../email/offered";
 import { SignInPasskey } from "../onboarding/SignInPasskey";
 import { signInWithKeyFile, signInWithPasskey } from "../onboarding/signInWithPasskey";
+import { useSignUp } from "../onboarding/useSignUp";
 import { useFileQuestion, useIsAsked } from "../passkeys/useQuestion";
 import { useLeave } from "../people/useLeave";
 import { useSession } from "../session/SessionProvider";
@@ -33,7 +33,8 @@ export default function SignInScreen() {
     void signInWithPasskey(actions);
   };
   const [asked, setAsked] = useState(false);
-  const wayBack = WAY_BACK_OFFERED ? actions.wayBack() : null;
+  const wayBack = actions.wayBack();
+  const hub = useSignUp(true);
   useFocusEffect(
     useCallback(() => {
       void wayBack?.list().then((own) => setAsked(own.ok && own.value.length > 0));
@@ -46,6 +47,7 @@ export default function SignInScreen() {
       isAsked={isAsked}
       problem={state.passkey?.problem ?? null}
       asked={asked}
+      comesBack={asked || hub === "unread" || hub?.email_addresses === true}
       {...(actions.hasPasskeys() && { onUse: use })}
       {...(keyFile && { onKeyFile: () => void signInWithKeyFile(actions, choose) })}
       onBack={leave}
