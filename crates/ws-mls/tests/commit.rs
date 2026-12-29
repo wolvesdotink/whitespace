@@ -388,3 +388,15 @@ fn a_parent_node_with_a_broken_key_is_refused() {
     let all = ws_mls::verify_all_leaves(scene.alice.group(), &lookup_for(&clients), NOW);
     assert_eq!(all, Err(Error::BadParentNode));
 }
+
+/// A joiner sees no commit, only the tree that it led to.
+#[test]
+fn a_tree_with_two_leaves_of_one_device_is_refused() {
+    let mut scene = Scene::new();
+    let identity = ws_mls::new_mls_identity(&scene.bob.device_key, scene.bob.account, NOW);
+    scene.bob.identity = identity.expect("identity");
+    scene.alice.add(&[scene.bob.key_package()]);
+    let clients = [&scene.alice, &scene.bob];
+    let all = ws_mls::verify_all_leaves(scene.alice.group(), &lookup_for(&clients), NOW);
+    assert_eq!(all, Err(Error::DeviceTwice));
+}

@@ -1,5 +1,7 @@
 //! The checks of messaging section 5.3: one leaf, a whole tree, a commit.
 
+use std::collections::BTreeSet;
+
 use openmls::prelude::{
     CredentialType, LeafNode, MlsGroup, OpenMlsCrypto, Proposal, PublicGroup, Sender, StagedCommit,
     tls_codec::{Deserialize as _, Serialize, VLBytes},
@@ -189,8 +191,9 @@ fn starts_with_ml_kem_1024_key(node: &impl Serialize) -> bool {
     first_key(node).is_some_and(|key| is_ml_kem_1024_key(key.as_slice()))
 }
 
-/// Checks every leaf in a group (messaging section 5.3), and that the
-/// encryption key of every parent node is an ML-KEM-1024 key.
+/// Checks every leaf in a group (messaging section 5.3), that each belongs to
+/// another device, and that the encryption key of every parent node is an
+/// ML-KEM-1024 key.
 ///
 /// OpenMLS takes any bytes as a parent node's key too. A member below
 /// another branch encrypts its next commit to that node, so one bad key
@@ -202,23 +205,40 @@ fn starts_with_ml_kem_1024_key(node: &impl Serialize) -> bool {
 ///
 /// # Errors
 ///
-/// The first leaf that fails, with its leaf index, and
-/// [`Error::BadParentNode`].
+/// The first leaf that fails, with its leaf index, [`Error::BadParentNode`]
+/// and [`Error::DeviceTwice`].
 pub fn verify_all_leaves<'a>(
     group: &MlsGroup,
     lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
     now: UnixTime,
 ) -> Result<(), Error> {
     leaves(group).try_for_each(|(index, leaf)| verify_leaf(leaf, index, lookup, now))?;
-    verify_parents(group.public_group())
+    verify_tree(group.public_group())
 }
 
-/// Checks that the encryption key of every parent node of `group` is an
+/// Checks what the leaves of `group` do not show one by one: that each belongs
+/// to another device, and that the encryption key of every parent node is an
 /// ML-KEM-1024 key.
-pub(crate) fn verify_parents(group: &PublicGroup) -> Result<(), Error> {
+pub(crate) fn verify_tree(group: &PublicGroup) -> Result<(), Error> {
     let mut parents = group.treesync().full_parents();
     if !parents.all(|(_, parent)| starts_with_ml_kem_1024_key(parent)) {
         return Err(Error::BadParentNode);
+    }
+    verify_devices(group.treesync().full_leaves().map(|(_, leaf)| leaf))
+}
+
+/// Checks that no two of the leaves of a tree belong to one device.
+///
+/// OpenMLS compares only their MLS keys, and a device can certify more than
+/// one. With two leaves, whoever has the keys of the old one could still read,
+/// and a commit that removes one would show the device as gone.
+pub(crate) fn verify_devices<'a>(leaves: impl Iterator<Item = &'a LeafNode>) -> Result<(), Error> {
+    let mut seen = BTreeSet::new();
+    for leaf in leaves {
+        let (_, certificate) = claims(leaf, 0)?;
+        if !seen.insert(certificate.signer_key_id()) {
+            return Err(Error::DeviceTwice);
+        }
     }
     Ok(())
 }
@@ -239,7 +259,7 @@ pub(crate) fn verify_parents(group: &PublicGroup) -> Result<(), Error> {
 ///   Otherwise a member could hand its place to an account that nobody
 ///   added.
 /// - Every parent node of the tree the commit leads to has an ML-KEM-1024
-///   key, as in [`verify_all_leaves`].
+///   key and every leaf another device, as in [`verify_all_leaves`].
 ///
 /// `group` is the group before the merge. `committer` is
 /// `ProcessedMessage::sender` for a commit that was received, and the own
@@ -305,8 +325,11 @@ pub(crate) fn verify_staged_commit<E: From<Error>>(
     let tree = commit
         .export_ratchet_tree(crypto, group.export_ratchet_tree())
         .map_err(|_| Error::BadParentNode)?;
-    if tree.is_some_and(|tree| !tree.parents().all(starts_with_ml_kem_1024_key)) {
+    let Some(tree) = tree else {
+        return Ok(());
+    };
+    if !tree.parents().all(starts_with_ml_kem_1024_key) {
         return Err(Error::BadParentNode.into());
     }
-    Ok(())
+    Ok(verify_devices(tree.leaves())?)
 }

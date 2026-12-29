@@ -2,6 +2,8 @@
 
 use crate::support;
 
+use std::slice::from_ref;
+
 use openmls::prelude::{
     tls_codec::{Deserialize as _, Serialize as _, VLBytes},
     *,
@@ -445,6 +447,33 @@ fn no_new_leaf_takes_the_key_of_a_parent_node() {
     let copied = commit(&mut carol, &[package.expect("valid alone")], &[]);
     alice.receive(&copied.0).expect("OpenMLS takes the commit");
     assert_eq!(code(hub.check(&carol, &copied, &[&dave])), "malformed");
+}
+
+/// A device that starts anew has other MLS keys, so OpenMLS takes it for
+/// another one.
+#[test]
+fn a_device_has_one_place_in_a_group() {
+    let own = ws_mls::capabilities;
+    let (hub, mut alice, mut bob) = pair();
+    let mut carol = client(3);
+    let first = package(&carol, own());
+    for device in [&mut bob, &mut carol] {
+        let identity = ws_mls::new_mls_identity(&device.device_key, device.account, NOW);
+        device.identity = identity.expect("identity");
+    }
+    let (bobs, carols) = (package(&bob, own()), package(&carol, own()));
+
+    let beside_the_old = commit(&mut alice, from_ref(&bobs), &[]);
+    drop_pending(&mut alice);
+    let two_at_once = commit(&mut alice, &[first, carols], &[]);
+    drop_pending(&mut alice);
+    for twice in [beside_the_old, two_at_once] {
+        let refused = hub.check(&alice, &twice, &[&bob, &carol]);
+        assert_eq!(code(refused), "malformed");
+    }
+    let in_place_of_the_old = commit(&mut alice, &[bobs], &[&bob]);
+    let checked = hub.check(&alice, &in_place_of_the_old, &[&bob]);
+    checked.expect("accepted");
 }
 
 #[test]

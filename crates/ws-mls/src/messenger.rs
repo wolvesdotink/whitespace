@@ -26,7 +26,9 @@ use ws_protocol::{AccountId, Error as Invalid, KeyId, UnixTime};
 use crate::hub_group::{MAX_ADDS, MAX_LEAVES};
 use crate::key_package::read_key_package;
 use crate::state::Kind;
-use crate::verify::{Mark, claims, inspect_leaf, verify_parents, verify_staged_commit};
+use crate::verify::{
+    Mark, claims, inspect_leaf, verify_devices, verify_staged_commit, verify_tree,
+};
 use crate::{
     CIPHERSUITE, Changes, DeviceKeyAnswer, DeviceState, Error, KeyPackageCheckError, MlsIdentity,
     Records, StateError, capabilities, ensure_post_quantum, leaves,
@@ -716,6 +718,11 @@ impl<R: Records> Messenger<R> {
         if added.len() > MAX_ADDS {
             return Err(MessengerError::TooManyAdded);
         }
+        // The hub chose the packages. If two were for one device, the others
+        // would refuse the commit and blame this account.
+        let stay = leaves(group).filter(|(leaf, _)| !removed.contains(&LeafNodeIndex::new(*leaf)));
+        let new = added.iter().map(KeyPackage::leaf_node);
+        verify_devices(stay.map(|(_, leaf)| leaf).chain(new))?;
         let (state, own) = (&self.state, &self.identity);
         let bundle = group
             .commit_builder()
@@ -1657,7 +1664,7 @@ fn committer(group: &MlsGroup, commit: &[u8]) -> Option<AccountId> {
 /// The leaves of a group that passes every check, with their marks.
 fn check(group: &MlsGroup, chat: &Chat, basis: Basis<'_, '_>) -> Result<Vec<Leaf>> {
     ensure_post_quantum(group)?;
-    verify_parents(group.public_group())?;
+    verify_tree(group.public_group())?;
     let leaf = |(index, leaf): (u32, &LeafNode)| {
         let device = named(leaf, index)?;
         let mark = chat.standing(&device, leaf, index, basis)?;

@@ -169,6 +169,10 @@ pub enum Error {
     #[error("the encryption key of a parent node is not an ML-KEM-1024 key")]
     BadParentNode,
 
+    /// Two leaves carry certificates that the same device key signed.
+    #[error("a device has two leaves")]
+    DeviceTwice,
+
     /// The commit gives a member's leaf to another account.
     #[error("leaf {0}: the commit gives it to another account")]
     AccountChanged(u32),
