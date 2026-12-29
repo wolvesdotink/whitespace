@@ -65,6 +65,8 @@ test("the posts of a blocked device are found and deleted", async ({
   await expectAccessible(page, "what a device published");
 
   await entry.getByRole("link").click();
+  // The text stands on the page before too, and going back too early leaves that one.
+  await expect(page).toHaveURL(/\/post-comments\//);
   await expect(page.getByText("From somebody else.").last()).toBeVisible();
   await page.goBack();
   await entry.getByRole("button", { name: text("devices.published.delete") }).click();
