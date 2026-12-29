@@ -197,6 +197,7 @@ export type { MessagePhoto, PhotoHalt, PhotoResult } from "./messagePhotos.ts";
 export type { Restored, RestoreOptions, RestoreResult } from "./messageRestore.ts";
 export { MemoryMessageStore, type MessageStore, type RowChanges } from "./messageStore.ts";
 export {
+  type CameBack,
   type Conversation,
   type ConversationState,
   type Group,

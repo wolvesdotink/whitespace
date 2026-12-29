@@ -122,6 +122,8 @@ export function whyNotStarted(
             { names: listed(accounts, nameOf) },
           )
         : intl.formatMessage({ id: "messages.group.error.notTogether" });
+    case "came_back":
+      return whyNotChanged({ failed }, listed(accounts, nameOf), intl);
     case "group_full":
       return intl.formatMessage({ id: "messages.group.error.full" });
     case "too_many_added":
@@ -142,6 +144,8 @@ export function whyNotChanged(
   switch (failed) {
     case "not_reachable":
       return intl.formatMessage({ id: "messages.group.error.notInvited" }, { name });
+    case "came_back":
+      return intl.formatMessage({ id: "messages.cameBack.sayFirst" }, { names: name });
     case "group_full":
       return intl.formatMessage({ id: "messages.group.error.noRoom" }, { name });
     case "account_left":

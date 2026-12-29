@@ -32,6 +32,7 @@ import { storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import { useStoriesOfBoth } from "../stories/useStories";
 import { BackupAsk } from "./BackupScreen";
+import { AskWhoItIs, askedOf, CameBackMark, useWhoAsked } from "./CameBack";
 import { AskToGoOn } from "./GoingOn";
 import { namesIn } from "./group";
 import { type Among, LineView, stateOf } from "./lines";
@@ -157,6 +158,12 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
   const ending = useConfirmation(thread?.open);
   const top = useRef<FocusTarget>(null);
   useAsked(api, thread, front, top);
+  const blocked = block.kind === "ready" && block.on;
+  const back = store.cameBack(account);
+  const who = blocked ? null : askedOf(store, null, account, nameOf);
+  // The other question comes first, and the page shows one at a time.
+  const asks = thread?.asking === null ? who : null;
+  const question = useWhoAsked(api, thread === null ? undefined : asks, front, top);
 
   if (phase !== "ready" || byline === undefined || thread === null) {
     // `scroll` from the start, since the view tells its height once, as it comes.
@@ -183,7 +190,8 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
           name={name}
           thread={thread}
           ending={ending}
-          blocked={block.kind === "ready" && block.on}
+          blocked={blocked}
+          asksWho={who !== null}
         />
       }
     >
@@ -217,6 +225,9 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
           />
         )}
       </View>
+      {back !== null && who === null && (
+        <CameBackMark account={account} at={back.at} people={people} nameOf={nameOf} />
+      )}
       {!wrote && !thread.earlier && (
         <View testID="messages-about">
           <List
@@ -243,6 +254,14 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
             storesFor(api).announcer.say(on ? "messages.asking.goesOn" : "messages.over.left");
             refocus(top.current);
           }}
+        />
+      )}
+      {asks !== null && (
+        <AskWhoItIs
+          store={store}
+          asked={asks}
+          top={question}
+          onYes={() => storesFor(api).announcer.say("messages.cameBack.said", { name })}
         />
       )}
       <OpeningState store={store} phase={phase} problem={problem} />
@@ -423,6 +442,7 @@ function Writer({
   thread: { open, lines, asking },
   ending,
   blocked,
+  asksWho,
 }: {
   api: AccountApi;
   store: ConversationStore;
@@ -431,6 +451,8 @@ function Writer({
   thread: Thread;
   ending: Ending;
   blocked: boolean;
+  /** Whether the page asks if the other one is still the same person. */
+  asksWho: boolean;
 }) {
   const intl = useIntl();
   const { busy, failed, run } = useAction();
@@ -458,7 +480,7 @@ function Writer({
     );
   }
   // The page asks about a conversation with this person already.
-  if (asking !== null) return null;
+  if (asking !== null || (open === null && asksWho)) return null;
   if (open === null) {
     const label = busy ? "starting" : lines.length > 0 ? "startAgain" : "start";
     return (

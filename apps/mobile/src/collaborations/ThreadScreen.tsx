@@ -274,6 +274,10 @@ function stateOf(
       { id: `collaborations.thread.${id}` },
       { name: page === null ? "" : isolate(page.name) },
     );
+  const nameOf = (account: string) => {
+    const one = people.find((member) => member.account === account);
+    return one === undefined ? account : isolate(personName(one.person, intl));
+  };
   if (own?.left === true) return say("ownLeft");
   if (page !== null && people.every((one) => one.side !== side)) return say("nobodyYet");
   // Without the organisation in the address the page cannot say for which one they take part.
@@ -283,9 +287,7 @@ function stateOf(
   if (here) return null;
   if (group != null) return say("waits");
   if (failure === null) return null;
-  return failure.failed === "not_reachable"
-    ? say("nobody")
-    : whyNotStarted(failure, (account) => account, intl);
+  return failure.failed === "not_reachable" ? say("nobody") : whyNotStarted(failure, nameOf, intl);
 }
 
 function Row({

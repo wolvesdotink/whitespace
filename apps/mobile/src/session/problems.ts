@@ -678,6 +678,8 @@ export type Problem =
   | { readonly kind: "goes_on" }
   /** The conversation takes no message before the person says if they go on in it. */
   | { readonly kind: "asks" }
+  /** The person has to say first if somebody who came back by mail is still the same person. */
+  | { readonly kind: "came_back" }
   /** The hub has no conversation of this account by the id a report named (404 `conversation_not_found`). */
   | { readonly kind: "conversation_gone" }
   /**
@@ -1467,6 +1469,8 @@ export function messageOf(problem: Problem): {
       return { id: "messages.goesOnElsewhere" };
     case "asks":
       return { id: "messages.asking.first" };
+    case "came_back":
+      return { id: "messages.cameBack.first" };
     case "conversation_gone":
       return { id: "report.messagesGone" };
     case "appeal_gone":

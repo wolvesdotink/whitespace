@@ -136,6 +136,11 @@ it("says that somebody else started them, or that nobody can write", async () =>
   await press(start);
   expect(await screen.findByText(en["collaborations.thread.waits"])).toBeOnTheScreen();
   await screen.unmount();
+  const back = { ok: false, error: "came_back", accounts: [MIRA] } as const;
+  await open({}, { answer: back });
+  await press(start);
+  expect(await screen.findByText(/^New key by email: \S*Mira/)).toBeOnTheScreen();
+  await screen.unmount();
   await open({ open: false });
   expect(await screen.findByText(en["collaborations.thread.closed"])).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: start })).toBeNull();

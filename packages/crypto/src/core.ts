@@ -2370,7 +2370,7 @@ export class Recovery {
 }
 
 /** How long readers are told of a way back: 90 days (directory protocol section 8.8). */
-const MARK_SECONDS = 90 * 86_400;
+export const MARK_SECONDS = 90 * 86_400;
 
 /** The root key that a person's way back by mail gave their account. */
 export interface WayBack {
@@ -2649,10 +2649,12 @@ export class ViewerState {
   /**
    * @internal Verifies the key standings of `account`, for `Messenger.learn`.
    * Fails with `root_key_recovered` for one that came back by mail
-   * (`wayBackOf`).
+   * (`wayBackOf`), unless the caller asks the person about it before it uses
+   * a device of these.
    */
-  keyStandings(account: Uint8Array, standings: readonly Uint8Array[]): string {
-    if (this.wayBackOf(account) !== null) throw new CryptoError("root_key_recovered");
+  keyStandings(account: Uint8Array, standings: readonly Uint8Array[], cameBack?: "asked"): string {
+    if (cameBack === undefined && this.wayBackOf(account) !== null)
+      throw new CryptoError("root_key_recovered");
     const now = BigInt(this.#now());
     return call(() => this.#state.keyStandings(account, [...standings], now));
   }

@@ -4,7 +4,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApiClient } from "@whitespace/api-client";
-import { accountStandings, pinOrganisation, pinServedRootKey } from "../src/directory.ts";
+import {
+  accountStandings,
+  pinOrganisation,
+  pinServedRootKey,
+  rootKeyPast,
+} from "../src/directory.ts";
 import {
   CryptoError,
   compareCode,
@@ -27,7 +32,7 @@ import {
   type ViewerState,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { hexOf, loadFixture } from "./helpers.ts";
+import { changeToSuccessor, hexOf, loadFixture } from "./helpers.ts";
 import { problem } from "./world.ts";
 
 const f = loadFixture();
@@ -165,7 +170,8 @@ describe("who reads somebody that came back by mail", () => {
         const cameBack = shows && ({ cameBack: "shown" } as const);
         return readPost({ client, viewer, postId: hexOf(postId), ...cameBack });
       },
-      standings: (viewer: ViewerState) => accountStandings(client, viewer, account),
+      standings: (viewer: ViewerState, cameBack?: "asked") =>
+        accountStandings(client, viewer, account, cameBack),
     };
   }
   const stranger = () => crypto.createViewerState(f.hubRootKey, () => f.now);
@@ -284,13 +290,33 @@ describe("who reads somebody that came back by mail", () => {
     });
   });
 
-  test("lets no device of the person into a conversation, also after a post took the root key", async () => {
-    const hub = hubWith(followed, f.cameBack.published);
+  test("asks in a conversation about a way back after what was agreed, and about no other change", async () => {
+    const account = toHex(f.account);
+    const past = (viewer: ViewerState, agreed: string | null) =>
+      rootKeyPast(crypto, viewer, account, agreed);
     const viewer = stranger();
-    const refused = { code: "root_key_recovered" };
-    await expect(hub.standings(viewer)).rejects.toMatchObject(refused);
-    expect(await hub.post(viewer)).toMatchObject({ kind: "verified" });
-    await expect(hub.standings(viewer)).rejects.toMatchObject(refused);
+    const before = hubWith({ statement: toBase64Url(f.rootKeyStatement) });
+    await before.standings(viewer);
+    expect(past(viewer, null)).toEqual({ last: null, cameBackAt: null });
+
+    const hub = hubWith(followed, f.cameBack.published);
+    // Nobody else gets a device of theirs.
+    await expect(hub.standings(viewer)).rejects.toMatchObject({ code: "root_key_recovered" });
+    await hub.standings(viewer, "asked");
+    const last = crypto.contentIdText(f.cameBack.recovery);
+    expect(past(viewer, null)).toEqual({ last, cameBackAt });
+    // A yes counts for this way back, and a chain without what was agreed has none.
+    expect(past(viewer, last)).toEqual({ last, cameBackAt: null });
+    expect(past(viewer, "z".repeat(66))).toEqual({ last, cameBackAt });
+    // Also where a post took the root key, and at first contact.
+    const reader = stranger();
+    expect(await hub.post(reader)).toMatchObject({ kind: "verified" });
+    expect(past(reader, null)).toEqual({ last, cameBackAt });
+    // New words after a yes: the root key signed that change itself.
+    const planned = fromBase64(changeToSuccessor(crypto, f));
+    Object.assign(viewer, { rootKeyChanges: () => [f.cameBack.recovery, planned] });
+    expect(past(viewer, last)).toEqual({ last: crypto.contentIdText(planned), cameBackAt: null });
+    expect(past(viewer, null)).toMatchObject({ cameBackAt });
   });
 });
 

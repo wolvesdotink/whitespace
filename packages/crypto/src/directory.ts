@@ -344,19 +344,62 @@ export async function checkWithPins<T>(
   return pins() === before ? first : check(() => {});
 }
 
+/** The structure type of a root key recovery (identity protocol section 23). */
+const RECOVERY_TYPE = 29;
+
+/** How an account came to its root key, for a conversation. */
+export interface RootKeyPast {
+  /** The id of the last root key change, or `null` for an account without one. */
+  readonly last: string | null;
+  /**
+   * When the person came back by mail, if they did so after the change that the
+   * caller `agreed` to. Also if a post took the new root key before, and however
+   * long ago it was.
+   */
+  readonly cameBackAt: UnixSeconds | null;
+}
+
+/**
+ * What became of the root key of `account` (hex) since the change with the id
+ * `agreed`, or since its first one for `null`. A later change that the root key
+ * signed itself, such as for new words, is none that a person has to hear of.
+ *
+ * It goes by the place in the chain and not by the times in it: whoever comes
+ * back writes the time, and could choose one that lies before what was agreed.
+ * An `agreed` that the chain does not have counts as none.
+ */
+export function rootKeyPast(
+  crypto: WhitespaceCrypto,
+  viewer: ViewerState,
+  account: string,
+  agreed: string | null,
+): RootKeyPast {
+  const id = fromHex(account);
+  const changes = viewer.rootKeyChanges(id);
+  const ids = changes.map((change) => crypto.contentIdText(change));
+  const since = changes.slice(agreed === null ? 0 : ids.indexOf(agreed) + 1);
+  // The viewer state verified each of them.
+  const cameBack = since.some((change) => change[5] === RECOVERY_TYPE);
+  return {
+    last: ids.at(-1) ?? null,
+    cameBackAt: cameBack ? viewer.recoveredAt(id) : null,
+  };
+}
+
 /**
  * The keys that act or acted for `account` (hex) by the directory's answers,
  * verified, for `Messenger.learn` and `deviceKeys`. Throws a `Halt` if the
  * hub did not answer.
  *
- * Fails with `root_key_recovered` for a person who came back by mail, also if a
- * post took their new root key before: no device of theirs gets into a
- * conversation without a yes (directory protocol section 8.8).
+ * Fails with `root_key_recovered` for a person who came back by mail. Only a
+ * conversation says `cameBack`: before it brings in a device of these, it has
+ * to ask `rootKeyPast` (directory protocol section 8.8).
  */
 export async function accountStandings(
   client: ApiClient,
   viewer: ViewerState,
   account: string,
+  cameBack?: "asked",
 ): Promise<string> {
   addCertificates(viewer, need(await client.get("/directory/hub-keys")).certificates);
   const read = { path: { account }, cache: "reload" } as const;
@@ -369,7 +412,7 @@ export async function accountStandings(
   let verified = "";
   const failure = await checkWithPins(client, viewer, undefined, (failed) => {
     try {
-      verified = viewer.keyStandings(fromHex(account), standings.map(fromBase64));
+      verified = viewer.keyStandings(fromHex(account), standings.map(fromBase64), cameBack);
       return null;
     } catch (error) {
       failed(account, error);
