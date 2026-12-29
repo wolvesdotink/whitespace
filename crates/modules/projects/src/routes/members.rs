@@ -117,8 +117,8 @@ pub(super) async fn set_project_member_role(
 
 /// Remove a member from a project.
 ///
-/// The owner or an admin removes a member who is not the owner. A caller
-/// who is not a member gets 204 whatever exists, and so does a repeat.
+/// The owner or an admin removes a member who is not the owner. A new device
+/// removes nobody who accepted a share of the project's money. A caller who is not a member gets 204 whatever exists, and so does a repeat.
 #[utoipa::path(
     delete,
     path = "/{id}/members/{account}",
@@ -133,7 +133,7 @@ pub(super) async fn set_project_member_role(
         (status = 204, description = "The account is not a member any more."),
         (status = 400, description = "`malformed`: an id does not parse, or the query has another parameter than `organisation`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: the caller is a contributor, or the account is the owner.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: the caller is a contributor, or the account is the owner. `device_too_new`: the caller signed in on this device less than 14 days ago, and the account accepted a share of the project's money.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`organisation_not_found`: the caller does not act for this organisation there.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`last_owner`: the owner tries to remove themselves. `project_archived`. `part_open`: the account is a side of the project's collaboration, and a part of it is open.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),

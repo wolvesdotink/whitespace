@@ -3,8 +3,21 @@ import { useCallback } from "react";
 import { useIntl } from "react-intl";
 import { useLinkTo } from "../navigation/useLinkTo";
 import type { AccountApi } from "../session/controller";
+import type { SplitApi } from "./api";
 import { projectSharesHref, projectSupportHref } from "./routes";
 import { useRead, useReadOnReturn } from "./useRead";
+
+/** Whether `account` accepted a share of the project's money, as far as the reader may know. */
+export async function getsMoney(
+  money: SplitApi,
+  project: string,
+  account: string,
+): Promise<boolean> {
+  const split = await money.readSplit(project);
+  return (
+    split.ok && split.value.shares.some(({ member, accepted }) => member === account && accepted)
+  );
+}
 
 /** A member's way to the money of a project. Nothing stands here while the hub takes no payments. */
 export function ProjectMoney({ api, project }: { api: AccountApi; project: string }) {

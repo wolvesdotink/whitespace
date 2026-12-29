@@ -164,8 +164,8 @@ pub(crate) async fn write_role(
     Ok(())
 }
 
-/// The owner or an admin removes a member who is not the owner. Succeeds
-/// when there is nobody to remove, and for a caller who is not a member,
+/// The owner or an admin removes a member who is not the owner, and from no new
+/// device one who gets a share of the project's money. Succeeds when there is nobody to remove, and for a caller who is not a member,
 /// whatever exists.
 pub(crate) async fn remove(
     acting: &Acting<'_>,
@@ -196,6 +196,9 @@ pub(crate) async fn remove(
     acting
         .refuse_open_part(&mut tx, project, Some(target))
         .await?;
+    if acting.has_share(&mut tx, project, target).await? {
+        acting.refuse_new_device(&mut tx).await?;
+    }
     delete(acting, &mut tx, project, target).await?;
     tx.commit().await?;
     Ok(())

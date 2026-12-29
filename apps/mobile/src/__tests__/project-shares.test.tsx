@@ -7,6 +7,7 @@ import { fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { moneyApi, type ProjectSplit, storedPayment } from "../money/api";
 import { SharesScreen } from "../money/SharesScreen";
 import { ProjectScreen } from "../projects/ProjectScreen";
+import { storesFor } from "../state/accountStores";
 import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
 import type { StoredProject } from "../testing/memoryPages";
 import { renderScreens } from "../testing/screens";
@@ -29,6 +30,8 @@ const ACCEPTED: ProjectSplit = {
   shares: SPLIT.shares.map((share) => ({ ...share, accepted: true })),
 };
 
+/** The 15th, or the 16th in the time zones furthest east. */
+const NOON = Date.UTC(2027, 0, 15, 12) / 1000;
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
 const code = (code: "receive_first" | "split_changed" | "not_a_member") =>
   refused({ kind: "payment", code });
@@ -209,6 +212,18 @@ it("lets the owner give each member and the fund a number, and hide them all", a
   const wish = { fund: 1, shares: [{ member: MIRA, share: 3 }], hidden: true };
   const sent = memory.requests.filter((request) => request.startsWith("PUT split"));
   expect(sent).toEqual(Array(2).fill(`PUT split ${JSON.stringify(wish)}`));
+});
+
+it("says from which day a new device can accept a share and set them, instead of taking either", async () => {
+  const memory = hub("owner", SPLIT);
+  const recent = { id: "own", own: true, signedInAt: 0, newUntil: NOON };
+  memory.world.devices.push({ ...recent, pausedUntil: null, endedAt: null });
+  await storesFor(memory.api).devices.load();
+  await open(memory);
+  for (const part of ["own-share", "shares-wait"])
+    expect(screen.getByTestId(part)).toHaveTextContent(/only from January 1[56], 2027/);
+  expect(screen.queryByRole("button", { name: en["money.shares.accept"] })).toBeNull();
+  expect(screen.queryByTestId("shares-form")).toBeNull();
 });
 
 it("says that staff hold the money back, and that supporters see no shares", async () => {

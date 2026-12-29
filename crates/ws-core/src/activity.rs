@@ -527,8 +527,8 @@ impl Event for ShareOffered {
     }
 }
 
-/// Which shares of projects' money wait for the yes of a member. The payments
-/// module implements it.
+/// Which shares of projects' money wait for the yes of a member, and who gets
+/// one. The payments module implements it.
 pub trait OfferedShares: Any + Send + Sync + 'static {
     /// Those of `projects` of which `account` is a member now and in whose
     /// newest split it has a share that it did not accept. Runs in the caller's
@@ -539,10 +539,20 @@ pub trait OfferedShares: Any + Send + Sync + 'static {
         account: &'a AccountId,
         projects: &'a [[u8; 16]],
     ) -> LookupFuture<'a, Vec<[u8; 16]>>;
+
+    /// Whether `account` is a member of `project` who accepted a share of its
+    /// money, which the fund gets once they are none. Runs in the caller's
+    /// transaction and locks nothing.
+    fn has_share<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, bool>;
 }
 
 /// In the [`AppState`] of a hub that takes payments: what knows
-/// the shares that wait.
+/// the shares of members.
 #[derive(Clone)]
 pub struct ShareOffers(pub Arc<dyn OfferedShares>);
 

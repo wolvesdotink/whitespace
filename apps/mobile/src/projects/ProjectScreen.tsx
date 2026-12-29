@@ -9,7 +9,7 @@ import { MemberScreen, type Tools } from "../members/MemberScreen";
 import { PROJECTS_OFFERED, VOICES_OFFERED } from "../members/offered";
 import { Section } from "../members/Section";
 import { PageFollowers, WayToPage } from "../members/WayToPage";
-import { ProjectMoney } from "../money/ProjectMoney";
+import { getsMoney, ProjectMoney } from "../money/ProjectMoney";
 import { edits } from "../organisations/voiceMenu";
 import { projectStoriesHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
@@ -240,6 +240,7 @@ function ActingProjectScreen({
           invites={invites}
           offers={actingOffers(managesPage(page))}
           handOver={HAND_OVER_FOR_ORGANISATION}
+          getsMoney={(account) => getsMoney(api.money.splitOf(organisation), id, account)}
           note={(project, intl) => note(project, intl, true)}
           pictured={editsWords}
           editable={wordsShow}
@@ -323,6 +324,7 @@ function OwnProjectScreen({ api, id }: { api: AccountApi; id: string }) {
       invites={invites}
       offers={offers}
       handOver={HAND_OVER}
+      getsMoney={(account) => getsMoney(api.money, id, account)}
       note={note}
       pictured={editsWords}
       editable={wordsShow}

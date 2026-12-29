@@ -294,7 +294,9 @@ A person or organisation creates a connected account through the hub, with Strip
 
 **Legal notice.** The hub shows a prompt at onboarding and stores that a notice was given and when (docs/PLAN.md, "Legal notice"). The person can write the notice on the same page of the app; it is a field of their [profile](../../crates/modules/profiles/README.md), and nothing here asks whether there is one.
 
-**Who acts for an organisation.** Its owners alone set it up, from a device that is not new, and they alone read its payments and payouts, because docs/PLAN.md gives the handling of money to owners. Rejected: its admins read too. Nobody can support an organisation they own.
+**A new device** (identity section 9.7) neither sets up nor corrects where money goes, for a person or for an organisation. Otherwise whoever got into an account sends the payouts to their own bank on the first day. Rejected: telling the person alone, since the money can have left before they read it.
+
+**Who acts for an organisation.** Its owners alone set it up, and they alone read its payments and payouts, because docs/PLAN.md gives the handling of money to owners. Rejected: its admins read too. Nobody can support an organisation they own.
 
 **A former owner's login.** Whoever set up a connected account keeps a login at the provider that the hub cannot end, and could change the bank account of money that is the organisation's. So the statement an owner makes says it and asks for an email address of the organisation, and the hub tells the remaining owners when one goes. Both only warn: support to organisations stays closed until step 17 shows how such a login ends.
 

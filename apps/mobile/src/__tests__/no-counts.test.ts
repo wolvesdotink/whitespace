@@ -707,7 +707,7 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
   {
     file: "apps/mobile/src/money/ProjectMoney.tsx",
     name: "shares",
-    reason: "Whether a part of the project's money waits for the reader's yes.",
+    reason: "Whether a part of the project's money waits for the reader's yes, or is a member's.",
   },
   {
     file: "apps/mobile/src/money/SharesScreen.tsx",

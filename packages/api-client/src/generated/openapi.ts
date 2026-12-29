@@ -5019,7 +5019,7 @@ export interface paths {
          * Set up to receive money.
          * @description Stores the statement, creates the caller's account at the payment provider
          *     and answers a link to its pages. A repeat keeps the first of both. An owner
-         *     does it for an organisation with a public page, on a device that is not new.
+         *     does it for an organisation with a public page. A new device cannot.
          */
         post: operations["start"];
         delete?: never;
@@ -5040,8 +5040,7 @@ export interface paths {
         /**
          * Ask for a new link to the provider's pages.
          * @description To go on after a link ran out, or because the provider asks for more, or to
-         *     correct the bank. An owner does it for an organisation, on a device that is
-         *     not new.
+         *     correct the bank. An owner does it for an organisation. A new device cannot.
          */
         post: operations["renew_link"];
         delete?: never;
@@ -5185,7 +5184,7 @@ export interface paths {
          * Declare a project's split.
          * @description It holds for money that arrives from now on. A member who accepted the same
          *     part of the whole before need not accept it again, and until the others
-         *     accept theirs, their shares go to the project's fund.
+         *     accept theirs, their shares go to the project's fund. A new device cannot.
          */
         put: operations["set_split"];
         post?: never;
@@ -5207,7 +5206,8 @@ export interface paths {
         /**
          * Accept the caller's share of a project's money.
          * @description It counts for money that arrives from now on. The caller names the share
-         *     they read, so a change by the owner in between is not accepted unread.
+         *     they read, so a change by the owner in between is not accepted unread. A new
+         *     device cannot.
          */
         post: operations["accept_share"];
         delete?: never;
@@ -6641,8 +6641,8 @@ export interface paths {
         post?: never;
         /**
          * Remove a member from a project.
-         * @description The owner or an admin removes a member who is not the owner. A caller
-         *     who is not a member gets 204 whatever exists, and so does a repeat.
+         * @description The owner or an admin removes a member who is not the owner. A new device
+         *     removes nobody who accepted a share of the project's money. A caller who is not a member gets 204 whatever exists, and so does a repeat.
          */
         delete: operations["remove_project_member"];
         options?: never;
@@ -30275,7 +30275,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `device_too_new`: for an organisation. */
+            /** @description `device_too_new`. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -30362,7 +30362,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `device_too_new`: for an organisation. */
+            /** @description `device_too_new`. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -31000,7 +31000,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_the_owner`: only the project's owner declares it. `device_too_new`: for an organisation. */
+            /** @description `not_the_owner`: only the project's owner declares it. `device_too_new`. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -31088,7 +31088,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `device_too_new`: for an organisation. */
+            /** @description `device_too_new`. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -35330,7 +35330,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `forbidden`: the caller is a contributor, or the account is the owner. */
+            /** @description `forbidden`: the caller is a contributor, or the account is the owner. `device_too_new`: the caller signed in on this device less than 14 days ago, and the account accepted a share of the project's money. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

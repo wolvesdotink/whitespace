@@ -17,6 +17,7 @@ import { euros } from "./amount";
 import type { ReceivingApi } from "./api";
 import { GoalPanel } from "./GoalPanel";
 import { leaveToReceive } from "./leaveFor";
+import { NewDevice, useNewUntil } from "./NewDevice";
 import { NoticePanel } from "./NoticePanel";
 import {
   GIVEN_PATH,
@@ -158,6 +159,7 @@ export function ReceiveScreen({
     : { state: null, countries: [], own: null, supporters: null, isHidden: false };
   const problem = failed?.at === state ? failed?.problem : undefined;
   const ready = country !== null && adult && notice;
+  const newUntil = useNewUntil(api);
   const words = organisation === undefined ? "money.receive" : "money.organisation";
 
   const go = async (ask: () => Promise<Outcome<string>>) => {
@@ -178,7 +180,9 @@ export function ReceiveScreen({
     <ActionScreen
       testID="receive-money"
       back={leave}
-      {...((state === "not_begun" || state === "pending" || state === "in_review") && {
+      {...(((state === "not_begun" && newUntil === null) ||
+        state === "pending" ||
+        state === "in_review") && {
         actions: (
           <>
             {state === "not_begun" && !ready && (
@@ -186,7 +190,7 @@ export function ReceiveScreen({
                 {intl.formatMessage({ id: "money.receive.missing" })}
               </Text>
             )}
-            {state !== "in_review" && (
+            {state !== "in_review" && newUntil === null && (
               <PillButton
                 variant="primary"
                 label={intl.formatMessage({ id: asking ? "money.opening" : "money.toProvider" })}
@@ -254,9 +258,12 @@ export function ReceiveScreen({
             }}
           />
         )}
+        {newUntil !== null && (state === "not_begun" || state === "pending") && (
+          <NewDevice until={newUntil} />
+        )}
         {problem !== undefined && <ProblemNotice problem={problem} testID="money-problem" />}
       </Panel>
-      {state === "not_begun" && (
+      {state === "not_begun" && newUntil === null && (
         <Panel gap="lg">
           <CountryChoice
             question={`${words}.country`}
@@ -290,6 +297,7 @@ export function ReceiveScreen({
           <PayoutsPanel
             money={money}
             disabled={asking}
+            newUntil={newUntil}
             onProvider={() => void go(money.continueReceiving)}
           />
           <GoalPanel
@@ -338,10 +346,12 @@ export function ReceiveScreen({
 function PayoutsPanel({
   money,
   disabled,
+  newUntil,
   onProvider,
 }: {
   money: ReceivingApi;
   disabled: boolean;
+  newUntil: number | null;
   onProvider: () => void;
 }) {
   const intl = useIntl();
@@ -368,14 +378,17 @@ function PayoutsPanel({
       {typeof next?.at === "number" && (
         <Text>{intl.formatMessage({ id: "money.payouts.latest" }, { date: dateOf(next.at) })}</Text>
       )}
-      {next?.wait === "bank" && (
-        <PillButton
-          variant="primary"
-          label={intl.formatMessage({ id: "money.toProvider" })}
-          disabled={disabled}
-          onPress={onProvider}
-        />
-      )}
+      {next?.wait === "bank" &&
+        (newUntil !== null ? (
+          <NewDevice until={newUntil} />
+        ) : (
+          <PillButton
+            variant="primary"
+            label={intl.formatMessage({ id: "money.toProvider" })}
+            disabled={disabled}
+            onPress={onProvider}
+          />
+        ))}
       {payouts.map(({ id, amount, made_at, status }) => (
         <View key={id}>
           <Text>

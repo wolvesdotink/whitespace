@@ -23886,7 +23886,7 @@
           "payments"
         ],
         "summary": "Set up to receive money.",
-        "description": "Stores the statement, creates the caller's account at the payment provider\nand answers a link to its pages. A repeat keeps the first of both. An owner\ndoes it for an organisation with a public page, on a device that is not new.",
+        "description": "Stores the statement, creates the caller's account at the payment provider\nand answers a link to its pages. A repeat keeps the first of both. An owner\ndoes it for an organisation with a public page. A new device cannot.",
         "operationId": "start",
         "parameters": [
           {
@@ -23941,7 +23941,7 @@
             }
           },
           "403": {
-            "description": "`device_too_new`: for an organisation.",
+            "description": "`device_too_new`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24035,7 +24035,7 @@
           "payments"
         ],
         "summary": "Ask for a new link to the provider's pages.",
-        "description": "To go on after a link ran out, or because the provider asks for more, or to\ncorrect the bank. An owner does it for an organisation, on a device that is\nnot new.",
+        "description": "To go on after a link ran out, or because the provider asks for more, or to\ncorrect the bank. An owner does it for an organisation. A new device cannot.",
         "operationId": "renew_link",
         "parameters": [
           {
@@ -24080,7 +24080,7 @@
             }
           },
           "403": {
-            "description": "`device_too_new`: for an organisation.",
+            "description": "`device_too_new`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25100,7 +25100,7 @@
           "payments"
         ],
         "summary": "Declare a project's split.",
-        "description": "It holds for money that arrives from now on. A member who accepted the same\npart of the whole before need not accept it again, and until the others\naccept theirs, their shares go to the project's fund.",
+        "description": "It holds for money that arrives from now on. A member who accepted the same\npart of the whole before need not accept it again, and until the others\naccept theirs, their shares go to the project's fund. A new device cannot.",
         "operationId": "set_split",
         "parameters": [
           {
@@ -25164,7 +25164,7 @@
             }
           },
           "403": {
-            "description": "`not_the_owner`: only the project's owner declares it. `device_too_new`: for an organisation.",
+            "description": "`not_the_owner`: only the project's owner declares it. `device_too_new`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25248,7 +25248,7 @@
           "payments"
         ],
         "summary": "Accept the caller's share of a project's money.",
-        "description": "It counts for money that arrives from now on. The caller names the share\nthey read, so a change by the owner in between is not accepted unread.",
+        "description": "It counts for money that arrives from now on. The caller names the share\nthey read, so a change by the owner in between is not accepted unread. A new\ndevice cannot.",
         "operationId": "accept_share",
         "parameters": [
           {
@@ -25312,7 +25312,7 @@
             }
           },
           "403": {
-            "description": "`device_too_new`: for an organisation.",
+            "description": "`device_too_new`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -32994,7 +32994,7 @@
           "projects"
         ],
         "summary": "Remove a member from a project.",
-        "description": "The owner or an admin removes a member who is not the owner. A caller\nwho is not a member gets 204 whatever exists, and so does a repeat.",
+        "description": "The owner or an admin removes a member who is not the owner. A new device\nremoves nobody who accepted a share of the project's money. A caller who is not a member gets 204 whatever exists, and so does a repeat.",
         "operationId": "remove_project_member",
         "parameters": [
           {
@@ -33050,7 +33050,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`: the caller is a contributor, or the account is the owner.",
+            "description": "`forbidden`: the caller is a contributor, or the account is the owner. `device_too_new`: the caller signed in on this device less than 14 days ago, and the account accepted a share of the project's money.",
             "content": {
               "application/problem+json": {
                 "schema": {

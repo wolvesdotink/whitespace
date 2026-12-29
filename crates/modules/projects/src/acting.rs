@@ -3,8 +3,8 @@
 use sqlx::{PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, ActingRole, AppState, BlockCheck, LookupError, SignedRequest, Standing,
-    acts_for_none, acts_in, begin_acting_on, begin_reading, begin_taking_back_on,
+    AccountStanding, ActingRole, AppState, BlockCheck, LookupError, ShareOffers, SignedRequest,
+    Standing, acts_for_none, acts_in, begin_acting_on, begin_reading, begin_taking_back_on,
     public_organisations,
 };
 use ws_protocol::AccountId;
@@ -193,6 +193,20 @@ impl<'a> Acting<'a> {
         ))?;
         let device = self.signed.caller().key_id();
         Ok(accounts.refuse_new_device(tx, device).await?)
+    }
+
+    /// Whether `account` gets a share of the project's money, which its owner
+    /// gets once they are no member.
+    pub(crate) async fn has_share(
+        &self,
+        tx: &mut Tx,
+        project: &[u8; 16],
+        account: &AccountId,
+    ) -> Result<bool, Failure> {
+        let Some(ShareOffers(shares)) = self.state.extension() else {
+            return Ok(false);
+        };
+        Ok(shares.has_share(tx, account, project).await?)
     }
 
     /// Refuses to end the membership of `account`, or without one to archive the

@@ -457,15 +457,15 @@ pub struct RootKeyChanged {
 /// A deleted account is refused with `account_deleted`, apart from
 /// [`end`](Self::end).
 pub trait OrganisationAccounts: Any + Send + Sync + 'static {
-    /// Refuses with `device_too_new` the key `device` of an owner or admin while
-    /// it is new (section 9.7 of the identity protocol). Takes no lock. Asked
+    /// Refuses with `device_too_new` the key `device` of a caller while it is
+    /// new (section 9.7 of the identity protocol). Takes no lock. Asked
     /// before every act of an owner on the account, before somebody becomes
     /// owner or admin of an organisation or an owner stops being one, and before
     /// a project is handed over, archived or announced as public: otherwise a
     /// thief on a new device gives the role to an account of their own, whose
     /// device is not new, or decides what nobody can take back.
     /// Asked for the same reason before the backup of another device of the
-    /// caller is deleted.
+    /// caller is deleted, and before anybody decides where money goes.
     fn refuse_new_device<'a>(
         &'a self,
         conn: &'a mut PgConnection,

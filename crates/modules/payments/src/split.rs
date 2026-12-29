@@ -369,7 +369,7 @@ async fn read_split(
 ///
 /// It holds for money that arrives from now on. A member who accepted the same
 /// part of the whole before need not accept it again, and until the others
-/// accept theirs, their shares go to the project's fund.
+/// accept theirs, their shares go to the project's fund. A new device cannot.
 #[utoipa::path(
     put, path = "/projects/{id}/split", tag = "payments",
     request_body = SplitInput,
@@ -381,7 +381,7 @@ async fn read_split(
     responses(
         (status = 200, description = "The split as it is now.", body = SplitView),
         (status = 403, description = "`not_the_owner`: only the project's owner declares it. \
-            `device_too_new`: for an organisation.",
+            `device_too_new`.",
             body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`not_a_member`: a share is for somebody else.",
             body = Problem, content_type = "application/problem+json"),
@@ -508,12 +508,28 @@ impl OfferedShares for PaymentService {
             Ok(waiting)
         })
     }
+
+    fn has_share<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let project = Uuid::from_bytes(*project);
+            let mut members = members(conn, self, project).await?;
+            members.retain(|(member, _)| member.account == *account);
+            let split = load(conn, project, None).await?;
+            Ok(!split.accepted(&members).is_empty())
+        })
+    }
 }
 
 /// Accept the caller's share of a project's money.
 ///
 /// It counts for money that arrives from now on. The caller names the share
-/// they read, so a change by the owner in between is not accepted unread.
+/// they read, so a change by the owner in between is not accepted unread. A new
+/// device cannot.
 #[utoipa::path(
     post, path = "/projects/{id}/split/acceptance", tag = "payments",
     request_body = AcceptInput,
@@ -524,7 +540,7 @@ impl OfferedShares for PaymentService {
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The split as it is now.", body = SplitView),
-        (status = 403, description = "`device_too_new`: for an organisation.",
+        (status = 403, description = "`device_too_new`.",
             body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`split_changed`: the caller has another share or none, read \
             the split again. `cannot_receive`: they have to set up to receive money first.",

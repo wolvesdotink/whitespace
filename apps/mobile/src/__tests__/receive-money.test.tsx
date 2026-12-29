@@ -7,6 +7,7 @@ import { AppState, Linking } from "react-native";
 import FromProviderRoute from "../app/from-provider/receiving";
 import { moneyApi, storedPayment } from "../money/api";
 import { MoneyPanel, ReceiveScreen } from "../money/ReceiveScreen";
+import { storesFor } from "../state/accountStores";
 import { clientAnswering, problem } from "../testing/fakeHub";
 import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
@@ -26,6 +27,8 @@ const PAGE = "https://provider.example/setup/1";
 const START = "POST /payments/onboarding DE";
 const LINK = "POST /payments/onboarding/link";
 
+/** The 15th, or the 16th in the time zones furthest east. */
+const NOON = Date.UTC(2027, 0, 15, 12) / 1000;
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
 const receiving = (state: string) => answer({ state, countries: ["FR", "DE"], supporters: null });
 const own = (legal_notice: string | null, removed = false) => {
@@ -94,6 +97,28 @@ it("goes on without a second statement after the provider gave no page", async (
   await waitFor(() => expect(opened.mock.calls).toEqual([[PAGE]]));
   expect(memory.requests).toEqual([START, LINK]);
 });
+
+it.each([
+  ["not_begun", null],
+  ["pending", null],
+  ["enabled", "bank"],
+])(
+  "says from which day a new device can go to the provider instead of leading there: %s",
+  async (state, wait) => {
+    const recent = { id: "own", own: true, signedInAt: 0, newUntil: NOON };
+    const memory = memoryApi({ devices: [{ ...recent, pausedUntil: null, endedAt: null }] });
+    await storesFor(memory.api).devices.load();
+    memory.queue("readReceiving", receiving(state));
+    if (wait !== null)
+      memory.queue("readPayouts", answer({ next: { wait, at: null }, enough: 100, payouts: [] }));
+    await renderScreens(memory.api, { index: () => <ReceiveScreen api={memory.api} /> });
+    expect(await screen.findByTestId("new-device")).toHaveTextContent(
+      /only from January 1[56], 2027.* A device you signed in on earlier may be able to do it now\.$/,
+    );
+    expect(screen.queryByRole("button", { name: en["money.toProvider"] })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: en["money.adult"] })).toBeNull();
+  },
+);
 
 it("asks again for somebody who is back before the hub heard from the provider", async () => {
   await open("pending", "in_review", "enabled");

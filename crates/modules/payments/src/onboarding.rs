@@ -147,7 +147,7 @@ enum NoLink {
 ///
 /// Stores the statement, creates the caller's account at the payment provider
 /// and answers a link to its pages. A repeat keeps the first of both. An owner
-/// does it for an organisation with a public page, on a device that is not new.
+/// does it for an organisation with a public page. A new device cannot.
 #[utoipa::path(
     post, path = "/onboarding", tag = "payments",
     params(("organisation" = Option<String>, Query, description = "The organisation to set up, 32 lowercase hex digits.")),
@@ -159,7 +159,7 @@ enum NoLink {
             `country_fixed`: the account is for another country. `cannot_receive`: the page of \
             the organisation is not public. Nothing was stored.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`device_too_new`: for an organisation.",
+        (status = 403, description = "`device_too_new`.",
             body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`country_not_supported`. Nothing was stored.",
             body = Problem, content_type = "application/problem+json"),
@@ -207,8 +207,7 @@ async fn start(
 /// Ask for a new link to the provider's pages.
 ///
 /// To go on after a link ran out, or because the provider asks for more, or to
-/// correct the bank. An owner does it for an organisation, on a device that is
-/// not new.
+/// correct the bank. An owner does it for an organisation. A new device cannot.
 #[utoipa::path(
     post, path = "/onboarding/link", tag = "payments",
     params(("organisation" = Option<String>, Query, description = "The organisation, 32 lowercase hex digits.")),
@@ -217,7 +216,7 @@ async fn start(
         (status = 200, description = "The link.", body = OnboardingLink),
         (status = 409, description = "`not_started`: nobody has made the statement.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`device_too_new`: for an organisation.",
+        (status = 403, description = "`device_too_new`.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
         NotItsOwner,
