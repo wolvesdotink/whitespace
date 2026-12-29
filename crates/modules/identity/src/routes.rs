@@ -179,6 +179,8 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
 pub struct SignUpView {
     /// Who can create an account.
     pub sign_up: SignUp,
+    /// Whether this hub keeps email addresses of accounts.
+    pub email_addresses: bool,
 }
 
 /// The root key that a new account will have.
@@ -288,6 +290,15 @@ pub struct NewRootKeyChange {
     /// account whose hub keeps some has to bring them with each change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub earlier_backups: Option<String>,
+    /// The first consent that the new root key signs, for the email address the
+    /// account has and the choice it made, an envelope of structure type 28 in
+    /// base64url without padding. Required if the account has an address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_consent: Option<String>,
+    /// The salt of the hash in that consent, 32 bytes in base64url without
+    /// padding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_salt: Option<String>,
 }
 
 /// The answer to a root key change.
@@ -620,7 +631,7 @@ fn created_or_ok(created: bool) -> StatusCode {
 
 // Handlers.
 
-/// Read who can create an account.
+/// Read who can create an account, and whether the hub keeps email addresses.
 ///
 /// The same for every caller, without a signature. Signing in to an account
 /// that exists works whatever this says.
@@ -630,9 +641,13 @@ fn created_or_ok(created: bool) -> StatusCode {
     tag = "identity",
     responses((status = 200, description = "Who can create an account now.", body = SignUpView)),
 )]
-async fn sign_up(State(state): State<AppState>) -> Json<SignUpView> {
+async fn sign_up(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+) -> Json<SignUpView> {
     Json(SignUpView {
         sign_up: SignUp::of(&state),
+        email_addresses: shared.env.email_key().is_some(),
     })
 }
 
@@ -1426,6 +1441,11 @@ async fn sign_out(
 /// key signs, and that key sealed to every opener in it (section 21 of the
 /// identity protocol). An entry that stays keeps what the hub noted of it.
 ///
+/// An account with an email address brings the first consent of the new root key
+/// for it (section 23.1), with the same choice: `GET /identity/email` says both.
+/// A paused device may not read them, so its change may come without. The
+/// address then gets notices alone until a device signs a new consent.
+///
 /// Signed by a device key of the account that the change keeps and that is
 /// not new. After a lost answer the app sends the same change in a new
 /// request. If the hub recorded it, it answers 200 with the time it did, also
@@ -1488,7 +1508,11 @@ async fn sign_out(
                            keeps was revoked. `openers_missing`: the account has openers, and the \
                            request brings no list of the new root key. `earlier_backups_missing`: \
                            the hub keeps backup keys of earlier root keys, and the request brings \
-                           none. `opener_in_use`: an opener \
+                           none. `email_consent_missing`: the account has an email address, the \
+                           signer is not paused, and the request brings no consent of the new \
+                           root key. \
+                           `email_consent_wrong`: that consent is for another address or \
+                           another choice. `opener_in_use`: an opener \
                            of that list is one of another account. `broken_chain` also if the \
                            number of that list is not 1.",
             body = Problem,
@@ -1552,6 +1576,9 @@ async fn replace_root_key(
                     .transpose()?,
                 earlier_backups: (request.earlier_backups.as_deref())
                     .map(backup_key::read_earlier)
+                    .transpose()?,
+                email: (request.email_consent.as_deref())
+                    .map(|consent| email::read_consent(consent, request.email_salt.as_deref()))
                     .transpose()?,
             };
             let with = (&audience, &along);

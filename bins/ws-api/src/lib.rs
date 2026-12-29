@@ -1026,9 +1026,9 @@ async fn enrol_first_owner(pool: &PgPool, key: &VerifyingKey) -> Result<(), RunE
 /// some of them may still finish and answer in that window. When `run`
 /// returns, the process exits and the runtime drops the rest, which closes
 /// their connections without a response.
-pub async fn run(config: Config) -> Result<(), RunError> {
+pub async fn run(mut config: Config) -> Result<(), RunError> {
     let shutdown = ws_app::listen_for_shutdown()?;
-    let registry = ws_app::registry()?;
+    let registry = ws_app::registry_with_email(config.email_key.take())?;
     let connected = tokio::select! {
         () = shutdown.cancelled() => None,
         pool = ws_app::connect(&config.common, "ws-api") => Some(pool?),

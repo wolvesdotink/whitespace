@@ -79,8 +79,8 @@
 //! `voice_key_replaced`, `last_voice_key`, `organisation_not_found`,
 //! `not_a_recipient`, `opener_not_found`, `opener_in_use`, `openers_missing`,
 //! `approval_used`, `approval_not_found`, `earlier_backups_missing`,
-//! `email_unavailable`, `email_invalid`, `email_code_wrong` and
-//! `email_code_over`. The status
+//! `email_unavailable`, `email_invalid`, `email_code_wrong`,
+//! `email_code_over`, `email_consent_missing` and `email_consent_wrong`. The status
 //! depends on the code and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
@@ -93,7 +93,7 @@
 //! | `device_paused` | 403 | |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
-//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient`, `opener_in_use`, `openers_missing`, `approval_used`, `earlier_backups_missing`, `email_code_over` | | 409 |
+//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient`, `opener_in_use`, `openers_missing`, `approval_used`, `earlier_backups_missing`, `email_code_over`, `email_consent_missing`, `email_consent_wrong` | | 409 |
 //! | `unknown_account`, `not_deleted`, `organisation_not_found`, `opener_not_found`, `approval_not_found` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
@@ -218,7 +218,7 @@ pub use approval::{ApprovalBoxView, NewApprovalMessage};
 pub use backup_key::{BackupKeyView, NewBackupKey};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use directory::IdentityDirectory;
-pub use email::{EmailAddress, EmailConfirmation, EmailView, NewEmailCode};
+pub use email::{EmailAddress, EmailView, NewEmail, NewEmailCode};
 pub use email_key::{EmailKey, Language};
 pub use env::DELETION_LOCK_TIMEOUT;
 pub use error::{Code, Place, Refusal, status};
@@ -471,6 +471,11 @@ impl Module for Identity {
                 29,
                 "email addresses, their codes and the mails that wait",
                 include_str!("../migrations/0029_emails.sql"),
+            ),
+            Migration::new(
+                30,
+                "what the root key says of the email address and the way back",
+                include_str!("../migrations/0030_recovery_consents.sql"),
             ),
         ]
     }

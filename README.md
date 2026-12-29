@@ -358,8 +358,8 @@ Both processes read their settings from environment variables:
 | `WS_MAIL_USER` | required with `WS_MAIL_HOST` | ws-worker | The name with which the hub signs in to the provider |
 | `WS_MAIL_PASSWORD` | required with `WS_MAIL_HOST` | ws-worker | The password for it. A secret |
 | `WS_MAIL_FROM` | required with `WS_MAIL_HOST` | ws-worker | The address the hub's emails come from, without a name. Mails that cannot be delivered come back to it |
-| `WS_MAIL_PER_DAY` | `1000` | ws-worker | The most codes the hub sends in a day, 1 to 1,000,000. The mails that say that no account has an address get a tenth of it for themselves. Notices about an account do not count. `check.sh` says so when it is reached |
-| `WS_HUB_EMAIL_KEY` | required with `WS_MAIL_HOST` | ws-worker | The key that seals the email addresses of accounts, finds them again and makes the codes, 64 lowercase hex digits. A secret. Keep a copy outside the hub and apart from the backups of the database: without it every address is lost, and with both everybody can read them |
+| `WS_MAIL_PER_DAY` | `1000` | ws-worker | The most codes the hub sends in a day, 1 to 1,000,000. The mails that say that no account has an address, or that it opens no way back, get a tenth of it for themselves. Notices about an account do not count. `check.sh` says so when it is reached |
+| `WS_HUB_EMAIL_KEY` | unset: no email addresses; required with `WS_MAIL_HOST` | both | The key that seals the email addresses of accounts, finds them again and makes the codes, 64 lowercase hex digits. A secret. The same value in both processes. With it `ws-api` takes addresses, so set it only where `ws-worker` can send. Keep a copy outside the hub and apart from the backups of the database: without it every address is lost, and with both everybody can read them |
 | `WS_REPORTER_CONTACT_DAYS` | `184` | ws-worker | How many days the name and email address in a report of illegal content stay after the last decision about it, 184 to 3650. They stay longer while a complaint is open. State the number in the privacy statement (see [What the operator must write](docs/legal-texts.md)) |
 
 ### Changing the franking key
@@ -619,10 +619,10 @@ The identity module in `crates/modules/identity` is the hub's half of [docs/prot
 | `PUT /identity/opener-request` | a device key of the account, which also signed the request in the body | Asks the account's other devices to take the opener of this one into the list. The last request counts, for 7 days |
 | `DELETE /identity/opener-requests/{device}` | a device key of the account | Deletes what this device asked. A new device deletes its own only |
 | `DELETE /identity/earlier-backups/{root_key}` | a device key of the account that is not new | Deletes the sealed backup keys of earlier root keys, once no backup needs them |
-| `GET /identity/email` | a device key of the account | The email address of the account. The four routes for addresses answer 503 on every hub [until one part is there](crates/modules/identity/README.md#the-email-address) |
+| `GET /identity/email` | a device key of the account | [The email address](crates/modules/identity/README.md#the-email-address) of the account, and what its root key said of it last. The four routes for addresses answer 503 on a hub without `WS_HUB_EMAIL_KEY` |
 | `POST /identity/email/codes` | a device key of the account that is not new | Sends a code to the address the account shall have |
-| `PUT /identity/email` | a device key of the account that is not new | Gives the account that address, for the code |
-| `POST /identity/email-requests` | nobody | Sends a code to an address of somebody who cannot sign in, or says there that no account has it. The answer never says which |
+| `PUT /identity/email` | a device key of the account that is not new | Sets, changes or removes the address, or what it is for, as the root key signed it. A new address needs the code |
+| `POST /identity/email-requests` | nobody | Sends a code to an address of somebody who cannot sign in, or says there that it opens no way back. The answer never says which |
 | `GET /identity/reading-pass` | a device key of any account | The pass that public reads take to return also what is for people who are signed in |
 | `PUT /identity/receiving-key` | a device key | Names the key to which others encrypt an organisation's keys for this device |
 | `GET /identity/receiving-keys` | a device key of an owner or admin of the organisation in the query | The devices that can receive its voice key |

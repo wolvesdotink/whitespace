@@ -9,10 +9,15 @@ use std::time::Duration;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{Caller, RateLimited};
+use ws_crypto::VerifyingKey;
+use ws_protocol::identity::{
+    Audience, RECOVERY_SALT_LEN, RecoveryAddress, SignedRecoveryConsent, VerifiedRecoveryConsent,
+    recovery_address_hash,
+};
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
 use super::openers::{check_acts, lock_for};
-use super::{begin, from_db, hub_clock, is_new, signer_too_new, to_db};
+use super::{KeyState, begin, from_db, hub_clock, is_new, key_state, signer_too_new, to_db};
 use crate::email_key::{Address, EmailKey, ID_LEN, Purpose, bound_to};
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
@@ -44,7 +49,11 @@ const ADDRESS_LOCK: i32 = 0x6964_656d;
 pub(crate) enum Notice {
     NewDevice,
     NewRootKey,
+    /// Another address is there instead.
     AddressChanged,
+    AddressRemoved,
+    /// The address stays for notices.
+    WayBackOff,
     AccountDeleted,
 }
 
@@ -55,6 +64,8 @@ impl Notice {
             Self::NewDevice => "new_device",
             Self::NewRootKey => "new_root_key",
             Self::AddressChanged => "address_changed",
+            Self::AddressRemoved => "address_removed",
+            Self::WayBackOff => "way_back_off",
             Self::AccountDeleted => "account_deleted",
         }
     }
@@ -64,6 +75,8 @@ impl Notice {
             Self::NewDevice,
             Self::NewRootKey,
             Self::AddressChanged,
+            Self::AddressRemoved,
+            Self::WayBackOff,
             Self::AccountDeleted,
         ];
         all.into_iter().find(|notice| notice.kind() == kind)
@@ -81,27 +94,90 @@ pub(crate) fn row_id(bytes: &[u8]) -> Result<[u8; ID_LEN], Failure> {
         .map_err(|_| Failure::Internal("an id of the wrong length in the database"))
 }
 
-/// The address of `account`, and when it was confirmed.
-pub(crate) async fn address(
+/// The address that an account confirmed.
+pub(crate) struct Held {
+    id: [u8; ID_LEN],
+    search: Vec<u8>,
+    pub(crate) address: Address,
+    pub(crate) confirmed_at: u64,
+    /// That of the hash in the last consent for this address.
+    pub(crate) salt: [u8; RECOVERY_SALT_LEN],
+}
+
+/// What a device says of the address of its account, before any check.
+pub(crate) struct NewConsent {
+    pub(crate) consent: SignedRecoveryConsent,
+    pub(crate) salt: Option<[u8; RECOVERY_SALT_LEN]>,
+}
+
+/// The last consent of `account` under its current root key, as received.
+async fn consent(conn: &mut PgConnection, account: &AccountId) -> Result<Option<Vec<u8>>, Failure> {
+    let envelope = "SELECT envelope FROM identity.recovery_consents WHERE account = $1";
+    Ok(sqlx::query_scalar(envelope)
+        .bind(&account.as_bytes()[..])
+        .fetch_optional(conn)
+        .await?)
+}
+
+/// The address of `account`.
+async fn held(
     conn: &mut PgConnection,
     account: &AccountId,
     key: Option<&EmailKey>,
-) -> Result<Option<(Address, u64)>, Failure> {
-    let row: Option<(Vec<u8>, Vec<u8>, i64)> =
-        sqlx::query_as("SELECT id, sealed, confirmed_at FROM identity.emails WHERE account = $1")
-            .bind(&account.as_bytes()[..])
-            .fetch_optional(conn)
-            .await?;
-    let Some((id, sealed, confirmed_at)) = row else {
-        return Ok(None);
+) -> Result<Option<Held>, Failure> {
+    Ok(read(conn, account, key).await?.0)
+}
+
+/// The columns of `identity.emails`, and the envelope of the last consent.
+type Row = (
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<i64>,
+    Option<Vec<u8>>,
+);
+
+/// The address of `account`, and its last consent as [`consent`] gives it. One
+/// statement reads both, so that the salt is the one of that consent.
+pub(crate) async fn read(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    key: Option<&EmailKey>,
+) -> Result<(Option<Held>, Option<Vec<u8>>), Failure> {
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT id, search, sealed, salt, confirmed_at, envelope
+         FROM identity.emails FULL JOIN identity.recovery_consents USING (account)
+         WHERE account = $1",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(conn)
+    .await?;
+    let Some((id, search, sealed, salt, confirmed_at, envelope)) = row else {
+        return Ok((None, None));
     };
-    let bound_to = bound_to(Some(account), &row_id(&id)?);
-    let address = key
-        .and_then(|key| key.open(&sealed, &bound_to))
-        .ok_or(Failure::Internal(
-            "an email address does not open with the key of this hub",
-        ))?;
-    Ok(Some((address, from_db(confirmed_at)?)))
+    let (Some(id), Some(search), Some(sealed), Some(salt), Some(confirmed_at)) =
+        (id, search, sealed, salt, confirmed_at)
+    else {
+        return Ok((None, envelope));
+    };
+    let id = row_id(&id)?;
+    let bound_to = bound_to(Some(account), &id);
+    let opened = key.and_then(|key| {
+        let address = key.open(&sealed, &bound_to)?;
+        Some((address, key.open_salt(&salt, &bound_to)?))
+    });
+    let (address, salt) = opened.ok_or(Failure::Internal(
+        "an email address does not open with the key of this hub",
+    ))?;
+    let held = Held {
+        id,
+        search,
+        address,
+        confirmed_at: from_db(confirmed_at)?,
+        salt,
+    };
+    Ok((Some(held), envelope))
 }
 
 /// Refuses a device that may not name the address. A new one may be a thief's
@@ -262,39 +338,312 @@ pub(crate) async fn ask_unsigned(
     Ok(())
 }
 
-/// Gives the caller's account the address to which the last code went, if
-/// `code` is that code. The address before gets a notice. A repeat of the one
-/// that did it succeeds and changes nothing.
-pub(crate) async fn confirm(
+/// Takes what the root key says of the address of the caller's account. With
+/// `code` the account gets the address to which that code went. Without one it
+/// keeps the address it has, or loses it, as the consent says. The holder of an
+/// address hears if it goes or no longer opens a way back. A repeat succeeds
+/// and changes nothing.
+pub(crate) async fn put(
     pool: &PgPool,
     caller: &Caller,
-    code: &str,
-    key: &EmailKey,
+    (new, code): (&NewConsent, Option<&str>),
+    (audience, key): (&Audience, &EmailKey),
     env: &Env,
 ) -> Result<(), Failure> {
+    let account = caller.account();
     let mut tx = begin(pool).await?;
-    let (_, clock) = lock_for(&mut tx, caller, env).await?;
-    let confirmed = match check_names(&mut tx, &caller.key_id(), clock).await {
-        Ok(()) => take_code(&mut tx, &caller.account(), code, key, clock).await,
-        Err(refusal) => Err(refusal),
+    let (root_key, clock) = lock_for(&mut tx, caller, env).await?;
+    let taken = async {
+        check_names(&mut tx, &caller.key_id(), clock).await?;
+        let of = (&account, &root_key, audience);
+        take(&mut tx, of, (new, code), key, clock).await
     };
-    match confirmed {
+    let taken = taken.await;
+    match taken {
         // The tries count, and the clock reading the refusal acted on.
         Ok(()) | Err(Failure::Refused(_)) => tx.commit().await?,
         Err(_) => tx.rollback().await?,
     }
-    confirmed
+    taken
 }
+
+/// An account with the root key it has, and this hub.
+type Of<'a> = (&'a AccountId, &'a VerifyingKey, &'a Audience);
+
+/// The last consent of an account, verified again.
+async fn last_consent(
+    conn: &mut PgConnection,
+    (account, root_key, audience): Of<'_>,
+    clock: UnixTime,
+) -> Result<Option<VerifiedRecoveryConsent>, Failure> {
+    let stored = consent(conn, account).await?;
+    let verified = stored.map(|envelope| {
+        SignedRecoveryConsent::from_bytes(&envelope)
+            .and_then(|consent| consent.verify(root_key, account, audience, None, clock))
+            .map_err(|_| Failure::Internal("a stored recovery consent does not verify"))
+    });
+    verified.transpose()
+}
+
+fn other_address() -> Failure {
+    Failure::refuse(
+        Code::EmailConsentWrong,
+        Place::Content,
+        "The consent is not for the address and the choice of this account. Read them again.",
+    )
+}
+
+/// Whether `consent` is for `address`, with this `salt`.
+fn is_for(
+    consent: &RecoveryAddress,
+    address: &Address,
+    salt: &[u8; RECOVERY_SALT_LEN],
+) -> Result<bool, Failure> {
+    let hash = recovery_address_hash(salt, address.typed())
+        .map_err(|_| Failure::Internal("an email address has no hash"))?;
+    Ok(match consent {
+        RecoveryAddress::None => false,
+        RecoveryAddress::NoticesOnly(signed) | RecoveryAddress::WayBack(signed) => *signed == hash,
+    })
+}
+
+async fn take(
+    tx: &mut Transaction<'_, Postgres>,
+    of: Of<'_>,
+    (new, code): (&NewConsent, Option<&str>),
+    key: &EmailKey,
+    clock: UnixTime,
+) -> Result<(), Failure> {
+    let (account, root_key, audience) = of;
+    let before = last_consent(tx, of, clock).await?;
+    let consent = (new.consent)
+        .verify(root_key, account, audience, before.as_ref(), clock)
+        .map_err(|err| Failure::protocol(err, Place::Content, "consent"))?;
+    let before = before.as_ref().map(VerifiedRecoveryConsent::contents);
+    if before == Some(consent.contents()) {
+        return Ok(());
+    }
+    let says = consent.contents().address();
+    match (says, new.salt, code) {
+        (RecoveryAddress::None, None, None) => {
+            notify(tx, account, Notice::AddressRemoved, clock).await?;
+            end_codes(tx, account).await?;
+            sqlx::query("DELETE FROM identity.emails WHERE account = $1")
+                .bind(&account.as_bytes()[..])
+                .execute(&mut **tx)
+                .await?;
+        }
+        (RecoveryAddress::NoticesOnly(_) | RecoveryAddress::WayBack(_), Some(salt), code) => {
+            let search: Option<Vec<u8>> =
+                sqlx::query_scalar("SELECT search FROM identity.emails WHERE account = $1")
+                    .bind(&account.as_bytes()[..])
+                    .fetch_optional(&mut **tx)
+                    .await?;
+            // Only without a code does the hub open the address it has, so a new
+            // one can follow an address that does not open any more.
+            let (next, confirmed_at) = if let Some(code) = code {
+                let next = read_code(tx, account, code, key, clock).await?;
+                (next, clock.as_secs())
+            } else {
+                let held = held(tx, account, Some(key)).await?;
+                let held = held.ok_or_else(other_address)?;
+                ((held.id, held.search, held.address), held.confirmed_at)
+            };
+            if !is_for(says, &next.2, &salt)? {
+                return Err(other_address());
+            }
+            let had_way_back = before
+                .is_some_and(|before| matches!(before.address(), RecoveryAddress::WayBack(_)));
+            match search {
+                Some(search) if search != next.1 => {
+                    notify(tx, account, Notice::AddressChanged, clock).await?;
+                }
+                Some(_) if had_way_back && matches!(says, RecoveryAddress::NoticesOnly(_)) => {
+                    notify(tx, account, Notice::WayBackOff, clock).await?;
+                }
+                _ => {}
+            }
+            write(tx, account, next, &salt, key, confirmed_at).await?;
+            if code.is_some() {
+                end_codes(tx, account).await?;
+            }
+        }
+        _ => {
+            return Err(Failure::refuse(
+                Code::Malformed,
+                Place::Content,
+                "A consent for an address comes with its salt, and one for none without a salt \
+                 and without a code.",
+            ));
+        }
+    }
+    write_consent(tx, account, &consent).await
+}
+
+async fn write(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    (id, search, address): NextAddress,
+    salt: &[u8; RECOVERY_SALT_LEN],
+    key: &EmailKey,
+    confirmed_at: u64,
+) -> Result<(), Failure> {
+    let bound_to = bound_to(Some(account), &id);
+    let sealed = key.seal(&address, &bound_to);
+    let salt = key.seal_salt(salt, &bound_to);
+    let (sealed, salt) = sealed
+        .zip(salt)
+        .ok_or(Failure::Internal("an email address was not sealed"))?;
+    sqlx::query(
+        "INSERT INTO identity.emails (account, id, search, sealed, salt, confirmed_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (account) DO UPDATE SET id = excluded.id, search = excluded.search,
+             sealed = excluded.sealed, salt = excluded.salt,
+             confirmed_at = excluded.confirmed_at",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(&id[..])
+    .bind(&search)
+    .bind(&sealed)
+    .bind(&salt)
+    .bind(to_db(confirmed_at)?)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+async fn write_consent(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    consent: &VerifiedRecoveryConsent,
+) -> Result<(), Failure> {
+    let way_back = matches!(consent.contents().address(), RecoveryAddress::WayBack(_));
+    sqlx::query(
+        "INSERT INTO identity.recovery_consents (account, envelope, way_back) VALUES ($1, $2, $3)
+         ON CONFLICT (account) DO UPDATE
+         SET envelope = excluded.envelope, way_back = excluded.way_back",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(consent.as_bytes())
+    .bind(way_back)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The first consent of a new root key, for the address that the account has.
+pub(super) struct NextConsent {
+    consent: VerifiedRecoveryConsent,
+    held: Held,
+    salt: [u8; RECOVERY_SALT_LEN],
+}
+
+/// Checks the consent that comes with a change of the root key of an account to
+/// `new`: for the same address and the same choice. Without one the change is
+/// refused if the account has an address, because the way back would end and
+/// nobody would hear of it.
+///
+/// A change never fails for a reason that lies with the hub, or a thief could
+/// keep the account. If the hub cannot open the address, the consent stays
+/// away: the address goes on with notices and opens no way back until a device
+/// signs a new consent. The same holds for a paused `signer` without one. A
+/// thief's new device can pause the owner's, which may not read the address,
+/// and the change is the owner's way out.
+pub(super) async fn check_change(
+    conn: &mut PgConnection,
+    of: Of<'_>,
+    signer: &KeyId,
+    new: &VerifyingKey,
+    brought: Option<&NewConsent>,
+    key: Option<&EmailKey>,
+    clock: UnixTime,
+) -> Result<Option<NextConsent>, Failure> {
+    let (account, _, audience) = of;
+    let held = match held(conn, account, key).await {
+        Ok(Some(held)) => held,
+        Ok(None) if brought.is_none() => return Ok(None),
+        Ok(None) => return Err(other_address()),
+        Err(Failure::Internal(why)) => {
+            tracing::warn!(why, "a new root key takes over without a consent");
+            return Ok(None);
+        }
+        Err(failure) => return Err(failure),
+    };
+    let Some(brought) = brought else {
+        if key_state(conn, signer, clock).await? == KeyState::Paused {
+            return Ok(None);
+        }
+        return Err(Failure::refuse(
+            Code::EmailConsentMissing,
+            Place::Content,
+            "The account has an email address. The change has to come with a consent for it, \
+             signed by the new root key.",
+        ));
+    };
+    let consent = (brought.consent)
+        .verify(new, account, audience, None, clock)
+        .map_err(|err| Failure::protocol(err, Place::Content, "consent"))?;
+    let says = consent.contents().address();
+    let before = last_consent(conn, of, clock).await?;
+    // An address without a consent opens no way back.
+    let same_choice = match before {
+        Some(before) => {
+            std::mem::discriminant(before.contents().address()) == std::mem::discriminant(says)
+        }
+        None => matches!(says, RecoveryAddress::NoticesOnly(_)),
+    };
+    let salt = brought.salt.ok_or_else(other_address)?;
+    if !same_choice || !is_for(says, &held.address, &salt)? {
+        return Err(other_address());
+    }
+    Ok(Some(NextConsent {
+        consent,
+        held,
+        salt,
+    }))
+}
+
+/// Ends the consent of the root key that is gone, and writes the one of the new
+/// root key.
+pub(super) async fn write_change(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    next: Option<NextConsent>,
+    key: Option<&EmailKey>,
+) -> Result<(), Failure> {
+    sqlx::query("DELETE FROM identity.recovery_consents WHERE account = $1")
+        .bind(&account.as_bytes()[..])
+        .execute(&mut *conn)
+        .await?;
+    let Some((next, key)) = next.zip(key) else {
+        return Ok(());
+    };
+    let Held {
+        id,
+        search,
+        address,
+        confirmed_at,
+        ..
+    } = next.held;
+    let address = (id, search, address);
+    write(conn, account, address, &next.salt, key, confirmed_at).await?;
+    write_consent(conn, account, &next.consent).await
+}
+
+/// The id, the search hash and the text of an address.
+type NextAddress = ([u8; ID_LEN], Vec<u8>, Address);
 
 type CodeRow = (Vec<u8>, Vec<u8>, Option<Vec<u8>>, i32, i64);
 
-async fn take_code(
+/// The address to which the last code of `account` went, if `code` is that
+/// code. A wrong one counts.
+async fn read_code(
     tx: &mut Transaction<'_, Postgres>,
     account: &AccountId,
     code: &str,
     key: &EmailKey,
     clock: UnixTime,
-) -> Result<(), Failure> {
+) -> Result<NextAddress, Failure> {
     let over = || {
         Failure::refuse(
             Code::EmailCodeOver,
@@ -302,73 +651,47 @@ async fn take_code(
             "The account waits for no code, or the last one is over.",
         )
     };
-    let owner = &account.as_bytes()[..];
     let last: Option<CodeRow> = sqlx::query_as(
-        // Of two in one second the open one, or else the one that was used.
-        "SELECT id, search, sealed, tries, asked_at FROM identity.email_codes c
-         WHERE account = $1
-         ORDER BY asked_at DESC, sealed NULLS LAST,
-             EXISTS (SELECT 1 FROM identity.emails e WHERE e.id = c.id) DESC
-         LIMIT 1",
+        "SELECT id, search, sealed, tries, asked_at FROM identity.email_codes WHERE account = $1
+         ORDER BY asked_at DESC, sealed NULLS LAST LIMIT 1",
     )
-    .bind(owner)
+    .bind(&account.as_bytes()[..])
     .fetch_optional(&mut **tx)
     .await?;
-    let Some((id, search, sealed, tries, asked_at)) = last else {
+    let Some((id, search, Some(sealed), tries, asked_at)) = last else {
         return Err(over());
-    };
-    let is_right = key.is_code(code, Purpose::Confirm, &row_id(&id)?);
-    let held: Option<(Vec<u8>, Vec<u8>)> =
-        sqlx::query_as("SELECT id, search FROM identity.emails WHERE account = $1")
-            .bind(owner)
-            .fetch_optional(&mut **tx)
-            .await?;
-    let Some(sealed) = sealed else {
-        let done = is_right && held.is_some_and(|(held, _)| held == id);
-        return if done { Ok(()) } else { Err(over()) };
     };
     let ends_at = from_db(asked_at)?.saturating_add(CODE_SECS);
     if clock.as_secs() >= ends_at {
         return Err(over());
     }
-    if !is_right {
-        sqlx::query(
-            "UPDATE identity.email_codes SET tries = tries + 1,
-                 sealed = CASE WHEN tries + 1 < $2 THEN sealed END
-             WHERE id = $1",
-        )
-        .bind(&id)
-        .bind(TRIES)
-        .execute(&mut **tx)
-        .await?;
-        let left = TRIES.saturating_sub(tries).saturating_sub(1);
-        return Err(if left > 0 {
-            Failure::refuse(
-                Code::EmailCodeWrong,
-                Place::Content,
-                "This is not the code that the hub sent last.",
-            )
-        } else {
-            over()
-        });
-    }
-    if held.is_some_and(|(_, before)| before != search) {
-        notify(tx, account, Notice::AddressChanged, clock).await?;
+    let id = row_id(&id)?;
+    if key.is_code(code, Purpose::Confirm, &id) {
+        let address = key.open(&sealed, &bound_to(Some(account), &id));
+        let address = address.ok_or(Failure::Internal(
+            "an email address does not open with the key of this hub",
+        ))?;
+        return Ok((id, search, address));
     }
     sqlx::query(
-        "INSERT INTO identity.emails (account, id, search, sealed, confirmed_at)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (account) DO UPDATE SET id = excluded.id, search = excluded.search,
-             sealed = excluded.sealed, confirmed_at = excluded.confirmed_at",
+        "UPDATE identity.email_codes SET tries = tries + 1,
+             sealed = CASE WHEN tries + 1 < $2 THEN sealed END
+         WHERE id = $1",
     )
-    .bind(owner)
-    .bind(&id)
-    .bind(&search)
-    .bind(&sealed)
-    .bind(to_db(clock.as_secs())?)
+    .bind(&id[..])
+    .bind(TRIES)
     .execute(&mut **tx)
     .await?;
-    end_codes(tx, account).await
+    let left = TRIES.saturating_sub(tries).saturating_sub(1);
+    Err(if left > 0 {
+        Failure::refuse(
+            Code::EmailCodeWrong,
+            Place::Content,
+            "This is not the code that the hub sent last.",
+        )
+    } else {
+        over()
+    })
 }
 
 /// Tells the holder of the address of `account`, if it has one, what happened
@@ -395,8 +718,8 @@ pub(crate) async fn notify(
     write_notice(conn, (account, Some(account)), row, notice, clock, ends_at).await
 }
 
-/// Deletes the address of `account`, its codes and its mails, and leaves one
-/// last notice that does not name the account.
+/// Deletes the address of `account`, its consent, its codes and its mails, and
+/// leaves one last notice that does not name the account.
 pub(crate) async fn erase(
     conn: &mut PgConnection,
     account: &AccountId,
@@ -411,6 +734,7 @@ pub(crate) async fn erase(
     for statement in [
         "DELETE FROM identity.mails WHERE account = $1",
         "DELETE FROM identity.email_codes WHERE account = $1",
+        "DELETE FROM identity.recovery_consents WHERE account = $1",
     ] {
         sqlx::query(statement)
             .bind(owner)

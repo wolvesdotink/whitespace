@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::io;
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::SystemTime;
@@ -13,10 +14,14 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{AppState, CancellationToken, Mail, MailError, MailFuture, MailSender, TaskExit};
 use ws_crypto::SigningKey;
+use ws_protocol::UnixTime;
+use ws_protocol::identity::{RecoveryAddress, RecoveryConsent, recovery_address_hash};
 use ws_protocol::limits::NEW_DEVICE_SECS;
 
 use super::Gate;
-use super::common::{Account, Hub, Reply, deletion, device_key, hex, root_key};
+use super::common::{
+    Account, Hub, Reply, b64, deletion, device_key, hex, key_id, revocation, root_key,
+};
 use crate::email_key::{Address, EmailKey, Language};
 use crate::env::Env;
 use crate::mail_queue::{MailsPerDay, delete_expired, run, send_next};
@@ -86,8 +91,22 @@ impl MailSender for Provider {
     }
 }
 
+/// What a root key says: the address of the account, and whether it opens the
+/// way back. `None` is no address.
+type Says<'a> = Option<(&'a str, bool)>;
+
+fn way_back(address: &str) -> Says<'_> {
+    Some((address, true))
+}
+
+fn notices_only(address: &str) -> Says<'_> {
+    Some((address, false))
+}
+
 /// A hub that keeps addresses, and the worker beside it.
 struct Post {
+    /// The number of the next consent.
+    number: AtomicU32,
     hub: Hub,
     provider: Provider,
     state: AppState,
@@ -106,6 +125,7 @@ impl Post {
         .await;
         let provider = Provider::default();
         Self {
+            number: AtomicU32::new(1),
             state: AppState::new(pool).with_mail_sender(provider.clone()),
             env: Env::new(hub.clock.clone()).with_email_key(Some(key())),
             provider,
@@ -147,9 +167,52 @@ impl Post {
         self.ask_from(account, &account.device, address).await
     }
 
-    async fn confirm(&self, account: &Account, code: &str) -> Reply {
+    /// What the root key of `account` says now, as the body of a request.
+    fn says(&self, account: &Account, says: Says<'_>) -> Value {
+        self.says_by(&account.root, account, says)
+    }
+
+    fn says_by(&self, root: &SigningKey, account: &Account, says: Says<'_>) -> Value {
+        let number = self.number.fetch_add(1, Ordering::Relaxed);
+        let salt = [u8::try_from(number).unwrap(); 32];
+        let address = says.map_or(RecoveryAddress::None, |(address, way_back)| {
+            let hash = recovery_address_hash(&salt, address).unwrap();
+            if way_back {
+                RecoveryAddress::WayBack(hash)
+            } else {
+                RecoveryAddress::NoticesOnly(hash)
+            }
+        });
+        let (hub, now) = (self.hub.audience, UnixTime::from_secs(self.hub.now()));
+        let consent = RecoveryConsent::new(hub, account.id, number, address, now).unwrap();
+        let mut body = json!({"consent": b64(consent.sign(root).unwrap().as_bytes())});
+        if says.is_some() {
+            body["salt"] = b64(&salt).into();
+        }
+        body
+    }
+
+    async fn put(&self, account: &Account, body: &Value) -> Reply {
         let route = ("PUT", "/identity/email");
-        self.signed(route, &json!({"code": code}), account, &account.device)
+        self.signed(route, body, account, &account.device).await
+    }
+
+    /// Gives `code` back for the way back with `address`.
+    async fn confirm(&self, account: &Account, address: &str, code: &str) -> Reply {
+        let mut body = self.says(account, way_back(address));
+        body["code"] = code.into();
+        self.put(account, &body).await
+    }
+
+    /// Sends a change of the root key with what the new one says, or nothing.
+    async fn change(&self, account: &Account, change: &[u8], says: &Value) -> Reply {
+        let path = format!("/identity/accounts/{}/root-key-changes", account.hex());
+        let mut body = json!({"change": b64(change)});
+        if !says.is_null() {
+            body["email_consent"] = says["consent"].clone();
+            body["email_salt"] = says["salt"].clone();
+        }
+        self.signed(("POST", &path), &body, account, &account.device)
             .await
     }
 
@@ -173,7 +236,7 @@ impl Post {
         let [letter] = &letters[..] else {
             panic!("{letters:?}");
         };
-        self.confirm(account, &letter.code())
+        self.confirm(account, address, &letter.code())
             .await
             .assert_status(StatusCode::NO_CONTENT);
         self.deliver().await
@@ -197,7 +260,7 @@ fn subjects(letters: &[Letter]) -> Vec<&str> {
 async fn an_account_gets_the_address_whose_code_it_gives_back(pool: PgPool) {
     let post = Post::open(pool).await;
     let account = post.hub.create_account().await;
-    let nothing = json!({"email": null});
+    let nothing = json!({"email": null, "consent": null});
     let read = post.read(&account, &account.device).await;
     assert_eq!(read.assert_status(StatusCode::OK), &nothing);
 
@@ -219,18 +282,23 @@ async fn an_account_gets_the_address_whose_code_it_gives_back(pool: PgPool) {
     } else {
         "00000000"
     };
-    let refused = post.confirm(&account, wrong).await;
+    let refused = post.confirm(&account, MIRA, wrong).await;
     refused.assert_refused(StatusCode::FORBIDDEN, "email_code_wrong");
     // The answer to the first one may be lost.
+    let mut body = post.says(&account, way_back(MIRA));
+    body["code"] = code.into();
     for _ in 0..2 {
-        let done = post.confirm(&account, &code).await;
+        let done = post.put(&account, &body).await;
         done.assert_status(StatusCode::NO_CONTENT);
     }
 
     let today = post.hub.now() / DAY;
-    let held = json!({"address": MIRA, "language": "de", "confirmed_on": today});
+    let held = json!({
+        "email": {"address": MIRA, "language": "de", "confirmed_on": today, "salt": body["salt"]},
+        "consent": body["consent"],
+    });
     let read = post.read(&account, &account.device).await;
-    assert_eq!(read.assert_status(StatusCode::OK), &json!({"email": held}));
+    assert_eq!(read.assert_status(StatusCode::OK), &held);
     let lines = post.hub.export_lines(&account).await;
     let exported = lines.iter().find(|line| line["kind"] == "email");
     assert_eq!(exported.unwrap()["data"], held);
@@ -242,7 +310,7 @@ async fn a_code_ends_with_the_next_one_with_time_and_with_wrong_tries(pool: PgPo
     let post = Post::open(pool).await;
     let account = post.hub.create_account().await;
     let over = |reply: Reply| reply.assert_refused(StatusCode::CONFLICT, "email_code_over");
-    over(post.confirm(&account, "12345678").await);
+    over(post.confirm(&account, MIRA, "12345678").await);
 
     let mut codes = Vec::new();
     for _ in 0..2 {
@@ -250,20 +318,20 @@ async fn a_code_ends_with_the_next_one_with_time_and_with_wrong_tries(pool: PgPo
         codes.push(post.deliver().await[0].code());
         post.hub.clock.advance(MINUTE);
     }
-    let reply = post.confirm(&account, &codes[0]).await;
+    let reply = post.confirm(&account, MIRA, &codes[0]).await;
     reply.assert_refused(StatusCode::FORBIDDEN, "email_code_wrong");
     post.hub.clock.advance(9 * MINUTE);
-    over(post.confirm(&account, &codes[1]).await);
+    over(post.confirm(&account, MIRA, &codes[1]).await);
 
     post.hub.clock.advance(HOUR);
     post.ask(&account, MIRA).await;
     let code = post.deliver().await[0].code();
     for _ in 0..4 {
-        let reply = post.confirm(&account, "1").await;
+        let reply = post.confirm(&account, MIRA, "1").await;
         reply.assert_refused(StatusCode::FORBIDDEN, "email_code_wrong");
     }
-    over(post.confirm(&account, "1").await);
-    over(post.confirm(&account, &code).await);
+    over(post.confirm(&account, MIRA, "1").await);
+    over(post.confirm(&account, MIRA, &code).await);
     assert_eq!(post.rows("emails").await, 0);
 }
 
@@ -332,8 +400,8 @@ async fn only_the_mailbox_learns_whether_an_account_has_the_address(pool: PgPool
 
     // The code for the way back confirms no address.
     post.ask(&account, OTHER).await;
-    let way_back = letters[0].code();
-    let reply = post.confirm(&account, &way_back).await;
+    let code = letters[0].code();
+    let reply = post.confirm(&account, OTHER, &code).await;
     reply.assert_refused(StatusCode::FORBIDDEN, "email_code_wrong");
 }
 
@@ -358,12 +426,10 @@ async fn the_mailbox_hears_of_a_new_device_a_new_root_key_and_the_end(pool: PgPo
     let root = root_key();
     let kept = [&account.device, &device, &next];
     let change = post.hub.root_key_change(&account, &root, None, &kept, &[]);
+    let consent = post.says_by(&root, &account, way_back(MIRA));
     for _ in 0..2 {
         // The repeat tells nobody again.
-        let reply = post
-            .hub
-            .change_root_key(&account, &change, &account.device)
-            .await;
+        let reply = post.change(&account, &change, &consent).await;
         assert!(reply.status.is_success(), "{reply:?}");
     }
     let letters = post.deliver().await;
@@ -393,10 +459,202 @@ async fn the_mailbox_hears_of_a_new_device_a_new_root_key_and_the_end(pool: PgPo
     assert_eq!(left, [None], "only the last mail, which names no account");
     assert_eq!(post.rows("emails").await, 0);
     assert_eq!(post.rows("email_codes").await, 0);
+    assert_eq!(post.rows("recovery_consents").await, 0);
     let letters = post.deliver().await;
     assert_eq!(subjects(&letters), ["Dein Konto wurde gelöscht"]);
     assert_eq!(letters[0].to, MIRA);
     assert_eq!(post.rows("mails").await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_root_key_says_what_the_address_is_for(pool: PgPool) {
+    let post = Post::open(pool).await;
+    let account = post.hub.create_account().await;
+    let early = post.says(&account, way_back(MIRA));
+    post.give(&account, MIRA).await;
+
+    let body = post.says(&account, notices_only(MIRA));
+    for _ in 0..2 {
+        let done = post.put(&account, &body).await;
+        done.assert_status(StatusCode::NO_CONTENT);
+    }
+    post.stranger(MIRA).await;
+    let letters = post.deliver().await;
+    assert_eq!(
+        subjects(&letters),
+        [
+            "Der Weg zurück per Mail ist aus",
+            "This address opens no way back"
+        ]
+    );
+
+    let body = post.says(&account, None);
+    let done = post.put(&account, &body).await;
+    done.assert_status(StatusCode::NO_CONTENT);
+    let letters = post.deliver().await;
+    assert_eq!(subjects(&letters), ["Deine Adresse wurde entfernt"]);
+    assert_eq!(letters[0].to, MIRA);
+    let read = post.read(&account, &account.device).await;
+    let nothing = json!({"email": null, "consent": body["consent"]});
+    assert_eq!(read.assert_status(StatusCode::OK), &nothing);
+
+    // An old yes never beats a later no, and nothing comes back without a code.
+    let reply = post.put(&account, &early).await;
+    reply.assert_refused(StatusCode::CONFLICT, "broken_chain");
+    let body = post.says(&account, way_back(MIRA));
+    let reply = post.put(&account, &body).await;
+    reply.assert_refused(StatusCode::CONFLICT, "email_consent_wrong");
+}
+
+/// A hub that could give an account an address without its root key could take
+/// the account.
+#[sqlx::test(migrations = false)]
+async fn an_address_counts_only_as_the_root_key_signed_it(pool: PgPool) {
+    let post = Post::open(pool).await;
+    let account = post.hub.create_account().await;
+    post.ask(&account, MIRA).await;
+    let code = post.deliver().await[0].code();
+
+    let with_code = |mut body: Value| {
+        body["code"] = code.clone().into();
+        body
+    };
+    let mut no_salt = post.says(&account, way_back(MIRA));
+    no_salt.as_object_mut().unwrap().remove("salt");
+    for (body, status, refusal) in [
+        (
+            with_code(post.says_by(&root_key(), &account, way_back(MIRA))),
+            StatusCode::FORBIDDEN,
+            "wrong_signer",
+        ),
+        (
+            with_code(post.says(&account, way_back(OTHER))),
+            StatusCode::CONFLICT,
+            "email_consent_wrong",
+        ),
+        (with_code(no_salt), StatusCode::BAD_REQUEST, "malformed"),
+        (
+            with_code(post.says(&account, None)),
+            StatusCode::BAD_REQUEST,
+            "malformed",
+        ),
+    ] {
+        let reply = post.put(&account, &body).await;
+        reply.assert_refused(status, refusal);
+    }
+    let body = with_code(post.says(&account, way_back(MIRA)));
+    let done = post.put(&account, &body).await;
+    done.assert_status(StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_new_root_key_signs_for_the_same_address_and_choice(pool: PgPool) {
+    let post = Post::open(pool).await;
+    let account = post.hub.create_account().await;
+    post.give(&account, MIRA).await;
+    let root = root_key();
+    let kept = [&account.device];
+    let change = post.hub.root_key_change(&account, &root, None, &kept, &[]);
+    for (says, status, refusal) in [
+        (Value::Null, StatusCode::CONFLICT, "email_consent_missing"),
+        (
+            post.says_by(&root, &account, way_back(OTHER)),
+            StatusCode::CONFLICT,
+            "email_consent_wrong",
+        ),
+        (
+            post.says_by(&root, &account, notices_only(MIRA)),
+            StatusCode::CONFLICT,
+            "email_consent_wrong",
+        ),
+        (
+            post.says(&account, way_back(MIRA)),
+            StatusCode::FORBIDDEN,
+            "wrong_signer",
+        ),
+    ] {
+        let reply = post.change(&account, &change, &says).await;
+        reply.assert_refused(status, refusal);
+    }
+    let says = post.says_by(&root, &account, way_back(MIRA));
+    let done = post.change(&account, &change, &says).await;
+    done.assert_status(StatusCode::CREATED);
+    let account = Account { root, ..account };
+    let read = post.read(&account, &account.device).await;
+    let read = read.assert_status(StatusCode::OK);
+    assert_eq!(read["consent"], says["consent"]);
+    assert_eq!(read["email"]["address"], MIRA);
+    assert_eq!(read["email"]["salt"], says["salt"]);
+
+    // A fault of the hub keeps nobody from the change. The way back is off then.
+    sqlx::query("UPDATE identity.emails SET sealed = salt")
+        .execute(&post.hub.pool)
+        .await
+        .unwrap();
+    let last = root_key();
+    let change = post
+        .hub
+        .root_key_change(&account, &last, Some(&change), &[&account.device], &[]);
+    let done = post.change(&account, &change, &Value::Null).await;
+    done.assert_status(StatusCode::CREATED);
+    assert_eq!(post.rows("recovery_consents").await, 0);
+    // A new address takes the place of one that does not open.
+    let account = Account {
+        root: last,
+        ..account
+    };
+    post.ask(&account, MIRA).await;
+    let code = post.deliver().await.last().unwrap().code();
+    let done = post.confirm(&account, MIRA, &code).await;
+    done.assert_status(StatusCode::NO_CONTENT);
+}
+
+/// A thief's new device paused the owner's, which may not read the address then
+/// and replaces the root key all the same.
+#[sqlx::test(migrations = false)]
+async fn a_paused_device_replaces_the_root_key_and_the_way_back_is_off(pool: PgPool) {
+    let post = Post::open(pool).await;
+    let account = post.hub.create_account().await;
+    post.give(&account, MIRA).await;
+    let thief = device_key();
+    post.hub.add_device(&account, &thief).await;
+    let own = key_id(&account.device);
+    let paused = revocation(&account.root, account.id, own, post.hub.now());
+    let request = post.hub.revocation_request(&account, &paused, &thief);
+    let reply = post.hub.send(request).await;
+    reply.assert_status(StatusCode::ACCEPTED);
+    let read = post.read(&account, &account.device).await;
+    read.assert_refused(StatusCode::FORBIDDEN, "device_paused");
+
+    let root = root_key();
+    let kept = [&account.device];
+    let first = post
+        .hub
+        .root_key_change(&account, &root, None, &kept, &[&thief]);
+    // What it brings all the same is checked.
+    let says = post.says_by(&root, &account, notices_only(MIRA));
+    let reply = post.change(&account, &first, &says).await;
+    reply.assert_refused(StatusCode::CONFLICT, "email_consent_wrong");
+    let done = post.change(&account, &first, &Value::Null).await;
+    done.assert_status(StatusCode::CREATED);
+
+    // The pause is over, and the address is there without a word of the root key.
+    let account = Account { root, ..account };
+    let read = post.read(&account, &account.device).await;
+    let read = read.assert_status(StatusCode::OK);
+    assert_eq!(read["email"]["address"], MIRA);
+    assert!(read["consent"].is_null(), "{read}");
+    // No later change turns the way back on.
+    let next = root_key();
+    let second = post
+        .hub
+        .root_key_change(&account, &next, Some(&first), &[&account.device], &[]);
+    let says = post.says_by(&next, &account, way_back(MIRA));
+    let reply = post.change(&account, &second, &says).await;
+    reply.assert_refused(StatusCode::CONFLICT, "email_consent_wrong");
+    let says = post.says_by(&next, &account, notices_only(MIRA));
+    let done = post.change(&account, &second, &says).await;
+    done.assert_status(StatusCode::CREATED);
 }
 
 #[sqlx::test(migrations = false)]
@@ -554,7 +812,7 @@ async fn at_the_ceiling_codes_stay_and_notices_go(pool: PgPool) {
     // A code that did not go out is good for nothing.
     post.ask(&account, OTHER).await;
     assert_eq!(post.deliver().await, []);
-    let reply = post.confirm(&account, "12345678").await;
+    let reply = post.confirm(&account, OTHER, "12345678").await;
     reply.assert_refused(StatusCode::CONFLICT, "email_code_over");
 
     // Who heard nothing at the ceiling hears it on the next day.
@@ -610,7 +868,7 @@ async fn neither_the_database_nor_the_log_shows_an_address_or_a_code(pool: PgPoo
     post.stranger("not an address of mira.north").await;
     post.ask(&account, OTHER).await;
     let code = post.deliver().await.last().unwrap().code();
-    post.confirm(&account, "00000000").await;
+    post.confirm(&account, OTHER, "00000000").await;
 
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT table_schema || '.' || table_name FROM information_schema.tables

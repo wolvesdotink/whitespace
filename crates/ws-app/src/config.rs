@@ -157,21 +157,35 @@ pub fn emails(vars: &Vars<'_>) -> Result<Option<Emails>, ConfigError> {
             }),
         };
     };
-    let refused = |reason: &str| ConfigError {
+    let key = email_key(vars)?.ok_or_else(|| ConfigError {
         var: EMAIL_KEY,
-        reason: reason.to_owned(),
-    };
-    let key = vars.get(EMAIL_KEY).map(Zeroizing::new);
-    let key = key.ok_or_else(|| refused("is not set, and the WS_MAIL_ settings are"))?;
-    let key = ws_core::parse_hex(key.as_bytes())
-        .map(Zeroizing::new)
-        .ok_or_else(|| refused("is not 64 lowercase hex digits"))?;
+        reason: "is not set, and the WS_MAIL_ settings are".to_owned(),
+    })?;
     let MailsPerDay(default) = MailsPerDay::default();
     Ok(Some(Emails {
         sender,
-        key: EmailKey::from_random_bytes(&key),
+        key,
         per_day: MailsPerDay(vars.integer(MAIL_PER_DAY, default, NonZeroU32::MIN..=A_MILLION)?),
     }))
+}
+
+/// The key of the email addresses, or `None` on a hub that takes none. The API
+/// reads it alone, the worker with [`emails`].
+///
+/// # Errors
+///
+/// If it cannot be used. The error does not quote it.
+pub fn email_key(vars: &Vars<'_>) -> Result<Option<EmailKey>, ConfigError> {
+    let Some(key) = vars.get(EMAIL_KEY).map(Zeroizing::new) else {
+        return Ok(None);
+    };
+    let key = ws_core::parse_hex(key.as_bytes())
+        .map(Zeroizing::new)
+        .ok_or_else(|| ConfigError {
+            var: EMAIL_KEY,
+            reason: "is not 64 lowercase hex digits".to_owned(),
+        })?;
+    Ok(Some(EmailKey::from_random_bytes(&key)))
 }
 
 const A_MILLION: NonZeroU32 = NonZeroU32::MIN.saturating_add(999_999);
@@ -348,7 +362,9 @@ mod tests {
             ("WS_MAIL_FROM", "hub@example.org"),
         ];
         let with = |more: &[(&str, &str)]| emails(&vars(&[&provider, more].concat()));
-        assert!(matches!(emails(&vars(&[(EMAIL_KEY, EMAIL)])), Ok(None)));
+        let key_alone = vars(&[(EMAIL_KEY, EMAIL)]);
+        assert!(matches!(emails(&key_alone), Ok(None)));
+        assert!(matches!(email_key(&key_alone), Ok(Some(_))));
         let alone = emails(&vars(&[(MAIL_PER_DAY, "10")])).unwrap_err();
         assert_eq!(alone.var, MAIL_PER_DAY);
         let read = with(&[(EMAIL_KEY, EMAIL)]).unwrap().unwrap();
@@ -402,6 +418,8 @@ mod tests {
         assert!(matches!(emails(&all), Ok(Some(_))));
         drop(all);
         let mut asked = asked.into_inner();
+        // The API reads it too.
+        asked.retain(|name| name != EMAIL_KEY);
         asked.sort_unstable();
         assert_eq!(documented, asked);
     }

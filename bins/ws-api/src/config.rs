@@ -33,6 +33,7 @@
 //! | `WS_WEB_PUSH_KEY`, `WS_WEB_PUSH_CONTACT` | unset: no web push | The key and the contact the push services of browsers know the hub by. See [`Config::push`] |
 //! | `WS_APPLE_PUSH_KEY`, `WS_APPLE_PUSH_KEY_ID`, `WS_APPLE_PUSH_TEAM_ID`, `WS_APPLE_PUSH_TOPIC`, `WS_APPLE_PUSH_ENVIRONMENT` | unset: no push to iPhones | The key Apple gives the operator, and what it is for. See [`Config::push`] |
 //! | `WS_GOOGLE_PUSH_SERVICE_ACCOUNT` | unset: no push to Android phones | The key file of a Google service account. See [`Config::push`] |
+//! | `WS_HUB_EMAIL_KEY` | unset: no email addresses | The key of the email addresses of accounts, 64 lowercase hex digits. Secret. See [`Config::email_key`] |
 //! | `WS_STRIPE_KEY`, `WS_STRIPE_WEBHOOK_SECRETS`, `WS_STRIPE_LIVE`, `WS_PAYMENTS_APP_URL` | unset: no payments | The payment provider. See [`Config::payments`] |
 //! | `WS_PAYMENTS_ALSO` | unset: none | What is open besides one gift to a person. See [`Config::payments`] |
 //! | `WS_OPEN_VOICES`, `WS_OPEN_PROJECTS`, `WS_OPEN_PAID_WORK` | `off` | The closed parts of the product. See [`Config::open_parts`] |
@@ -77,7 +78,7 @@ use ws_costs::{Hosting, Stated, UnitPrices};
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, SymmetricKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
 use ws_fetch::Egress;
-use ws_identity::SignUp;
+use ws_identity::{EmailKey, SignUp};
 use ws_media::{GrantKey, Transcoders};
 use ws_protocol::identity::Audience;
 use ws_protocol::{KeyId, ProviderId, UnixTime, check_base_url};
@@ -620,6 +621,9 @@ pub struct Config {
     /// The `WS_WEB_PUSH`, `WS_APPLE_PUSH` and `WS_GOOGLE_PUSH` settings: the
     /// senders of pushes, which here only check where a device registers.
     pub push: PushSenders,
+    /// `WS_HUB_EMAIL_KEY`: the key of the email addresses of accounts. Without
+    /// it the hub takes none.
+    pub email_key: Option<EmailKey>,
     /// The `WS_STRIPE` and `WS_PAYMENTS` settings. Without them the hub takes
     /// no payments.
     pub payments: Payments,
@@ -788,6 +792,7 @@ impl Config {
             )?,
             first_owner: first_owner(vars)?,
             push: PushSenders::from_vars(vars)?,
+            email_key: ws_app::config::email_key(vars)?,
             payments,
             open_parts,
             transcoders: transcoders(vars)?,

@@ -1760,7 +1760,10 @@ async fn a_new_account_needs_what_the_operator_set_and_a_new_device_never_does(p
         let hub = open.open_to(sign_up);
         let asked = Request::get("/identity/sign-up").body(Body::empty());
         let view = hub.send(asked.unwrap_or_else(|err| panic!("{err}"))).await;
-        assert_eq!(view.body, json!({"sign_up": says}));
+        assert_eq!(
+            view.body,
+            json!({"sign_up": says, "email_addresses": false})
+        );
         let reply = reserve_with(&hub, &root_key(), "0000-0000-0000").await;
         assert_eq!(reply.body["code"], code, "{says}");
         hub.add_device(&account, &device_key()).await;

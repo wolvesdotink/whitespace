@@ -20,7 +20,7 @@ use ws_core::{
     AppState, Problem, StaffAction, StaffId, StaffLogEntry, StaffResource, day_of, day_start,
     format_day, hex, loggable_database_error, parse_day, parse_hex,
 };
-use ws_identity::operator as identity;
+use ws_identity::{EmailKey, operator as identity};
 use ws_moderation::information;
 use ws_profiles::Holder;
 use ws_profiles::fields::Handle;
@@ -220,14 +220,14 @@ impl fmt::Display for Subject {
 /// What went wrong, for the operator, also if `path` exists.
 pub async fn export(
     pool: &PgPool,
-    audience: &Audience,
+    (audience, email_key): (&Audience, Option<EmailKey>),
     subject: &Subject,
     order: &Order,
     authority: Option<&ForAuthority>,
     path: &Path,
 ) -> Result<(), String> {
     let file = |err: std::io::Error| format!("cannot write {}: {err}", path.display());
-    let mut sections = ws_app::registry()
+    let mut sections = ws_app::registry_with_email(email_key)
         .map_err(|err| err.to_string())?
         .account_exports();
     if let Some(authority) = authority {

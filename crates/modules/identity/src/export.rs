@@ -8,10 +8,11 @@ use ws_core::{AccountExport, AccountStanding, BlockCheck, ExportError, ExportFut
 use ws_crypto::VerifyingKey;
 use ws_protocol::{AccountId, KeyId};
 
+use crate::email::EmailView;
 use crate::email_key::EmailKey;
 use crate::error::Failure;
 use crate::sharing::SharedKeyKind;
-use crate::store::{self, Device, emails, opener_requests, openers};
+use crate::store::{self, Device, opener_requests, openers};
 use crate::text;
 
 /// Writes what the hub records about the account's keys: the account with
@@ -116,14 +117,10 @@ async fn write(
         sink.record("backup_key", &record).await?;
     }
 
-    let email = emails::address(conn, account, email_key).await;
-    if let Some((address, confirmed_at)) = email.map_err(export_error)? {
-        let record = json!({
-            "address": address.typed(),
-            "language": address.language(),
-            "confirmed_on": confirmed_at / emails::DAY,
-        });
-        sink.record("email", &record).await?;
+    let email = EmailView::read(conn, account, email_key).await;
+    let email = email.map_err(export_error)?;
+    if email.email.is_some() || email.consent.is_some() {
+        sink.record("email", &email).await?;
     }
 
     if let Some(list) = openers::list(conn, account).await.map_err(export_error)? {

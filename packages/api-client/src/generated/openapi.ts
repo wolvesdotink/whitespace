@@ -1573,6 +1573,11 @@ export interface paths {
          *     key signs, and that key sealed to every opener in it (section 21 of the
          *     identity protocol). An entry that stays keeps what the hub noted of it.
          *
+         *     An account with an email address brings the first consent of the new root key
+         *     for it (section 23.1), with the same choice: `GET /identity/email` says both.
+         *     A paused device may not read them, so its change may come without. The
+         *     address then gets notices alone until a device signs a new consent.
+         *
          *     Signed by a device key of the account that the change keeps and that is
          *     not new. After a lost answer the app sends the same change in a new
          *     request. If the hub recorded it, it answers 200 with the time it did, also
@@ -1739,8 +1744,16 @@ export interface paths {
          */
         get: operations["get_email"];
         /**
-         * Give your account the address to which the last code went.
-         * @description The address before gets a notice. A repeat succeeds and changes nothing.
+         * Set, change or remove the email address of your account.
+         * @description The account's root key signs which address it has and whether that address
+         *     opens the way back (section 23.1 of the identity protocol). The hub takes
+         *     nothing else, so it cannot give the account an address by itself.
+         *
+         *     With the code from the last mail the account gets the address to which it
+         *     went. Without a code it keeps its address, and the consent says anew what for,
+         *     or that it has none. An address that goes or no longer opens the way back
+         *     gets a notice. After a lost answer, send the same consent again: it succeeds
+         *     and changes nothing.
          */
         put: operations["put_email"];
         post?: never;
@@ -2123,7 +2136,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read who can create an account.
+         * Read who can create an account, and whether the hub keeps email addresses.
          * @description The same for every caller, without a signature. Signing in to an account
          *     that exists works whatever this says.
          */
@@ -10809,14 +10822,20 @@ export interface components {
             confirmed_on: number;
             /** @description The language of the mails. */
             language: components["schemas"]["Language"];
-        };
-        /** @description The code from the last mail. */
-        EmailConfirmation: {
-            /** @description 8 digits. */
-            code: string;
+            /**
+             * @description The salt of the hash in the consent, 32 bytes in base64url without
+             *     padding. Whoever has both can try addresses, so it goes nowhere else.
+             */
+            salt: string;
         };
         /** @description The email address of the caller's account. */
         EmailView: {
+            /**
+             * @description What the account's root key said last of the address and of the way back,
+             *     a signed envelope of structure type 28 in base64url without padding. Null
+             *     if the current root key said nothing yet.
+             */
+            consent?: string | null;
             email?: components["schemas"]["EmailAddress"] | null;
         };
         /**
@@ -12305,6 +12324,25 @@ export interface components {
                 [key: string]: components["schemas"]["UnfoundedMeasure"];
             };
         };
+        /** @description What the root key says of the address of the account. */
+        NewEmail: {
+            /**
+             * @description The 8 digits from the last mail, for a new address. Without them the
+             *     account keeps the address it has, and only the choice changes.
+             */
+            code?: string | null;
+            /**
+             * @description The consent, a signed envelope of structure type 28 in base64url without
+             *     padding: no address, an address for notices only, or one that opens the
+             *     way back.
+             */
+            consent: string;
+            /**
+             * @description The salt of the hash in the consent, 32 bytes in base64url without
+             *     padding. Not with a consent for no address.
+             */
+            salt?: string | null;
+        };
         /** @description Where a code goes. */
         NewEmailCode: {
             /** @description The address, at most 254 bytes. */
@@ -12683,6 +12721,17 @@ export interface components {
              *     account whose hub keeps some has to bring them with each change.
              */
             earlier_backups?: string | null;
+            /**
+             * @description The first consent that the new root key signs, for the email address the
+             *     account has and the choice it made, an envelope of structure type 28 in
+             *     base64url without padding. Required if the account has an address.
+             */
+            email_consent?: string | null;
+            /**
+             * @description The salt of the hash in that consent, 32 bytes in base64url without
+             *     padding.
+             */
+            email_salt?: string | null;
             openers?: components["schemas"]["NewOpeners"] | null;
         };
         /** @description A sign-out. */
@@ -15587,6 +15636,8 @@ export interface components {
         SignUp: "everybody" | "invited" | "nobody";
         /** @description Who can create an account at this hub now. */
         SignUpView: {
+            /** @description Whether this hub keeps email addresses of accounts. */
+            email_addresses: boolean;
             /** @description Who can create an account. */
             sign_up: components["schemas"]["SignUp"];
         };
@@ -21121,7 +21172,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `broken_chain`: the change does not name the account's last change. `root_key_in_use`: the new root key is the root key of another account or one that a change replaced. `revoked`: a device key that the change keeps was revoked. `openers_missing`: the account has openers, and the request brings no list of the new root key. `earlier_backups_missing`: the hub keeps backup keys of earlier root keys, and the request brings none. `opener_in_use`: an opener of that list is one of another account. `broken_chain` also if the number of that list is not 1. */
+            /** @description `broken_chain`: the change does not name the account's last change. `root_key_in_use`: the new root key is the root key of another account or one that a change replaced. `revoked`: a device key that the change keeps was revoked. `openers_missing`: the account has openers, and the request brings no list of the new root key. `earlier_backups_missing`: the hub keeps backup keys of earlier root keys, and the request brings none. `email_consent_missing`: the account has an email address, the signer is not paused, and the request brings no consent of the new root key. `email_consent_wrong`: that consent is for another address or another choice. `opener_in_use`: an opener of that list is one of another account. `broken_chain` also if the number of that list is not 1. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21480,7 +21531,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The address, or null. */
+            /** @description The address and the consent, each of them or null. */
             200: {
                 content: {
                     "application/json": components["schemas"]["EmailView"];
@@ -21521,15 +21572,15 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["EmailConfirmation"];
+                "application/json": components["schemas"]["NewEmail"];
             };
         };
         responses: {
-            /** @description The account has the address. */
+            /** @description The hub goes by this consent now. */
             204: {
                 content?: never;
             };
-            /** @description `malformed`. */
+            /** @description `malformed`, also for a consent for an address without a salt or one for none with a salt or a code. Every code for an envelope that does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21541,14 +21592,20 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `email_code_wrong`: this is not the code that went out last. `device_too_new`, `device_paused`: as for asking for one. */
+            /** @description `email_code_wrong`: this is not the code that went out last. `wrong_signer`, `bad_signature`, `wrong_account`, `wrong_audience`: the consent is not one of this account's root key for this hub. `device_too_new`, `device_paused`: as for asking for a code. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `email_code_over`: the account waits for no code. The last one was used, is older than 10 minutes, or was wrong 5 times. */
+            /** @description `email_code_over`: the account waits for no code. The last one was used, is older than 10 minutes, or was wrong 5 times. `email_consent_wrong`: the hash in the consent is not that of the address. `broken_chain`: the hub holds a consent with this number or a higher one. Read them again. */
             409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_yet_valid`: the consent is dated more than 300 seconds ahead. */
+            422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

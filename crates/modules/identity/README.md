@@ -112,24 +112,27 @@ An opener is a passkey or a key file that opens the account's root key ([identit
 
 ## The email address
 
-An account can have one email address, on a hub that keeps addresses ([decision 0016](../../../docs/decisions/0016-sign-in.md#7-the-email-address), section 7). It opens nothing. The hub writes to it when something happened to the account.
+An account can have one email address, on a hub that keeps addresses ([decision 0016](../../../docs/decisions/0016-sign-in.md#7-the-email-address), section 7). The hub writes to it when something happened to the account. `GET /identity/sign-up` says with `email_addresses` whether a hub keeps them. Without `WS_HUB_EMAIL_KEY` it does not, and every call below answers 503 `email_unavailable`.
 
-**No hub takes an address yet.** `ws-api` has no setting for the key, so every call below answers 503 `email_unavailable`. What is missing: the root key has to sign which address counts and what for. Otherwise the hub alone could give an account another one. Nothing but notices goes by the address until then.
+**The root key says which address counts and what for,** in a consent ([section 23.1](../../../docs/protocol/identity.md#231-the-consent) of the protocol): no address, one for notices only, or one that opens the way back. The hub takes nothing without it, so it cannot give an account an address by itself. Nothing uses the way back yet.
 
 | Call | What it does |
 |---|---|
-| `GET /identity/email` | `{"email": {"address", "language", "confirmed_on"}}`, or null. A paused device gets 403 `device_paused` |
+| `GET /identity/email` | `{"email": {"address", "language", "confirmed_on", "salt"}, "consent"}`, each of the two or null. A paused device gets 403 `device_paused` |
 | `POST /identity/email/codes` with `{"address", "language"}` | Sends a code of 8 digits to the address, and ends the one before. 202. 400 `email_invalid`, 429 after 3 in an hour or 5 in a day |
-| `PUT /identity/email` with `{"code"}` | Gives the account that address. 204, also for a repeat. 403 `email_code_wrong`, 409 `email_code_over` after 10 minutes or 5 wrong ones |
-| `POST /identity/email-requests` with `{"address", "language"}`, unsigned | Sends a code for the way back to the address if an account has it, and otherwise a mail that says that none does. Always 202, but 400 for what is no address. 3 in an hour and 10 in a day for each address |
+| `PUT /identity/email` with `{"consent", "salt", "code"}` | Goes by this consent from now on. With `code` the account gets the address to which that code went. Without it the address stays, for what the consent says, or goes if it says "no address", then without `salt`. 204, also for the same consent again. 403 `email_code_wrong`, 409 `email_code_over` after 10 minutes or 5 wrong ones, `email_consent_wrong` for the hash of another address, `broken_chain` for a number the hub has seen |
+| `POST /identity/email-requests` with `{"address", "language"}`, unsigned | Sends a code for the way back to the address if an account allows it one, and otherwise a mail that says that no account has it or that it opens no way back. Always 202, but 400 for what is no address. 3 in an hour and 10 in a day for each address |
 
 `language` is `en` or `de`, the one of the mails. A new device gets 403 `device_too_new` for the second and the third: whoever stole a passkey could turn the notices away from the owner.
 
+- **The hub looks at the consent before the code.** One that does not verify uses up no try. One for another address leaves the code as it is.
+- **The last consent stays when the address goes,** in `recovery_consents`. An older "way back" has a lower number, and the hub refuses it.
+- **A new root key brings a consent of its own** in the request that changes it, with the same address and the same choice. Without one the hub answers 409 `email_consent_missing`, with another choice `email_consent_wrong`. Rejected: to let the change go through and drop the way back. Its owner would learn of it only on the day they need it. If the hub cannot open the address, because the key is another or missing, the change goes through without a consent: a fault of the hub must not keep an owner from winning against a thief. The way back is off then until a device signs a new consent. The same holds for a paused device that brings none: it may not read the address, and the new root key is its owner's way out after a thief's new device paused it. Rejected: `GET /identity/email` for paused devices, which would name the mailbox to somebody with a stolen phone.
 - **Sealed in the database.** `emails` holds the address under a key of the hub that no table holds, padded, and bound to its row and its account. Whoever writes to the database cannot put somebody's address into their own account and read it there. A keyed hash beside it finds it again. The address as typed goes out, and its case does not count for the search.
 - **No row holds a code.** The hub computes it from its key, the id of the row and what the code is for. A stored hash of 8 digits is a list of 100 million tries.
 - **The answer to a stranger is the same,** and so is the work behind it: the request writes a row, and the worker looks later whether an account has the address. Beyond the limit nothing is written, so a quick answer can say that somebody asked often.
 - **The mails wait in `mails`,** written in the transaction of what they tell of. A task of the worker claims one for two minutes, commits, hands it over and deletes it. A mail that failed goes out again after 1 and 5 minutes, three times after 15, and then each hour, as the same one, until its end. One that this worker cannot write, for example with another key, waits the same way and holds up no other. If the worker dies after the handover, the person gets two.
-- **Four notices:** a new device, a new root key, another address (to the one before), and the end of the account. At most 20 in a day for an account. The texts are in `src/mail_texts.rs`, in both languages, without a name and without a link.
+- **Six notices:** a new device, a new root key, another address (to the one before), an address that was removed, the way back that was switched off, and the end of the account. At most 20 in a day for an account. The texts are in `src/mail_texts.rs`, in both languages, without a name and without a link.
 - **The ceiling `WS_MAIL_PER_DAY`** counts the codes the worker begins on a day, by the hub clock. Above it a code is dropped, not kept: it would come when nobody waits for it. `mail_days` keeps the numbers for 30 days, without any address.
 - **The limits count from rows** that stay for a day after a request: the hash, the time and the account, without the address once the code is over.
 
@@ -367,7 +370,7 @@ The last line is the end line. A bundle without it is incomplete:
 | `root_key_change` (one per change, in their order) | `number`, from 1, `envelope` (as received), `recorded_at` (C), and for an organisation `changed_by`, while the owner in whose request it came has an account |
 | `organisation_root_key_change` (one per change of an organisation's root key that this account asked for) | `organisation`, `recorded_at` (C) |
 | `backup_key` (one, or none) | `statement`, the last one the hub took (as received) |
-| `email` (one, or none) | `address`, `language`, `confirmed_on` in days since 1 January 1970 |
+| `email` (one, or none) | `email`, null or `address`, `language`, `confirmed_on` in days since 1 January 1970 and `salt`; `consent`, what the root key said last of it, also after the address went |
 | `openers` (one, or none) | `list`, the last one the hub took (as received). The sealed copies are left out: only the opener opens one, and it gets it from the hub |
 | `opener` (one per opener of the list) | `opener`, the hash of its public key, `taken_on` and `first_opened_on`, null if never, in days since 1 January 1970, `taken_by`, the key id of the device that sent it |
 | `opener_request` (one per device that asked, also if its time is over) | `device`, its key id, `request` (as received) |

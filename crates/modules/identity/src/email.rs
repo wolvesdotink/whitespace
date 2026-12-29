@@ -2,8 +2,7 @@
 //! `docs/decisions/0016-sign-in.md`.
 //!
 //! A hub without the key for addresses answers all of them with 503
-//! `email_unavailable`. No hub has it yet: the API server reads no setting for
-//! it until a change of the address is signed by the root key.
+//! `email_unavailable`.
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -11,14 +10,19 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
 use utoipa::ToSchema;
 use ws_core::{AppState, Problem, SignedRequest};
+use ws_protocol::AccountId;
+use ws_protocol::identity::SignedRecoveryConsent;
 
 use crate::email_key::{Address, EmailKey, Language};
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
-use crate::routes::{Shared, json, refused};
-use crate::store::emails::{self, DAY};
+use crate::routes::{Shared, envelope, json, malformed, refused};
+use crate::store::emails::{self, DAY, NewConsent};
+use crate::text;
+use crate::verifier::IdentityVerifier;
 
 const REFUSED: &str = "The request is not signed, or the signature was refused.";
 const CLOSED: &str = "`email_unavailable`: this hub keeps no email addresses.";
@@ -30,6 +34,10 @@ const NAMES: &str = "`device_too_new`, `device_paused`: the device signed in les
 pub struct EmailView {
     /// Null without one.
     pub email: Option<EmailAddress>,
+    /// What the account's root key said last of the address and of the way back,
+    /// a signed envelope of structure type 28 in base64url without padding. Null
+    /// if the current root key said nothing yet.
+    pub consent: Option<String>,
 }
 
 /// An address that the account confirmed.
@@ -41,6 +49,29 @@ pub struct EmailAddress {
     pub language: Language,
     /// The day it was confirmed, in days since 1 January 1970, UTC.
     pub confirmed_on: u64,
+    /// The salt of the hash in the consent, 32 bytes in base64url without
+    /// padding. Whoever has both can try addresses, so it goes nowhere else.
+    pub salt: String,
+}
+
+impl EmailView {
+    /// What the hub holds of `account`.
+    pub(crate) async fn read(
+        conn: &mut PgConnection,
+        account: &AccountId,
+        key: Option<&EmailKey>,
+    ) -> Result<Self, Failure> {
+        let (held, consent) = emails::read(conn, account, key).await?;
+        Ok(Self {
+            email: held.map(|held| EmailAddress {
+                address: held.address.typed().to_owned(),
+                language: held.address.language(),
+                confirmed_on: held.confirmed_at / DAY,
+                salt: text::base64(&held.salt),
+            }),
+            consent: consent.map(|consent| text::base64(&consent)),
+        })
+    }
 }
 
 /// Where a code goes.
@@ -53,12 +84,37 @@ pub struct NewEmailCode {
     pub language: Language,
 }
 
-/// The code from the last mail.
+/// What the root key says of the address of the account.
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct EmailConfirmation {
-    /// 8 digits.
-    pub code: String,
+pub struct NewEmail {
+    /// The consent, a signed envelope of structure type 28 in base64url without
+    /// padding: no address, an address for notices only, or one that opens the
+    /// way back.
+    pub consent: String,
+    /// The salt of the hash in the consent, 32 bytes in base64url without
+    /// padding. Not with a consent for no address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub salt: Option<String>,
+    /// The 8 digits from the last mail, for a new address. Without them the
+    /// account keeps the address it has, and only the choice changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+/// The parsed consent with its salt.
+pub(crate) fn read_consent(consent: &str, salt: Option<&str>) -> Result<NewConsent, Failure> {
+    let salt = salt.map(|salt| {
+        text::parse_base64(salt)
+            .and_then(|salt| salt.try_into().ok())
+            .ok_or_else(|| malformed("A salt is 32 bytes in base64url without padding."))
+    });
+    let consent = SignedRecoveryConsent::from_bytes(&envelope(consent, "consent")?)
+        .map_err(|err| Failure::protocol(err, Place::Content, "consent"))?;
+    Ok(NewConsent {
+        consent,
+        salt: salt.transpose()?,
+    })
 }
 
 fn key(env: &Env) -> Result<&EmailKey, Failure> {
@@ -90,7 +146,7 @@ fn address(body: &[u8]) -> Result<Address, Failure> {
     get, path = "/email", tag = "identity",
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "The address, or null.", body = EmailView),
+        (status = 200, description = "The address and the consent, each of them or null.", body = EmailView),
         (status = 401, description = REFUSED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`device_paused`: somebody blocked the device.", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = CLOSED, body = Problem, content_type = "application/problem+json"),
@@ -104,14 +160,8 @@ pub(crate) async fn get_email(
     let key = key(&shared.env)?;
     let mut conn = state.pool().acquire().await.map_err(Failure::from)?;
     let account = signed.caller().account();
-    let held = emails::address(&mut conn, &account, Some(key)).await?;
-    Ok(Json(EmailView {
-        email: held.map(|(address, confirmed_at)| EmailAddress {
-            address: address.typed().to_owned(),
-            language: address.language(),
-            confirmed_on: confirmed_at / DAY,
-        }),
-    }))
+    let view = EmailView::read(&mut conn, &account, Some(key)).await?;
+    Ok(Json(view))
 }
 
 /// Ask for a code to an address that your account shall have.
@@ -145,19 +195,28 @@ pub(crate) async fn ask_code(
     Ok(StatusCode::ACCEPTED)
 }
 
-/// Give your account the address to which the last code went.
+/// Set, change or remove the email address of your account.
 ///
-/// The address before gets a notice. A repeat succeeds and changes nothing.
+/// The account's root key signs which address it has and whether that address
+/// opens the way back (section 23.1 of the identity protocol). The hub takes
+/// nothing else, so it cannot give the account an address by itself.
+///
+/// With the code from the last mail the account gets the address to which it
+/// went. Without a code it keeps its address, and the consent says anew what for,
+/// or that it has none. An address that goes or no longer opens the way back
+/// gets a notice. After a lost answer, send the same consent again: it succeeds
+/// and changes nothing.
 #[utoipa::path(
     put, path = "/email", tag = "identity",
-    request_body = EmailConfirmation,
+    request_body = NewEmail,
     security(("whitespace_signature" = [])),
     responses(
-        (status = 204, description = "The account has the address."),
-        (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 204, description = "The hub goes by this consent now."),
+        (status = 400, description = "`malformed`, also for a consent for an address without a salt or one for none with a salt or a code. Every code for an envelope that does not parse.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = REFUSED, body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`email_code_wrong`: this is not the code that went out last. `device_too_new`, `device_paused`: as for asking for one.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`email_code_over`: the account waits for no code. The last one was used, is older than 10 minutes, or was wrong 5 times.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`email_code_wrong`: this is not the code that went out last. `wrong_signer`, `bad_signature`, `wrong_account`, `wrong_audience`: the consent is not one of this account's root key for this hub. `device_too_new`, `device_paused`: as for asking for a code.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`email_code_over`: the account waits for no code. The last one was used, is older than 10 minutes, or was wrong 5 times. `email_consent_wrong`: the hash in the consent is not that of the address. `broken_chain`: the hub holds a consent with this number or a higher one. Read them again.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`not_yet_valid`: the consent is dated more than 300 seconds ahead.", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = CLOSED, body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -166,12 +225,15 @@ pub(crate) async fn put_email(
     Extension(shared): Extension<Shared>,
     signed: SignedRequest,
 ) -> Result<StatusCode, Response> {
-    let confirmed = async {
+    let taken = async {
         let key = key(&shared.env)?;
-        let new: EmailConfirmation = json(signed.body())?;
-        emails::confirm(state.pool(), &signed.caller(), &new.code, key, &shared.env).await
+        let new: NewEmail = json(signed.body())?;
+        let consent = read_consent(&new.consent, new.salt.as_deref())?;
+        let audience = IdentityVerifier::of(&state)?.audience();
+        let (new, hub) = ((&consent, new.code.as_deref()), (&audience, key));
+        emails::put(state.pool(), &signed.caller(), new, hub, &shared.env).await
     };
-    confirmed.await.map_err(refused)?;
+    taken.await.map_err(refused)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

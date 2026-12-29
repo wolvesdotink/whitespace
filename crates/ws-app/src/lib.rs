@@ -57,8 +57,7 @@ pub fn registry() -> Result<ModuleRegistry, ws_core::Error> {
 }
 
 /// [`registry`] with `email_key` for the email addresses of accounts, or none
-/// on a hub that keeps no addresses. Only the worker has one: until the root key
-/// signs a change of the address, no route takes one.
+/// on a hub that keeps no addresses.
 ///
 /// # Errors
 ///
