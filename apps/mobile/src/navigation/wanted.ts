@@ -20,6 +20,7 @@ const PASSED_BY = [
   "welcome",
   "sign-in",
   "sign-in-with-phrase",
+  "sign-in-with-device",
   "recovery-phrase",
 ];
 

@@ -27,6 +27,8 @@ export type CryptoCore = Pick<
   | "createAccount"
   | "signInWithPhrase"
   | "signInWithPasskey"
+  | "signInByApproval"
+  | "approveDevice"
   | "readOpeners"
   | "signOpeners"
   | "signPasskey"

@@ -901,7 +901,7 @@ A device in its first 14 days gets `device_too_new` for a removal, a new root ke
 
 ## Approving a new device
 
-A device that is signed in lets a new one in (identity protocol section 22). One of the two shows a QR code, the other scans it, and their messages lie in a box at the hub. No screen uses this yet.
+A device that is signed in lets a new one in (identity protocol section 22). One of the two shows a QR code, the other scans it, and their messages lie in a box at the hub. The screens are in `apps/mobile/src/approval`.
 
 ```ts
 // The new device. It shows a code, or gets the one it scanned.

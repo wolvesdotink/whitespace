@@ -2027,6 +2027,7 @@ export function memoryApi(
       state.devices = state.devices.map(blocked);
       return { ok: true, value: until };
     },
+    approveDevice: async () => null,
     // It replaces the words at once. The tests of the steps bring their own answers.
     replacement: {
       prepare: async () => ({

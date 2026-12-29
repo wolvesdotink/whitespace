@@ -1440,7 +1440,7 @@ A thief who has the root secret can bring a copy with false seeds. The hub canno
 
 ## 22. Approval by a device that is signed in
 
-A device that is signed in lets a new one in, over a QR code and a box at the hub that the hub cannot read. The root secret does not travel: the approving device signs the certificate of the new device key itself. This section replaces nothing of section 10.8, by which the new device enrols afterwards. No app uses it yet.
+A device that is signed in lets a new one in, over a QR code and a box at the hub that the hub cannot read. The root secret does not travel: the approving device signs the certificate of the new device key itself. This section replaces nothing of section 10.8, by which the new device enrols afterwards.
 
 Either device can show the code. Whoever photographs it knows everything in it, and so does somebody who sends a picture of their own code. The rules below hold against both, also if they work together with the hub.
 

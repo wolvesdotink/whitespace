@@ -227,6 +227,7 @@ it("signs in with the words alone, without a profile and after a lost answer, an
     return answer;
   });
   await fireEvent.press(await screen.findByRole("link", { name: en["welcome.signIn"] }, WAIT));
+  await fireEvent.press(await screen.findByRole("link", { name: en["passkey.signIn.words"] }));
   await fireEvent.changeText(await screen.findByTestId("phrase"), words);
   await fireEvent.press(await button(en["signIn.submit"]));
   await heading(en["pending.signInTitle"]);

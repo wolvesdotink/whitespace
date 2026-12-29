@@ -49,7 +49,7 @@ The answers take weeks, and the later steps need them.
 
 The tests run in Chromium, on emulators and on simulators. Nobody has tried these on real devices. Use an iPhone, an iPad, a current and an old Android phone, and a computer with Safari and Firefox.
 
-27. **Start:** create an account, write the 24 words down, sign in with them on a second device, block that one from the first.
+27. **Start:** create an account, write the 24 words down, sign in with them on a second device, block that one from the first. Then add a device with "Add a device", once with the code of the new device and once with "This device has no camera", between two phones and between a phone and a computer.
 28. **Photos:** post pictures from the phone's own camera, several at once, on an old phone too. Post one in Safari on the iPhone.
 29. **Reading:** the feed, stories with taps and swipes, a comment with the keyboard open, large text, dark mode, the edges around the camera and the clock.
 30. **Pushes:** a sign-in on another device, with the app closed. On both phones, and in Chrome, Firefox and Safari.

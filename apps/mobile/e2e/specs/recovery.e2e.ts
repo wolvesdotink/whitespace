@@ -15,6 +15,7 @@ import {
   openAccount,
   openApp,
   openProfile,
+  openWords,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
@@ -51,8 +52,7 @@ test("the words written down in one browser open the same account in another", a
   const other = await (await newContext()).newPage();
   await openApp(other);
   await expectWelcome(other);
-  await other.getByRole("link", { name: text("welcome.signIn") }).click();
-  await expect(other.getByTestId("sign-in")).toBeVisible();
+  await openWords(other);
   await check(other, "sign in");
   const words = phrase.split(" ");
   await other.getByTestId("phrase").fill(words.with(6, "wrongly").join(" "));

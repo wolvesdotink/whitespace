@@ -94,6 +94,13 @@ export async function expectWelcome(page: Page, locale: Locale = "en"): Promise<
   ).toBeVisible();
 }
 
+/** From the welcome screen: opens the field for the 24 words. */
+export async function openWords(page: Page): Promise<void> {
+  await page.getByRole("link", { name: text("welcome.signIn") }).click();
+  await page.getByRole("link", { name: text("passkey.signIn.words") }).click();
+  await expect(page.getByTestId("sign-in")).toBeVisible();
+}
+
 /** From the welcome screen: creates the account and waits for the profile step's form. */
 export async function createAccount(page: Page, locale: Locale = "en"): Promise<void> {
   await page.getByRole("button", { name: text("welcome.create", undefined, locale) }).click();

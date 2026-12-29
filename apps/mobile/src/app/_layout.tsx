@@ -410,6 +410,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "devices.title" }) }}
         />
         <Stack.Screen
+          name="add-device"
+          options={{ title: intl.formatMessage({ id: "approval.addTitle" }) }}
+        />
+        <Stack.Screen
           name="likes/[post]"
           options={{ title: intl.formatMessage({ id: "likers.title" }) }}
         />
@@ -739,6 +743,10 @@ function Routes({
         <Stack.Screen
           name="sign-in-with-phrase"
           options={{ title: intl.formatMessage({ id: "signIn.title" }) }}
+        />
+        <Stack.Screen
+          name="sign-in-with-device"
+          options={{ title: intl.formatMessage({ id: "approval.useTitle" }) }}
         />
       </Stack.Protected>
       <Stack.Protected guard={withPhrase}>

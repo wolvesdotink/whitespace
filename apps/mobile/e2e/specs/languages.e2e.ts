@@ -31,9 +31,15 @@ test.describe("in German", () => {
     await expectNoHorizontalOverflow(page, "welcome");
     await shoot(page, "welcome");
     await page.getByRole("link", { name: text("welcome.signIn", undefined, de) }).click();
+    await expect(page.getByTestId("sign-in-passkey")).toBeVisible();
+    await expectNoHorizontalOverflow(page, "ways to sign in");
+    await shoot(page, "ways to sign in");
+    await page.getByRole("link", { name: text("passkey.signIn.words", undefined, de) }).click();
     await expect(page.getByTestId("sign-in")).toBeVisible();
     await expectNoHorizontalOverflow(page, "sign in");
     await shoot(page, "sign in");
+    await page.getByRole("button", { name: text("common.back", undefined, de) }).click();
+    await expect(page.getByTestId("sign-in-passkey")).toBeVisible();
     await page.getByRole("button", { name: text("common.back", undefined, de) }).click();
     await page.getByRole("button", { name: text("welcome.create", undefined, de) }).click();
     await expect(page.getByTestId("profile-handle")).toBeVisible({ timeout: 30_000 });

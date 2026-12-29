@@ -104,6 +104,8 @@ describe("message files", () => {
       "keptStories.browser",
       "camera.whyBrowser",
       "camera.refusedBrowser",
+      "scan.whyBrowser",
+      "scan.refusedBrowser",
     );
     const allowed = [...web, "recovery.notKept", "timeline.unsupported"];
     allowed.push("stories.unsupported", "organisationPage.open", "openReport.addressIntro");
