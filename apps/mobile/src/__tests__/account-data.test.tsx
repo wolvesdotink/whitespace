@@ -359,7 +359,7 @@ describe("deleting the account", () => {
   });
 
   it("starts every question afresh, also when another tab confirmed the phrase", async () => {
-    const { api } = memoryApi();
+    const { api, forgetKey } = memoryApi({ holdsRootKey: true });
     let change: (next: Partial<SignedIn>) => void = () => {};
     const index = () => {
       const [state, setState] = useState<SignedIn>({
@@ -372,7 +372,10 @@ describe("deleting the account", () => {
     await renderScreens(api, { index });
     await fireEvent.press(await button(en["deleteAccount.delete"]));
     await fireEvent.changeText(await screen.findByTestId("delete-confirm-field"), "delete");
-    await act(async () => change({ phraseDue: false }));
+    await act(async () => {
+      forgetKey();
+      change({ phraseDue: false });
+    });
     expect(screen.queryByTestId("confirm")).toBeNull();
 
     await fireEvent.press(await button(en["deleteAccount.delete"]));

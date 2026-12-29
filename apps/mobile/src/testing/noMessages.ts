@@ -3,10 +3,13 @@
 
 import type { AccountApi } from "../session/controller";
 
-/** A device that has no root key. It takes any phrase and opens none with it. */
-export const noRootKey: AccountApi["withRootKey"] = async (_phrase, use) => ({
-  ok: true,
-  value: await use(null),
+/** A device whose account nothing opens. */
+export const noRootKey: AccountApi["withRootKey"] = async (from) => ({
+  ok: false,
+  problem:
+    from === null
+      ? { kind: "passkey", why: "key_gone" }
+      : { kind: "sign_in", why: "other_root_key" },
 });
 
 export const noMessages: Awaited<ReturnType<AccountApi["openMessages"]>> = {

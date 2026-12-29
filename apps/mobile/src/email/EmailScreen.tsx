@@ -12,8 +12,8 @@ import { useNewUntil } from "../money/NewDevice";
 import { useRead, useReadOnReturn } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
-import { LockNote } from "../passkeys/LockNote";
 import { dayOf, namedOr, type PasskeyList } from "../passkeys/passkeys";
+import { useHoldsKey } from "../passkeys/useOwnKey";
 import { useOneAtATime } from "../passkeys/useQuestion";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
@@ -68,7 +68,7 @@ function None({ fits }: { fits: boolean }) {
  * Every change needs the key to the account, and a device that is new makes
  * none, since it can be a thief's with a stolen passkey.
  */
-export function EmailScreen({ api, holdsKey }: { api: AccountApi; holdsKey: boolean }) {
+export function EmailScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const theme = useTheme();
   const say = (id: MessageId) => intl.formatMessage({ id });
@@ -76,6 +76,7 @@ export function EmailScreen({ api, holdsKey }: { api: AccountApi; holdsKey: bool
   const leave = useLeave("/account");
   const [answer, again] = useRead(api.email.read, false);
   const newUntil = useNewUntil(api);
+  const holdsKey = useHoldsKey(api);
   const [overtaken, setOvertaken] = useState(false);
   const top = useRef<FocusTarget>(null);
   const [changes, onChanged] = useReducer((times: number) => times + 1, 0);
@@ -124,7 +125,6 @@ export function EmailScreen({ api, holdsKey }: { api: AccountApi; holdsKey: bool
       {state !== null && newUntil === null && (
         // Another statement counts by now, so what was open is over.
         <View key={state.consent} style={{ gap: theme.space.md }}>
-          {holdsKey && <LockNote lock={api.screenLock} />}
           {state.address !== null && (
             <Panel gap="md">
               {holdsKey && state.address.use === "way-back" ? (
@@ -136,7 +136,7 @@ export function EmailScreen({ api, holdsKey }: { api: AccountApi; holdsKey: bool
                 actsOn(state.address.use).map((act) => (
                   <Act
                     key={act}
-                    {...{ act, api, holdsKey, state, left }}
+                    {...{ act, api, state, left }}
                     onDone={(byAnother) => void changed(byAnother)}
                   />
                 ))
@@ -147,10 +147,7 @@ export function EmailScreen({ api, holdsKey }: { api: AccountApi; holdsKey: bool
             <Text variant="title" level={2}>
               {say(state.address === null ? "email.addTitle" : "email.changeTitle")}
             </Text>
-            <NewAddress
-              {...{ api, holdsKey, state }}
-              onDone={(byAnother) => void changed(byAnother)}
-            />
+            <NewAddress {...{ api, state }} onDone={(byAnother) => void changed(byAnother)} />
           </Panel>
         </View>
       )}
@@ -228,14 +225,12 @@ function useLeft(api: AccountApi, ends: boolean): string | null {
 function Act({
   act,
   api,
-  holdsKey,
   state,
   left,
   onDone,
 }: {
   act: keyof typeof ACTS;
   api: AccountApi;
-  holdsKey: boolean;
   state: EmailState;
   /** What the question says is left if the way back goes (`useLeft`). */
   left: string | null;
@@ -243,7 +238,7 @@ function Act({
 }) {
   const intl = useIntl();
   const { confirming, ask, cancel, trigger } = useConfirmation();
-  const change = useSigned(api, holdsKey);
+  const change = useSigned(api);
   const { busy, signed, shown } = change;
   const once = useOneAtATime();
   const { asks, wayBack, said } = ACTS[act];

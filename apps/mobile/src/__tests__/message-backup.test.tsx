@@ -24,7 +24,7 @@ import type { Problem } from "../session/problems";
 import type { ScreenLock } from "../session/screenLock";
 import { storesFor } from "../state/accountStores";
 import { memoryApi, profileOf, refused } from "../testing/memoryApi";
-import { noMessages } from "../testing/noMessages";
+import { noMessages, noRootKey } from "../testing/noMessages";
 import { confirmSignOut } from "../testing/phrase";
 import { renderScreens } from "../testing/screens";
 
@@ -136,7 +136,7 @@ function device(
     openMessages,
     holdsMessages: async () => true,
     withRootKey: async (from, use) => {
-      if (from === null) return { ok: true, value: await use(null) };
+      if (from === null && !memory.world.holdsRootKey) return noRootKey(from, use);
       if (typeof from === "string" && from !== WORDS)
         return { ok: false, problem: { kind: "sign_in", why: "other_root_key" } };
       return { ok: true, value: await use({} as Parameters<typeof use>[0]) };
@@ -182,21 +182,10 @@ const passkey: Passkey = {
   ...{ takenAt: AT, takenBy: null },
 };
 
-it.each([
-  ["at the first press", false],
-  // Safari opens no sheet after an answer that took its time.
-  ["at the second press, while nobody knows yet that the device holds no key", true],
-])("turns the backup on with a passkey %s", async (_, isSlow) => {
+it("turns the backup on with a passkey at the first press, unless the sheet was closed", async () => {
   const { api, memory, state } = device({}, { keyless: true, passkeys: [passkey] });
-  const use = jest.spyOn(api.passkeys, "use");
-  if (isSlow) memory.queue("readPasskeys", new Promise<never>(() => {}));
   await conversation(api);
   await screen.findByText(en["messages.backup.risk"]);
-  if (isSlow) {
-    await press(en["messages.backup.yes"]);
-    expect(await screen.findByText(en["passkey.onceMore"])).toBeOnTheScreen();
-    expect(use).not.toHaveBeenCalled();
-  }
   memory.queue("usePasskey", refused({ kind: "passkey", why: "dismissed" }));
   await press(en["messages.backup.yes"]);
   expect(await screen.findByText(en["passkey.error.dismissed"])).toBeOnTheScreen();
@@ -204,7 +193,6 @@ it.each([
   await press(en["messages.backup.yes"]);
   expect(await screen.findByText(en["messages.backup.saidOn"])).toBeOnTheScreen();
   expect(state().on).toBe(true);
-  expect(use).toHaveBeenCalledTimes(2);
 });
 
 it.each([
@@ -590,19 +578,34 @@ it("opens one sheet for two presses at once", async () => {
   expect(use).toHaveBeenCalledTimes(1);
 });
 
-it("brings the field of the words where it turns out after the first press that there is no passkey", async () => {
-  const { api } = device({ answered: true }, { keyless: true, passkeys: [] });
-  let read = () => {};
-  const late = new Promise<void>((resolve) => {
-    read = resolve;
-  });
-  const passkeys = { ...api.passkeys, read: () => late.then(() => api.passkeys.read()) };
-  await settings({ ...api, passkeys });
+it("brings messages back, changes old backups and goes on with a backup with the key that this device holds", async () => {
+  const { api, state } = device(
+    { answered: true, gone: true },
+    { keyless: true, others: ["a"], passkeys: [], holdsRootKey: true },
+  );
+  const messages = await api.openMessages();
+  const { list, start } = messages.backup;
+  messages.backup.list = async () => {
+    const listed = await list();
+    if (!listed.ok) return listed;
+    return { ok: true, backups: listed.backups.map((one) => ({ ...one, behind: true })) };
+  };
+  const opened = jest.spyOn(messages.backup, "start").mockImplementation(start);
+  const reseal = jest.fn(async (): Promise<Resealed> => ({ behind: false }));
+  const restoreMessages = jest.fn(async () => came("whole"));
+  const newestBackup = async () => ({ ok: true, value: AT }) as const;
+  const replacement = { ...api.replacement, reseal };
+  await settings({ ...api, replacement, restoreMessages, newestBackup });
+  await screen.findByTestId("earlier-backups");
+  await press(en["replace.reseal"]);
+  await waitFor(() => expect(reseal).toHaveBeenCalledWith(null));
   await press(en["messages.backup.yes"]);
-  expect(await screen.findByText(en["passkey.onceMore"])).toBeOnTheScreen();
-  await act(async () => read());
-  expect(await screen.findByTestId("phrase")).toBeOnTheScreen();
-  expect(screen.queryByText(en["passkey.onceMore"])).toBeNull();
+  await waitFor(() => expect(state().on).toBe(true));
+  expect(opened).toHaveBeenCalledWith(expect.anything());
+  await press(en["messages.restore.bring"]);
+  expect(await screen.findByText(/^Messages up to Jan 15, 2027.* are back/)).toBeOnTheScreen();
+  expect(restoreMessages).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId("phrase")).toBeNull();
 });
 
 describe("a backup of an earlier key that cannot be changed", () => {

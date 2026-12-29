@@ -103,6 +103,7 @@ describe("message files", () => {
       "passkey.signIn.phone",
       "keptStories.browser",
       "camera.whyBrowser",
+      "devices.blockHere",
       "camera.refusedBrowser",
       "scan.whyBrowser",
       "scan.refusedBrowser",

@@ -11,10 +11,9 @@ import { DEVICES_PATH, type Device } from "../devices/devices";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm } from "../onboarding/Confirm";
 import type { AccountApi } from "../session/controller";
-import { storesFor, useSnapshot } from "../state/accountStores";
+import { storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import { without } from "./known";
-import { LockNote } from "./LockNote";
 import { namedOr, type Passkey, type PasskeyRequest, wantsId } from "./passkeys";
 import { Unsent, useChange, useStep } from "./useChange";
 import { useOwnKey } from "./useOwnKey";
@@ -40,9 +39,6 @@ export function RequestPanel({
   const say = (id: MessageId) => intl.formatMessage({ id });
   const linkTo = useLinkTo();
   const { passkeys, announcer } = storesFor(api);
-  const { first, items, meta } = useSnapshot(passkeys);
-  // A yes is enough only where nothing else opens the account, as for a new device.
-  const holdsKey = first.kind === "ready" && items.length === 0 && meta?.holdsRootKey === true;
   const { busy, problem, unsent, during, make, again } = useChange(
     api,
     "passkeys.added",
@@ -54,16 +50,14 @@ export function RequestPanel({
       ),
     ],
   );
-  const key = useOwnKey(api, { problem, busy });
+  const key = useOwnKey(api, { problem, busy, device: "alone" });
   const once = useOneAtATime();
-  const locked = useQuestion(api.screenLock?.question);
   const name = namedOr(request.name, "");
   const [isPutOff, setPutOff] = useState(false);
   // A device that is new cannot end what another one asks.
   const isNew = (devices.find(({ own }) => own)?.newUntil ?? null) !== null;
   const agree = async () => {
-    const take = holdsKey ? async () => ({ ok: true, value: null }) as const : key.take;
-    if ((await locked.ask(() => make(take, () => ({ add: request })))).ok) onGone();
+    if ((await make(key.take, () => ({ add: request }))).ok) onGone();
   };
   const refuse = async () => {
     key.drop();
@@ -95,25 +89,20 @@ export function RequestPanel({
         </>
       ) : (
         <>
-          {holdsKey && <LockNote lock={api.screenLock} />}
           <Confirm
             question={intl.formatMessage(
               { id: name === "" ? "passkeys.wantsAskNameless" : "passkeys.wantsAsk" },
               { date: dateOf(request.signedInAt), name },
             )}
             confirmLabel={say(
-              busy
-                ? "passkeys.working"
-                : holdsKey || key.byWords
-                  ? "passkeys.agree"
-                  : "passkeys.agreeWith",
+              busy ? "passkeys.working" : key.byPasskey ? "passkeys.agreeWith" : "passkeys.agree",
             )}
             cancelLabel={say(isNew ? "passkeys.later" : "passkeys.refuse")}
             onConfirm={() => void once(agree)}
             onCancel={isNew ? putOff : () => void once(refuse)}
             busy={busy}
             inScroll
-            {...(!holdsKey && key.confirm)}
+            {...key.confirm}
             // A refusal is an act of its own, and waits for the end of this one.
             {...(!isNew && { mayCancel: false })}
           />

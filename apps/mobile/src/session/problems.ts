@@ -448,6 +448,8 @@ export type PasskeyFault =
   | PasskeyFailure["reason"]
   /** The act takes the key on this phone, and nobody confirmed by its lock. */
   | "not_confirmed"
+  /** The act was to take the key that this device holds, and it has none any more. */
+  | "key_gone"
   | "no_account"
   | "closed"
   | "unverified"

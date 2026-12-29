@@ -8,5 +8,5 @@ export default function EmailRoute() {
   const { state } = useSession();
   const leave = useLeave("/account");
   if (state.status !== "signed_in") return <AccountNeeded icon="key" leave={leave} />;
-  return <EmailScreen key={state.record} api={state.api} holdsKey={state.phraseDue} />;
+  return <EmailScreen key={state.record} api={state.api} />;
 }

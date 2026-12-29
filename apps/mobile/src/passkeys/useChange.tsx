@@ -1,4 +1,4 @@
-import type { KeyFrom, NewOpeners } from "@whitespace/crypto";
+import type { NewOpeners } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import { PillButton, Text } from "@whitespace/ui";
 import { useState } from "react";
@@ -8,6 +8,7 @@ import type { Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import type { KnownPasskey } from "./known";
 import type { Passkey, PasskeyChange } from "./passkeys";
+import type { TakeKey } from "./useOwnKey";
 
 /** What the person knows of after a change of theirs, once the list is read again. */
 type Learned = (
@@ -71,16 +72,19 @@ export function useChange(api: AccountApi, says: MessageId, learned: Learned) {
      * from a press. `then` runs once the hub took the list, before the page shows it.
      */
     make: (
-      take: () => Promise<Outcome<KeyFrom | null>>,
+      take: TakeKey,
       change: () => Omit<PasskeyChange, "before">,
       then?: () => Promise<Outcome<null>>,
     ) =>
-      during(async () => {
-        const from = await take();
-        if (!from.ok) return from;
-        const signed = await api.passkeys.sign(from.value, { ...change(), before });
-        return signed.ok ? deliver(signed.value, then) : signed;
-      }),
+      during(() =>
+        take(async (from) => {
+          const signed = await api.passkeys.sign(from, { ...change(), before });
+          if (signed.ok) return deliver(signed.value, then);
+          // Another tab can have used up the key here, or put something on the list.
+          if (from === null) await passkeys.refresh();
+          return signed;
+        }),
+      ),
     again: (list: NewOpeners) => during(() => deliver(list)),
   };
 }

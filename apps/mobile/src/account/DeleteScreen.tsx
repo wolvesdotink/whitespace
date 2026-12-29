@@ -10,7 +10,7 @@ import { isolate } from "../i18n/isolate";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { LockNote } from "../passkeys/LockNote";
 import { useOwnKey } from "../passkeys/useOwnKey";
-import { useOneAtATime, useQuestion } from "../passkeys/useQuestion";
+import { useOneAtATime } from "../passkeys/useQuestion";
 import { useLeave } from "../people/useLeave";
 import type { SessionState } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -50,9 +50,9 @@ type Expected = { readonly kind: "handle"; readonly handle: string } | { readonl
  * Deletes the account, after a question that says it cannot be undone and
  * asks the person to type their handle. The screen says what goes, what
  * becomes of their money, what stays and for how long, which organisations and projects close or change
- * hands, and offers the export first. A device that no
- * longer holds the key to the account asks for a passkey or the 24 words
- * instead of the handle: only that key can sign the deletion. A device that signed in too
+ * hands, and offers the export first. Only the key to the account can sign the
+ * deletion. So a device that does not hold it, or whose account has a passkey
+ * or a key file, asks for one of them or the 24 words instead of the handle. A device that signed in too
  * recently says from when it can delete the account, in place of the button.
  *
  * It shows the session's problem only after it sent a deletion itself:
@@ -88,10 +88,9 @@ export function DeleteScreen({
   if (holdsKept) asks.push("account.confirmKept");
   if (further !== null) asks.push(further);
   const problem = unopened ?? (sent ? state.problem : null);
-  const key = useOwnKey(api, { problem, busy: state.busy !== null });
+  const key = useOwnKey(api, { problem, busy: state.busy !== null, device: "alone" });
   const busy = state.busy !== null || key.isAsked;
   const once = useOneAtATime();
-  const locked = useQuestion(api.screenLock?.question);
   const reset = () => {
     setTyped("");
     setSent(false);
@@ -100,10 +99,12 @@ export function DeleteScreen({
   };
   const go = async () => {
     setUnopened(null);
-    const from = state.phraseDue ? null : await key.take();
-    if (from !== null && !from.ok) return setUnopened(from.problem);
-    setSent(true);
-    await locked.ask(() => onDelete(from === null ? null : from.value));
+    const taken = await key.take(async (from) => {
+      setSent(true);
+      await onDelete(from);
+      return { ok: true, value: null };
+    });
+    if (!taken.ok) setUnopened(taken.problem);
   };
 
   useEffect(() => {
@@ -157,9 +158,9 @@ export function DeleteScreen({
               id:
                 state.busy === "delete"
                   ? "deleteAccount.deleting"
-                  : state.phraseDue || key.byWords
-                    ? "deleteAccount.confirmDelete"
-                    : "deleteAccount.confirmPasskey",
+                  : key.byPasskey
+                    ? "deleteAccount.confirmPasskey"
+                    : "deleteAccount.confirmDelete",
             })}
             cancelLabel={intl.formatMessage({ id: "common.cancel" })}
             onConfirm={() => void once(go)}
@@ -179,7 +180,7 @@ export function DeleteScreen({
                 </>
               )
             }
-            {...(!state.phraseDue
+            {...(!key.byDevice
               ? key.confirm
               : {
                   gate: {
@@ -228,7 +229,7 @@ export function DeleteScreen({
           {intl.formatMessage({ id: "deleteAccount.title" })}
         </Text>
         <Text>{intl.formatMessage({ id: "deleteAccount.body" })}</Text>
-        {state.phraseDue && <LockNote lock={api.screenLock} />}
+        {key.byDevice && <LockNote lock={api.screenLock} />}
         <Text variant="title" level={2}>
           {intl.formatMessage({ id: "deleteAccount.goesTitle" })}
         </Text>
@@ -258,14 +259,16 @@ export function DeleteScreen({
               { date: new Date(newUntil * 1000) },
             )}
           </Text>
-        ) : (
+        ) : key.isUnsure ? null : (
           <Text tone="muted">
             {intl.formatMessage({
-              id: state.phraseDue
+              id: key.byDevice
                 ? "deleteAccount.key"
-                : key.byWords
-                  ? "deleteAccount.phrase"
-                  : "deleteAccount.passkey",
+                : state.phraseDue
+                  ? "deleteAccount.held"
+                  : key.byWords
+                    ? "deleteAccount.phrase"
+                    : "deleteAccount.passkey",
             })}
           </Text>
         )}

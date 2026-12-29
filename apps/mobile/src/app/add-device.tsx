@@ -19,7 +19,6 @@ export default function AddDeviceRoute() {
       key={api.account}
       api={api}
       codes={codes}
-      holdsKey={state.phraseDue}
       onDone={() => {
         void storesFor(api).devices.refresh();
         leave();

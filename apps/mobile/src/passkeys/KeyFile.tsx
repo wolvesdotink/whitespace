@@ -9,17 +9,17 @@ import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { Confirm } from "../onboarding/Confirm";
-import type { AccountApi, Outcome } from "../session/controller";
+import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { without } from "./known";
 import { LockNote } from "./LockNote";
 import { MOST, type SavedKeyFile } from "./passkeys";
 import { Unsent, useChange } from "./useChange";
-import { useOwnKey } from "./useOwnKey";
+import { type TakeKey, useOwnKey } from "./useOwnKey";
 import { useFileQuestion, useOneAtATime, useQuestion } from "./useQuestion";
 
 /** The key that this device holds itself. */
-const heldHere = async (): Promise<Outcome<null>> => ({ ok: true, value: null });
+const heldHere: TakeKey = (act) => act(null);
 
 /**
  * Makes a key file, reads it back from where the person put it, and then puts
@@ -120,8 +120,6 @@ export function AddKeyFile({ api }: { api: AccountApi }) {
       ? locked.ask(() => make(heldHere, add, prove))
       : make(key.take, add));
     if (answer.ok) drop();
-    // Another tab can have used up the key here, or put something else on the list.
-    else if (isFirst) await passkeys.refresh();
   };
   const byWords = key.byWords && !isFirst;
   return (

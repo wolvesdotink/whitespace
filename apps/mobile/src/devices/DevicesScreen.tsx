@@ -94,13 +94,13 @@ export function DevicePanel({
           </Text>
           {/* A device that is not new signs it out at once. */}
           {own?.newUntil === null && !device.own && (
-            <Block device={device.id} api={api} asked={asked} />
+            <Block device={device} api={api} asked={asked} />
           )}
         </>
       ) : device.own ? null : from !== null ? (
         <Text>{intl.formatMessage({ id: "devices.blockLater" }, { date: dateOf(from) })}</Text>
       ) : (
-        <Block device={device.id} api={api} asked={asked} />
+        <Block device={device} api={api} asked={asked} />
       )}
       {(endedAt !== null || pausedUntil !== null) && !device.own && (
         <PillButton
@@ -113,12 +113,20 @@ export function DevicePanel({
 }
 
 /** Blocks a device, which takes the key to the account. */
-function Block({ device, api, asked }: { device: string; api: AccountApi; asked: boolean }) {
+function Block({
+  device: { id: device, signedInAt },
+  api,
+  asked,
+}: {
+  device: Device;
+  api: AccountApi;
+  asked: boolean;
+}) {
   const intl = useIntl();
   const { confirming, ask, cancel, trigger } = useConfirmation();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
-  const key = useOwnKey(api, { problem, busy });
+  const key = useOwnKey(api, { problem, busy, device: "alone" });
   const once = useOneAtATime();
   useEffect(() => {
     if (asked) ask();
@@ -127,8 +135,7 @@ function Block({ device, api, asked }: { device: string; api: AccountApi; asked:
     setBusy(true);
     setProblem(null);
     const answer = await key
-      .take()
-      .then((from) => (from.ok ? api.blockDevice(device, from.value) : from))
+      .take((from) => api.blockDevice(device, from))
       .catch((): Outcome<number | null> => ({ ok: false, problem: { kind: "unexpected" } }));
     setBusy(false);
     if (!answer.ok) return setProblem(answer.problem);
@@ -150,12 +157,15 @@ function Block({ device, api, asked }: { device: string; api: AccountApi; asked:
     );
   }
   const say = (id: MessageId) => intl.formatMessage({ id });
+  const question = intl.formatMessage({ id: "devices.blockConfirm" }, { date: dateOf(signedInAt) });
+  // A phone asks who holds it. A browser cannot, and does it at the press.
+  const isUnasked = key.byDevice && api.screenLock === undefined;
   return (
     <>
       <Confirm
-        question={say("devices.blockConfirm")}
+        question={isUnasked ? `${question} ${say("devices.blockHere")}` : question}
         confirmLabel={say(
-          busy ? "devices.blocking" : key.byWords ? "devices.block" : "devices.blockPasskey",
+          busy ? "devices.blocking" : key.byPasskey ? "devices.blockPasskey" : "devices.block",
         )}
         cancelLabel={say("common.cancel")}
         onConfirm={() => void once(block)}

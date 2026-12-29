@@ -1,8 +1,7 @@
 import { Panel, PillButton, Text } from "@whitespace/ui";
-import { useEffect, useRef, useState } from "react";
+import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
-import { LockNote } from "../passkeys/LockNote";
 import type { AccountApi } from "../session/controller";
 import type { EmailState } from "./email";
 import { NewAddress } from "./NewAddress";
@@ -24,13 +23,9 @@ async function questionOf(api: AccountApi): Promise<EmailState | null> {
 /** The last step after a sign-up: an address for the account, which the person can leave out. */
 export function EmailStep({
   api,
-  holdsKey,
+  afterPasskey,
   onDone,
-}: {
-  api: AccountApi;
-  holdsKey: boolean;
-  onDone: () => void;
-}) {
+}: Pick<ComponentProps<typeof NewAddress>, "api" | "afterPasskey"> & { onDone: () => void }) {
   const intl = useIntl();
   const [state, setState] = useState<EmailState | null>(null);
   const done = useRef(onDone);
@@ -70,8 +65,7 @@ export function EmailStep({
               {intl.formatMessage({ id: WAY_BACK_OFFERED ? "email.wayBack" : "email.noWayBack" })}
             </Text>
             <Text>{intl.formatMessage({ id: "email.stepLater" })}</Text>
-            {holdsKey && <LockNote lock={api.screenLock} />}
-            <NewAddress {...{ api, holdsKey, state }} onDone={() => onDone()} />
+            <NewAddress {...{ api, state, afterPasskey }} onDone={() => onDone()} />
           </>
         )}
       </Panel>

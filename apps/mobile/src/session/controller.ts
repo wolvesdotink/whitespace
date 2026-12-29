@@ -1300,11 +1300,19 @@ export interface AccountApi extends BlocksApi {
   /** Replaces the recovery phrase. `ReplacementStore` alone calls all but `check` and `fresh`. */
   readonly replacement: ReplacementApi;
   /**
-   * Signs another device out with the recovery phrase as the person typed
-   * it: for good, with `null`, or while this device is new paused until the
+   * Whether this device still holds the key to the account itself, so that an
+   * act takes `null` for it. Once it is gone, such an act answers `key_gone`.
+   */
+  readonly heldKey: {
+    readonly isHere: () => boolean;
+    readonly subscribe: (listener: () => void) => () => void;
+  };
+  /**
+   * Signs another device out with what opens the key to the account, or
+   * `null` for the key that this device holds: for good, with `null`, or while this device is new paused until the
    * time that this answers, and then for good.
    */
-  blockDevice(device: string, from: KeyFrom): Promise<Outcome<number | null>>;
+  blockDevice(device: string, from: KeyFrom | null): Promise<Outcome<number | null>>;
   /**
    * Lets a new device in from this one. Resolves why it did not, or `null`
    * once the new device has the answer, or the person left the page.
@@ -1332,13 +1340,10 @@ export interface AccountApi extends BlocksApi {
   ): Promise<Outcome<readonly Restored[]>>;
   /**
    * Runs `use` with the root key that `from` opens, and drops the key after.
-   * With `from` `null` it is the one this device still holds, or `null`. The
-   * problem says why `from` opens none, or why `use` failed.
+   * With `from` `null` it is the one this device still holds. The problem says
+   * why `from` opens none, or why `use` failed.
    */
-  withRootKey<T>(
-    from: KeyFrom | null,
-    use: (rootKey: RootKey | null) => Promise<T>,
-  ): Promise<Outcome<T>>;
+  withRootKey<T>(from: KeyFrom | null, use: (rootKey: RootKey) => Promise<T>): Promise<Outcome<T>>;
   /** What the person dismissed on this device (`devices/devices.ts`). */
   dismissedStorage(): AccountValue<readonly string[]>;
   /** The passkeys that the person knows of on this device (`passkeys/known.ts`). */
@@ -3169,9 +3174,13 @@ export class SessionController {
     /** The root key that `from` opens and which passkey that was, or this device's own key for `null`. The caller disposes of it. */
     const openKey = async (
       from: KeyFrom | null,
-    ): Promise<Outcome<{ readonly rootKey: RootKey | null; readonly opener: string | null }>> => {
+    ): Promise<Outcome<{ readonly rootKey: RootKey; readonly opener: string | null }>> => {
       if (from === null) {
-        return { ok: true, value: { rootKey: await heldRootKey(env, crypto), opener: null } };
+        const rootKey = await heldRootKey(env, crypto);
+        if (rootKey !== null) return { ok: true, value: { rootKey, opener: null } };
+        // Another tab needs it no more. `heldKey` says so once this one read the record.
+        this.#heard();
+        return { ok: false, problem: { kind: "passkey", why: "key_gone" } };
       }
       const opened = await env.core.openRootKeyFrom(crypto, this.#options(env), from);
       if (opened.ok) return { ok: true, value: opened };
@@ -3181,7 +3190,7 @@ export class SessionController {
     /** `AccountApi.withRootKey`, and `use` learns which passkey `from` was. */
     const withRootKey = async <T>(
       from: KeyFrom | null,
-      use: (rootKey: RootKey | null, opener: string | null) => Promise<T>,
+      use: (rootKey: RootKey, opener: string | null) => Promise<T>,
     ): Promise<Outcome<T>> => {
       let rootKey: RootKey | null = null;
       try {
@@ -4829,10 +4838,9 @@ export class SessionController {
             : answer;
         },
         reseal: async (from) => {
-          const answer = await withRootKey(from, async (rootKey) => {
-            if (rootKey === null) throw new Error("no session");
-            return env.core.resealBackups(crypto, { ...this.#options(env), rootKey });
-          });
+          const answer = await withRootKey(from, (rootKey) =>
+            env.core.resealBackups(crypto, { ...this.#options(env), rootKey }),
+          );
           if (!answer.ok) return answer;
           if (!answer.value.ok) return { problem: { kind: "unexpected" } };
           const { backups } = answer.value;
@@ -4883,13 +4891,16 @@ export class SessionController {
         return { ok: false, problem: problemOf(restored.error, "signed") };
       },
       withRootKey,
+      heldKey: {
+        isHere: () => live() && this.#state.status === "signed_in" && this.#state.phraseDue,
+        subscribe: this.subscribe,
+      },
       blockDevice: async (device, from) => {
         const answer = await spending(from, async () => {
           if (!live() || !(await stored())) return null;
-          return withRootKey(from, async (rootKey) => {
-            if (rootKey === null) throw new Error("no session");
-            return env.core.blockDevice(crypto, { ...this.#options(env), device, rootKey });
-          });
+          return withRootKey(from, (rootKey) =>
+            env.core.blockDevice(crypto, { ...this.#options(env), device, rootKey }),
+          );
         });
         if (answer === null) return { ok: false, problem: { kind: "unexpected" } };
         if (!answer.ok) return answer;
@@ -4910,8 +4921,8 @@ export class SessionController {
             const opened = await spending(key.from, () => openKey(key.from)).catch(
               (error: unknown) => ({ ok: false, problem: problemOfThrown(error) }) as const,
             );
-            if (opened.ok && opened.value.rootKey !== null) return opened.value.rootKey;
-            problem = opened.ok ? { kind: "unexpected" } : opened.problem;
+            if (opened.ok) return opened.value.rootKey;
+            problem = opened.problem;
           }
         };
         try {
@@ -4971,7 +4982,6 @@ export class SessionController {
               return { ok: false, problem: { kind: "unexpected" } } as const;
             }
             return withRootKey(from, async (rootKey, openedBy) => {
-              if (rootKey === null) throw new Error("no root key");
               const options = this.#options(env);
               if (from === null) {
                 // The page can be older than what other tabs and devices did.
@@ -5035,10 +5045,9 @@ export class SessionController {
           }
         },
         sign: async (from, change) => {
-          const signed = await withRootKey(from, async (rootKey) => {
-            if (rootKey === null) throw new Error("no root key");
-            return env.core.signAddress(crypto, { ...this.#options(env), rootKey, ...change });
-          });
+          const signed = await withRootKey(from, async (rootKey) =>
+            env.core.signAddress(crypto, { ...this.#options(env), rootKey, ...change }),
+          );
           if (!signed.ok) return signed;
           const { value } = signed;
           return value.ok

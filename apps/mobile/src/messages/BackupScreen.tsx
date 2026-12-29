@@ -12,7 +12,7 @@ import { KeyAct } from "../passkeys/KeyAct";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
-import { storesFor, useSnapshot } from "../state/accountStores";
+import { useSnapshot } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import type { BackupSnapshot, BackupStore } from "./backup";
 import { useAction } from "./MessageField";
@@ -90,10 +90,6 @@ function Question({
   const { busy, failed, run } = useAction();
   const [title, ...body] = TEXTS[open];
   const problem = failed === "not_reachable" ? null : failed;
-  // Read also where this device can use no passkey: it says whether the device holds the key itself.
-  const { passkeys } = storesFor(api);
-  const holds = useSnapshot(passkeys).meta?.holdsRootKey;
-  useEffect(() => void passkeys.load(), [passkeys]);
   const start = async (from: KeyFrom | null) => {
     const answer = await store.start(from);
     if (answer === null) onAnswer?.("messages.backup.saidOn");
@@ -120,8 +116,6 @@ function Question({
           ask={open === "words" ? "messages.backup.goOn" : "messages.backup.yes"}
           doing="messages.backup.starting"
           why="messages.backup.words"
-          {...(open !== "words" && holds !== false && { without: () => start(null) })}
-          holds={open !== "words" && holds === true}
           act={async (from) => {
             const answer = await start(from);
             return answer === "needs_key" ? { kind: "unexpected" } : answer;

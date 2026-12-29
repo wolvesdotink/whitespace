@@ -7,7 +7,7 @@ import * as core from "@whitespace/crypto";
 import { type MemoryPasskeys, memoryPasskeys } from "@whitespace/crypto/test-passkeys";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
-import { act, fireEvent, screen } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { createAccount, fillProfile, keepWords, openAppAt, press } from "../testing/app";
 import { fakeHub } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
@@ -197,6 +197,36 @@ it("asks for the new passkey at the next start, and lets the person in without i
   // The hub has the passkey, so nothing is at risk and nothing asks twice.
   await press("button", en["recovery.later"]);
   expect(await screen.findByRole("button", { name: HOME })).toBeOnTheScreen();
+});
+
+it("signs an address right after the passkey without a second touch, and after a reload only with it", async () => {
+  const place = newPlace();
+  const signAddress = jest.fn(core.signAddress);
+  // The hub in memory keeps no addresses.
+  const none = { ok: true, address: null, fits: true, consent: null } as const;
+  const loadCore = async () => ({ ...core, readAddress: async () => none, signAddress });
+  const add = async () => {
+    expect(await heading(en["email.stepTitle"])).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByTestId("email-address"), "quill@mail.example");
+    await press("button", en["email.add"]);
+  };
+  const first = await open(place, "/", { loadCore });
+  await createAccount(en);
+  await name("quill");
+  await add();
+  await press("button", "Add this address");
+  await waitFor(() => expect(signAddress).toHaveBeenCalledTimes(1));
+  expect(place.passkeys.open).not.toHaveBeenCalled();
+  await first.unmount();
+
+  await open(place, "/", { loadCore });
+  await heading(en["passkey.check.title"]);
+  await press("button", en["recovery.later"]);
+  place.passkeys.refuses = "dismissed";
+  await add();
+  await press("button", "Add this address with a passkey");
+  expect(await screen.findByText(en["passkey.error.dismissed"])).toBeOnTheScreen();
+  expect(signAddress).toHaveBeenCalledTimes(1);
 });
 
 it("asks for the key file at the next start where there are no passkeys, and holds nobody there", async () => {

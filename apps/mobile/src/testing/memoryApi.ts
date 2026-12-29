@@ -542,7 +542,11 @@ export function imagePost(
   };
 }
 
-const nameOf = (from: Exclude<KeyFrom, string>) => ("name" in from ? from.name : "a passkey");
+const nameOf = (from: KeyFrom | null) => {
+  if (from === null) return "the key it holds";
+  if (typeof from === "string") return from;
+  return "name" in from ? from.name : "a passkey";
+};
 
 /** What `device` asks: that the passkey `credentialId` opens the account. */
 export const requestFrom = (
@@ -693,6 +697,7 @@ export function memoryApi(
   };
 
   const sheet = passkeyQuestion(() => {});
+  const keyListeners = new Set<() => void>();
 
   /** What a member of `organisation` reads of `likers`: how many, and not who. */
   const totalFor = (organisation: string, likers: readonly string[]) => {
@@ -1052,6 +1057,13 @@ export function memoryApi(
     newestBackup: async () => ({ ok: true, value: null }),
     restoreMessages: async () => ({ ok: true, value: [] }),
     withRootKey: noRootKey,
+    heldKey: {
+      isHere: () => state.holdsRootKey,
+      subscribe: (listener) => {
+        keyListeners.add(listener);
+        return () => keyListeners.delete(listener);
+      },
+    },
     readProfile: async () =>
       (await queued<OwnProfile | null>("readProfile")) ?? { ok: true, value: null },
     saveProfile: async (input) => {
@@ -2158,7 +2170,7 @@ export function memoryApi(
       },
     },
     blockDevice: async (id, from) => {
-      requests.push(`block ${id} with ${typeof from === "string" ? from : nameOf(from)}`);
+      requests.push(`block ${id} with ${nameOf(from)}`);
       const refused = queued<number | null>("blockDevice");
       if (refused !== undefined) return refused;
       const until = state.time + 86_400;
@@ -2424,6 +2436,11 @@ export function memoryApi(
     /** Answers the next `preparePost` with this, as the client core's check would. */
     prepareAnswer(answer: ReturnType<AccountApi["preparePost"]>) {
       prepareAnswers.push(answer);
+    },
+    /** Forgets the key to the account, as another tab does once a passkey opened it. */
+    forgetKey() {
+      state.holdsRootKey = false;
+      for (const listener of keyListeners) listener();
     },
     /** How many requests matched `prefix`. */
     count(prefix: string) {

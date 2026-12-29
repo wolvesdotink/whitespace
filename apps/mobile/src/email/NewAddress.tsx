@@ -25,13 +25,14 @@ const ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  */
 export function NewAddress({
   api,
-  holdsKey,
   state,
+  afterPasskey = false,
   onDone,
 }: {
   api: AccountApi;
-  holdsKey: boolean;
   state: EmailState;
+  /** Whether the person made a passkey a moment ago, on the page before. Then nothing asks for a second touch. */
+  afterPasskey?: boolean | undefined;
   /** `overtaken`: another device changed the address first, and this one is not kept. */
   onDone: (overtaken?: true) => void;
 }) {
@@ -44,7 +45,7 @@ export function NewAddress({
   const text = typed.trim();
   const address = isolate(text);
   const { confirming, ask, cancel, close, trigger } = useConfirmation(text);
-  const change = useSigned(api, holdsKey);
+  const change = useSigned(api, afterPasskey ? "always" : "alone");
   const { busy, problem, signed, shown, by } = change;
   const once = useOneAtATime();
   const codeField = useRef<ComponentRef<typeof TextInput>>(null);

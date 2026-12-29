@@ -22,7 +22,7 @@ export function Reseal({
   /** The words of the last try, if the app still has them. */
   held?: () => string | null;
   /** `behind`: some could not be changed. */
-  act: (from: KeyFrom) => Promise<Problem | "behind" | null>;
+  act: (from: KeyFrom | null) => Promise<Problem | "behind" | null>;
 }) {
   const intl = useIntl();
   const newUntil = useNewUntil(api);
