@@ -18,7 +18,15 @@ import { DecisionsPage, type DecisionsWords } from "../statements/DecisionsPage"
 import { dateOf } from "../statements/sentences";
 import { AddKeyFile } from "./KeyFile";
 import { without } from "./known";
-import { dayOf, MOST, type NewPasskey, namedOr, type Passkey, wantsId } from "./passkeys";
+import {
+  dayOf,
+  KEY_AWAY_PATH,
+  MOST,
+  type NewPasskey,
+  namedOr,
+  type Passkey,
+  wantsId,
+} from "./passkeys";
 import { RequestPanel, UseOnce, Waiting } from "./Requests";
 import { Unsent, useChange } from "./useChange";
 import { useOwnKey } from "./useOwnKey";
@@ -115,6 +123,8 @@ export function PasskeysScreen({ api }: { api: AccountApi }) {
             )
           )}
           {!isFirst && meta !== undefined && <AddKeyFile api={api} />}
+          <Text>{intl.formatMessage({ id: "passkeys.phoneCode" })}</Text>
+          <PillButton label={intl.formatMessage({ id: "away.title" })} {...linkTo(KEY_AWAY_PATH)} />
         </View>
       }
     >

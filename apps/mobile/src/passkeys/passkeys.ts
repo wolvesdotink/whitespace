@@ -16,6 +16,7 @@ import type { Outcome } from "../session/controller";
 import { PagedList } from "../state/pagedList";
 
 export const PASSKEYS_PATH = "/passkeys";
+export const KEY_AWAY_PATH = "/key-off-phone";
 
 const DAY = 86_400;
 

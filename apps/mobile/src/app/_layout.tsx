@@ -416,6 +416,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "email.title" }) }}
         />
         <Stack.Screen
+          name="key-off-phone"
+          options={{ title: intl.formatMessage({ id: "away.title" }) }}
+        />
+        <Stack.Screen
           name="signed-in-devices"
           options={{ title: intl.formatMessage({ id: "devices.title" }) }}
         />
