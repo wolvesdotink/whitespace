@@ -11,9 +11,10 @@ import {
   messagingProblemCodes,
 } from "@whitespace/api-client";
 import { errorOf, Halt, need, problem } from "./answers.ts";
-import { toHex } from "./bytes.ts";
+import { fromHex, toHex } from "./bytes.ts";
 import {
   type Clock,
+  MARK_SECONDS,
   type Messenger,
   type OpenMessenger,
   type Session,
@@ -21,7 +22,7 @@ import {
   type ViewerState,
   type WhitespaceCrypto,
 } from "./core.ts";
-import { accountStandings } from "./directory.ts";
+import { accountStandings, rootKeyPast } from "./directory.ts";
 import type { DownloadOptions } from "./download.ts";
 import { CryptoError, call } from "./errors.ts";
 import { loadMessenger } from "./loadMessenger.ts";
@@ -232,7 +233,36 @@ type Entry = Conversation & {
   readonly absent?: readonly string[];
   /** Whether this account, which left, stays in the other groups of the conversation. */
   readonly only?: boolean;
+  /**
+   * Whom this device asks about also while they are in the group, as long as
+   * `Person.back` asks: people of a way back by mail who added this device, or
+   * who were there when another own device did. That one may never have known them.
+   */
+  readonly inside?: readonly string[];
 };
+
+/** What this device knows of the root key of another account. */
+interface Person {
+  /** The id of the last change that this device took without a question, or `null` for none. */
+  readonly agreed: string | null;
+  /**
+   * A way back by mail to which nobody said yes here. `change` is what a yes
+   * agrees to. `asks` is the one place that says whether the person has to
+   * answer first. It is set where this device knew the account before the way
+   * back, and by `knownBefore`. Only `isThem` ends it, on each device for itself.
+   */
+  readonly back?: { readonly at: number; readonly change: string | null; readonly asks: boolean };
+  /** The way back that a reader has to be told of, and when this device first saw it. */
+  readonly mark?: { readonly at: number; readonly seen: number };
+}
+
+/** What to say of an account that came back by mail. */
+export interface CameBack {
+  /** When it was, by the word of whoever came back. */
+  readonly at: number;
+  /** Whether the person has not said yet that it is them. */
+  readonly asks: boolean;
+}
 
 /**
  * For each account the devices for which the hub was last asked for key
@@ -283,6 +313,8 @@ interface Index {
    * has not heard of it from this device.
    */
   readonly passed?: readonly string[];
+  /** The other accounts that this device asked the directory about for a conversation. */
+  readonly people?: Readonly<Record<string, Person>>;
 }
 
 /** What to write beside the changes of the messenger. */
@@ -334,10 +366,10 @@ export interface MessagesOptions {
   readonly clock?: Clock;
 }
 
-/** `not_reachable` gives no reason, as the hub gives none. */
+/** `not_reachable` gives no reason, as the hub gives none. For `came_back` see `Messages.cameBack`. */
 export type StartResult =
   | { readonly ok: true; readonly id: string }
-  | { readonly ok: false; readonly error: ApiError | "not_reachable" };
+  | { readonly ok: false; readonly error: ApiError | "not_reachable" | "came_back" };
 
 /**
  * Why a group was not started or changed.
@@ -358,6 +390,7 @@ export type StartResult =
  */
 export type GroupRefusal =
   | "not_reachable"
+  | "came_back"
   | "account_left"
   | "group_full"
   | "too_many_added"
@@ -430,6 +463,33 @@ class Refusal extends Error {
     this.reason = reason;
     this.accounts = accounts;
   }
+}
+
+/**
+ * The index once the person said here that `account` is still the one it was. A
+ * way back that asks nothing stays: a backup can still say that the person knew
+ * the account.
+ */
+function agreedTo(index: Index, account: string): Index {
+  const { back, ...person } = index.people?.[account] ?? { agreed: null };
+  if (!back?.asks) return index;
+  return { ...index, people: { ...index.people, [account]: { ...person, agreed: back.change } } };
+}
+
+/**
+ * `people` once a backup says that the person wrote with `accounts`: it asks
+ * also about a way back that this device had met at first contact.
+ */
+function knownBefore(
+  people: Index["people"],
+  accounts: Iterable<string>,
+): NonNullable<Index["people"]> {
+  const known = { ...people };
+  for (const account of accounts) {
+    const { back, ...person } = known[account] ?? { agreed: null };
+    known[account] = { ...person, ...(back && { back: { ...back, asks: true } }) };
+  }
+  return known;
 }
 
 /** Those of `got` that `takes` wants. Whose package is left out is asked for again next time. */
@@ -746,6 +806,79 @@ export class Messages {
   }
 
   /**
+   * That `account` came back by mail (directory protocol section 8.8), for 90
+   * days, and until `isThem` if this device knew it before: the app asks the
+   * person then. At first contact there is nothing to compare, so it `asks`
+   * nothing. `null` for any other account.
+   */
+  cameBack(account: string): CameBack | null {
+    const { back, mark } = this.#index.people?.[account] ?? {};
+    if (back?.asks) return { at: back.at, asks: true };
+    // The directory is asked only about those in a conversation that goes on.
+    const isOver = !mark || this.#clock() >= Math.max(mark.at, mark.seen) + MARK_SECONDS;
+    return isOver ? null : { at: mark.at, asks: false };
+  }
+
+  /**
+   * About whom the conversation `id` asks, of the accounts for which `cameBack`
+   * does: whose new device waits for a yes, and who is `isInside`. For the first
+   * the yes of any member of a group is enough. After that the account is in
+   * there, and the group asks no more.
+   */
+  asksAbout(id: string): readonly string[] {
+    const { entry } = this.#find(id);
+    if (!LIVE.includes(entry.state)) return [];
+    const reads = this.#unsure(entry);
+    if (entry.with !== null) return reads;
+    const waits = [...call(() => this.#messenger.missing(id)), ...this.missing(id)];
+    return [...new Set([...waits.filter((one) => this.#asks(one)), ...reads])];
+  }
+
+  /** Whether `account`, about whom the group `id` asks, reads there already what the others write. */
+  isInside(id: string, account: string): boolean {
+    const { entry } = this.#find(id);
+    return entry.with === null && this.#unsure(entry).includes(account);
+  }
+
+  /** Whether the person has to say first that `account` is still the one it was, see `Person.back`. */
+  #asks(account: string): boolean {
+    return this.#index.people?.[account]?.back?.asks === true;
+  }
+
+  /**
+   * Who would read what this device writes in a conversation and is asked about:
+   * the other one of a direct chat, or those `inside` a group. Whoever is out of
+   * it reads nothing, and counts again once a member brings them back.
+   */
+  #unsure({ id, with: other, inside = [] }: Entry): readonly string[] {
+    const asked = (other !== null ? [other] : inside).filter((one) => this.#asks(one));
+    if (other !== null || asked.length === 0) return asked;
+    const there = this.#there(id);
+    return asked.filter((one) => there.includes(one));
+  }
+
+  /** Whether one of `#unsure` has a device among those that are `there`, also by the directory's last answer. */
+  #isWithUnsure(entry: Entry, there: readonly string[]): boolean {
+    const active = this.#unsure(entry).flatMap(
+      (one) => call(() => this.#messenger.listed(one)) ?? [],
+    );
+    return active.some((device) => there.includes(device));
+  }
+
+  /**
+   * The person says that `account` is still the one it was. With the next
+   * `sync` its devices come into every conversation in which it belongs.
+   */
+  isThem(account: string): Promise<void> {
+    return this.#alone(async () => {
+      await this.#refresh();
+      await this.#store(() => ({ index: agreedTo(this.#index, account) }));
+      // Also a thread to which the account belongs by the hub's list alone.
+      for (const { id } of this.#index.conversations) this.#due.add(id);
+    });
+  }
+
+  /**
    * Starts a direct chat with `account` (hex), or gives the newest that is not
    * over, also one that is `asking`. One that is `moved` counts as over.
    */
@@ -759,7 +892,8 @@ export class Messages {
     if (started.ok) return started;
     const { error } = started;
     // Nothing else of a `GroupRefusal` happens to two accounts.
-    return { ok: false, error: typeof error === "string" ? "not_reachable" : error };
+    const why = error === "came_back" ? error : "not_reachable";
+    return { ok: false, error: typeof error === "string" ? why : error };
   }
 
   /**
@@ -824,7 +958,7 @@ export class Messages {
       const listed = await this.#listed([...people, this.#own]);
       const packages = forOneCommit(await this.#packages(listed, {}));
       const has = (one: string) => packages.got.some(({ account }) => account === one);
-      if (!people.some(has)) throw new Refusal("not_reachable", people);
+      if (!people.some(has)) throw this.#unreached(people);
       for (;;) {
         const used = [this.#own, ...people];
         const got = only(packages, ({ account }) => used.includes(account));
@@ -879,7 +1013,7 @@ export class Messages {
       const listed = await this.#listed([...others, this.#own]);
       const all = forOneCommit(await this.#packages(listed, {}));
       const reached = others.filter((one) => all.got.some(({ account }) => account === one));
-      if (reached.length === 0) throw new Refusal("not_reachable", others);
+      if (reached.length === 0) throw this.#unreached(others);
       const group = { founder: null, name: null, thread: request, full: false };
       return this.#started(await this.#create(reached, group, all));
     });
@@ -1054,9 +1188,10 @@ export class Messages {
   async #photosWaiting() {
     await this.#refresh();
     const all: { id: string; number: number; photo: MessagePhoto; over: boolean }[] = [];
-    for (const [place, { id, state, waiting }] of this.#index.conversations.entries()) {
+    for (const [place, entry] of this.#index.conversations.entries()) {
+      const { id, state, waiting } = entry;
       const over = !LIVE.includes(state);
-      if (state !== "open" && !over) continue;
+      if (!over && (state !== "open" || this.#unsure(entry).length > 0)) continue;
       const lines = await this.#read(waiting.map((number) => this.#lineName(place, number)));
       for (const [i, number] of waiting.entries()) {
         const line = lines[i];
@@ -1224,6 +1359,14 @@ export class Messages {
     }
   }
 
+  /** The other accounts in a conversation of a backup, and those who wrote there. */
+  #namedBy({ with: other, group }: SavedChat, saved: readonly MessageLine[][]): Set<string> {
+    const wrote = saved.flat().flatMap((one) => (one.kind === "message" ? [one.account] : []));
+    const all = new Set([...(other === null ? [] : [other]), ...(group?.others ?? []), ...wrote]);
+    all.delete(this.#own);
+    return all;
+  }
+
   /** Puts the lines of backups among those that the conversation has, in one write. */
   async #merge(chat: SavedChat, saved: readonly MessageLine[][]): Promise<void> {
     const { id } = chat;
@@ -1237,7 +1380,11 @@ export class Messages {
         Array.from({ length: count }, (_, i) => this.#lineName(place, i + 1));
       const own = await this.#read(names(there?.lines ?? 0));
       const lines = mergeLines([own, ...saved]);
-      if (there !== undefined && lines.length === own.length) return;
+      const people = knownBefore(this.#index.people, this.#namedBy(chat, saved));
+      if (there !== undefined && lines.length === own.length) {
+        if (await this.#write(this.#head, new Map(), { index: { ...this.#index, people } })) return;
+        continue;
+      }
       // Another line can be the last one now.
       const { hidden: _, ...before } = there ?? fromBackup(chat, conversations);
       const at = lines.filter(({ kind }) => kind === "message").at(-1)?.at ?? null;
@@ -1252,6 +1399,7 @@ export class Messages {
       const rows = {
         index: {
           ...index,
+          people,
           conversations: all.map((c): Entry => (over(c) ? { ...c, state: "ended" } : c)),
           numbering: (index.numbering ?? 0) + 1,
         },
@@ -1366,8 +1514,16 @@ export class Messages {
     const without = accounts.filter(
       (account) => account !== this.#own && all.got.every((one) => one.account !== account),
     );
-    if (without.length > 0) throw new Refusal("not_reachable", without);
+    if (without.length > 0) throw this.#unreached(without);
     return all;
+  }
+
+  /** Why none of `accounts` comes in: those about whom the person has to answer first, if any. */
+  #unreached(accounts: readonly string[]): Refusal {
+    const back = accounts.filter((account) => this.#asks(account));
+    return back.length > 0
+      ? new Refusal("came_back", back)
+      : new Refusal("not_reachable", accounts);
   }
 
   #alone<T>(run: () => Promise<T>): Promise<T> {
@@ -1722,14 +1878,19 @@ export class Messages {
           const met = meets || (old?.state === "left" && there?.goesOn !== true);
           // Of one that was over: who is in there now is not who was when the person wrote.
           const waiting = there !== undefined && LIVE.includes(there.state) ? there.waiting : [];
-          const known = there?.group && { ...there, group: { ...there.group, founder, thread } };
-          const before = known ?? there ?? { ...EMPTY, ...who, id };
+          const as = there?.group && { ...there, group: { ...there.group, founder, thread } };
+          const before = as ?? there ?? { ...EMPTY, ...who, id };
+          const by = call(() => this.#messenger.addedBy(id));
+          const brings = by === this.#own ? this.#there(id) : by == null ? [] : [by];
+          // Whoever adds this device again says nothing about whom it asked about there.
+          const inside = [...(there?.inside ?? []), ...(old?.inside ?? []), ...brings];
           const { [id]: _, ...lost } = this.#index.lost ?? {};
           const now: Entry = {
             ...before,
             state: met ? "left" : "open",
             met,
             waiting,
+            inside: [...new Set(inside)].filter((one) => this.#index.people?.[one]?.back),
             ...(replaces && {
               replaces,
               absent: there?.absent ?? this.#absent(id, old, people),
@@ -1940,7 +2101,10 @@ export class Messages {
     }
     // One that waits has a place, which the commit that adds it takes away.
     const waits = this.#waits.get(id);
-    const missing = listed.filter(({ device }) => !there.includes(device) || waits?.has(device));
+    // Who comes now can know of no question, and would write to whoever this device asks about.
+    const missing = this.#isWithUnsure(entry, there)
+      ? []
+      : listed.filter(({ device }) => !there.includes(device) || waits?.has(device));
     let before = entry.tried ?? {};
     for (const { account, device } of missing) {
       if ((waits?.get(device) ?? Number.POSITIVE_INFINITY) === Number.POSITIVE_INFINITY) continue;
@@ -2011,6 +2175,8 @@ export class Messages {
   async #transmit(id: string): Promise<boolean> {
     const { place, entry } = this.#find(id);
     if (entry.state !== "open") return false;
+    // Whoever came back by mail and wrote first is in there already.
+    if (this.#unsure(entry).length > 0) return false;
     const name = entry.group?.name ?? null;
     if (entry.nameDue === true && name !== null) {
       const taken = await this.#hand(id, (messenger, now) =>
@@ -2088,12 +2254,16 @@ export class Messages {
     return "refused";
   }
 
-  /** The other devices of `accounts` that the directory lists as active. */
+  /**
+   * The other devices of `accounts` that the directory lists as active, and
+   * that may come into a conversation from here.
+   */
   async #listed(accounts: readonly string[]): Promise<MessageDevice[]> {
     const all: MessageDevice[] = [];
     for (const account of accounts) {
       const listed = () => call(() => this.#messenger.listed(account));
       if (listed() === undefined) await this.#ask(account);
+      if (this.#asks(account)) continue;
       for (const device of listed() ?? []) all.push({ account, device });
     }
     return all.filter(({ device }) => device !== this.#device);
@@ -2135,12 +2305,55 @@ export class Messages {
 
   /** Hands the directory's answer for `account` to the messenger. */
   async #ask(account: string): Promise<void> {
-    this.#messenger.learn(account, await this.#standings(account));
+    const standings = await this.#standings(account);
+    if (account !== this.#own) await this.#meet(account);
+    // A write can open the messenger anew, which knows nothing of an answer then. It learns all
+    // devices: a commit by which another member brought a new one in has to hold here too.
+    this.#messenger.learn(account, standings);
+  }
+
+  /**
+   * Compares the root key of `account` with the one that this device knew. One
+   * that it did not know is no news, but for an account that is in a
+   * conversation already, such as one of before this device kept root keys.
+   */
+  async #meet(account: string): Promise<void> {
+    const { crypto, viewer } = this.#options;
+    const markAt = viewer.cameBackAt(fromHex(account));
+    // By what is stored then: the person can say yes in another tab meanwhile.
+    await this.#store(() => {
+      const { conversations, people, ...index } = this.#index;
+      const known = people?.[account];
+      const agreed = known?.agreed ?? null;
+      const { cameBackAt: at, last } = rootKeyPast(crypto, viewer, account, agreed);
+      const isKnown = known !== undefined || this.#isIn(account);
+      // An answer without the way back can be an older one, so the question stays.
+      const back = at === null ? known?.back : { at, change: last, asks: isKnown };
+      const { mark } = known ?? {};
+      const now: Person = {
+        agreed: back?.asks ? agreed : last,
+        ...(back && { back }),
+        ...(markAt !== null && {
+          mark: mark?.at === markAt ? mark : { at: markAt, seen: this.#clock() },
+        }),
+      };
+      if (JSON.stringify(now) === JSON.stringify(known)) return {};
+      // Another array, by which a page sees that there is something new.
+      const met = { conversations: [...conversations], people: { ...people, [account]: now } };
+      return { index: { ...index, ...met } };
+    });
+  }
+
+  /** Whether `account` is in one of the conversations. */
+  #isIn(account: string): boolean {
+    return this.#index.conversations.some(
+      (one) => one.with === account || this.#others(one.id).includes(account),
+    );
   }
 
   #standings(account: string): Promise<string> {
     const { client, viewer } = this.#options;
-    return accountStandings(client, viewer, account);
+    return accountStandings(client, viewer, account, "asked");
   }
 
   get #messenger(): Messenger {

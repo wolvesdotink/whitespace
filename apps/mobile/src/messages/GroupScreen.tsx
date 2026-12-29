@@ -11,6 +11,7 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
+import { AskWhoItIs, askedOf, CameBackMark, useWhoAsked } from "./CameBack";
 import { ThreadLines, useHeard, useThread } from "./ConversationScreen";
 import { AskToGoOn, GoOnAnew } from "./GoingOn";
 import { groupTitle, listed, namesIn, titleNamesAll } from "./group";
@@ -45,6 +46,12 @@ export function GroupScreen({ api, id: asked }: { api: AccountApi; id: string })
   // The field goes with the thread, which is read after the conversation changed.
   const read = thread !== null && one !== undefined;
   useOver(api, read ? (thread.open === null ? overOf(one) : null) : undefined, front, top);
+  const missing = store.missing(id);
+  const asks = store.asksAbout(id).flatMap((account) => {
+    const asked = askedOf(store, id, account, nameOf);
+    return asked === null ? [] : [asked];
+  });
+  const question = useWhoAsked(api, read ? (asks[0] ?? null) : undefined, front, top);
   if (phase !== "ready" || thread === null || one === undefined || group === null) {
     const unknown = phase === "ready" && problem === null && one === undefined;
     return (
@@ -69,9 +76,12 @@ export function GroupScreen({ api, id: asked }: { api: AccountApi; id: string })
   );
   // The hub takes a report from who is in the group alone.
   const out = one.state === "left" || one.state === "ended" || one.state === "gone";
-  const missing = store.missing(id);
-  const say = (id: MessageId) => {
-    announcer.say(id);
+  const told = [...members, ...missing].flatMap((account) => {
+    const back = asks.some((one) => one.account === account) ? null : store.cameBack(account);
+    return back === null ? [] : [{ account, at: back.at }];
+  });
+  const say = (id: MessageId, name = "") => {
+    announcer.say(id, { name });
     refocus(top.current);
   };
   /** The person asked for a new group, and `next` is the one there is now. */
@@ -132,6 +142,9 @@ export function GroupScreen({ api, id: asked }: { api: AccountApi; id: string })
           text={intl.formatMessage({ id: "messages.leftOut" }, { date: dateOf(one.leftOut) })}
         />
       )}
+      {told.map(({ account, at }) => (
+        <CameBackMark key={account} account={account} at={at} people={people} nameOf={nameOf} />
+      ))}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
         {isLive(one) && (
           <PillButton
@@ -171,6 +184,15 @@ export function GroupScreen({ api, id: asked }: { api: AccountApi; id: string })
           onAnswer={(on) => say(on ? "messages.asking.goesOn" : "messages.group.over.left")}
         />
       )}
+      {asks.map((asked, index) => (
+        <AskWhoItIs
+          key={asked.account}
+          store={store}
+          asked={asked}
+          top={index === 0 ? question : null}
+          onYes={() => announcer.say("messages.cameBack.said", { name: nameOf(asked.account) })}
+        />
+      ))}
       <OpeningState store={store} phase={phase} problem={problem} />
     </ActionScreen>
   );

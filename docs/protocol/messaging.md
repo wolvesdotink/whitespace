@@ -459,6 +459,44 @@ Decision: whoever hides the membership says themselves that they are in the thre
 
 What the hub learns: which group carries the thread of which request. It knew both lists of accounts before. What a hostile hub can do: name an account of its own, which every member then sees join, as in any group with a founder on its side. A device takes the mark of a thread only with the welcome by which it first learns of the group, or by its own creation. So a hub cannot turn a group that a device knows into a thread and have its people added by any member. For a group that the device does not know yet, it has the hub's word alone. The same goes for a group that it knows only from a backup: the backup says which groups are threads, but what the welcome says counts.
 
+### 7.10 An account that came back by mail
+
+A person who lost every device can come back by mail with a new root key (identity section 23). Nothing proves that it is the same person (directory section 8.8). A device that knew the account before asks its person, and brings no device of the new root key in until they say yes.
+
+**What a device keeps.** For each account that it asked the directory about for a conversation: the content id of the last root key change that needs no answer, or that there is none. It lies sealed beside the conversations. A recovery after that change in the pinned chain is asked about. A change that the root key before it signed is not, since only its holder can make one.
+
+- The device goes by the place in the chain, not by the times. Whoever makes a recovery writes its time, and could choose one before the last yes.
+- An account that the device never met has nothing to compare with. The device keeps the last change and asks nothing. The app shows the mark of directory section 8.8.
+- An account that is in a conversation of the device, and of which it kept no change, is asked about for every recovery.
+- An answer of the directory without the recovery ends no question. It can be an older one.
+
+**The question is a fact that the device keeps with the account.** Whether it asks MUST NOT follow from the state of a conversation, which changes while the question stands.
+
+- It begins when the device sees a recovery of an account that it knew.
+- It also begins when a backup names the account, also in a conversation that is open here: the person knew it on another device. For this the device keeps a recovery that it took without a question. A backup holds no root keys, so the device cannot tell whether the person said yes elsewhere, and asks.
+- It ends only with a yes that the person gives on this device. Whoever has two devices answers on each.
+
+**Until the yes:**
+
+1. The device MUST NOT add a device of the account, whether to a conversation that exists, a new one or a replacement. It still removes those that the recovery ended.
+2. It MUST NOT send into a direct chat with the account, nor into a group into which a device of the new root key brought it. The same holds for a group into which another own device brought it while the account has a device in there: that own device may never have known the account. Whoever came back can start each of these, and is in there from the first epoch. It still holds after any member adds this device again, and in a group that takes the place of this one. It does not hold while the account has no device in there, since it reads nothing then. What the person writes waits on the device, and it uploads no sealed photo for it.
+3. It MUST NOT add any device to such a conversation while a device of the account is in it, not even one of its own account: that one could know of no question, and would write to them.
+4. It MUST accept a commit of another member that adds such a device, if section 5.3 holds. If it refused the commit, the device would fall out of the group (section 8.9), and the others would go on without it.
+
+**In a group the yes of one member counts for all,** because any member brings a device of an account back (section 7.7). The question says so. The founder has no more to say about it than the others, and nobody learns who said yes: the group shows only that a device came.
+
+**Known limit: an own device that never knew the account has no question to ask,** and shows only the mark. It adds devices of the account as those of anybody else. In a thread it learns from the hub's list that the account belongs there, and can bring it back while another own device still asks. That one then takes it as the yes of a member, although nobody said one.
+
+The hub learns nothing from the question. It sees that a device of the account stays out, as it does while a key package is missing.
+
+Decision: the device asks in each group again only for accounts that are not in it. Rejected alternative: each member's own yes before their messages go to the new device. MLS encrypts for all members, so a member without a yes could write nothing more in the group.
+
+Decision: a device concludes no yes from a commit, not even in a direct chat from one of an own device. Rejected alternative: a commit that brings in a device of the account, where only own devices were left, counts as the yes of another own device. That one may never have known the account, and then it adds each of its devices without a question. Whoever came back could so give the yes themselves. The price: with two devices the person answers twice.
+
+Decision: a device that an own one added asks about everybody in the group who came back. It can ask once too often, where another member already said yes. Rejected alternative: ask only about the founder. A thread has none, and whoever came back can start one with the own device that never knew them.
+
+Decision: a "no" is no answer that anybody gets. The device stays out, and the question can wait for as long as it takes. Rejected alternative: a no that removes the account from the group. One member who is wrong would shut somebody out for good.
+
 ## 8. Delivery
 
 ### 8.1 Handshake and application messages

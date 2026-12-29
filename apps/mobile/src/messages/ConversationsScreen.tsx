@@ -32,7 +32,10 @@ export function ConversationsScreen({ api }: { api: AccountApi }) {
     api.account,
   );
   const { restore } = useSnapshot(store.backup);
-  const chats = useMemo(() => chatsOf(conversations, store.placeOf), [conversations, store]);
+  const chats = useMemo(
+    () => chatsOf(conversations, store.placeOf, store.asksAbout),
+    [conversations, store],
+  );
   // A group stands here before its first message.
   const isEmpty = chats.every(({ at }) => at === null);
   const { announcer } = storesFor(api);
@@ -128,6 +131,9 @@ function ChatPanel({ chat, byline }: { chat: Chat; byline: TimelineByline }) {
         {chat.unread && <Text variant="label">{intl.formatMessage({ id: "messages.new" })}</Text>}
         {chat.asks && (
           <Text variant="label">{intl.formatMessage({ id: "messages.asking.waits" })}</Text>
+        )}
+        {chat.asksWho && (
+          <Text variant="label">{intl.formatMessage({ id: "messages.cameBack.waits" })}</Text>
         )}
       </Panel>
     </Pressable>

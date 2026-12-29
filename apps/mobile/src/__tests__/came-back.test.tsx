@@ -96,7 +96,7 @@ const WITHOUT: Record<string, string> = {
   "compose/VoiceChoice.tsx": "the own posts",
   "highlights/HighlightRow.tsx": "stands on the author's page, which says it in full",
   "messages/ConversationScreen.tsx": "hands the stories to its lines",
-  "messages/lines.tsx": "a conversation asks before it lets a new device in",
+  "messages/lines.tsx": "the page around it says who got a new key",
   "places/PlacesLine.tsx": "where an own post shows",
   "places/PostPlacesScreen.tsx": "where an own post shows",
   "stories/StoriesLink.tsx": "whether there are stories, and nothing of them",

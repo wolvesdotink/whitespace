@@ -2,7 +2,13 @@
 // `Messages` itself does is tested in packages/crypto against the hub.
 
 import { ApiProblem } from "@whitespace/api-client";
-import type { Conversation, Group, GroupResult, MessageLine } from "@whitespace/crypto";
+import type {
+  Conversation,
+  Group,
+  GroupResult,
+  MessageLine,
+  StartResult,
+} from "@whitespace/crypto";
 import { png } from "@whitespace/crypto/test-png";
 import { type Chat, ConversationStore, chatsOf, shownText } from "../messages/store";
 import { manualClock } from "../testing/manualClock";
@@ -78,6 +84,20 @@ it("looks every five seconds while something comes, then every thirty, and never
   expect(pending()).toEqual([5_000]);
   leave[1]?.();
   expect(pending()).toEqual([]);
+});
+
+it("answers no story of somebody about whom the person has to answer first", async () => {
+  const { store, messages } = opened([conversation("1")]);
+  const send = jest.fn(async () => 1);
+  const start = jest.fn(async (): Promise<StartResult> => ({ ok: true, id: "1" }));
+  const cameBack = () => ({ at: 1, asks: true });
+  Object.assign(messages, { send, start, cameBack });
+  await store.look();
+  // It would wait there, and the page of the story would say that it is on its way.
+  expect(await store.answer(ADA, "01", "Nice.")).toEqual({ failed: { kind: "came_back" } });
+  start.mockResolvedValueOnce({ ok: false, error: "came_back" });
+  expect(await store.answer(ADA, "01", "Nice.")).toEqual({ failed: { kind: "came_back" } });
+  expect(send).not.toHaveBeenCalled();
 });
 
 it("joins the conversations with one person by time, each in its own order", async () => {

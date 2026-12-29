@@ -58,6 +58,8 @@ export type Chat = {
   readonly live: boolean;
   /** Whether it waits for the person to say if they go on in it. */
   readonly asks?: true;
+  /** Whether it asks if somebody who came back by mail is still the same person. */
+  readonly asksWho?: true;
 };
 
 /** What the person has to read of a conversation before they say whether they go on in it. */
@@ -195,11 +197,12 @@ function pictureOf(
  * The people and the groups the account has messages with, the newest message
  * first. A group without a message comes before them while it takes one:
  * somebody else may have just brought the account in. `placeOf` says on which
- * page a conversation stands.
+ * page a conversation stands, and `asksAbout` about whom it asks.
  */
 export function chatsOf(
   conversations: readonly Conversation[],
   placeOf: (one: Conversation) => string = (one) => one.with ?? one.id,
+  asksAbout: (id: string) => readonly string[] = () => [],
 ): Chat[] {
   const chats = new Map<string, Chat>();
   for (const one of conversations) {
@@ -216,6 +219,7 @@ export function chatsOf(
       unread: unread || known?.unread === true,
       live: isLive(one) || known?.live === true,
       ...((asks || known?.asks) && { asks: true }),
+      ...((known?.asksWho || asksAbout(one.id).length > 0) && { asksWho: true }),
     });
   }
   const last = ({ at, live, asks }: Chat) => at ?? (live || asks ? Number.MAX_SAFE_INTEGER : 0);
@@ -557,7 +561,10 @@ export class ConversationStore {
   /** Starts a conversation, or says why there is none: `not_reachable` as the hub says it, without a reason. */
   async start(account: string): Promise<Problem | "not_reachable" | null> {
     const started = await this.#start(account);
-    return typeof started === "string" ? null : started.failed;
+    if (typeof started === "string") return null;
+    // The page asks about them now, which says more than a refusal.
+    const { failed } = started;
+    return typeof failed === "object" && failed.kind === "came_back" ? null : failed;
   }
 
   /** The id of the conversation. One that asks comes first, and takes no message before the answer. */
@@ -585,6 +592,7 @@ export class ConversationStore {
       }
       const { error } = started;
       if (error === "not_reachable") return { failed: error };
+      if (error === "came_back") return { failed: { kind: "came_back" } };
       if (error === "already_replaced") return { failed: { kind: "goes_on" } };
       return {
         failed: typeof error === "string" ? { kind: "unexpected" } : problemOf(error, "signed"),
@@ -673,6 +681,30 @@ export class ConversationStore {
       without: one.replaces?.without ?? null,
       ...(group !== null && (isNew || group.founder === null) && { founder: group.founder }),
     };
+  }
+
+  /** What the client core says of somebody who came back by mail, see `Messages.cameBack`. */
+  cameBack(account: string) {
+    return this.#messages?.cameBack(account) ?? null;
+  }
+
+  /** About whom the conversation `id` asks if they are still the same person. */
+  readonly asksAbout = (id: string): readonly string[] => {
+    const known = this.#snapshot.conversations.some((conversation) => conversation.id === id);
+    return known ? (this.#messages?.asksAbout(id) ?? []) : [];
+  };
+
+  /** Whether `account`, about whom the group `id` asks, reads there already what the others write. */
+  isInside(id: string, account: string): boolean {
+    return this.#messages?.isInside(id, account) ?? false;
+  }
+
+  /** The person says that `account` is still the same person, for every conversation. */
+  isThem(account: string) {
+    return this.#group(async (messages) => {
+      await messages.isThem(account);
+      return { ok: true, id: account, waiting: false };
+    });
   }
 
   /** The person goes on in a conversation that waited for that. */
@@ -769,6 +801,7 @@ export class ConversationStore {
     if (conversations.some((one) => one.id === id && one.state === "asking")) {
       return { failed: { kind: "asks" } };
     }
+    if (this.cameBack(account)?.asks) return { failed: { kind: "came_back" } };
     const number = await this.#write((messages) => messages.send(id, text, { story }));
     if (typeof number !== "number") {
       return { failed: number === "over" ? { kind: "unexpected" } : number };
