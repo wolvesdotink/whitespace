@@ -38,12 +38,15 @@ export function DecisionsPage<T extends { readonly id: string }>({
   list,
   words,
   testID,
+  first,
   action,
   children,
 }: {
   list: PagedList<T, unknown>;
   words: DecisionsWords;
   testID: string;
+  /** What cannot wait until the person read the page. */
+  first?: ReactNode;
   /** What the person can do about the whole list, above it. */
   action?: ReactNode;
   /** One panel for each entry. */
@@ -59,6 +62,7 @@ export function DecisionsPage<T extends { readonly id: string }>({
       <Text variant="title" level={1}>
         {intl.formatMessage({ id: words.title })}
       </Text>
+      {first}
       <Text>{intl.formatMessage({ id: words.intro })}</Text>
       {words.note !== undefined && <Text>{intl.formatMessage({ id: words.note })}</Text>}
       {action}

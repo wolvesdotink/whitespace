@@ -435,6 +435,10 @@ export function fakeHub(
           next_cursor: null,
           changed_terms: [],
         });
+      case "GET /identity/accounts/{account}/recovery":
+        return takeover === null
+          ? answer(404, problem(404, "recovery_over").body)
+          : answer(200, takeover);
       // No key of an organisation is shared with a device.
       case "GET /identity/key-shares":
         return answer(200, { shares: [] });
@@ -461,6 +465,7 @@ export function fakeHub(
   const openers = new Map<string, string>();
   let newUntil: number | null = null;
   let pausedUntil: number | null = null;
+  let takeover: { started_at: number; opens_at: number; ends_at: number } | null = null;
 
   return {
     fetch,
@@ -479,6 +484,10 @@ export function fakeHub(
     /** Lists the device that asks as new until `at`. */
     countAsNewUntil(at: number) {
       newUntil = at;
+    },
+    /** Somebody asks by mail for each account here, or nobody does. */
+    askForAccount(request: typeof takeover) {
+      takeover = request;
     },
     /** The device that signs is paused, and signed out for good at `until`; `null` lifts it. */
     pause: (until: number | null) => {

@@ -3929,5 +3929,14 @@
   "stop.over": "No request is running for this link. It was stopped, it ran out, or somebody finished it. If your devices were signed out, somebody has the account. If the mail is new, copy the whole link from it and open that.",
   "stop.mailbox": "If it was not you, change the password of your mailbox now. Whoever can read your mail can ask again.",
   "stop.again": "If you cannot get into your account yourself, ask for it by email in the app after that.",
-  "stop.never": "This page never asks for a code, a password or a passkey."
+  "stop.never": "This page never asks for a code, a password or a passkey.",
+  "wayBack.help": "They could read your mail. If nobody stops it, your devices are signed out and your messages are gone. If it was you, you do not need it any more: you are signed in here.",
+  "wayBack.mine": "It was me",
+  "wayBack.stopping": "Stopping…",
+  "wayBack.lostMailbox": "If you can no longer get into your mailbox yourself, give your account another address or switch the way back off.",
+  "stopped.blockedWayBack": "While it is blocked, it also cannot show or stop a request by email to take over your account. Another device of yours can, or the link in the email.",
+  "stopped.recovered": "Your account got a new key by email on {date, date, long}, and this device was signed out.",
+  "stopped.recoveredHelp": "If it was you, sign out here. If it was not you, somebody who can read your email has your account now. Change the password of your mailbox. Then tell the people you write with in another way, for example by phone.",
+  "stopped.lastMessages": "The messages on this device may be the last copy. If you sign out here, they are deleted for good.",
+  "stopped.confirmMessages": "Sign out and delete the messages on this device for good? Nobody can bring them back."
 }

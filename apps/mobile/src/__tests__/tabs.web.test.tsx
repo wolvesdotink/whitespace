@@ -7,6 +7,7 @@ import { ExpoRoot } from "expo-router";
 import { getMockContext } from "expo-router/build/testing-library/mock-config";
 import { act, type ComponentType, type PropsWithChildren, type ReactNode } from "react";
 import { storedDismissed } from "../devices/devices";
+import { storedTakeover } from "../devices/takeover";
 import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
@@ -261,6 +262,7 @@ describe("the cover while the session loads", () => {
       dismissed: storedDismissed(undefined),
       knownPasskeys: storedKnown(undefined),
       passkeyWish: storedWish(undefined),
+      takeover: storedTakeover(undefined),
       pushChoice: storedPushChoice(undefined),
       payment: storedPayment(undefined),
       hub: {

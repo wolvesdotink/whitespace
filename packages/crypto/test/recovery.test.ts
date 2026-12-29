@@ -4,9 +4,14 @@
 import { pinOrganisation, pinServedRootKey } from "../src/directory.ts";
 import {
   CryptoError,
+  finalizeAccount,
+  fromBase64,
   loadCrypto,
+  loadViewerState,
   MemorySecretStore,
+  prepareReplacement,
   type RootKey,
+  readReplacements,
   servedRecovery,
   signInWithPhrase,
   toBase64Url,
@@ -136,4 +141,45 @@ test("the words that were lost sign nobody in after a way back by mail, and say 
     phrase: f.accountPhrase,
   });
   expect(result).toEqual({ ok: false, step: "recovered", at: f.now });
+});
+
+test("a device from before a way back by mail reads when it was, and never takes the new root key", async () => {
+  const served: Record<string, object> = {
+    "account-lookups": { account: toHex(f.account) },
+    "hub-keys": { certificates: f.hubKeyCertificates.map(toBase64Url) },
+    "root-key": { statement: toBase64Url(f.rootKeyStatement), changes: [] },
+  };
+  const store = new MemorySecretStore();
+  const options = {
+    baseUrl: "http://127.0.0.1",
+    fetch: async (url: string, init: RequestInit) => {
+      const what = /hub-keys|root-key|account-lookups/.exec(url)?.[0];
+      if (what !== undefined) return Response.json(served[what]);
+      // The hub's word that it took the new device: whose key signed the request.
+      const signature = new Headers(init.headers).get("Whitespace-Signature") ?? "";
+      const key_id = toHex(fromBase64(signature).subarray(17, 49));
+      return Response.json({ key_id, recorded_at: f.now }, { status: 201 });
+    },
+    hubRootKey: f.hubRootKey,
+    store,
+    clock: () => f.now,
+    allowCleartextSigning: true,
+  };
+  const signedIn = await signInWithPhrase(crypto, { ...options, phrase: f.accountPhrase });
+  if (!signedIn.ok) throw new Error(signedIn.step);
+  await finalizeAccount(crypto, store, f.hubRootKey, signedIn.record);
+  const none = { ok: true, changes: 0, kept: [], endedAt: null };
+  expect(await readReplacements(crypto, options)).toEqual({ ...none, recoveredAt: null });
+
+  served["root-key"] = afterRecovery();
+  const own = async () =>
+    (await loadViewerState(crypto, store, f.hubRootKey))?.pinnedRootKey(f.account);
+  // Also at the next start: reading it is no yes to it.
+  for (const _ of ["first", "second"]) {
+    expect(await readReplacements(crypto, options)).toEqual({ ...none, recoveredAt: f.now });
+    expect(await own()).toEqual(f.accountRootKey);
+  }
+  expect(await prepareReplacement(crypto, options)).toMatchObject({
+    ...{ ok: false, step: "unverified", code: "root_key_recovered" },
+  });
 });

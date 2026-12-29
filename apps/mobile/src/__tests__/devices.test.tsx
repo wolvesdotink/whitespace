@@ -191,7 +191,7 @@ it("someone else's device is blocked with the words, and the app says so until n
   await fireEvent.press(screen.getByRole("link", { name: en["replace.title"] }));
   expect(screen).toHavePathname("/new-recovery-words");
   await next.unmount();
-  memory.world.replacements = { kept: [AT + DAY], endedAt: null };
+  memory.world.replacements = { kept: [AT + DAY], endedAt: null, recoveredAt: null };
   await renderScreens(memory.api, routes);
   expect(await screen.findByText(/^Your account got a new key on/)).toBeOnTheScreen();
   expect(screen.queryByTestId("someone-else")).toBeNull();
@@ -310,7 +310,7 @@ it.each([
 it("keeps a notice that the person answers before the replacements are read", async () => {
   const recent = { ...own, newUntil: AT + 14 * DAY };
   const memory = memoryApi({ devices: [recent, device("a", AT + 1)] });
-  memory.world.replacements = { kept: [AT - DAY], endedAt: null };
+  memory.world.replacements = { kept: [AT - DAY], endedAt: null, recoveredAt: null };
   memory.queue("readReplacements", refused({ kind: "unreachable" }));
   const page = () => <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />;
   await renderScreens(memory.api, { index: page, "new-recovery-words": () => null });
@@ -325,7 +325,7 @@ it("keeps a notice that the person answers before the replacements are read", as
 });
 
 it("says that the words were replaced to a device they signed out", async () => {
-  const replacements = { kept: [], endedAt: AT + DAY };
+  const replacements = { kept: [], endedAt: AT + DAY, recoveredAt: null };
   const memory = memoryApi({ devices: [own], replacements });
   memory.queue("readDevices", refused({ kind: "device_not_accepted" }));
   const index = () => <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />;

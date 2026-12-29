@@ -10,6 +10,7 @@ import { act, fireEvent, renderRouter, screen } from "expo-router/testing-librar
 import type { PropsWithChildren } from "react";
 import { COSTS_PATH } from "../costs/routes";
 import { storedDismissed } from "../devices/devices";
+import { storedTakeover } from "../devices/takeover";
 import { storedFeedSeen } from "../feed/rules";
 import { FREE_SOFTWARE_PATH, legalHref, TRANSPARENCY_PATH } from "../legal/routes";
 import { storedPayment } from "../money/api";
@@ -57,6 +58,7 @@ const loading: SessionEnvironment = {
   dismissed: storedDismissed(undefined),
   knownPasskeys: storedKnown(undefined),
   passkeyWish: storedWish(undefined),
+  takeover: storedTakeover(undefined),
   pushChoice: storedPushChoice(undefined),
   payment: storedPayment(undefined),
   hub: {

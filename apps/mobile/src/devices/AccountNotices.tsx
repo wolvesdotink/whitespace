@@ -1,8 +1,8 @@
 import { Panel, PillButton, SurfaceProvider, Text, useTheme } from "@whitespace/ui";
 import { usePathname, useRouter } from "expo-router";
-import { type ReactNode, useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useIntl } from "react-intl";
-import { AppState, View } from "react-native";
+import { AppState, ScrollView, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { legalHref } from "../legal/routes";
 import { VOICES_OFFERED } from "../members/offered";
@@ -15,30 +15,41 @@ import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import type { KeptWords } from "../state/keptWords";
 import { dateOf } from "../statements/sentences";
+import { STOP_PATH } from "../stop/token";
 import { type AccountNotice, DEVICES_PATH, noticesOf, someoneElse } from "./devices";
+import { NoticePanel } from "./NoticePanel";
 import { ReplacementOutcome } from "./ReplacementOutcome";
 import { REPLACE_PATH } from "./replacement";
 import type { Stopped } from "./StoppedDevice";
+import { TakeoverNotice } from "./TakeoverNotice";
+import { takeoverId } from "./takeover";
 
 /** Section 6.5 of the identity protocol asks for a look once a day in an app that stays open. */
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Above every screen: what happened to the account's keys and passkeys, until
- * the person dismisses it, that the terms changed, until the person dismisses that
+ * Above every screen: that somebody asked by mail to take over the account, for
+ * as long as the hub says so, what happened to its keys and passkeys, until the
+ * person dismisses it, that the terms changed, until the person dismisses that
  * version, what the end of the app cut off, and otherwise the offer of a push.
  * It sends a waiting replacement of the words again, reads the devices, the
- * passkeys and the replacements, fetches what the device needs to post as an organisation, and
- * checks the push, when the app starts, when it comes to the front, once a day
- * and when the worker says so.
+ * passkeys, the replacements and a way back by mail, fetches what the device
+ * needs to post as an organisation, and checks the push, when the app starts,
+ * when it comes to the front, once a day and when the worker says so.
  * `onStopped` hears whether the hub still takes this device's requests.
  */
 export function AccountNotices({
   api,
+  only,
   onShown,
   onStopped,
 }: {
   api: AccountApi;
+  /**
+   * `takeover`: the app still asks the person to keep the key to the account, so
+   * everything waits but what would take the account away meanwhile.
+   */
+  only?: "takeover";
   /** Hears whether one shows, which then keeps clear of the top edge for the screens below. */
   onShown: (shown: boolean) => void;
   onStopped: (stopped: Stopped | null) => void;
@@ -47,7 +58,16 @@ export function AccountNotices({
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
-  const { devices, passkeys, push, replacement, kept, newNotifications } = storesFor(api);
+  const { height } = useWindowDimensions();
+  const {
+    devices,
+    passkeys,
+    push,
+    replacement,
+    takeover: takeoverStore,
+    kept,
+    newNotifications,
+  } = storesFor(api);
   const cutOff = useSnapshot(kept).length > 0;
   const { meta, first } = useSnapshot(devices);
   const { said, seen: replacements } = useSnapshot(replacement);
@@ -63,6 +83,17 @@ export function AccountNotices({
   const untold = said === null ? replacements : null;
   const notices = noticesOf(all ?? [], untold, dismissed);
   const someone = replacements === null ? null : someoneElse(replacements);
+
+  const { running, stopped: wasStopped } = useSnapshot(takeoverStore);
+  const takeover = running !== null && !dismissed.includes(takeoverId(running)) ? running : null;
+  // The list of devices says it too, also after "It was me".
+  const tellsTakeover = (takeover !== null || wasStopped) && pathname !== DEVICES_PATH;
+
+  // The page of the link in the mail stops one too, and knows nothing of this account.
+  const isAtLink = pathname === STOP_PATH;
+  useEffect(() => {
+    return isAtLink ? () => void takeoverStore.look() : undefined;
+  }, [isAtLink, takeoverStore]);
 
   const own = all?.find((device) => device.own);
   const listed = useSnapshot(passkeys);
@@ -91,7 +122,7 @@ export function AccountNotices({
     setKnownHere(now);
   };
   // What there is at the first look is no news.
-  const learns = isRead && (known === null || (chosen && hasChanged(since)));
+  const learns = only === undefined && isRead && (known === null || (chosen && hasChanged(since)));
   // biome-ignore lint/correctness/useExhaustiveDependencies: once for each list, also if the storage keeps nothing.
   useEffect(() => {
     if (learns) know(knownOf(listed.items));
@@ -110,23 +141,34 @@ export function AccountNotices({
   if (refused !== ended && (refused || first.kind === "ready")) setEnded(refused);
   const loading = first.kind === "loading";
   const replaced = replacements !== null && replacements.endedAt !== null;
+  const recoveredAt = replacements?.recoveredAt ?? null;
   useEffect(() => {
+    // The directory's answer verified, so it needs no list of the devices.
+    if (recoveredAt !== null) {
+      kept.block(true);
+      onStopped({ kind: "recovered", at: recoveredAt });
+      return;
+    }
     // What it was last holds until the next answer.
     if (loading) return;
     kept.block(ended || pausedUntil !== null);
     if (ended) onStopped({ kind: "ended", replaced });
     else onStopped(pausedUntil === null ? null : { kind: "paused", until: pausedUntil, replaces });
-  }, [kept, onStopped, loading, pausedUntil, ended, replaced, replaces]);
+  }, [kept, onStopped, loading, pausedUntil, ended, replaced, recoveredAt, replaces]);
   useEffect(() => () => onStopped(null), [onStopped]);
 
   useEffect(() => {
     const look = () => {
       void devices.refresh();
-      void passkeys.refresh();
       void replacement.look();
+      void takeoverStore.look();
+      if (only !== undefined) return;
+      void passkeys.refresh();
       if (VOICES_OFFERED) void api.voice.receiveAll();
     };
-    const check = () => void push.check(texts);
+    const check = () => {
+      if (only === undefined) void push.check(texts);
+    };
     look();
     check();
     const front = AppState.addEventListener("change", (state) => {
@@ -155,7 +197,18 @@ export function AccountNotices({
       clearInterval(daily);
       stop();
     };
-  }, [api, devices, passkeys, newNotifications, push, replacement, router, texts]);
+  }, [
+    api,
+    only,
+    devices,
+    passkeys,
+    newNotifications,
+    push,
+    replacement,
+    takeoverStore,
+    router,
+    texts,
+  ]);
   // The list of devices says the same, with the way to block one.
   const reminder =
     someone !== null &&
@@ -164,10 +217,9 @@ export function AccountNotices({
     newUntil !== undefined &&
     pathname !== DEVICES_PATH;
   const isAboutOwn = isOffered || isReady;
-  const stopped = ended || pausedUntil !== null;
-  const shown =
-    !stopped &&
-    pathname !== REPLACE_PATH &&
+  const stopped = ended || pausedUntil !== null || recoveredAt !== null;
+  const hasOthers =
+    only === undefined &&
     (said !== null ||
       notices.length > 0 ||
       hasNews ||
@@ -177,6 +229,7 @@ export function AccountNotices({
       reminder ||
       cutOff ||
       offered);
+  const shown = !stopped && pathname !== REPLACE_PATH && (tellsTakeover || hasOthers);
   // Before paint, or the screen below would jump.
   useLayoutEffect(() => {
     onShown(shown);
@@ -200,83 +253,98 @@ export function AccountNotices({
           paddingHorizontal: theme.layout.gutter,
         }}
       >
-        <View
-          style={{ width: "100%", maxWidth: theme.layout.maxContentWidth, alignSelf: "center" }}
+        <ScrollView
+          // The screen below keeps some room, and a button that does not fit can be reached.
+          style={{ flexGrow: 0, maxHeight: (height * 2) / 3 }}
+          contentContainerStyle={{
+            ...{ width: "100%", maxWidth: theme.layout.maxContentWidth, alignSelf: "center" },
+          }}
         >
-          {said !== null && (
-            <Panel testID="replacement-outcome">
-              <ReplacementOutcome
-                api={api}
-                said={said}
-                store={replacement}
-                start={() => router.navigate(REPLACE_PATH)}
-              />
-            </Panel>
-          )}
-          {reminder && <Reminder newUntil={newUntil} />}
-          {notices.map((notice) => (
-            <Notice
-              key={notice.kind}
-              notice={notice}
-              dismiss={() => dismiss(notice.ids)}
-              wasSomeoneElse={() => {
-                // Which words they have is not read yet, so the notice stays.
-                if (someone !== null) dismiss([...notice.ids, someone]);
-                // It is one page, whether this device can make the new key already or not yet.
-                const without = notice.kind === "signed_in" ? notice.ids.join() : "";
-                router.navigate(
-                  without === "" ? REPLACE_PATH : `${REPLACE_PATH}?without=${without}`,
-                );
-              }}
+          {tellsTakeover && (
+            <TakeoverNotice
+              api={api}
+              isMine={takeover && (() => dismiss([takeoverId(takeover)]))}
             />
-          ))}
-          {(["came", "went"] as const).map(
-            (how) =>
-              news[how].length > 0 && (
-                <PasskeyNotice
-                  key={how}
-                  how={how}
-                  passkeys={news[how]}
-                  dismiss={() => know(told(how))}
+          )}
+          {hasOthers && (
+            <>
+              {said !== null && (
+                <Panel testID="replacement-outcome">
+                  <ReplacementOutcome
+                    api={api}
+                    said={said}
+                    store={replacement}
+                    start={() => router.navigate(REPLACE_PATH)}
+                  />
+                </Panel>
+              )}
+              {reminder && <Reminder newUntil={newUntil} />}
+              {notices.map((notice) => (
+                <Notice
+                  key={notice.kind}
+                  notice={notice}
+                  dismiss={() => dismiss(notice.ids)}
                   wasSomeoneElse={() => {
-                    // As above: without the reminder the notice stays.
-                    if (someone !== null) {
-                      know(told(how));
-                      dismiss([someone]);
-                    }
-                    router.navigate(REPLACE_PATH);
+                    // Which words they have is not read yet, so the notice stays.
+                    if (someone !== null) dismiss([...notice.ids, someone]);
+                    // It is one page, whether this device can make the new key already or not yet.
+                    const without = notice.kind === "signed_in" ? notice.ids.join() : "";
+                    router.navigate(
+                      without === "" ? REPLACE_PATH : `${REPLACE_PATH}?without=${without}`,
+                    );
                   }}
                 />
-              ),
+              ))}
+              {(["came", "went"] as const).map(
+                (how) =>
+                  news[how].length > 0 && (
+                    <PasskeyNotice
+                      key={how}
+                      how={how}
+                      passkeys={news[how]}
+                      dismiss={() => know(told(how))}
+                      wasSomeoneElse={() => {
+                        // As above: without the reminder the notice stays.
+                        if (someone !== null) {
+                          know(told(how));
+                          dismiss([someone]);
+                        }
+                        router.navigate(REPLACE_PATH);
+                      }}
+                    />
+                  ),
+              )}
+              {wanting.map((request) => (
+                <WantsNotice
+                  key={wantsId(request)}
+                  signedInAt={request.signedInAt}
+                  dismiss={() => dismiss([wantsId(request)])}
+                />
+              ))}
+              {isAboutOwn && (
+                <OwnPasskeyNotice
+                  how={isReady ? "ready" : "offer"}
+                  dismiss={isReady ? null : wish.end}
+                />
+              )}
+              {terms.length > 0 && <TermsNotice dismiss={() => dismiss(terms)} />}
+              <CutOffNotices kept={kept} />
+              {said === null &&
+                !tellsTakeover &&
+                notices.length === 0 &&
+                !hasNews &&
+                !isAboutOwn &&
+                wanting.length === 0 &&
+                terms.length === 0 &&
+                !reminder &&
+                !cutOff && (
+                  <Panel testID="push-offer">
+                    <PushControl push={push} offer />
+                  </Panel>
+                )}
+            </>
           )}
-          {wanting.map((request) => (
-            <WantsNotice
-              key={wantsId(request)}
-              signedInAt={request.signedInAt}
-              dismiss={() => dismiss([wantsId(request)])}
-            />
-          ))}
-          {isAboutOwn && (
-            <OwnPasskeyNotice
-              how={isReady ? "ready" : "offer"}
-              dismiss={isReady ? null : wish.end}
-            />
-          )}
-          {terms.length > 0 && <TermsNotice dismiss={() => dismiss(terms)} />}
-          <CutOffNotices kept={kept} />
-          {said === null &&
-            notices.length === 0 &&
-            !hasNews &&
-            !isAboutOwn &&
-            wanting.length === 0 &&
-            terms.length === 0 &&
-            !reminder &&
-            !cutOff && (
-              <Panel testID="push-offer">
-                <PushControl push={push} offer />
-              </Panel>
-            )}
-        </View>
+        </ScrollView>
       </View>
     </SurfaceProvider>
   );
@@ -395,44 +463,6 @@ function Notice({
         />
       )}
     </NoticePanel>
-  );
-}
-
-/** A sentence, and the buttons that answer it. */
-function NoticePanel({
-  sentence,
-  help,
-  children,
-}: {
-  sentence: string;
-  help?: string;
-  children: ReactNode;
-}) {
-  const theme = useTheme();
-  return (
-    <Panel testID="account-notice" padding="lg">
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          alignItems: "center",
-          gap: theme.space.sm,
-        }}
-      >
-        <View
-          // The buttons stand beside the sentence where it keeps a readable width.
-          style={{ flexGrow: 1, flexShrink: 1, flexBasis: 200, gap: theme.space.sm }}
-        >
-          <Text role="alert">{sentence}</Text>
-          {help !== undefined && <Text>{help}</Text>}
-        </View>
-        <View
-          style={{ flexDirection: "row", flexShrink: 1, flexWrap: "wrap", gap: theme.space.sm }}
-        >
-          {children}
-        </View>
-      </View>
-    </Panel>
   );
 }
 

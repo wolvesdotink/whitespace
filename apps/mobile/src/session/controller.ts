@@ -87,6 +87,7 @@ import { problemOfApproved, problemOfMediaStory, problemOfRetry } from "../compo
 import { type Device, type DeviceList, deviceOf, type Replacements } from "../devices/devices";
 import { type DeviceEntries, type PublishedKind, readPublished } from "../devices/published";
 import { answerOf, type ReplacementApi } from "../devices/replacement";
+import type { Takeover } from "../devices/takeover";
 import {
   type DecodedImage,
   type ImageDecoder,
@@ -1264,6 +1265,8 @@ export interface AccountApi extends BlocksApi {
    * What the replacements of the recovery phrase say of this device,
    * verified. `kept`: when each one was signed that left it signed in.
    * `endedAt`: when the one was signed that signed it out, or `null`.
+   * `recoveredAt`: when somebody came back into the account by mail, whose
+   * key this device never takes, or `null`.
    */
   readReplacements(): Promise<Outcome<Replacements>>;
   /** Replaces the recovery phrase. `ReplacementStore` alone calls all but `check` and `fresh`. */
@@ -1313,6 +1316,12 @@ export interface AccountApi extends BlocksApi {
   knownPasskeys(): AccountValue<readonly KnownPasskey[]>;
   /** Whether this device waits for a passkey of its own (`passkeys/wish.ts`). */
   passkeyWish(): AccountValue<PasskeyWish>;
+  /** The way back by mail into this account that ran when this device asked last (`devices/takeover.ts`). */
+  takeoverStorage(): AccountValue<Takeover>;
+  /** Asks the hub whether one runs. */
+  readTakeover(): Promise<Outcome<Takeover | null>>;
+  /** Stops it. It asks for no key to the account: whoever is robbed may have none at hand. */
+  stopTakeover(): Promise<Outcome<null>>;
   /** What the hub can wake, and whether it wakes this device. */
   readPush(): Promise<Outcome<components["schemas"]["PushSettings"]>>;
   /** Registers a browser's `endpoint` for this device. `false`: the hub takes none of that service. */
@@ -1674,6 +1683,7 @@ export class SessionController {
     this.#ready?.dismissed.clear(account);
     this.#ready?.knownPasskeys.clear(account);
     this.#ready?.passkeyWish.clear(account);
+    this.#ready?.takeover.clear(account);
     this.#ready?.pushChoice.clear(account);
     this.#ready?.kept?.clear(account);
     this.#ready?.removeRecordings?.().catch(() => {});
@@ -4712,7 +4722,7 @@ export class SessionController {
             viewer.dispose();
           }
         }
-        return { ok: true, value: { kept: read.kept, endedAt: read.endedAt } };
+        return { ok: true, value: read };
       },
       replacement: {
         prepare: () =>
@@ -4920,6 +4930,25 @@ export class SessionController {
       dismissedStorage: () => whileLive(env.dismissed.of(account)),
       knownPasskeys: () => whileLive(env.knownPasskeys.of(account)),
       passkeyWish: () => whileLive(env.passkeyWish.of(account)),
+      takeoverStorage: () => whileLive(env.takeover.of(account)),
+      readTakeover: async () => {
+        const answer = await hub.get("/identity/accounts/{account}/recovery", {
+          path: { account },
+        });
+        if (answer.ok) return { ok: true, value: answer.data };
+        // Any other answer without one, such as an old hub's, says nothing.
+        const { error } = answer;
+        if (error.kind === "problem" && error.is("recovery_over")) return { ok: true, value: null };
+        return { ok: false, problem: problemOf(error, "signed") };
+      },
+      stopTakeover: async () => {
+        const answer = await hub.delete("/identity/accounts/{account}/recovery", {
+          path: { account },
+        });
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
       readPush: async () => {
         const answer = await hub.get("/notifications/push");
         return answer.ok

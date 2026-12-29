@@ -16,6 +16,7 @@ import { Image } from "expo-image";
 import { getLocales } from "expo-localization";
 import { Platform } from "react-native";
 import { storedDismissed } from "../devices/devices";
+import { storedTakeover } from "../devices/takeover";
 import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
@@ -116,6 +117,7 @@ export function defaultEnvironment(): SessionEnvironment {
     dismissed: storedDismissed(values),
     knownPasskeys: storedKnown(values),
     passkeyWish: storedWish(values),
+    takeover: storedTakeover(values),
     pushChoice: storedPushChoice(values),
     payment: storedPayment(values),
     kept: storedWords(values),
