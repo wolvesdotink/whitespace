@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 // Opens the native library, so it comes first of what is not Node's.
 import "@ubjs/react-native";
-import { CleanCopy } from "../src/generated/native/index";
+import { CleanCopy, type CopyState } from "../src/generated/native/index";
 import { loadCrypto } from "../src/index.ts";
 import { copySound, copyVideo, removeLeftovers } from "../src/phoneCopy.ts";
 
@@ -54,7 +54,7 @@ test("a file that has no copy says why, in the words of the web, and an unwanted
   await heard.copy.release();
 
   // It would be done before the first look.
-  jest.spyOn(CleanCopy.prototype, "state").mockReturnValue({ share: 0.2 });
+  const looks = jest.spyOn(CleanCopy.prototype, "state").mockReturnValue({ share: 0.2 });
   const stop = new AbortController();
   const options = { signal: stop.signal, onProgress: () => stop.abort() };
   expect(await copySound(sound, options)).toEqual({ kind: "aborted" });
@@ -62,9 +62,18 @@ test("a file that has no copy says why, in the words of the web, and an unwanted
     throw new Error("the screen is gone");
   };
   await expect(copySound(sound, { onProgress })).rejects.toThrow("the screen is gone");
-  let left = 1000;
-  while (readdirSync(folder).length > 0) {
-    if (left-- === 0) throw new Error("the copy stays");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+
+  // An empty folder does not say that both are over: the thread of a stopped
+  // copy may still be about to make its file. It deletes that before it ends.
+  const stopped = new Set(looks.mock.contexts);
+  expect(stopped.size).toBe(2);
+  looks.mockRestore();
+  const works = ({ sound, refused }: CopyState) => sound === undefined && refused === undefined;
+  for (const copy of stopped) {
+    while (works(copy.state())) {
+      // check-allow(test-clock): it asks until the thread is done, and jest ends a test whose thread never is.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
   }
+  expect(readdirSync(folder)).toEqual([]);
 });
