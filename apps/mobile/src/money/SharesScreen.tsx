@@ -17,6 +17,7 @@ import type { ProjectSplit } from "./api";
 import { DividedPart, partOf } from "./Divided";
 import { FundForms, FundPart } from "./Fund";
 import { GoalPanel } from "./GoalPanel";
+import { NewDevice, useNewUntil } from "./NewDevice";
 import { organisationMoneyHref, RECEIVE_PATH } from "./routes";
 import { SupportersPanel } from "./Supporters";
 import { useRead } from "./useRead";
@@ -101,6 +102,7 @@ export function SharesScreen({
   const { money } = acting;
   const [raising] = useState(() => money.raisingOf(project));
   const { announcer } = storesFor(api);
+  const newUntil = useNewUntil(api);
   const [answer, again] = useRead(
     useCallback(() => readShares(api, acting, project), [api, acting, project]),
     false,
@@ -193,6 +195,7 @@ export function SharesScreen({
           isOwner={isOwner}
           accepted={own.accepted}
           asking={asking}
+          newUntil={newUntil}
           receive={
             failed?.problem.kind === "payment" && failed.problem.code === "receive_first"
               ? organisation === undefined
@@ -208,7 +211,15 @@ export function SharesScreen({
         </OwnShare>
       )}
       {!own && failed?.of === "accept" && <Panel>{notice("accept")}</Panel>}
-      {isOwner && (
+      {isOwner && newUntil !== null && (
+        <Panel gap="lg" testID="shares-wait">
+          <Text variant="title" level={2}>
+            {intl.formatMessage({ id: "money.shares.set" })}
+          </Text>
+          <NewDevice until={newUntil} />
+        </Panel>
+      )}
+      {isOwner && newUntil === null && (
         <SharesForm
           {...{ split, members, names, asking }}
           onSave={(wish) => void change("save", money.declareSplit(project, wish))}
@@ -259,6 +270,7 @@ function OwnShare({
   isOwner,
   accepted,
   asking,
+  newUntil,
   receive,
   onAccept,
   children,
@@ -268,6 +280,7 @@ function OwnShare({
   isOwner: boolean;
   accepted: boolean;
   asking: boolean;
+  newUntil: number | null;
   /** Where they set up receiving money, if they have to do that first. */
   receive: Href | null;
   onAccept: () => void;
@@ -296,14 +309,17 @@ function OwnShare({
           {...linkTo(receive)}
         />
       )}
-      {!accepted && (
-        <PillButton
-          variant="primary"
-          label={intl.formatMessage({ id: "money.shares.accept" })}
-          disabled={asking}
-          onPress={onAccept}
-        />
-      )}
+      {!accepted &&
+        (newUntil !== null ? (
+          <NewDevice until={newUntil} />
+        ) : (
+          <PillButton
+            variant="primary"
+            label={intl.formatMessage({ id: "money.shares.accept" })}
+            disabled={asking}
+            onPress={onAccept}
+          />
+        ))}
     </Panel>
   );
 }

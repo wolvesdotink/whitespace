@@ -104,6 +104,30 @@ it("hands the project over: the member is the owner, the person an admin who may
   expect(hub.memory.count(`POST /projects/${ID}/leave`)).toBe(1);
 });
 
+it("says from which day a new device can remove a member, only of one with a share of the money", async () => {
+  const hub = hubWith("owner");
+  const newUntil = Date.UTC(2027, 0, 15, 12) / 1000;
+  const own = { id: "own", own: true, signedInAt: 0, newUntil, pausedUntil: null, endedAt: null };
+  hub.memory.world.devices.push(own);
+  await storesFor(hub.memory.api).devices.load();
+  await openProject(hub);
+  await press(menuOf("Mira"));
+  for (const accepted of [true, false]) {
+    const split = {
+      ...{ fund: 1, of: 2, hidden: false, held: false, purpose_missing: false },
+      fund_record: { purpose: "", entries: [] },
+      shares: [{ member: MIRA, share: 1, accepted }],
+    };
+    hub.memory.queue("readSplit", { ok: true, value: split });
+    await press(en["organisation.remove"]);
+    const question = await screen.findByTestId("confirm-question");
+    const says = /accepted a share.* only from January 1[56], 2027/;
+    if (accepted) expect(question).toHaveTextContent(says);
+    else expect(question).not.toHaveTextContent(says);
+    await confirm(en["common.cancel"]);
+  }
+});
+
 it("shows who the owner is after the answer to a hand-over was lost", async () => {
   const hub = hubWith("owner");
   hub.memory.queue("projects.setMemberRole", LOST);

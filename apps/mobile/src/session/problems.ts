@@ -249,8 +249,8 @@ const NODE_MESSAGES = {
   device_too_new: "computer.error.deviceTooNew",
 } as const satisfies Partial<Record<MediaProblemCode | "device_too_new", MessageId>>;
 
-/** What other modules refuse to who asks for the money of an organisation. */
-type OrganisationMoney = "device_too_new" | "organisation_not_found";
+/** What other modules refuse to who asks for money. */
+type AskedForMoney = "device_too_new" | "organisation_not_found";
 type OwnRefusal =
   | "page_not_public"
   | "receive_first"
@@ -294,9 +294,7 @@ const PAYMENT_MESSAGES = {
   not_kept: "money.give.notKept",
   goal_changed: "money.error.goalChanged",
   part_closed: "money.error.partClosed",
-} as const satisfies Partial<
-  Record<PaymentProblemCode | OrganisationMoney | OwnRefusal, MessageId>
->;
+} as const satisfies Partial<Record<PaymentProblemCode | AskedForMoney | OwnRefusal, MessageId>>;
 
 /** The refusals of the collaborations module that a person can meet. */
 const COLLABORATION_MESSAGES = {

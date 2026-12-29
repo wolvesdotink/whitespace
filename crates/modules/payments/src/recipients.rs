@@ -24,9 +24,10 @@ pub(crate) async fn reading(
     Ok(reading_account(state, signed, ActingRole::Owner).await?)
 }
 
-/// Begins a transaction that sets up how money reaches this account. The
-/// caller owns the organisation until its end, and signed on a device that is
-/// not new: whoever sets up can name the bank.
+/// Begins a transaction that decides where money goes: how it reaches this
+/// account, or who gets that of a project. The caller signed on a device that is
+/// not new, or a thief names their own bank, and owns the organisation until
+/// the end of the transaction.
 pub(crate) async fn begin(
     state: &AppState,
     signed: &SignedRequest,
@@ -46,11 +47,10 @@ pub(crate) async fn begin_on(
     let account = acting_account_on(state, &mut tx, signed, ActingRole::Owner, others).await?;
     if account == caller.account() {
         lock_caller(&mut tx, standing(state)?, &account).await?;
-    } else {
-        let missing = Failure::Internal("the app has no accounts of organisations");
-        let accounts = state.organisation_accounts().ok_or(missing)?;
-        accounts.refuse_new_device(&mut tx, caller.key_id()).await?;
     }
+    let missing = Failure::Internal("the app does not know which device is new");
+    let accounts = state.organisation_accounts().ok_or(missing)?;
+    accounts.refuse_new_device(&mut tx, caller.key_id()).await?;
     Ok((tx, account))
 }
 

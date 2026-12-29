@@ -6872,6 +6872,44 @@ async fn the_owners_of_an_organisation_divide_the_money_of_its_project(pool: PgP
     assert_eq!(closed["can_receive"], false, "not open for organisations");
 }
 
+/// [`Till::film`] sets up, divides and accepts on the devices that created the
+/// accounts, which are never new.
+#[sqlx::test(migrations = false)]
+async fn a_new_device_of_a_person_does_not_decide_where_money_goes(pool: PgPool) {
+    let (till, [member, _], project) = Till::film(pool).await;
+    let (setup, owner) = (&till.site.setup, &till.site.owner);
+    let owners = setup.second_device(owner).await;
+    let members = setup.second_device(&member).await;
+    let split = format!("/payments/projects/{project}/split");
+    let accept = format!("{split}/acceptance");
+    let share = json!({"share": 30, "of": 100});
+    let all = json!({"fund": 0, "shares": [{"member": id(owner), "share": 1}], "hidden": false});
+    let link = "/payments/onboarding/link";
+    let replies = [
+        till.set_up(&owners, ONBOARDING, false).await,
+        setup.call(&owners, "POST", link).await,
+        tell(setup, &members, "POST", &accept, &share).await,
+        tell(setup, &owners, "PUT", &split, &all).await,
+    ];
+    let codes = replies.map(|reply| reply.json()["code"].clone());
+    assert_eq!(codes, ["device_too_new"; 4].map(Value::from));
+}
+
+/// The share of whoever is removed goes to the fund, which is the owner's.
+#[sqlx::test(migrations = false)]
+async fn a_new_device_removes_only_a_member_who_accepted_no_share(pool: PgPool) {
+    let (till, [accepted, offered], project) = Till::film(pool).await;
+    let (setup, owner) = (&till.site.setup, &till.site.owner);
+    let new = setup.second_device(owner).await;
+    let remove = async |by, member| {
+        let path = format!("/projects/{project}/members/{}", id(member));
+        setup.call(by, "DELETE", &path).await
+    };
+    refused(&remove(&new, &accepted).await, 403, "device_too_new");
+    worked(&remove(&new, &offered).await);
+    worked(&remove(owner, &accepted).await);
+}
+
 /// Whom an organisation names for a project acts for it there, but not for its
 /// money, of which nothing is theirs.
 #[sqlx::test(migrations = false)]

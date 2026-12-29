@@ -110,7 +110,7 @@ A moderator's decision can remove the page of a public project. Until every such
 
 A hub publishes projects once its operator sets `WS_OPEN_PROJECTS=on`: without it, and so without `ws_core::ProjectsOpen` in the state, the `PUT` refuses everybody with 403 `projects_closed`.
 
-A device that signed in less than 14 days ago announces nothing, archives no project and hands none over, and the owner leaves an archived one from no such device: 403 `device_too_new`, from the identity module. It can call off.
+A device that signed in less than 14 days ago announces nothing, archives no project and hands none over, and the owner leaves an archived one from no such device: 403 `device_too_new`, from the identity module. It can call off. It removes nobody who accepted a share of the project's money, because that share then goes to the fund, which is the owner's. The payments module says who did (`ws_core::OfferedShares`). Everybody else it can remove, so that a troublemaker is out at once.
 
 ## The fund
 

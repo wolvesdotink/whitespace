@@ -8,6 +8,7 @@ import { type FocusTarget, focus } from "../components/focus";
 import { PagedEntries } from "../components/PagedEntries";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
+import { useNewUntil } from "../money/NewDevice";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { PageHeader } from "../page/PageHeader";
 import { PicturePart } from "../page/PicturePart";
@@ -19,6 +20,7 @@ import { type PageKind, pageRefusal } from "../session/problems";
 import { bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { type ListSnapshot, type Page, PagedList } from "../state/pagedList";
 import { pictureOf } from "../state/pictures";
+import { dateOf } from "../statements/sentences";
 import { type AskedAction, AskedActions } from "./AskedActions";
 import type { Entry, EntryLists, Membership, PagesApi, Pictured, Words } from "./api";
 import { InvitationsPart, type Named } from "./InvitationsPart";
@@ -95,6 +97,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   pictured,
   part,
   givesUp,
+  getsMoney,
   actions,
 }: {
   api: AccountApi;
@@ -128,12 +131,15 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   part?: (page: P, change: Change, edit: (edit: (current: P) => P) => void) => ReactNode;
   /** One more sentence, which takes the name as `from`, for the question before the person lowers their own role to `role`, or null. */
   givesUp?: (role: R) => Promise<MessageId | null>;
+  /** Whether a member accepted a share of the page's money, which no new device takes from them. */
+  getsMoney?: (account: string) => Promise<boolean>;
   actions: (page: P, tools: Tools<E, P>) => readonly AskedAction[];
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   const back = useLeave(LIST_PATHS[kind]);
   const { announcer } = storesFor(api);
+  const newUntil = useNewUntil(api);
   // The member that the person is here, or acts for.
   const own = acting?.account ?? api.account;
   // A list of one: `PagedList` drops an answer that a newer read overtook,
@@ -364,6 +370,11 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
                 change={change}
                 setRole={(role) => setRole(member, role)}
                 remove={() => remove(member)}
+                held={
+                  getsMoney === undefined || newUntil === null
+                    ? undefined
+                    : { until: dateOf(newUntil), getsMoney: () => getsMoney(member.account) }
+                }
                 givesUp={givesUp}
               />
             );

@@ -41,6 +41,7 @@ export function MemberPanel<R extends string>({
   change: { busy, failed },
   setRole,
   remove,
+  held,
   givesUp,
 }: {
   byline: TimelineByline;
@@ -62,6 +63,8 @@ export function MemberPanel<R extends string>({
   /** Both answer whether it went through. */
   setRole: (role: R) => Promise<boolean>;
   remove: () => Promise<boolean>;
+  /** From when a new device can remove a member with a share of the money, and whether this one has it. */
+  held?: { readonly until: Date; readonly getsMoney: () => Promise<boolean> } | undefined;
   /** See `MemberScreen`. */
   givesUp?: ((role: R) => Promise<MessageId | null>) | undefined;
 }) {
@@ -86,6 +89,7 @@ export function MemberPanel<R extends string>({
   const values = {
     name: website === null ? name : `${name} (${isolate(website)})`,
     from: isolate(from),
+    date: held?.until,
     ...(asked !== null && { role: words.name(asked, intl), means: words.means(asked, intl) }),
   };
   const question = (further === null ? [asks] : [asks, further])
@@ -93,7 +97,11 @@ export function MemberPanel<R extends string>({
     .join(" ");
   const press = (what: R | null) => {
     setAsked(what);
-    void askAfter(self && what !== null && givesUp ? () => givesUp(what) : undefined);
+    if (what === null)
+      void askAfter(
+        held && (async () => ((await held.getsMoney()) ? "project.removeLater" : null)),
+      );
+    else void askAfter(self && givesUp ? () => givesUp(what) : undefined);
   };
   const confirm = async () => {
     if (!(await (asked === null ? remove() : setRole(asked)))) return;
