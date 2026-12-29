@@ -58,7 +58,11 @@ export function discard(file: File): void {
   }
 }
 
-async function readPart(file: File, start: number, end: number): Promise<Uint8Array<ArrayBuffer>> {
+export async function readPart(
+  file: File,
+  start: number,
+  end: number,
+): Promise<Uint8Array<ArrayBuffer>> {
   const handle = file.open();
   try {
     handle.offset = start;
