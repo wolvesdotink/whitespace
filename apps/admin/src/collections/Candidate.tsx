@@ -10,7 +10,7 @@ import { View } from "react-native";
 import { useDevice } from "../device/DeviceProvider";
 import type { Hub } from "../device/hub";
 import { useText } from "../i18n";
-import { Quoted, readContent } from "../moderation/content";
+import { CameBack, Quoted, readContent } from "../moderation/content";
 import { namedBy } from "../moderation/order";
 import { postNotice } from "../moderation/words";
 import { readsMeAgain } from "../staff/refusal";
@@ -143,6 +143,7 @@ function Post({
   return (
     <View style={{ gap: theme.space.md }}>
       <Text>{t("case.author", { author: accountText })}</Text>
+      <CameBack content={read.post} />
       {topic !== undefined && <Text>{t("case.topic", { topic })}</Text>}
       {blocks.map(({ kind, text, altText }, index) => (
         <Quoted

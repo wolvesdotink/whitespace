@@ -3,7 +3,12 @@
 // objection to it, from the text of the one side to the decision of staff.
 
 import { createApiClient } from "@whitespace/api-client";
-import type { CollaborationTerms, TermsRead } from "@whitespace/crypto";
+import {
+  type CollaborationTerms,
+  type TermsRead,
+  type TermsVersion,
+  unixSecondsFromMillis,
+} from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { Stack } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
@@ -82,6 +87,7 @@ function hub(
     removed = false,
     isGone = false,
     signed = ["verified", "verified"],
+    cameBackAt = { first: null, second: null },
     alike = 1,
     rounds = 2,
     stage = {},
@@ -97,6 +103,8 @@ function hub(
     isGone?: boolean;
     /** How the signatures of the side that pays and of the other stand. */
     signed?: readonly ["verified" | "gone", "verified" | "gone"];
+    /** When whoever signed for a side got a new key by email. */
+    cameBackAt?: TermsVersion["cameBackAt"];
     /** How many such parts the terms have. */
     alike?: number;
     /** How many rounds of changes the terms have. */
@@ -124,7 +132,8 @@ function hub(
         terms: termsOf(number, price),
         bytes: new Uint8Array(),
         signatures: { first: signed[0], second: signed[1] },
-        signers: { first: OWN, second },
+        signers: { first: role === null ? MIRA : OWN, second },
+        cameBackAt,
       },
     ],
     ...{
@@ -602,11 +611,40 @@ const openBoth = ({ api, organisation }: ReturnType<typeof hub>, url?: string) =
     "request-draft/[request]": () => (
       <DraftScreen {...{ api, organisation }} request={REQUEST} draft="draft-1" />
     ),
+    "new-draft/[request]": () => (
+      <PartDraftScreen {...{ api, organisation }} request={REQUEST} at={0} />
+    ),
   };
   return renderScreens(api, screens, url);
 };
 const OBJECT = "Object to this part";
 const follow = async (name: string) => fireEvent.press(await screen.findByRole("link", { name }));
+
+const CAME_BACK = unixSecondsFromMillis(Date.UTC(2027, 2, 3, 12));
+const NEW_KEY = "got a new key by email on March 3, 2027. Whitespace cannot prove that it is the";
+it.each([
+  ["pays", "/", { drafts: [waiting] }],
+  ["approves a draft", "/request-draft/1", { drafts: [waiting] }],
+  ["objects", `/request-objection/${REQUEST}?part=${KEY}`, { stage: { object_until: at(4) } }],
+])("says where the payer %s that who delivers got a new key by email", async (_, url, of) => {
+  const cameBackAt = { first: null, second: CAME_BACK };
+  await openBoth(hub(url === "/" ? "not_paid" : "paid", { ...of, cameBackAt }), url);
+  expect(await screen.findByText(new RegExp(`^[^,]*Mira[^,]* ${NEW_KEY}`))).toBeOnTheScreen();
+});
+
+it.each([
+  ["writes a draft", `/new-draft/${REQUEST}`, []],
+  ["publishes one", "/request-draft/1", [approvedAt(-11)]],
+])(
+  "names whoever signed for the payer and got a new key where the other side %s",
+  async (...of) => {
+    const [, url, drafts] = of;
+    const cameBackAt = { first: CAME_BACK, second: null };
+    await openBoth(hub("paid", { role: null, drafts, cameBackAt }), url);
+    const said = new RegExp(`Mira.*@.*mira.*, who signed for .*Studio North.*, ${NEW_KEY}`);
+    expect(await screen.findByText(said)).toBeOnTheScreen();
+  },
+);
 
 it("lets an admin of the payer object once, after a question, to a live part that is gone", async () => {
   daysBefore(2);

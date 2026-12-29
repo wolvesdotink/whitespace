@@ -254,6 +254,7 @@ function memorySide(
           bytes: new Uint8Array(),
           signatures: { first: "missing", second: "missing" },
           signers: { first: null, second: null },
+          cameBackAt: { first: null, second: null },
         } as const;
         terms.set(request, { ...read, versions: [version, ...read.versions] });
       }),

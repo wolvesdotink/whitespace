@@ -3,7 +3,12 @@
 // name the other side.
 
 import { createApiClient } from "@whitespace/api-client";
-import type { CollaborationTerms, TermsRead } from "@whitespace/crypto";
+import {
+  type CollaborationTerms,
+  type TermsRead,
+  type TermsVersion,
+  unixSecondsFromMillis,
+} from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { Stack } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
@@ -73,6 +78,7 @@ function hub(
     partners = {},
     hasPage = true,
     signed = ["verified", "verified"],
+    cameBackAt = { first: null, second: null },
   }: {
     /** The role of the reader in the organisation that pays, or `null` for who publishes. */
     role?: Role | null;
@@ -83,6 +89,8 @@ function hub(
     hasPage?: boolean;
     /** How the signatures of the side that pays and of the other stand. */
     signed?: readonly ["verified" | "gone", "verified" | "gone"];
+    /** When whoever signed for a side got a new key by email. */
+    cameBackAt?: TermsVersion["cameBackAt"];
   } = {},
 ) {
   const second = role === null ? OWN : MIRA;
@@ -103,6 +111,7 @@ function hub(
         bytes: new Uint8Array(),
         signatures: { first: signed[0], second: signed[1] },
         signers: { first: OWN, second },
+        cameBackAt,
       },
     ],
     ...{ holds: signed[role === null ? 1 : 0] === "verified" ? number : null },
@@ -354,6 +363,16 @@ it("lets an admin of the payer confirm a month that is over, after a question", 
   expect(await screen.findByText(/The money for this month goes to .*Mira/)).toBeOnTheScreen();
   expect(memory.requests).toContain(`POST ${PATH}/confirm ${KEY} for ${NORTH}`);
   expect(screen.queryByRole("button", { name: CONFIRM })).toBeNull();
+});
+
+it("says where a month is confirmed that who is paid got a new key by email", async () => {
+  onDay(33);
+  const cameBackAt = { first: null, second: unixSecondsFromMillis(Date.UTC(2027, 2, 3, 12)) };
+  await open(hub({ payable: true, months: [over()] }, { cameBackAt }));
+  expect(await screen.findByRole("button", { name: CONFIRM })).toBeOnTheScreen();
+  expect(
+    screen.getByText(/Mira.* got a new key by email on March 3, 2027\. Whitespace cannot prove/),
+  ).toBeOnTheScreen();
 });
 
 it("offers no payment to a deleted account, also if the hub still shows its profile", async () => {

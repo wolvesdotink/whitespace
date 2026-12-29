@@ -5391,7 +5391,10 @@ export class SessionController {
                 ...{ ...given, story: signed, requestedStory: requested },
                 ...(mention != null && { mention: core.fromBase64(mention) }),
               };
-        const shows = "post" in input ? viewer.verifyDraft(input) : viewer.verifyStoryDraft(input);
+        const shows =
+          "post" in input
+            ? viewer.verifyDraft(input, "shown")
+            : viewer.verifyStoryDraft(input, "shown");
         return { input, media, shows };
       } catch (error: unknown) {
         refused.set(author, viewer.rootKeyPin(core.fromHex(author)));

@@ -98,10 +98,10 @@ async function read(
   });
   const viewer = crypto.createViewerState(f.hubRootKey, () => f.now);
   const verify = viewer.verifyTerms.bind(viewer);
-  viewer.verifyTerms = (given) =>
+  viewer.verifyTerms = (given, cameBack) =>
     standIn !== undefined && given.signature.length === STAND_IN.length
       ? { signedAt: f.now, cameBackAt: null, ...standIn }
-      : verify(given);
+      : verify(given, cameBack);
   const { organisation } = sides;
   return readTermsOf({
     client,
@@ -208,12 +208,12 @@ test("a signature counts whose root key was replaced after the browser kept its 
   expect(versions[0]?.signatures.first).toBe("verified");
 });
 
-test("no signature of somebody who came back by mail counts, also once a post took the root key", async () => {
-  const { endedStanding, published, recovery, termsSignature } = f.cameBack;
+test("signatures from before and after a way back by mail hold, and carry its date", async () => {
   const recovered = {
     statement: toBase64Url(f.successorStatement),
-    changes: [toBase64Url(recovery)],
+    changes: [toBase64Url(f.cameBack.recovery)],
   };
+  const { endedStanding, published, termsSignature } = f.cameBack;
   const answers = [endedStanding, published.standing].map(toBase64Url);
   const hub = {
     [`/directory/accounts/${FIRST}/root-key`]: () => Response.json(recovered),
@@ -222,8 +222,11 @@ test("no signature of somebody who came back by mail counts, also once a post to
   const before = { ...signature("first", FIRST), received_at: f.now - 600 };
   for (const one of [before, signature("first", FIRST, termsSignature)]) {
     const { versions } = await shown([version({ signatures: [one] })], hub);
-    expect(versions[0]?.signatures.first).toBe("failed");
+    expect(versions[0]?.signatures.first).toBe("verified");
+    expect(versions[0]?.cameBackAt).toEqual({ first: f.now - 300, second: null });
   }
+  const { versions } = await shown([version()]);
+  expect(versions[0]?.cameBackAt).toEqual({ first: null, second: null });
 });
 
 const STANDINGS = `/directory/accounts/${FIRST}/key-standings`;

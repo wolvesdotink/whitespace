@@ -358,6 +358,7 @@ it.each([
     bytes: new Uint8Array(),
     signatures: missing,
     signers: nothing,
+    cameBackAt: nothing,
   });
   await api.readParts("1");
   await api.takeBackMoney("1", 2, 0);

@@ -466,7 +466,7 @@ export class StaffClient {
       return { state, read: { kind: "unverified" }, recordings: none };
     }
     const given = { ...beside, post, record };
-    const read = await verifyGivenPost({ ...target, client, author, given });
+    const read = await verifyGivenPost({ ...target, client, author, given, cameBack: "shown" });
     if (read.kind !== "verified") return { state, read, recordings: none };
     const recordings = recordingsOf(derivations, (source, derivation) => {
       const input = {
@@ -571,6 +571,7 @@ export class StaffClient {
       postId: options.postId,
       directory: answer.data.directory,
       entries: [{ comment_id: options.commentId, comment, record, published_at: publishedAt ?? 0 }],
+      cameBack: "shown",
       ...withSignal(signal),
     });
     if (!checked.ok) return checked;
@@ -619,11 +620,12 @@ export class StaffClient {
           requestedAccount: fromHex(author),
         };
         const signed = manifest == null ? undefined : fromBase64(manifest);
-        const verified = viewer.verifyStoryForCase({
+        const parts = {
           ...input,
           ...(signed !== undefined && { manifest: signed }),
           ...(mention != null && { mention: fromBase64(mention) }),
-        });
+        };
+        const verified = viewer.verifyStoryForCase(parts, "shown");
         const shown = { ...unshown, story: verified, ...(paidBy != null && { paidBy }) };
         if (signed === undefined) return shown;
         const playable = recordingsOf(derivations, (_, derivation) =>
@@ -878,7 +880,13 @@ export class StaffClient {
     }
     const { publication: record, unfit, topic, ...beside } = answer.data;
     const given = { ...beside, record };
-    const read = await verifyGivenPost({ ...target, client, author: null, given });
+    const read = await verifyGivenPost({
+      ...target,
+      client,
+      author: null,
+      given,
+      cameBack: "shown",
+    });
     if (read.kind !== "verified") return { read };
     return { read, ...(unfit != null && { unfit }), ...(topic != null && { topic }) };
   }
