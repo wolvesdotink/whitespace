@@ -1659,7 +1659,7 @@ test("a new device reads what another one backed up, and writes once it is added
   await phone.backUp(root);
   await phone.say(id, "After the backup.");
 
-  expect(await tablet.restore(crypto.generateRootKey())).toEqual(["other_phrase"]);
+  expect(await tablet.restore(crypto.generateRootKey())).toEqual(["other_key"]);
   expect(await tablet.restore(root)).toEqual(["whole"]);
   const before = ["received: Hello.", "received: The garden.", "sent: Nice."];
   expect(await tablet.shown(id)).toEqual(before);

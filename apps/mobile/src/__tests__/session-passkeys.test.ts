@@ -644,6 +644,31 @@ function settings({ device, hub }: Place) {
 describe("signing in", () => {
   const none = (state: SessionState) => (state.status === "none" ? state : null);
 
+  it("hands the passkey on once somebody is signed in, and wipes it after", async () => {
+    const place = newPlace();
+    await place.passkeys.create({ account: new Uint8Array(16), name: "quill", existing: [] });
+    const handed: Uint8Array[] = [];
+    const goOn = jest.fn(async ({ secret }: { readonly secret: Uint8Array }) => {
+      expect(controller.getState().status).toBe("signed_in");
+      handed.push(secret, secret.slice());
+    });
+    let isRefused = true;
+    // As the crypto package does, it wipes the passkey that it was given.
+    const signInWithPasskey: typeof core.signInWithPasskey = async (own, options) => {
+      options.passkey.secret.fill(0);
+      const made = isRefused ? null : await core.createAccount(own, options);
+      return made?.ok ? made : { ok: false, step: "closed" };
+    };
+    const controller = await start(place, { signInWithPasskey });
+    await controller.signInWithPasskey(goOn);
+    expect(goOn).not.toHaveBeenCalled();
+    isRefused = false;
+    await controller.signInWithPasskey(goOn);
+    const [secret, before] = handed;
+    expect(before?.some((byte) => byte !== 0)).toBe(true);
+    expect(secret).toEqual(new Uint8Array(32));
+  });
+
   it("tells nobody of a sheet that closed after they left the page", async () => {
     const place = newPlace();
     const controller = await start(place);

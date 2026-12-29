@@ -7,7 +7,7 @@ import {
   createApiClient,
   type ApiError as HubError,
 } from "@whitespace/api-client";
-import type { ReplaceRootKeyResult } from "@whitespace/crypto";
+import type { KeyFrom, ReplaceRootKeyResult } from "@whitespace/crypto";
 import type { OpenedPasskey } from "@whitespace/crypto/passkey";
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { router } from "expo-router";
@@ -16,13 +16,7 @@ import { Text } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
 import { type Device, noticesOf, replacedId } from "../devices/devices";
 import { ReplaceWords } from "../devices/ReplaceWords";
-import {
-  answerOf,
-  type BothWords,
-  type ReplacementApi,
-  type Resealed,
-  type Settled,
-} from "../devices/replacement";
+import { answerOf, type ReplacementApi, type Resealed, type Settled } from "../devices/replacement";
 import type { Passkey } from "../passkeys/passkeys";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
@@ -177,11 +171,11 @@ it("asks on every way back while words on paper were not sent", async () => {
   expect(await screen.findByText(en["replace.replaced"])).toBeOnTheScreen();
 });
 
-it("keeps the old paper while a backup opens only with it, and tries again to change that", async () => {
-  const answers: Resealed[] = [{ which: null, problem: { kind: "unreachable" } }, { behind: true }];
-  const asked: BothWords[] = [];
-  const reseal = async (both: BothWords) => {
-    asked.push(both);
+it("changes a backup that is left with the new words, and asks for them once the app let go of them", async () => {
+  const answers: Resealed[] = [{ problem: { kind: "unreachable" } }, { behind: true }];
+  const asked: KeyFrom[] = [];
+  const reseal = async (from: KeyFrom) => {
+    asked.push(from);
     return answers.shift() ?? { behind: false };
   };
   const left = {
@@ -193,17 +187,18 @@ it("keeps the old paper while a backup opens only with it, and tries again to ch
   const { api } = account([left], { reseal });
   await open(api);
   await walk();
-  expect(await screen.findByText(en["replace.behindHelp"])).toBeOnTheScreen();
-  expect(screen.queryByText(en["replace.replacedHelp"])).toBeNull();
+  expect(await screen.findByText(en["replace.behind"])).toBeOnTheScreen();
   await press("replace.reseal");
   expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
   await press("replace.reseal");
   expect(await screen.findByText(en["replace.stillBehind"])).toBeOnTheScreen();
-  expect(asked).toEqual(Array(2).fill({ old: "old", fresh: words("newer") }));
-  // The app let go of both, so the page of the backup asks for them.
+  expect(asked).toEqual([words("newer"), words("newer")]);
   await press("replace.reseal");
-  await waitFor(() => expect(screen).toHavePathname("/message-backup"));
-  expect(asked).toHaveLength(2);
+  await fireEvent.changeText(await screen.findByTestId("phrase"), "typed");
+  await press("replace.reseal");
+  await waitFor(() => expect(screen.queryByText(en["replace.behind"])).toBeNull());
+  expect(asked).toHaveLength(3);
+  expect(asked[2]).toBe("typed");
 });
 
 const offline: HubError = new ApiNetworkError(false);
@@ -337,25 +332,24 @@ it("says that the new words count when another window sent the refused change ag
   const { api } = account([{ ...no, step: "waiting", error: revoked, only_openers: false }, moved]);
   await open(api);
   await walk();
-  const reseal = jest.fn(async (_: BothWords): Promise<Resealed> => ({ behind: false }));
+  const reseal = jest.fn(async (_: KeyFrom): Promise<Resealed> => ({ behind: false }));
   Object.assign(api.replacement, { reseal });
   await press("replace.typeAgain");
   await retype();
   expect(await outcome("replace.replaced")).toBeOnTheScreen();
   // What that window left behind is not known here, until the hub says none.
-  expect(screen.getByText(en["replace.behindHelp"])).toBeOnTheScreen();
+  expect(screen.getByText(en["replace.behind"])).toBeOnTheScreen();
   await press("replace.reseal");
-  expect(await outcome("replace.replacedHelp")).toBeOnTheScreen();
-  expect(reseal.mock.calls).toEqual([[{ old: "old", fresh: words("newer") }]]);
+  await waitFor(() => expect(screen.queryByText(en["replace.behind"])).toBeNull());
+  expect(reseal.mock.calls).toEqual([[words("newer")]]);
 });
 
-it("keeps the old paper when the page finds an earlier change recorded", async () => {
+it("offers to change the backups when the page finds an earlier change recorded", async () => {
   const prepare = async () =>
     answerOf({ ...no, step: "replaced_here", at: AT, only_openers: false });
   const { api } = account([], { prepare: prepare as ReplacementApi["prepare"] });
   await open(api);
-  expect(await outcome("replace.behindHelp")).toBeOnTheScreen();
-  expect(screen.queryByText(en["replace.replacedHelp"])).toBeNull();
+  expect(await outcome("replace.behind")).toBeOnTheScreen();
 });
 
 it("says at the next start which words count, and then no more of the own replacement", async () => {
@@ -494,6 +488,19 @@ describe("by a passkey", () => {
     expect(changes).toMatchObject([
       { from: { ok: true }, fresh: null, keep: [{ id: "tablet" }], keepPasskeys: [passkeys[0]] },
     ]);
+  });
+
+  it("changes a backup that is left with one more press, which opens the sheet", async () => {
+    const reseal = jest.fn(async (_: KeyFrom): Promise<Resealed> => ({ behind: false }));
+    const left = { behind: 1, unverified: 0 };
+    const sent = { ok: true, at: AT, backups: left, only_openers: true } as const;
+    const { api } = account([sent], { reseal }, passkeys);
+    await open(api);
+    await byPasskey();
+    await press("replace.reseal");
+    await waitFor(() => expect(screen.queryByText(en["replace.behind"])).toBeNull());
+    expect(screen.getByText(en["replace.replacedPasskeyHelp"])).toBeOnTheScreen();
+    expect(reseal.mock.calls).toMatchObject([[{ ok: true }]]);
   });
 
   it("offers none that this device cannot ask for", async () => {

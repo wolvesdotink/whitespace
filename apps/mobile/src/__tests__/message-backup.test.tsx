@@ -3,6 +3,7 @@
 // back, on a made-up backup.
 // What a backup holds is tested in packages/crypto.
 
+import { ApiNetworkError } from "@whitespace/api-client";
 import type { BackupHalt, KeyFrom, Restored } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
@@ -10,16 +11,18 @@ import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-lib
 import { AppState } from "react-native";
 import AccountScreen from "../app/account";
 import SignInScreen from "../app/sign-in-with-phrase";
-import type { BothWords, Resealed } from "../devices/replacement";
+import type { Device } from "../devices/devices";
+import type { Resealed } from "../devices/replacement";
 import { BackupScreen } from "../messages/BackupScreen";
 import { ConversationScreen } from "../messages/ConversationScreen";
 import { ConversationsScreen } from "../messages/ConversationsScreen";
 import { MESSAGES_PATH } from "../messages/routes";
 import { signInWithPasskey } from "../onboarding/signInWithPasskey";
+import type { Passkey } from "../passkeys/passkeys";
 import type { AccountApi, SessionState } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
-import { memoryApi, profileOf } from "../testing/memoryApi";
+import { memoryApi, profileOf, refused } from "../testing/memoryApi";
 import { noMessages } from "../testing/noMessages";
 import { confirmSignOut } from "../testing/phrase";
 import { renderScreens } from "../testing/screens";
@@ -53,13 +56,27 @@ const AT = 1_800_000_000;
 const offline: BackupHalt = { kind: "retry", reason: "network", after: null };
 const tooNew = "device_too_new";
 
+const conversationOf = (chat: "ada" | "group"): Messages["conversations"][number] => ({
+  ...{ id: "1", state: "open", lines: 0, unread: false },
+  ...(chat === "ada"
+    ? { with: ADA, group: null, at: 1 }
+    : { with: null, group: { founder: ADA, name: "Choir", thread: "1", full: false }, at: null }),
+});
+
 /**
  * A device with one conversation. `keyless`: a backup takes the recovery
- * phrase. `others` are the devices with a backup at the hub beside this one.
+ * phrase, or a passkey where `passkeys` has one. `others` are the devices with a backup at the hub beside this one.
  */
 function device(
   state: Partial<Messages["backup"]["state"]> = {},
-  { keyless = false, others = [] as string[], isNew = false } = {},
+  {
+    keyless = false,
+    others = [] as string[],
+    isNew = false,
+    passkeys = null as readonly Passkey[] | null,
+    /** Who the conversation is with, or `group` for a group without a message. */
+    chat = "ada" as "ada" | "group" | "none",
+  } = {},
 ) {
   const world = { keyless, others, isNew, halt: null as BackupHalt | null, calls: [] as string[] };
   let now = { on: false, answered: false, gone: false, writtenAt: null as number | null, ...state };
@@ -68,7 +85,7 @@ function device(
   const backup: Messages["backup"] = {
     ...noMessages.backup,
     start: async (rootKey) => {
-      if (world.keyless && rootKey === null) return "needs_phrase";
+      if (world.keyless && rootKey === null) return "needs_key";
       now = { ...now, ...on };
       return null;
     },
@@ -100,28 +117,29 @@ function device(
   const messages: Messages = {
     ...noMessages,
     backup,
-    conversations: [
-      { id: "1", with: ADA, group: null, state: "open", lines: 0, at: 1, unread: false },
-    ],
+    conversations: chat === "none" ? [] : [conversationOf(chat)],
     sync: async () => {
       world.calls.push("sync");
       return null;
     },
   };
-  const memory = memoryApi({ profiles: new Map([[ADA, profileOf(ADA, "ada", "Ada")]]) });
+  const memory = memoryApi({
+    profiles: new Map([[ADA, profileOf(ADA, "ada", "Ada")]]),
+    passkeys,
+  });
   const openMessages = jest.fn(async () => messages);
   const api: AccountApi = {
     ...memory.api,
     openMessages,
     holdsMessages: async () => true,
-    withRootKey: async (phrase, use) => {
-      if (phrase === null) return { ok: true, value: await use(null) };
-      if (phrase !== WORDS)
+    withRootKey: async (from, use) => {
+      if (from === null) return { ok: true, value: await use(null) };
+      if (typeof from === "string" && from !== WORDS)
         return { ok: false, problem: { kind: "sign_in", why: "other_root_key" } };
       return { ok: true, value: await use({} as Parameters<typeof use>[0]) };
     },
   };
-  return { api, world, openMessages, state: () => now };
+  return { api, world, memory, openMessages, state: () => now };
 }
 
 function refusal(code: string) {
@@ -156,6 +174,36 @@ it("asks beside the first conversation, and backs up only after a yes with the r
   expect(world.calls).toEqual(["sync", "back up now"]);
 });
 
+const passkey: Passkey = {
+  ...{ id: "p", credentialId: new Uint8Array([7]), name: "phone", madeAt: AT, opened: true },
+  ...{ takenAt: AT, takenBy: null },
+};
+
+it.each([
+  ["at the first press", false],
+  // Safari opens no sheet after an answer that took its time.
+  ["at the second press, while nobody knows yet that the device holds no key", true],
+])("turns the backup on with a passkey %s", async (_, isSlow) => {
+  const { api, memory, state } = device({}, { keyless: true, passkeys: [passkey] });
+  const use = jest.spyOn(api.passkeys, "use");
+  if (isSlow) memory.queue("readPasskeys", new Promise<never>(() => {}));
+  await conversation(api);
+  await screen.findByText(en["messages.backup.risk"]);
+  if (isSlow) {
+    await press(en["messages.backup.yes"]);
+    expect(await screen.findByText(en["passkey.onceMore"])).toBeOnTheScreen();
+    expect(use).not.toHaveBeenCalled();
+  }
+  memory.queue("usePasskey", refused({ kind: "passkey", why: "dismissed" }));
+  await press(en["messages.backup.yes"]);
+  expect(await screen.findByText(en["passkey.error.dismissed"])).toBeOnTheScreen();
+  expect(state().on).toBe(false);
+  await press(en["messages.backup.yes"]);
+  expect(await screen.findByText(en["messages.backup.saidOn"])).toBeOnTheScreen();
+  expect(state().on).toBe(true);
+  expect(use).toHaveBeenCalledTimes(2);
+});
+
 it("takes a no, and asks no second time", async () => {
   const { api, state } = device();
   await conversation(api);
@@ -167,7 +215,7 @@ it("takes a no, and asks no second time", async () => {
 
 it.each<[string, Parameters<typeof device>[0], BackupHalt | null]>([
   ["messages.backup.gone", { answered: true, gone: true }, null],
-  ["messages.backup.stopped", { answered: true, on: true, writtenAt: AT }, "needs_phrase"],
+  ["messages.backup.stopped", { answered: true, on: true, writtenAt: AT }, "needs_key"],
 ])("says so and asks again: %s", async (id, state, halt) => {
   const { api, world } = device(state);
   world.halt = halt;
@@ -252,21 +300,28 @@ const came = (...results: Restored["result"][]): Came => ({
 const unreachable: Came = { ok: false, problem: { kind: "unreachable" } };
 
 /**
- * Signs in with the words on a device whose hub has a backup, and shows the
- * list of messages. `answers` are what the tries come to, one after the other.
+ * A device whose hub has a backup of another one. `answers` are what the
+ * tries come to, one after the other, and `opened` is with what.
  */
-async function signIn(...answers: (Came | Promise<Came>)[]) {
-  const { api, openMessages } = device({ answered: true }, { others: ["a"] });
-  const typed: KeyFrom[] = [];
+function other(answers: (Came | Promise<Came>)[], passkeys: readonly Passkey[] | null = null) {
+  const { api, openMessages } = device({ answered: true }, { others: ["a"], passkeys });
+  const opened: KeyFrom[] = [];
   const back: AccountApi = {
     ...api,
     newestBackup: async () => ({ ok: true, value: AT }),
-    restoreMessages: async (_messages, phrase) => {
-      typed.push(phrase);
-      return answers.shift() ?? came("whole");
+    withRootKey: (from, use) => {
+      if (from !== null) opened.push(from);
+      return api.withRootKey(from, use);
     },
+    restoreMessages: async () => answers.shift() ?? came("whole"),
   };
   mockSession.state = signedIn(back);
+  return { back, opened, openMessages };
+}
+
+/** Signs in with the words there, and shows the list of messages. */
+async function signIn(...answers: (Came | Promise<Came>)[]) {
+  const { back, opened: typed, openMessages } = other(answers);
   await renderScreens(back, {
     index: SignInScreen,
     "your-messages": () => <ConversationsScreen api={back} />,
@@ -296,7 +351,7 @@ it("brings the messages back after a sign-in with the words, and says up to when
   expect(
     await screen.findByText(/^Your messages up to Jan 15, 2027.* are coming back/),
   ).toBeOnTheScreen();
-  await act(async () => end(came("other_phrase", "whole")));
+  await act(async () => end(came("other_key", "whole")));
   expect(await screen.findByText(/^Messages up to Jan 15, 2027.* are back/)).toBeOnTheScreen();
   expect(screen.getByText(en["messages.restore.earlier"])).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
@@ -304,16 +359,75 @@ it("brings the messages back after a sign-in with the words, and says up to when
   expect(screen.queryByTestId("restore")).toBeNull();
 });
 
-it("says after a sign-in with a passkey that the messages of the other devices are not here", async () => {
-  const { api, openMessages } = device();
-  mockSession.state = signedIn(api);
-  const actions = { signInWithPasskey: async () => {}, getState: () => mockSession.state };
+it("brings the messages back with the touch of a sign-in, and what is missing with another one", async () => {
+  let end = (_: Came) => {};
+  const slow = new Promise<Came>((resolve) => {
+    end = resolve;
+  });
+  const { back, opened } = other([slow], [passkey]);
+  const used = {
+    ok: true,
+    id: new Uint8Array(),
+    account: null,
+    secret: new Uint8Array(32),
+  } as const;
+  const actions: Parameters<typeof signInWithPasskey>[0] = {
+    signInWithPasskey: async (goOn) => void (await goOn?.(used)),
+    getState: () => mockSession.state,
+  };
+  // It is over while the messages still come, so the passkey is wiped by then.
   await signInWithPasskey(actions);
-  expect(openMessages).not.toHaveBeenCalled();
+  await renderScreens(back, { index: () => <ConversationsScreen api={back} /> });
+  expect(
+    await screen.findByText(/^Your messages up to Jan 15, 2027.* are coming back/),
+  ).toBeOnTheScreen();
+  await act(async () => end(came("partly")));
+  expect(await screen.findByText(en["messages.restore.missing"])).toBeOnTheScreen();
+  expect(opened).toEqual([used]);
+  await press(en["common.tryAgain"]);
+  await waitFor(() => expect(screen.queryByText(en["messages.restore.missing"])).toBeNull());
+  expect(screen.getByText(/^Messages up to .* are back/)).toBeOnTheScreen();
+  expect(opened).toHaveLength(2);
+  expect(screen.queryByTestId("phrase")).toBeNull();
+});
+
+it("says after a sign-in with a passkey that the key did not open, and brings the messages back with another touch", async () => {
+  const { back, opened } = other([came("whole")], [passkey]);
+  const { withRootKey } = back;
+  let isOffline = true;
+  const api: AccountApi = {
+    ...back,
+    withRootKey: async (from, use) =>
+      isOffline ? { ok: false, problem: { kind: "unreachable" } } : withRootKey(from, use),
+  };
+  mockSession.state = signedIn(api);
+  const used = {
+    ok: true,
+    id: new Uint8Array(),
+    account: null,
+    secret: new Uint8Array(32),
+  } as const;
+  await signInWithPasskey({
+    signInWithPasskey: async (goOn) => void (await goOn?.(used)),
+    getState: () => mockSession.state,
+  });
   await renderScreens(api, { index: () => <ConversationsScreen api={api} /> });
-  expect(await screen.findByText(en["messages.restore.leftBehind"])).toBeOnTheScreen();
-  await press(en["devices.dismiss"]);
-  expect(screen.queryByTestId("restore")).toBeNull();
+  expect(await screen.findByText(en["messages.restore.missing"])).toBeOnTheScreen();
+  expect(screen.getByText(en["problem.unreachable"])).toBeOnTheScreen();
+  isOffline = false;
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByText(/^Messages up to .* are back/)).toBeOnTheScreen();
+  expect(opened).toHaveLength(1);
+});
+
+it("wipes what a passkey gave if the messages do not open", async () => {
+  const { api } = device();
+  const failing = { ...api, openMessages: () => Promise.reject(new Error("no store")) };
+  const secret = new Uint8Array(32).fill(7);
+  const { backup } = storesFor(failing).conversations;
+  const from = { ok: true, id: new Uint8Array(), account: null, secret } as const;
+  await expect(backup.start(from)).rejects.toThrow("no store");
+  expect(secret).toEqual(new Uint8Array(32));
 });
 
 it("asks about a backup below the conversations while the notice of a restore stands", async () => {
@@ -366,7 +480,7 @@ it("loads no messenger after a sign-in to an account without a backup", async ()
   expect(openMessages).not.toHaveBeenCalled();
 });
 
-it("changes a backup of the words from before on its page, which asks for both", async () => {
+it("changes a backup of an earlier key on its page, by what opens the account now", async () => {
   const { api } = device({ answered: true }, { others: ["a"] });
   const messages = await api.openMessages();
   const { list } = messages.backup;
@@ -376,25 +490,167 @@ it("changes a backup of the words from before on its page, which asks for both",
     if (!listed.ok) return listed;
     return { ok: true, backups: listed.backups.map((one) => ({ ...one, behind })) };
   };
-  const asked: BothWords[] = [];
-  const reseal = async (words: BothWords): Promise<Resealed> => {
-    asked.push(words);
-    if (words.old !== "old") {
-      return { which: "old", problem: { kind: "sign_in", why: "other_root_key" } };
-    }
+  const reseal = async (from: KeyFrom): Promise<Resealed> => {
+    if (from !== WORDS) return { problem: { kind: "sign_in", why: "other_root_key" } };
     behind = false;
     return { behind };
   };
   await settings({ ...api, replacement: { ...api.replacement, reseal } });
-  const field = (id: "messages.restore.oldWords" | "messages.restore.newWords", words: string) =>
-    fireEvent.changeText(screen.getByLabelText(en[id]), words);
-  await screen.findByTestId("earlier-words");
-  await field("messages.restore.oldWords", "typo");
-  await field("messages.restore.newWords", "new");
+  await screen.findByTestId("earlier-backups");
+  await press(en["replace.reseal"]);
+  await fireEvent.changeText(await screen.findByTestId("phrase"), "typo");
   await press(en["replace.reseal"]);
   expect(await screen.findByText(en["signIn.error.other_root_key"])).toBeOnTheScreen();
-  await field("messages.restore.oldWords", "old");
+  await type();
   await press(en["replace.reseal"]);
-  await waitFor(() => expect(screen.queryByTestId("earlier-words")).toBeNull());
-  expect(asked.at(-1)).toEqual({ old: "old", fresh: "new" });
+  await waitFor(() => expect(screen.queryByTestId("earlier-backups")).toBeNull());
+});
+
+it("opens one sheet for two presses at once", async () => {
+  const { api } = device({ answered: true }, { others: ["a"], passkeys: [passkey] });
+  const use = jest.fn(() => new Promise<never>(() => {}));
+  await settings({ ...api, passkeys: { ...api.passkeys, use } });
+  const bring = await button(en["messages.restore.bring"]);
+  await act(async () => void (await Promise.all([fireEvent.press(bring), fireEvent.press(bring)])));
+  expect(use).toHaveBeenCalledTimes(1);
+});
+
+it("brings the field of the words where it turns out after the first press that there is no passkey", async () => {
+  const { api } = device({ answered: true }, { keyless: true, passkeys: [] });
+  let read = () => {};
+  const late = new Promise<void>((resolve) => {
+    read = resolve;
+  });
+  const passkeys = { ...api.passkeys, read: () => late.then(() => api.passkeys.read()) };
+  await settings({ ...api, passkeys });
+  await press(en["messages.backup.yes"]);
+  expect(await screen.findByText(en["passkey.onceMore"])).toBeOnTheScreen();
+  await act(async () => read());
+  expect(await screen.findByTestId("phrase")).toBeOnTheScreen();
+  expect(screen.queryByText(en["passkey.onceMore"])).toBeNull();
+});
+
+describe("a backup of an earlier key that cannot be changed", () => {
+  /** The page of a device that the hub counts as new until `newUntil`. */
+  async function page(newUntil: number | null) {
+    const { api, memory } = device({ answered: true }, { others: ["a"] });
+    memory.world.devices = [onDay("own", 0, { newUntil })];
+    const messages = await api.openMessages();
+    const { list } = messages.backup;
+    messages.backup.list = async () => {
+      const listed = await list();
+      if (!listed.ok) return listed;
+      return { ok: true, backups: listed.backups.map((one) => ({ ...one, behind: true })) };
+    };
+    // It is one that nothing opens, so the hub's list goes on naming the earlier key.
+    const reseal = async (): Promise<Resealed> => ({ behind: false });
+    const own = { ...api, replacement: { ...api.replacement, reseal } };
+    await storesFor(own).devices.load();
+    await settings(own);
+    await screen.findByTestId("earlier-backups");
+  }
+
+  it("stays with a sentence that says so", async () => {
+    await page(null);
+    await press(en["replace.reseal"]);
+    await type();
+    await press(en["replace.reseal"]);
+    expect(await screen.findByText(en["replace.stillBehind"])).toBeOnTheScreen();
+    expect(screen.getByTestId("earlier-backups")).toBeOnTheScreen();
+  });
+
+  it("says on a new device from which day it can, in place of the button", async () => {
+    await page(AT + 9 * DAY);
+    expect(screen.getByText(/only from January 24, 2027/)).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["replace.reseal"] })).toBeNull();
+  });
+});
+
+const DAY = 86_400;
+const onDay = (id: string, day: number, rest: Partial<Device> = {}): Device => ({
+  ...{ id, own: id === "own", signedInAt: AT + day * DAY },
+  ...{ newUntil: null, pausedUntil: null, endedAt: null },
+  ...rest,
+});
+const ended = { endedAt: AT + DAY };
+
+const FIRST = [onDay("own", 0), onDay("a", 1)];
+
+it.each([
+  ["that there are none yet, on the first device", "none", FIRST, "messages.emptyBody"],
+  ["nothing beside a new group on the first device", "group", FIRST, null],
+  [
+    "that they are on a device from before",
+    "group",
+    [onDay("own", 2), onDay("a", 0), onDay("b", 1, ended)],
+    "messages.noneHere.devices",
+  ],
+  [
+    "that they are gone with the devices from before",
+    "none",
+    [onDay("own", 2), onDay("a", 0, ended)],
+    "messages.noneHere.ended",
+  ],
+  [
+    "that they do not come from devices that are blocked",
+    "none",
+    [onDay("own", 3), onDay("a", 0, { pausedUntil: AT + 9 * DAY }), onDay("b", 1, ended)],
+    "messages.noneHere.blocked",
+  ],
+] as const)("says on a device without messages: %s", async (_, chat, devices, says) => {
+  const { api, memory } = device({ answered: true }, { chat });
+  memory.world.devices = [...devices];
+  await renderScreens(api, { index: () => <ConversationsScreen api={api} /> });
+  await waitFor(() => expect(memory.requests).toContain("GET /identity/accounts/{account}/keys"));
+  await act(async () => {});
+  const texts = ["devices", "blocked", "ended", "backup"].map((id) => `messages.noneHere.${id}`);
+  const shown = ["messages.emptyBody", ...texts].filter((id) =>
+    screen.queryByText(en[id as keyof typeof en]),
+  );
+  expect(shown).toEqual(says === null ? [] : [says]);
+});
+
+it.each([
+  ["whether there is a backup", "backups"],
+  ["which devices there are", "devices"],
+] as const)(
+  "does not say that there are none where it could not read %s, and looks again",
+  async (_, unread) => {
+    const { api, memory } = device({ answered: true }, { chat: "none" });
+    memory.world.devices = [onDay("own", 2), onDay("a", 0)];
+    const messages = await api.openMessages();
+    const { list } = messages.backup;
+    let isOffline = true;
+    messages.backup.list = async () =>
+      isOffline && unread === "backups" ? { ok: false, error: new ApiNetworkError(false) } : list();
+    const readDevices: AccountApi["readDevices"] = async () =>
+      isOffline && unread === "devices"
+        ? { ok: false, problem: { kind: "unreachable" } }
+        : api.readDevices();
+    const back = { ...api, readDevices };
+    await renderScreens(back, { index: () => <ConversationsScreen api={back} /> });
+    expect(await screen.findByText(en["messages.noneHere.unread"])).toBeOnTheScreen();
+    expect(screen.getByText(en["problem.unreachable"])).toBeOnTheScreen();
+    expect(screen.queryByText(en["messages.emptyTitle"])).toBeNull();
+    isOffline = false;
+    await press(en["common.tryAgain"]);
+    expect(await screen.findByText(en["messages.noneHere.devices"])).toBeOnTheScreen();
+  },
+);
+
+it("brings the messages back from the page that has none", async () => {
+  const { api, world } = device({ answered: true }, { chat: "none", passkeys: [passkey] });
+  world.others = ["a"];
+  const restoreMessages = jest.fn(async () => came("whole"));
+  const back: AccountApi = {
+    ...api,
+    restoreMessages,
+    newestBackup: async () => ({ ok: true, value: AT }),
+  };
+  await renderScreens(back, { index: () => <ConversationsScreen api={back} /> });
+  expect(await screen.findByText(en["messages.noneHere.backup"])).toBeOnTheScreen();
+  await press(en["messages.restore.bring"]);
+  expect(await screen.findByText(/^Messages up to .* are back/)).toBeOnTheScreen();
+  expect(screen.queryByText(en["messages.noneHere.backup"])).toBeNull();
+  expect(restoreMessages).toHaveBeenCalledTimes(1);
 });

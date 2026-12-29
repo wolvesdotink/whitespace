@@ -106,7 +106,9 @@ export function ThreadLines({
   return (
     <>
       {/* Above the lines, or the newest one would leave the sight of who did not answer yet. */}
-      {(thread.open !== null || thread.lines.length > 0) && <BackupAsk store={store.backup} />}
+      {(thread.open !== null || thread.lines.length > 0) && (
+        <BackupAsk api={api} store={store.backup} />
+      )}
       {thread.earlier && (
         <PillButton label={intl.formatMessage({ id: "messages.earlier" })} onPress={earlier} />
       )}

@@ -1,19 +1,19 @@
 import { AppState } from "react-native";
 
 /**
- * Recovery phrases that a person typed and that one more try may need, so
- * that nobody types 24 words twice for a lost connection. They are in memory
+ * A recovery phrase that a person typed and that one more try may need, so
+ * that nobody types 24 words twice for a lost connection. It is in memory
  * alone, and gone with `drop` or once the person leaves the app or the tab.
  */
-export class HeldWords<T> {
-  #words: T | null = null;
+export class HeldWords {
+  #words: string | null = null;
   #stop = () => {};
 
-  get(): T | null {
+  get(): string | null {
     return this.#words;
   }
 
-  hold(words: T): void {
+  hold(words: string): void {
     this.drop();
     this.#words = words;
     const left = AppState.addEventListener("change", (state) => {

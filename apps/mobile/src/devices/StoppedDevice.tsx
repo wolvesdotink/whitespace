@@ -73,7 +73,12 @@ export function StoppedDevice({
             {intl.formatMessage({ id: "stopped.title" })}
           </Text>
           {said !== null && (
-            <ReplacementOutcome said={said} store={store} start={() => setReplacing(true)} />
+            <ReplacementOutcome
+              api={state.api}
+              said={said}
+              store={store}
+              start={() => setReplacing(true)}
+            />
           )}
           {stopped.kind === "paused" ? (
             <>

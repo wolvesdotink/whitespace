@@ -321,13 +321,13 @@ test("a backup that another tab turns off while it is written does not stay", as
 test("a device seals to no key but that of the current phrase", async () => {
   const phone = new Phone();
   const messages = await phone.holds([said("one")]);
-  expect(await messages.backup.start()).toBe("needs_phrase");
+  expect(await messages.backup.start()).toBe("needs_key");
   expect(messages.backup.state.on).toBe(false);
 
   // Somebody who has the phrase named a key of their own.
   const thief = crypto.generateRootKey();
   phone.hub.statement = thief.signBackupKey(f.account, 7, f.now).body.statement;
-  expect(await messages.backup.start()).toBe("needs_phrase");
+  expect(await messages.backup.start()).toBe("needs_key");
   await expect(messages.backup.start(thief)).rejects.toMatchObject({ code: "wrong_signer" });
 
   expect(await messages.backup.start(rootKey)).toBeNull();

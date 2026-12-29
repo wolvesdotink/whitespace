@@ -13,6 +13,7 @@ import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { commentRoomOf } from "../compose/rules";
 import { useUnloadGuard } from "../compose/UnloadGuard";
+import { useOneAtATime } from "../passkeys/useQuestion";
 import { constructText } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import type { ConversationStore } from "./store";
@@ -21,13 +22,14 @@ import type { ConversationStore } from "./store";
 export function useAction() {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Problem | "not_reachable" | null>(null);
-  const run = async (action: () => Promise<Problem | "not_reachable" | null>) => {
-    if (busy) return;
-    setBusy(true);
-    setFailed(null);
-    setFailed(await action().catch((): Problem => ({ kind: "unexpected" })));
-    setBusy(false);
-  };
+  const once = useOneAtATime();
+  const run = (action: () => Promise<Problem | "not_reachable" | null>) =>
+    once(async () => {
+      setBusy(true);
+      setFailed(null);
+      setFailed(await action().catch((): Problem => ({ kind: "unexpected" })));
+      setBusy(false);
+    });
   return { busy, failed, setFailed, run };
 }
 

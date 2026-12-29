@@ -119,12 +119,12 @@ export interface Conversations {
 /**
  * Why there is no backup of what came last.
  *
- * - `needs_phrase`: the account has no key to seal to, or a new phrase took
+ * - `needs_key`: the account has no key to seal to, or a new phrase took
  *   the place of the one it had. `start` with the root key makes one.
  * - `gone`: another device deleted the backup of this one. None is written
  *   until `start` is called again.
  */
-export type BackupHalt = "needs_phrase" | "gone" | ApiError | UploadHalt<UploadRefusalCode>;
+export type BackupHalt = "needs_key" | "gone" | ApiError | UploadHalt<UploadRefusalCode>;
 
 export type BackupList =
   | {
@@ -194,14 +194,14 @@ export class MessageBackup {
   }
 
   /**
-   * Turns the backup of this device on. `rootKey` is there while the person
-   * makes the account or types the phrase: then the devices of the account
-   * seal to the key of this phrase from now on. Without it the answer can be
-   * `needs_phrase`, and nothing is on. The next `run` writes the backup.
+   * Turns the backup of this device on. `rootKey` is there while something of
+   * the person opens it: then the devices of the account seal to its backup
+   * key from now on. Without it the answer can be `needs_key`, and nothing
+   * is on. The next `run` writes the backup.
    */
   start(rootKey: RootKey | null = null): Promise<BackupHalt | null> {
     return this.#answer(async () => {
-      if ((await this.#key(rootKey)) === null) return "needs_phrase";
+      if ((await this.#key(rootKey)) === null) return "needs_key";
       await this.#from.save((state) => (state.on ? state : { ...off(state), on: true }));
       this.#triedAt = 0;
       this.#halt = null;
@@ -255,13 +255,19 @@ export class MessageBackup {
 
   /**
    * Brings back the messages that the other devices of the account backed up,
-   * those that signed out too. `rootKey` is that of the phrase, which opens
-   * them. A conversation that this device is not in is `restored`. A message
+   * those that signed out too. `rootKey` opens them, also those that a change
+   * of it left sealed to the key before. A conversation that this device is not in is `restored`. A message
    * that is here already does not come twice, so a call that ended early can
    * be made again.
    */
   restore(rootKey: RootKey, options: RestoreOptions): Promise<RestoreResult> {
-    return restoreBackups(this.#options, this.#from, () => this.#listed(), rootKey, options);
+    return restoreBackups(
+      this.#options,
+      this.#from,
+      (signal) => this.#listed(signal),
+      rootKey,
+      options,
+    );
   }
 
   /**
@@ -294,7 +300,7 @@ export class MessageBackup {
   async #run({ now = false, signal }: BackupOptions): Promise<BackupHalt | null> {
     const clock = this.#clock();
     const due = await this.#from.step(
-      async (): Promise<HeldBackupKey | "needs_phrase" | "gone" | "early" | null> => {
+      async (): Promise<HeldBackupKey | "needs_key" | "gone" | "early" | null> => {
         const { on, writtenAt, saved, chains, sealedTo } = this.#from.state();
         if (!on) return null;
         const chats = this.#from.chats();
@@ -306,7 +312,7 @@ export class MessageBackup {
         if ((!fresh && writtenAt === null) || (!now && early)) return "early";
         this.#triedAt = clock;
         const key = await this.#key(null);
-        if (key === null) return "needs_phrase";
+        if (key === null) return "needs_key";
         await this.#listed();
         const { gone, statement } = this.#from.state();
         if (gone) return "gone";
@@ -474,8 +480,9 @@ export class MessageBackup {
   }
 
   /** The backups of the account. Notes if that of this device is not among them any more. */
-  async #listed(): Promise<readonly Schemas["BackupView"][]> {
-    const { backups } = need(await this.#options.client.get("/media/backups"));
+  async #listed(signal?: AbortSignal): Promise<readonly Schemas["BackupView"][]> {
+    const { client } = this.#options;
+    const { backups } = need(await client.get("/media/backups", { ...(signal && { signal }) }));
     const there = backups.some(({ device_key_id }) => device_key_id === this.#device);
     if (!there && this.#from.state().writtenAt !== null) {
       await this.#from.save((state) => ({ ...off(state), gone: true }));

@@ -6,7 +6,7 @@
 
 import type { ApiClient } from "@whitespace/api-client";
 import { Halt, need } from "./answers.ts";
-import { fromBase64, toBase64Url, toHex } from "./bytes.ts";
+import { fromBase64, readBase64, toBase64Url, toHex } from "./bytes.ts";
 import type {
   BackupKeys,
   RootKey,
@@ -20,7 +20,7 @@ import { CryptoError } from "./errors.ts";
 
 /** The backups of the account that the current phrase does not open. */
 export interface BackupsLeft {
-  /** Those that `resealBackups` can seal to it, with the phrase before it. */
+  /** Those that `resealBackups` can seal to it, with what the hub keeps of the keys before it. */
   readonly behind: number;
   /** Those that no device of the account wrote as they are. Nothing seals them again. */
   readonly unverified: number;
@@ -69,16 +69,17 @@ export function backupKeysOf(
  * Seals the backups of earlier root keys to the key of `to`, the account's
  * root key by now, and says what is left, or `null` if the hub's answers did
  * not say. What opens them is at the hub, sealed for `to`. If that does not
- * open, `from` opens those of its own. It checks the signature of each as a
- * restore does, and leaves it on. One that its device writes meanwhile is read
- * once more, and after that left to the device.
+ * open, `from` opens those of its own, for who still has it, and without it
+ * all stay `behind`. It checks the signature of each as a restore does, and
+ * leaves it on. One that its device writes meanwhile is read once more, and
+ * after that left to the device.
  */
 export async function sealBackupsAnew(
   crypto: WhitespaceCrypto,
   client: ApiClient,
   viewer: ViewerState,
   { account, accountText }: Session,
-  [from, to]: readonly [RootKey, RootKey],
+  [from, to]: readonly [RootKey | null, RootKey],
   now: UnixSeconds,
 ): Promise<BackupsLeft | null> {
   const recipient = keyHash(crypto, to.backupKey);
@@ -87,13 +88,13 @@ export async function sealBackupsAnew(
   try {
     const { earlier_backups: earlier = null } = need(await client.get("/identity/openers"));
     if (earlier !== null) opens = backupKeysOf(to, account, earlier);
-    opens ??= from.backupKeys(account, null);
+    opens ??= from?.backupKeys(account, null) ?? null;
     const keys = deviceKeys(crypto, await accountStandings(client, viewer, accountText));
     for (let round = 0; ; round++) {
       const { backups } = need(await client.get("/media/backups"));
       const all = backups.filter((one) => one.recipient !== recipient);
       const left = all.filter((one) => !unverified.has(`${one.device_key_id} ${one.written_at}`));
-      if (left.length === 0 || round === 2) {
+      if (left.length === 0 || round === 2 || opens === null) {
         if (all.length === 0 && earlier !== null) {
           await dropEarlierKeys(client, toHex(to.keyId));
         }
@@ -130,8 +131,10 @@ function resealed(
   now: UnixSeconds,
   backupKey: Uint8Array,
 ): string | null {
+  const sealed = readBase64(index);
+  if (sealed === null) return null;
   try {
-    return toBase64Url(opens.reseal(fromBase64(index), deviceKey, now, backupKey));
+    return toBase64Url(opens.reseal(sealed, deviceKey, now, backupKey));
   } catch (error) {
     if (error instanceof CryptoError) return null;
     throw error;

@@ -225,7 +225,7 @@ export function ReplaceWords({
   if (said !== null && !(again && said.kind === "refused")) {
     return (
       <Step key="said" title={say("replace.title")} moved {...back}>
-        <ReplacementOutcome said={said} store={store} start={start} />
+        <ReplacementOutcome api={api} said={said} store={store} start={start} />
       </Step>
     );
   }

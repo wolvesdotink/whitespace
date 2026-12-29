@@ -1,10 +1,10 @@
 import type { MessageId } from "@whitespace/i18n";
 import { PillButton, Text } from "@whitespace/ui";
-import { useRouter } from "expo-router";
 import { useState } from "react";
 import { useIntl } from "react-intl";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { MESSAGE_BACKUP_PATH } from "../messages/routes";
+import type { AccountApi } from "../session/controller";
+import { Reseal } from "./Reseal";
 import type { ReplacementStore, Settled } from "./replacement";
 
 type Sentences = Record<Settled["kind"], readonly [MessageId, MessageId, MessageId]>;
@@ -34,32 +34,21 @@ const BY_PASSKEY = {
  * until the person read it. `start` opens the steps again.
  */
 export function ReplacementOutcome({
+  api,
   said,
   store,
   start,
 }: {
+  api: AccountApi;
   said: Settled;
   store: ReplacementStore;
   start: () => void;
 }) {
   const intl = useIntl();
   const [busy, setBusy] = useState(false);
-  const [resealing, setResealing] = useState(false);
-  const [left, setLeft] = useState<Awaited<ReturnType<ReplacementStore["reseal"]>>>(null);
-  const { navigate } = useRouter();
   const byPasskey = said.byPasskey === true;
   const [title, help, next] = (byPasskey ? BY_PASSKEY : SENTENCES)[said.kind];
   const behind = said.kind === "replaced" && said.behind === true;
-  const reseal = async () => {
-    if (resealing) return;
-    setResealing(true);
-    setLeft(null);
-    const answer = await store.reseal();
-    setResealing(false);
-    setLeft(answer);
-    // The page of the backup asks for both.
-    if (answer === "no_words") navigate(MESSAGE_BACKUP_PATH);
-  };
   const press = async () => {
     if (said.kind !== "waiting") {
       if (said.kind !== "refused") store.dismiss();
@@ -76,22 +65,9 @@ export function ReplacementOutcome({
       <Text role="alert" variant="label">
         {intl.formatMessage({ id: title })}
       </Text>
-      <Text>
-        {intl.formatMessage({
-          id: behind ? (byPasskey ? "replace.behindPasskeyHelp" : "replace.behindHelp") : help,
-        })}
-      </Text>
-      {behind && left === "behind" && (
-        <Text role="alert">{intl.formatMessage({ id: "replace.stillBehind" })}</Text>
-      )}
-      {behind && left !== null && typeof left === "object" && <ProblemNotice problem={left} />}
-      {/* The key that went is gone with it, so there is nothing to try again with. */}
-      {behind && !byPasskey && (
-        <PillButton
-          label={intl.formatMessage({ id: resealing ? "replace.resealing" : "replace.reseal" })}
-          onPress={() => void reseal()}
-        />
-      )}
+      <Text>{intl.formatMessage({ id: help })}</Text>
+      {behind && <Text>{intl.formatMessage({ id: "replace.behind" })}</Text>}
+      {behind && <Reseal api={api} held={store.held} act={store.reseal} />}
       {said.kind === "waiting" && said.problem !== null && <ProblemNotice problem={said.problem} />}
       <PillButton
         label={intl.formatMessage({ id: busy ? "replace.asking" : next })}
