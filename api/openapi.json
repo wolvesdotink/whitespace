@@ -8717,7 +8717,7 @@
             }
           },
           "429": {
-            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8742,7 +8742,7 @@
             "whitespace_signature": []
           }
         ],
-        "x-whitespace-limit-class": "account_read"
+        "x-whitespace-limit-class": "own_keys"
       },
       "put": {
         "tags": [

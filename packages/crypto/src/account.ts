@@ -1472,7 +1472,10 @@ function encodeRecord(
   }
 }
 
-/** A signed root key change, from before it is sent until the directory decides. No secret. */
+/**
+ * A signed root key change, from before it is sent until the directory decides.
+ * No key can be read from it. The salt in `email` is for the hub alone.
+ */
 export interface StoredReplacement {
   /** The envelope, base64url. */
   readonly change: string;
@@ -1493,6 +1496,10 @@ export interface StoredReplacement {
   };
   /** Nobody has a phrase of the new root key, so an opener alone opens the account. */
   readonly only_openers?: true;
+  /** What the new root key says of the email address, if the account has one, base64url. */
+  readonly email?: { readonly consent: string; readonly salt: string };
+  /** Nobody could read that address, so the new root key says nothing of it. */
+  readonly address_unread?: true;
 }
 
 export interface Parsed {
@@ -1606,7 +1613,19 @@ function isReplacement(value: unknown): value is StoredReplacement {
     typeof value.backup.statement === "string" &&
     "recipient" in value.backup &&
     typeof value.backup.recipient === "string" &&
-    (!("openers" in value) || isSealed(value.openers))
+    (!("openers" in value) || isSealed(value.openers)) &&
+    (!("email" in value) || isAddress(value.email))
+  );
+}
+
+function isAddress(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "consent" in value &&
+    typeof value.consent === "string" &&
+    "salt" in value &&
+    typeof value.salt === "string"
   );
 }
 

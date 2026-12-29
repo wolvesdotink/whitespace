@@ -13,6 +13,7 @@ import {
   type StoredReplacement,
   sameBytes,
 } from "./account.ts";
+import { addressForChange } from "./address.ts";
 import {
   type BackupsLeft,
   backupKeysOf,
@@ -81,6 +82,7 @@ export type PreparationResult =
       readonly step: "replaced_here";
       readonly at: number | null;
       readonly only_openers: boolean;
+      readonly address_unread?: true;
     };
 
 export interface ReplaceRootKeyOptions extends CreateAccountOptions {
@@ -117,13 +119,15 @@ export type ReplacementResult =
    * `backups` is what the new phrase does not open of the messages, or `null`
    * if the hub did not say. While some are `behind`, the old phrase opens them
    * too, and `resealBackups` ends that. With `only_openers` there is no new
-   * phrase.
+   * phrase. With `address_unread` nobody could read the email address, if
+   * there is one: it gets notices alone until the new root key signs for it.
    */
   | {
       readonly ok: true;
       readonly at: number | null;
       readonly backups: BackupsLeft | null;
       readonly only_openers: boolean;
+      readonly address_unread?: true;
     }
   /**
    * The hub's directory does not show the change yet, and either phrase can
@@ -281,16 +285,43 @@ async function replace(
   const ready = await prepare(crypto, options, own);
   if (!ready.ok) {
     if (ready.step !== "replaced_here") return ready;
-    const { at, only_openers } = ready;
+    const { ok: _, step: __, ...became } = ready;
     const { newPhrase } = options;
     const typed = newPhrase === null ? null : crypto.readPhrase(newPhrase);
-    if (!typed?.ok) return { ok: true, at, backups: null, only_openers };
+    if (!typed?.ok) return { ok: true, ...became, backups: null };
     keys.push(typed.rootKey);
     const backups = await reseal(crypto, options, own.session, [null, typed.rootKey]);
-    return { ok: true, at, backups, only_openers };
+    return { ok: true, ...became, backups };
   }
   const signed = await sign(crypto, options, own, ready, opener, keys);
   if ("ok" in signed) return signed;
+  await storeChange(crypto, options, own, signed);
+  let result = await submit(crypto, options, own, signed);
+  const [from, to] = keys;
+  if (to && !result.ok && result.step === "waiting" && isAboutAddress(result.error)) {
+    // The hub reads the address again, or another device changed it meanwhile.
+    // The person's touch still counts, so the new root key signs once more.
+    const { email: _, address_unread: __, ...change } = signed;
+    const again = { ...change, ...(await addressForChange(crypto, options, own, to, "insists")) };
+    await storeChange(crypto, options, own, again);
+    result = await submit(crypto, options, own, again);
+  }
+  if (!result.ok || result.backups?.behind === 0 || !from || !to) return result;
+  return { ...result, backups: await reseal(crypto, options, own.session, [from, to]) };
+}
+
+/** The hub refused the change for what it says, or does not say, of the email address. */
+const isAboutAddress = (error: ApiError | null): boolean =>
+  error instanceof ApiProblem &&
+  (error.is("email_consent_missing") || error.is("email_consent_wrong"));
+
+/** Stores a change before it is sent. Throws if another tab went on meanwhile. */
+async function storeChange(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  own: Own,
+  signed: StoredReplacement,
+): Promise<void> {
   const stored = await rewrite(options.store, own.info, (parsed) => {
     const before = parsed.replacement;
     const goesOn =
@@ -302,10 +333,6 @@ async function replace(
     return { write: reencode(parsed, { replacement: signed }) };
   });
   if (stored === null) throw new AccountRecordChangedError();
-  const result = await submit(crypto, options, own, signed);
-  const [from, to] = keys;
-  if (!result.ok || result.backups?.behind === 0 || !from || !to) return result;
-  return { ...result, backups: await reseal(crypto, options, own.session, [from, to]) };
 }
 
 export interface ResealBackupsOptions extends CreateAccountOptions {
@@ -540,8 +567,7 @@ async function prepare(
   if ("ok" in seen) return seen;
   const replaced = await follow(crypto, options, own, seen);
   if (replaced === "replaced_here") {
-    const only_openers = own.replacement?.only_openers === true;
-    return { ok: false, step: replaced, at: lastKept(seen), only_openers };
+    return { ok: false, step: replaced, at: lastKept(seen), ...toldOf(own.replacement) };
   }
   if (replaced !== null) return { ok: false, step: replaced };
   if (seen.changes.length >= maxChanges) return { ok: false, step: "too_many_changes" };
@@ -561,6 +587,12 @@ async function prepare(
 }
 
 type NotSigned = Exclude<ReplaceRootKeyResult, { readonly ok: true }>;
+
+/** What a person is told of a change that holds. */
+const toldOf = (replacement: StoredReplacement | null) => ({
+  only_openers: replacement?.only_openers === true,
+  ...(replacement?.address_unread === true && { address_unread: true as const }),
+});
 
 /** The root key that goes, and the one that takes over. */
 async function bothKeys(
@@ -653,6 +685,8 @@ async function sign(
     if (!free) return { ok: false, step: "read", error: used.error };
   }
 
+  const address = await addressForChange(crypto, options, own, newRootKey);
+
   const ownId = toHex(own.session.deviceKeyId);
   const kept = new Map(
     [...devices.filter((d) => d.key_id === ownId), ...options.keep].map((d) => [d.key_id, d]),
@@ -717,6 +751,7 @@ async function sign(
     earlier_backups: toBase64Url(earlierBackups),
     ...(openers && { openers }),
     ...(options.newPhrase === null && { only_openers: true }),
+    ...address,
   };
 }
 
@@ -780,7 +815,7 @@ async function submit(
   own: Own,
   replacement: StoredReplacement,
 ): Promise<ReplacementResult> {
-  const { change, openers, backup, earlier_backups } = replacement;
+  const { change, openers, backup, earlier_backups, email } = replacement;
   const only_openers = replacement.only_openers === true;
   const sent = await signing(options, own.session).post(
     "/identity/accounts/{account}/root-key-changes",
@@ -792,6 +827,7 @@ async function submit(
         // With the change, so that the other devices back up again at once.
         backup_key: backup.statement,
         earlier_backups,
+        ...(email && { email_consent: email.consent, email_salt: email.salt }),
       },
     },
   );
@@ -822,7 +858,7 @@ async function submit(
     const backups = await backupsLeft(hub, replacement.backup.recipient);
     // Without the hub's list nobody knows whether a backup still needs them.
     if (backups?.behind === 0) await dropEarlierKeys(hub, replacement.root_key_id);
-    return { ok: true, at, backups, only_openers };
+    return { ok: true, at, backups, ...toldOf(replacement) };
   }
   if (replaced !== null) return { ok: false, step: replaced };
   return { ok: false, step: "waiting", error, only_openers };

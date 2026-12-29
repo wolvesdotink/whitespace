@@ -153,9 +153,10 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             routes!(approval::put_approval_message),
         ))
         // A closed account still has what it stored, and may change where the
-        // hub writes to.
+        // hub writes to. A new root key signs for the address, so no other
+        // device may use up what its owner needs to read it.
         .routes(open_to_closed(limited(
-            LimitClass::AccountRead,
+            LimitClass::OwnKeys,
             routes!(email::get_email),
         )))
         .routes(open_to_closed(limited(

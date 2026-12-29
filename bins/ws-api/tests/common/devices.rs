@@ -209,8 +209,12 @@ impl Setup {
             Some((provider, costs)) => (Some(provider), ws_costs::Costs::with_clock(costs)),
             None => (None, ws_costs::Costs::new()),
         };
-        let registry = ws_app::registry_with(costs, ws_organisations::Organisations::new())
-            .unwrap_or_else(|err| panic!("{err}"));
+        let registry = ws_app::registry_with(
+            ws_identity::Identity::new(),
+            costs,
+            ws_organisations::Organisations::new(),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
         super::template::migrate(&registry, &pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));

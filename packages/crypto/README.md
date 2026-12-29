@@ -302,7 +302,7 @@ Times that come out are checked against the same range before they get the brand
 
 ### Storage
 
-`SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account`, `viewer-state-2`, `openers` and `organisation-keys`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`, and `forgetRootKey` where a store has it (see "Storage on a phone"). An implementation must guarantee:
+`SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account`, `viewer-state-2`, `openers`, `recovery-consent` and `organisation-keys`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`, and `forgetRootKey` where a store has it (see "Storage on a phone"). An implementation must guarantee:
 
 - Atomicity: each call acts on one name in one step, also across tabs or processes that share the storage. Each `replace` compares against the value present at its own atomic write point.
 - Durability: a persistent implementation must retain a completed change across restart and return it on a later read unless another operation has changed the value.
@@ -880,7 +880,7 @@ Rejected: one call for each act, "add", "remove" and "replace". A new root key c
 
 The root key signs which mail address the account has, and whether somebody who reads its mail may give the account a new root key (identity protocol section 23). `verifyRecoveryConsent` reads the last such statement, and `consent.address` says `none`, `notices` or `way-back`. `rootKey.signRecoveryConsent` makes the next one. It takes the one before as a value that was verified, or `noRecoveryConsent` for an account that never said anything, so it counts the number itself. A new root key counts from 1 again and gets the old one's statement as `before`.
 
-Each statement has a new salt for the hash of the address. The caller sends the salt to the hub beside the statement and the address, and to nobody else: with the salt, whoever reads the statement can try addresses against it. The caller wipes the salt with `fill(0)` once the hub has it. `consent.isFor(address, salt)` checks what the hub gives out later.
+Each statement has a new salt for the hash of the address. The caller sends the salt to the hub beside the statement and the address, and to nobody else: with the salt, whoever reads the statement can try addresses against it. The caller wipes the salt with `fill(0)` once the hub has it. Only a change of the root key that waits for its answer keeps the salt, in the sealed account record, because the same body has to go again. `consent.isFor(address, salt)` checks what the hub gives out later.
 
 `newRootKey.recover` signs the way back itself, with the statement of the lost root key inside. It fails here and not at the hub if that statement does not allow it.
 
@@ -888,7 +888,18 @@ Others meet the way back as `root_key_recovered`. `servedRecovery` finds it and 
 
 `recoveredAt` is the word of whoever signed the way back. The mark on the account stays for 90 days from the later of that time and when this device first saw it, so whoever keeps the pin keeps that second time beside it (directory protocol section 8.8). An app that keeps no pins has only `recoveredAt`.
 
-No route takes these statements yet. The hub's routes for the address and for the way back come with steps 7 and 11 of [decision 0016](../../docs/decisions/0016-sign-in.md), and name the bodies.
+The client calls all of this for the address:
+
+- `readAddress` reads the address and checks it with the root key that the device pinned. The store keeps the newest statement, so an older one fails with `broken_chain`. A hub that takes no addresses answers `email_unavailable`.
+- `signAddress` signs the next statement with an opened root key. It asks the hub nothing.
+- `sendAddress` sends it, with the code from the mail for a new address. After a lost answer or a wrong code the same statement goes again, without a second touch.
+- `replaceRootKey` reads the address first and signs the same one, for the same use, with the new root key.
+
+**A change of the root key does not wait for the address,** since it may be about a thief. After five seconds without an answer, after a failure or an answer that does not hold, and on a blocked device, it goes without a statement. The hub takes it like that if the account has no address, if the device is blocked or if the hub cannot open the address. The result then has `address_unread`, and an address gets notices alone until the new root key signs for it.
+
+In every other case the hub refuses a change without a statement (`email_consent_missing`). The new root key then reads the address once more, for up to 15 seconds, and signs without a second touch. If that fails too, the result is `waiting`, and the person starts the change again with the same new phrase, or with a passkey that stays. No other device can bring this about by asking a lot: the read counts for each device alone, as the change itself does. Rejected: to wait for the address before anything is signed. Then whoever keeps that one answer away also keeps the old root key in force.
+
+The hub's routes for the way back come with step 11 of [decision 0016](../../docs/decisions/0016-sign-in.md).
 
 ### What a screen calls, in which order
 
@@ -904,12 +915,12 @@ No route takes these statements yet. The hub's routes for the address and for th
 | answers such a request | Reads the openers with their `requests`. `verifyOpenerRequest` with the standing of the device that asks, from the directory. Shows which device asks and the opener's name. Yes: touch, `signOpeners` with all ids and the entry, `PUT /identity/openers`, which ends the request. No: `DELETE /identity/opener-requests/{device}`. Wipes |
 | replaces the root key | Reads the openers and the devices. The person picks which of both stay. Touch, which gives the old root key. `old.backupKeys(account, earlier)`, `crypto.generateRootKey()`, then on the new one `signOpeners` with those that stay, `signBackupKey` with number 1 and, if the account has an address, `signRecoveryConsent` with the consent of the old one as `before`, the same address and the same `wayBack`, `keys.sealFor(new)`, and `old.change`. It stores the whole body, sends it as `POST /identity/accounts/{account}/root-key-changes`, and sends the same bytes again until the directory shows the change. Then it seals the backups anew, as in the next row. Wipes |
 | comes back to backups that were not sealed anew | Touch, `root.backupKeys(account, earlier)`. For each entry of `GET /media/backups` whose `recipient` is not the hash of `root.backupKey`: read it, `keys.reseal`, `PUT` it back. Once a new list names no other recipient, `DELETE /identity/earlier-backups/{key id of the root key}`. Wipes |
-| gives an address, changes it, or switches the way back on or off | Reads the consent, the address and the salt from the hub: `verifyRecoveryConsent` with the newest consent this device has seen, then `isFor`. Without one, `noRecoveryConsent`. Shows what holds now. After the choice a touch or the 24 words, `signRecoveryConsent` with that consent as `before`, the address as the person typed it and `wayBack`. Sends the envelope, the address and the salt. Switching off keeps the address for notices. Wipes |
+| gives an address, changes it, or switches the way back on or off | `readAddress`, and shows what holds now. After the choice a touch or the 24 words, `signAddress` with the `consent` that was read as `before`, the address as the person typed it and `wayBack`. For a new address `POST /identity/email/codes`, and the person types the code. `sendAddress`. Switching off keeps the address for notices. Wipes |
 | removes the address | The same with `address: null`. There is no salt to send |
 | comes back by mail | `crypto.generateRootKey()`, then on it `recover` with the consent and the devices that the hub gives out, and `signRecoveryConsent` with that consent as `before`. The hub says when, 14 days after the start. Wipes |
 | looks at somebody who came back | `pinServedRootKey` fails with `root_key_recovered`. `servedRecovery`, the mark on the screen, then `takeRecovery`. In a conversation a question stands before `takeRecovery`, and without a yes the new device reads nothing |
 
-The body of the change is `{ change, openers: { openers, shares }, backup_key, earlier_backups }`. `openers` is needed if the account has a list, also when none of them stays. Every change brings `backup_key` and `earlier_backups`, also the first one, and also from a device that keeps no backup: that is a state of one device, and it does not know what the others keep. `backup_key` turns no backup on. Without `earlier_backups`, what is still sealed to the old root key opens with nothing any more if the sealing stops halfway. The hub cannot see that, and refuses with `earlier_backups_missing` only where it holds a copy already. An account with an address also sends the new consent and its salt, once the hub has a place for them.
+The body of the change is `{ change, openers: { openers, shares }, backup_key, earlier_backups }`. `openers` is needed if the account has a list, also when none of them stays. Every change brings `backup_key` and `earlier_backups`, also the first one, and also from a device that keeps no backup: that is a state of one device, and it does not know what the others keep. `backup_key` turns no backup on. Without `earlier_backups`, what is still sealed to the old root key opens with nothing any more if the sealing stops halfway. The hub cannot see that, and refuses with `earlier_backups_missing` only where it holds a copy already. An account with an address also sends `email_consent` and `email_salt`.
 
 **What a screen must never do**
 
@@ -924,7 +935,7 @@ The body of the change is `{ change, openers: { openers, shares }, backup_key, e
 - **Take a way back that nobody was shown.** `takeRecovery` follows a mark that the person can see, and in a conversation a yes. It stands in no `catch`, and in no loop over many accounts.
 - **Switch the way back on by itself.** `wayBack: true` only after the person chose it and read that whoever reads their mail can take the account over after 14 days.
 - **Show an address for which `isFor` is false** as if it were theirs. The person signed for another one. The screen says so, and signs only after they typed the address again.
-- **Keep the address or its salt.** Neither goes into the store, a log or a message.
+- **Keep the address or its salt.** Neither goes into a log or a message, and a statement that the person did not finish goes with its page. The store holds a salt only beside a change of the root key that waits.
 - **Drop earlier backup keys in silence.** If `backupKeys` throws for what the hub keeps, the screen says that older backups may be lost, and only then goes on with `null`. It deletes them at the hub only after a list of the backups that names no other recipient, or once the person gave up the rest.
 
 A device in its first 14 days gets `device_too_new` for a removal, a new root key, the end of another device's request and of the earlier backup keys. A screen says so before the touch, not after it.
