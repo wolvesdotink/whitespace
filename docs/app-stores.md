@@ -43,7 +43,7 @@ An app belongs to the hub it was built for. `release.sh ios-unsigned` needs only
 
 `https://<web app>/u/…`, `https://<web app>/post-comments/…`, `https://<web app>/organisation-page/…`, `https://<web app>/project-page/…` and `https://<web app>/account-stories/…` open the app where it is installed. These are the pages people send each other: a person's page, a post with its comments, the public page of an organisation or a project, and a story.
 
-The phone compares only the start of an address. The app then looks at all of it (`src/app/+native-intent.tsx`) and opens nothing but these four pages of its own web app; with any other address it opens the feed. An address scheme of its own, which any other app could use, only the development build has. On an iPhone Expo registers two more, the bundle id and `exp+whitespace`; an address with them opens the feed too.
+The phone compares only the start of an address. The app then looks at all of it (`src/app/+native-intent.tsx`) and opens nothing but these five pages of its own web app; with any other address it opens the feed. An address scheme of its own, which any other app could use, only the development build has. On an iPhone Expo registers two more, the bundle id and `exp+whitespace`; an address with them opens the feed too.
 
 Everything else stays in the browser:
 
@@ -73,7 +73,7 @@ Collected means for Apple that it reaches the hub and stays there longer than th
 | Name and email address in a report of illegal content, optional | Contact info: name, email address | Personal info: name, email address |
 | Email address of the account, optional, on a server that takes addresses. The app asks for none on any other | Contact info: email address | Personal info: email address |
 | Legal notice of an organisation or a person, optional | Contact info: physical address, other contact info | Personal info: address |
-| Account id, handle, public keys | Identifiers: user ID | Personal info: user IDs |
+| Account id, handle, public keys, the ids and names of the account's passkeys and key files | Identifiers: user ID | Personal info: user IDs |
 | The push address, once the person turned notifications on | Identifiers: device ID | Device or other IDs |
 | To Google alone, on Android, while notifications are on: the app's version and up to 30 days on which it was opened, from Firebase | Not on an iPhone | App activity: app interactions |
 | To Google alone, on Android 13 and below: that the app asks for a passkey, with its host and the handle. The system there leaves that to Google Play services | Not on an iPhone | Personal info: user IDs |
@@ -88,7 +88,7 @@ Collected means for Apple that it reaches the hub and stays there longer than th
 - **Google, encrypted in transit:** yes. **Deletion can be asked for:** yes, in the app and on the web.
 - **Google, shared with others:** no, for the operator's own servers and for the companies that work on its behalf. **Owner:** confirm it for the real setup: a photo can come from a storage node that another person runs, which then sees the reader's network address, and the comment review has to run on the operator's servers.
 - **What Google's libraries would report by themselves:** which of their calls the app makes, how long each takes and how it ends, to Google Play services. The app turns that off before each use of a passkey (`reportNothing` in [the passkey module](../apps/mobile/modules/passkey/README.md)). No library that came with passkeys has a sender of its own or an address of Google for figures. Those that Firebase brings start only with the notifications.
-- **A phone below Android 14 without Google's services** has no passkeys. The app gets the answer `unsupported`, and the screen that asks for a passkey offers an address or a key file instead. It must not end the app: try it on such a phone before a release.
+- **A phone below Android 14 without Google's services** has no passkeys. The app gets the answer `unsupported`, and the screen that asks for a passkey says so and offers the 24 words instead. It must not end the app: try it on such a phone before a release.
 - **Network addresses:** the hub counts requests per address in memory and does not store it. **Owner:** what the hosting company logs.
 - The privacy statement at `/legal-texts/privacy` has to say the same. [What the operator must write](legal-texts.md) lists its contents.
 
@@ -174,8 +174,8 @@ Google wants the page to name the app, to give the steps, and to say what is del
 ## Delete your Whitespace account
 
 - Open your profile in the app or here in the web app, then "Your account", then "Delete your account".
-- Type your handle to confirm. If this device no longer holds your 24 words, the app asks for them.
-- If you signed in on this device less than 14 days ago, the app names the day from which it can delete the account. The wait gives you time to act if somebody else has your words.
+- Type your handle to confirm. If this device does not hold the key to your account, the app asks for your passkey, your key file or your 24 words.
+- If you signed in on this device less than 14 days ago, the app names the day from which it can delete the account. The wait gives you time to act if somebody else got into your account.
 - Press "Delete my account for good". It takes effect at once and cannot be undone.
 
 If you cannot sign in any more, write to us at the address above.
@@ -197,8 +197,8 @@ and for `contact.de.md`:
 ## Dein Whitespace-Konto löschen
 
 - Öffne in der App oder hier in der Web-App dein Profil, dann „Dein Konto“, dann „Dein Konto löschen“.
-- Gib zum Bestätigen deinen Handle ein. Hat dieses Gerät deine 24 Wörter nicht mehr, fragt die App danach.
-- Hast du dich auf diesem Gerät vor weniger als 14 Tagen angemeldet, nennt die App den Tag, ab dem es dein Konto löschen kann. Die Wartezeit gibt dir Zeit zu handeln, falls jemand anderes deine Wörter hat.
+- Gib zum Bestätigen deinen Handle ein. Hat dieses Gerät den Schlüssel zu deinem Konto nicht, fragt die App nach deinem Passkey, deiner Schlüsseldatei oder deinen 24 Wörtern.
+- Hast du dich auf diesem Gerät vor weniger als 14 Tagen angemeldet, nennt die App den Tag, ab dem es dein Konto löschen kann. Die Wartezeit gibt dir Zeit zu handeln, falls jemand anderes in dein Konto gekommen ist.
 - Drücke „Mein Konto endgültig löschen“. Das wirkt sofort und lässt sich nicht rückgängig machen.
 
 Wenn du dich nicht mehr anmelden kannst, schreib uns an die Adresse oben.
@@ -216,16 +216,16 @@ Was bleibt:
 
 **Owner:** the time in brackets. The hub sets no limit for these records today. The 184 days are the default of `WS_REPORTER_CONTACT_DAYS` and run on while a complaint is open; the 22 days are those of [deploy.md](deploy.md). Where payments are on, their records stay too, and the page has to say so.
 
-Somebody who lost the 24 words cannot sign the deletion. The operator then acts for them, with `ws-api --export-account` and `ws-api --delete-account`; `docs/deploy.md` describes both under "When somebody who cannot sign in asks". **Owner:** how the operator makes sure that the person asking is the one the account belongs to.
+Somebody who has no passkey, no key file and no words any more cannot sign the deletion. The operator then acts for them, with `ws-api --export-account` and `ws-api --delete-account`; `docs/deploy.md` describes both under "When somebody who cannot sign in asks". **Owner:** how the operator makes sure that the person asking is the one the account belongs to.
 
 ## The reviewers' account
 
-An account signs in with its 24 words alone, and there is no password. **Owner:** create one on the real hub, with a profile, a few posts and photos and an account it follows, and enter the words in the two consoles, nowhere else. A console that also asks for a user name gets the handle, which the app does not ask for. Whoever has the words can delete the account, so make it for this alone.
+Nobody can type a passkey into a console, so this account signs in with 24 words. There is no password. **Owner:** create it on the real hub, choose "Use 24 words instead" where the app offers a passkey, give it a profile, a few posts and photos and an account it follows, and enter the words in the two consoles, nowhere else. A console that also asks for a user name gets the handle, which the app does not ask for. Whoever has the words can delete the account, so make it for this alone.
 
 Notes for the reviewers, in English for both stores:
 
 ```text
-Sign in: on the first screen choose "I already have an account", then enter the 24 words as recovery phrase. The app asks for no user name and no password.
+Sign in: on the first screen choose "I already have an account", then "Sign in with 24 words", and enter them. The app asks for no user name and no password.
 Report: at a post, a comment, a story or an account's page. Block: an account's page.
 Delete the account: profile, "Your account", "Delete your account". A device that signed in with the words can do it after 14 days, and the screen names the day. To see a deletion at once, create an account in the app and delete that one.
 Notifications: the app offers them after the sign-in. They tell a person that another device signed in to their account.
@@ -257,7 +257,7 @@ Share photos and text with the people who follow you.
 - Only you see how many people follow you and like your posts.
 - Comments are reviewed for their manner, never for their opinion, before others see them.
 - Stories end after 24 hours.
-- Your account is a key on your device. 24 words bring it back.
+- Your account is a key on your device. A passkey or 24 words bring it back.
 - Export your data or delete your account in the app at any time.
 - See what the platform costs, month by month.
 
@@ -274,7 +274,7 @@ Teile Fotos und Texte mit den Menschen, die dir folgen.
 - Nur du siehst, wie viele dir folgen und wie vielen deine Beiträge gefallen.
 - Kommentare werden auf ihren Ton geprüft, nie auf ihre Meinung, bevor andere sie sehen.
 - Stories enden nach 24 Stunden.
-- Dein Konto ist ein Schlüssel auf deinem Gerät. 24 Wörter bringen es zurück.
+- Dein Konto ist ein Schlüssel auf deinem Gerät. Ein Passkey oder 24 Wörter bringen es zurück.
 - Exportiere deine Daten oder lösche dein Konto jederzeit in der App.
 - Sieh Monat für Monat, was die Plattform kostet.
 
@@ -283,7 +283,7 @@ Du musst mindestens 16 Jahre alt sein. Der Quellcode ist öffentlich.
 
 ## Before the first public version
 
-- The report of a profile from an account's page, and the operator's two commands for people who lost their 24 words, have to be in it: the texts above speak of both.
+- The report of a profile from an account's page, and the operator's two commands for people who cannot sign in any more, have to be in it: the texts above speak of both.
 - **Owner:** code of other contributors may go to the App Store only with their agreement. Its [text](../CONTRIBUTOR_AGREEMENT.md) is a draft that a lawyer has to read first.
 - **Owner, with a lawyer:** the Android app holds Google's Play services libraries, which `firebase-messaging` needs for pushes, and `androidx.credentials` for passkeys on Android 13 and below. They are not free software (Android Software Development Kit License). Whether they may go into one program with code under the AGPL is open, above all with code of other contributors.
 - **Owner:** the operator's five legal texts have to be on the hub, or the links above lead to a page that says there are none.
@@ -297,5 +297,5 @@ Du musst mindestens 16 Jahre alt sein. Der Quellcode ist öffentlich.
 | How Apple signs | A key of App Store Connect, with which Xcode makes the certificate | An account signed in to Xcode: it changes the Mac for all projects. A certificate by hand: more steps, and it runs out unnoticed |
 | Who signs the Android app | Google, with an upload key of ours | A key of ours alone: Google takes no new app without its own signing, and a lost key would end the app |
 | Which processors | 64-bit ARM alone | 32-bit ARM too: the client core is built and tested for 64 bits, and a phone without it could not start the app |
-| Which links open the app | Three paths | All paths: the pages above would leave the browser, where they belong |
+| Which links open the app | The five paths above | All paths: the pages above would leave the browser, where they belong |
 | Which iPhone app opens them | The one the hub sends pushes to | Settings of their own: the team id would stand in the site file twice. The cost: no links to an iPhone app without its push key |
