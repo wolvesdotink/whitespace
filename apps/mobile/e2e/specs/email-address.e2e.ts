@@ -29,7 +29,7 @@ import { stored } from "../support/storage";
 const mails = join(tmpdir(), `ws-mails-${randomUUID()}`);
 const ADDRESS = "mira.north@mail.example";
 const EMAIL = "/email-address";
-test.use({ hubEnv: { WS_TEST_HUB_MAILS: mails } });
+test.use({ wayBack: true, hubEnv: { WS_TEST_HUB_MAILS: mails } });
 
 /** The code of the newest mail to `address`, once there are `count` of them. */
 async function codeIn(address: string, count = 1): Promise<string> {
@@ -105,6 +105,19 @@ test("a person adds an email address with the code from the mail, and a new key 
   await check(page, "an email address at 195 pixels");
   await page.reload();
   await expect(page.getByTestId("email-now")).toContainText(ADDRESS);
+
+  // The hub takes both, and the page says each time what the address does.
+  await expect(page.getByText(text("email.wayBack"))).toBeVisible();
+  const change = async (to: "on" | "off", means: string) => {
+    const name = text("email.do", { act: to, by: "words" });
+    await press(name);
+    await page.getByTestId("phrase").fill(words);
+    await check(page, `before the way back goes ${to}`);
+    await press(name);
+    await expect(page.getByText(means)).toBeVisible();
+  };
+  await change("off", text("email.notices"));
+  await change("on", text("email.wayBack"));
 
   await openApp(page, "/new-recovery-words");
   await page.getByTestId("phrase").fill(words);

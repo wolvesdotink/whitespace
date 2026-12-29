@@ -142,8 +142,8 @@ it("removes the address, and after a lost answer sends the same again", async ()
 it("offers to confirm the address with a new key", async () => {
   const { did } = await open(has(null), { holdsKey: true });
   expect(await screen.findByText(en["email.unconfirmed"])).toBeOnTheScreen();
-  await press("Confirm the address");
-  await press("Confirm the address");
+  await press("Confirm it for notices only");
+  await press("Confirm it for notices only");
   await waitFor(() => expect(screen.queryByText(en["email.unconfirmed"])).toBeNull());
   // This device still has the key, so it asks for nothing.
   expect(did()).toEqual([`sign ${OLD} with the key here`, `send ${OLD} with null`]);
