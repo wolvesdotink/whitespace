@@ -16,7 +16,7 @@ The answers take weeks, and the later steps need them.
 ## 2. Accounts and contracts
 
 7. **Done:** private vulnerability reporting on GitHub, which [SECURITY.md](../SECURITY.md) sends people to.
-8. The hosting provider, a domain, a mail provider with IMAP, and an address that takes alerts: ["What you get"](deploy.md#what-you-get). Ask the lawyer which of them need a contract on processing personal data (article 28 of the GDPR).
+8. The hosting provider, a domain, a mail provider with IMAP, one that carries [the hub's emails](deploy.md#emails), which can be the same, and an address that takes alerts: ["What you get"](deploy.md#what-you-get). Ask the lawyer which of them need a contract on processing personal data (article 28 of the GDPR).
 9. Apple and Google: steps 1 to 4 of [the owner's steps](app-stores.md#the-owners-steps-in-order). Opening them can take longer than building the apps.
 10. Shield, the list of known pictures: sign up and ask what [decision 0010](decisions/0010-known-images.md) lists.
 11. Stripe, only for money: an account with [these settings](../crates/ws-stripe/README.md#what-the-operator-sets-at-stripe).

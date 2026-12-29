@@ -25,6 +25,7 @@ use ws_protocol::{AccountId, KeyId, StructureType};
 
 use crate::approval;
 use crate::backup_key;
+use crate::email;
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::invitations::{self, SignUp};
@@ -149,6 +150,24 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(
             LimitClass::ApprovalBox,
             routes!(approval::put_approval_message),
+        ))
+        // A closed account still has what it stored, and may change where the
+        // hub writes to.
+        .routes(open_to_closed(limited(
+            LimitClass::AccountRead,
+            routes!(email::get_email),
+        )))
+        .routes(open_to_closed(limited(
+            LimitClass::OwnKeys,
+            routes!(email::ask_code),
+        )))
+        .routes(open_to_closed(limited(
+            LimitClass::OwnKeys,
+            routes!(email::put_email),
+        )))
+        .routes(limited(
+            LimitClass::AccountCreation,
+            routes!(email::ask_way_back),
         ))
         .layer(Extension(Shared { env }))
 }
@@ -632,8 +651,8 @@ async fn sign_up(State(state): State<AppState>) -> Json<SignUpView> {
 /// invitation keeps its use until the account is created, so of two people
 /// who reserve with the last one, the first to create an account gets it.
 ///
-/// Nobody gives an email address: the device key and the recovery phrase are
-/// all an account has.
+/// It asks for no email address. An account can confirm one later, see
+/// `POST /identity/email/codes`.
 #[utoipa::path(
     post,
     path = "/reservations",

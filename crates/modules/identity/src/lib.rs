@@ -34,6 +34,9 @@
 //! | `GET /identity/key-shares` | a device key of whoever may publish in the organisation's voice | It gets the shares sealed to itself, which no other device can open. |
 //! | `GET /identity/voice-key` | a device key of an owner of the organisation | The next approval names it. |
 //! | `PUT /identity/approval-boxes/{name}/messages/{number}`, `GET` and `DELETE /identity/approval-boxes/{name}` | nobody | The hub does not learn who lets which device in. The messages are sealed (section 22). |
+//! | `GET /identity/email` | a device key of this account | The address names the mailbox to break into next. |
+//! | `POST /identity/email/codes`, `PUT /identity/email` | a device key of this account that is not new | Whoever stole a passkey must not turn the notices away from the owner. |
+//! | `POST /identity/email-requests` | nobody | A person who lost every device has no key. The answer says nothing about the address. |
 //! | `POST /identity/accounts/{account}/export` | a device key of this account | Only the account exports its own data, sealed for the device that asks. |
 //!
 //! An account is created in two steps, because the hub assigns account ids
@@ -58,8 +61,7 @@
 //! once a certificate signed by its root key is recorded. No one can bind a
 //! device key they do not hold to their own account either: a certificate
 //! is recorded only from a request the certified key signed, so a device
-//! key seen in flight cannot be claimed by another account first. Email
-//! verification does not exist yet. It will be part of the reservation.
+//! key seen in flight cannot be claimed by another account first.
 //!
 //! The answers to the unsigned routes and to a retried creation name only
 //! what the request carried, plus the hub's time and, for a lookup, the
@@ -76,24 +78,26 @@
 //! `sign_up_closed`, `invitation_unknown`, `invitation_over`, `not_approved`,
 //! `voice_key_replaced`, `last_voice_key`, `organisation_not_found`,
 //! `not_a_recipient`, `opener_not_found`, `opener_in_use`, `openers_missing`,
-//! `approval_used`, `approval_not_found` and `earlier_backups_missing`. The status
+//! `approval_used`, `approval_not_found`, `earlier_backups_missing`,
+//! `email_unavailable`, `email_invalid`, `email_code_wrong` and
+//! `email_code_over`. The status
 //! depends on the code and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
 //! |---|---|---|
 //! | `malformed`, `over_limit`, `unknown_version`, `unsupported_algorithm` | 400 | 400 |
-//! | `unknown_critical_extension`, `wrong_structure_type` | | 400 |
+//! | `unknown_critical_extension`, `wrong_structure_type`, `email_invalid` | | 400 |
 //! | `missing_signature`, `replayed` | 401 | |
 //! | `wrong_signer`, `wrong_account`, `bad_signature` | 401 | 403 |
-//! | `wrong_audience`, `device_too_new`, `sign_up_closed`, `invitation_unknown`, `invitation_over`, `not_approved`, `opener_mismatch` | | 403 |
+//! | `wrong_audience`, `device_too_new`, `sign_up_closed`, `invitation_unknown`, `invitation_over`, `not_approved`, `opener_mismatch`, `email_code_wrong` | | 403 |
 //! | `device_paused` | 403 | |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
-//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient`, `opener_in_use`, `openers_missing`, `approval_used`, `earlier_backups_missing` | | 409 |
+//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient`, `opener_in_use`, `openers_missing`, `approval_used`, `earlier_backups_missing`, `email_code_over` | | 409 |
 //! | `unknown_account`, `not_deleted`, `organisation_not_found`, `opener_not_found`, `approval_not_found` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
-//! | `export_unavailable` | | 503 |
+//! | `export_unavailable`, `email_unavailable` | | 503 |
 //!
 //! A 401 carries `WWW-Authenticate: Whitespace-Signature`. An export of a
 //! process whose hub key configuration is not the active one gets 503
@@ -176,12 +180,16 @@ mod approval;
 mod backup_key;
 mod clock;
 mod directory;
+mod email;
+mod email_key;
 mod env;
 mod error;
 mod export;
 mod export_route;
 mod hooks;
 mod invitations;
+mod mail_queue;
+mod mail_texts;
 mod openers;
 mod readers;
 mod routes;
@@ -210,10 +218,13 @@ pub use approval::{ApprovalBoxView, NewApprovalMessage};
 pub use backup_key::{BackupKeyView, NewBackupKey};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use directory::IdentityDirectory;
+pub use email::{EmailAddress, EmailConfirmation, EmailView, NewEmailCode};
+pub use email_key::{EmailKey, Language};
 pub use env::DELETION_LOCK_TIMEOUT;
 pub use error::{Code, Place, Refusal, status};
 pub use export_route::{NewExport, SealedExportBytes};
 pub use invitations::{SignUp, invite};
+pub use mail_queue::MailsPerDay;
 pub use readers::{Readers, ReadersSetting};
 pub use routes::{
     AccountCreated, AccountKeysView, AccountLookup, DeletionView, DeviceView, FoundAccount,
@@ -256,6 +267,13 @@ impl Identity {
         }
     }
 
+    /// The same module, with the key for email addresses. Without one the hub
+    /// keeps no addresses and sends no mails.
+    pub fn with_email_key(mut self, key: Option<EmailKey>) -> Self {
+        self.env = self.env.with_email_key(key);
+        self
+    }
+
     /// The same module, pausing at the points `hooks` asks for. Only in
     /// this crate's unit tests.
     #[cfg(test)]
@@ -289,8 +307,8 @@ impl Default for Identity {
 }
 
 /// How often the worker writes down the waiting revocations that are due, and
-/// deletes the approvals of voice keys, the boxes of new devices and the opener
-/// requests that expired. All of it counts without the worker.
+/// deletes the approvals of voice keys, the boxes of new devices, the opener
+/// requests, the codes and the mails that expired. All of it counts without the worker.
 const DUE_INTERVAL: Duration = Duration::from_secs(60);
 
 async fn write_due_revocations(env: Env, state: AppState, shutdown: CancellationToken) -> TaskExit {
@@ -300,7 +318,8 @@ async fn write_due_revocations(env: Env, state: AppState, shutdown: Cancellation
             let cleaned = store::organisations::delete_expired_approvals(state.pool(), &env).await;
             let boxes = approval::delete_expired(state.pool(), &env).await;
             let ended = store::opener_requests::delete_expired(state.pool(), &env).await;
-            for done in [written, cleaned, boxes, ended] {
+            let mails = mail_queue::delete_expired(state.pool(), &env).await;
+            for done in [written, cleaned, boxes, ended, mails] {
                 match done {
                     Ok(()) => {}
                     Err(error::Failure::Database(error)) => tracing::warn!(
@@ -448,6 +467,11 @@ impl Module for Identity {
                 "backup keys of earlier root keys",
                 include_str!("../migrations/0028_earlier_backups.sql"),
             ),
+            Migration::new(
+                29,
+                "email addresses, their codes and the mails that wait",
+                include_str!("../migrations/0029_emails.sql"),
+            ),
         ]
     }
 
@@ -456,14 +480,20 @@ impl Module for Identity {
     }
 
     fn tasks(&self) -> Vec<Task> {
-        let env = self.env.clone();
-        vec![Task::new(
-            "write_due_revocations",
-            move |state, shutdown| write_due_revocations(env.clone(), state, shutdown),
-        )]
+        let (due, mails) = (self.env.clone(), self.env.clone());
+        vec![
+            Task::new("write_due_revocations", move |state, shutdown| {
+                write_due_revocations(due.clone(), state, shutdown)
+            }),
+            Task::new("send_mails", move |state, shutdown| {
+                mail_queue::run(mails.clone(), state, shutdown)
+            }),
+        ]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
-        Some(Arc::new(export::IdentityExport))
+        Some(Arc::new(export::IdentityExport {
+            email_key: self.env.email_key.clone(),
+        }))
     }
 }

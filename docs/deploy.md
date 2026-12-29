@@ -41,7 +41,7 @@ chmod -R u+x ~/whitespace-tools
 cp ~/whitespace-keys/root/root.public ~/whitespace-keys/secrets/*.ssh.pub /media/stick/
 ```
 
-`~/whitespace-keys` now holds the root key, the seeds of the working keys, the franking key, the key of web push and the passwords of the database and of the backups. Copy the folder to a second encrypted disk and keep that one in another place. Without the two backup passwords in it, nobody can read a backup.
+`~/whitespace-keys` now holds the root key, the seeds of the working keys, the franking key, the key of web push, the key of the email addresses and the passwords of the database and of the backups. Copy the folder to a second encrypted disk and keep that one in another place. Without the two backup passwords in it, nobody can read a backup.
 
 ## 2. Make the servers
 
@@ -143,7 +143,7 @@ A `~/whitespace-keys` made before `keys.sh new` made a key for web push gets one
 
 ### Emails
 
-**Leave it off for now.** This version of the hub writes no email yet. [Decision 0016](decisions/0016-sign-in.md#7-the-email-address) says which ones it will write.
+**Leave it off for now.** The hub takes no email address yet, so it has nobody to write to. [Decision 0016](decisions/0016-sign-in.md#7-the-email-address) says which emails it will write, and [the identity module](../crates/modules/identity/README.md#the-email-address) what is missing.
 
 The hub hands its emails to one mail provider, which delivers them. The provider reads each address and each text, so you need a contract with it on processing personal data, and the [privacy statement](legal-texts.md#privacy-statement) names it.
 
@@ -152,6 +152,10 @@ The hub hands its emails to one mail provider, which delivers them. The provider
 3. Switch off everything with which the provider counts who opens a mail or follows a link. It would put a picture into the mail or change the text.
 4. Mails that cannot be delivered come back to that address, and each names a person's address. Let its mailbox delete what is older than a week. Ask the provider how long its own logs name addresses.
 5. Write the password into `~/whitespace-keys/secrets/mail.password` on the offline machine, on one line, and `WS_MAIL_HOST`, `WS_MAIL_USER` and `WS_MAIL_FROM` into the site file, with `WS_MAIL_PORT` if it is not 587. Then `pack` and copy as for a renewal, without `certify`.
+
+**The key `email.key`** seals the addresses in the database, and `keys.sh new` makes it. A folder from before that gets one with `keys.sh email`, once. Never make a second one: every address under the first is lost, and the people behind them hear of nothing any more. Keep it with the other keys and never beside a backup of the database. The backups on the Storage Box hold the sealed addresses alone. Whoever has such a backup and this key reads them all.
+
+**`WS_MAIL_PER_DAY`** is the most codes in a day, 1000 without the setting. Raise it when `check.sh` says that emails were held back and people asked for the codes, not one flood of strangers. Notices, such as the one about a new device, do not count.
 
 `journalctl -u ws@worker -o cat | grep emails` on the hub shows whether it is on. The worker does not start with a part of the settings.
 
@@ -392,7 +396,7 @@ For each part:
 | Every five minutes | `watch.sh` on each server looks whether its services and background steps run, whether the hub answers at its public address with something from the database, and, on the database server, whether a comment waits for its review or a video for its smaller versions for more than an hour, whether the payments add up, and whether an objection to a paid part waits for a decision for more than ten days. A fault that is still there a minute later is posted once when it begins and once, with `over:` before it, when it ends. A line that did not arrive is tried again |
 | Every hour | New files go to the backups |
 | Every night | A full backup of the database |
-| Every day | `check.sh` posts what is overdue: a step of the hub that stopped for good, a day on which the hub gave up a video and finished none, a disk or volume more than 80 percent full, a volume that is not mounted, a backup older than a day, a key or TLS certificate with less than ten days left, a mail in the spam folder of the mailbox for authorities |
+| Every day | `check.sh` posts what is overdue: a step of the hub that stopped for good, a day on which the hub gave up a video and finished none, a disk or volume more than 80 percent full, a volume that is not mounted, a backup older than a day, a key or TLS certificate with less than ten days left, emails of the hub that were held back, never went out or wait for more than an hour, a mail in the spam folder of the mailbox for authorities |
 | Every day | Ubuntu's `unattended-upgrades` installs security updates, those of Postgres and Caddy too |
 
 Caddy renews the TLS certificates itself.
@@ -541,7 +545,7 @@ This works as long as the new release brought no migration. An older hub refuses
 
 Somebody without their 24 words and devices still has a right to a copy of their data and to its deletion, and an answer within a month. So may a parent or an heir. For an authority read the next section. Whoever has the 24 words does both in the app, on the account screen, after signing in with them if need be: send them there. A device that signed in with the words exports at once, and can delete the account 14 days later. The app names the day. Whoever is signed in without the words exports in the app, but the app asks for the words before it deletes: that deletion is yours to do.
 
-**Know who is asking.** This is the hard part, and the hub helps little: it knows no phone number, no legal name and no email address of an account.
+**Know who is asking.** This is the hard part, and the hub helps little: it knows no phone number and no legal name. An account can have a confirmed email address once the hub takes them, and no command and no screen shows it to you: never ask the person to prove it by a mail you write yourself.
 
 - *What proves nothing:* the handle, the name, the account id, what the account published and when. Anyone can read that. An identity card says who a person is, not that the account is theirs. A signed-in phone proves only who has the phone: that is why the app asks for the words before it deletes.
 - *What speaks for them:* the name and email address in a report of illegal content that the account sent, or that the payment provider confirms the person behind an account that takes payments. Both can be missing, and the first is only what somebody typed.
@@ -606,7 +610,7 @@ If somebody asks whether an authority asked about them, do not answer before you
 
 If an authority asks you to preserve data first, export at once with the order it sends, keep the file offline and encrypted, and delete it when the time it names is over and no order for it came.
 
-The hub holds no name, birthday, phone number or email address of anyone, but for what somebody wrote in a report or a public legal notice, and no network address. Nobody here can read private messages. The address through which Apple, Google or a browser maker wakes a device is in no export: ask a lawyer if an order names it.
+The hub holds no name, birthday or phone number of anyone, but for what somebody wrote in a report or a public legal notice, and no network address. It holds the confirmed email address of an account that has one, in the part `identity` of the export: give it out only if the order asks for it. No hub takes addresses yet. Nobody here can read private messages. The address through which Apple, Google or a browser maker wakes a device is in no export: ask a lawyer if an order names it.
 
 ## When an authority asks for removed terrorist content
 
@@ -677,6 +681,7 @@ So what a person deletes is gone from the backups after at most 22 days: 14 unti
 - the provider's firewall, network and volumes, and mounting them after a reboot;
 - a Storage Box's SFTP server and its snapshots;
 - a phone that rings at night, and the mail provider's IMAP server and spam filter;
+- an email of the hub that arrives, and what the mail provider does with it;
 - what the provider answers `ws-ops`, and to `setup.sh` when it asks whether the token may only read;
 - a push that arrives, which needs the services of Apple, Google and the browsers' makers;
 - how much two cores and four GB carry.
@@ -685,7 +690,7 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 
 ## Decisions
 
-- **The hub server runs the worker too.** Each is a service with a user of its own, and the worker holds no secret but the database login, the push keys, the reviewer's token and what payments need. Rejected for the start: a worker server, which costs a machine before any load asks for it. `setup.sh worker` sets one up once `worker.size` is 1 and its address is in `APP_IPS`; copy `worker.env`, `site.env` and `legal-texts` to it.
+- **The hub server runs the worker too.** Each is a service with a user of its own, and the worker holds no secret but the database login, the push keys, the reviewer's token, the mail provider's password with the key of the email addresses, and what payments need. Rejected for the start: a worker server, which costs a machine before any load asks for it. `setup.sh worker` sets one up once `worker.size` is 1 and its address is in `APP_IPS`; copy `worker.env`, `site.env` and `legal-texts` to it.
 - **systemd units, not containers.** Six programs on two servers, and a seventh on a third, need restart, limits, a user and a sandbox, which systemd gives, and Ubuntu updates the libraries under them. Rejected: containers, which add a registry, a daemon that runs as root and images to rebuild for each security update.
 - **A setting for each closed part, read by both processes, and a worker that does not run beside a hub that opened something else.** Each records what it opened in the database. Rejected: a warning in the log, which nobody reads while partnerships end; a hub that refuses to start, since people would lose the whole platform over a setting of the worker; one setting of the hub's that the worker reads from the database, since the worker needs the payment settings beside it anyway, and would start with nothing open while the hub has not come up yet.
 - **Postgres 19 from the Postgres project's repository**, the version CI tests against. Rejected: Ubuntu's 18, which no test of ours runs on.

@@ -57,6 +57,8 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     // opens, and the list of openers, which anybody with the hash can read.
     "POST /identity/opener-lookups",
     "POST /identity/accounts/{account}/sign-outs",
+    // The same answer whether or not an account has the address.
+    "POST /identity/email-requests",
     "POST /identity/reservations",
     // A report without an account, a complaint with its code, and what became
     // of the one a code names.

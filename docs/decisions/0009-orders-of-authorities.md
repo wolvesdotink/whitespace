@@ -167,7 +167,8 @@ The same calls come from `cases.sh` for an order that is entered and not decided
 
 | Asked for | What there is |
 |---|---|
-| Name, address, birthday, phone, email | Nothing. At most what the person typed into a report of illegal content or a public legal notice |
+| Name, address, birthday, phone | Nothing. At most what the person typed into a report of illegal content or a public legal notice |
+| Email address | The confirmed address of the account, if it has one, once the hub takes them ([decision 0016](0016-sign-in.md#7-the-email-address)). It is in the part `identity` of the export. The way from an address to an account does not exist: no command looks one up. At most also what the person typed into a report or a legal notice |
 | Network addresses | Nothing. Caddy writes no access log, and the limiter keeps addresses in memory [code] |
 | Account | Id, handles and devices with their dates, the accepted terms; posts, comments, stories, follows, likes and blocks with times |
 | Private messages | **Not readable, for nobody at the hub.** They are encrypted between the devices. There is: who is in which group, and for up to 30 days encrypted packets |

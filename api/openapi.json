@@ -8392,6 +8392,300 @@
         "x-whitespace-limit-class": "own_keys"
       }
     },
+    "/identity/email": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Read the email address of your account.",
+        "description": "Not for a paused device: whoever paused it may have lost it to somebody, and\nthe address names the mailbox to break into next.",
+        "operationId": "get_email",
+        "responses": {
+          "200": {
+            "description": "The address, or null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`device_paused`: somebody blocked the device.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`email_unavailable`: this hub keeps no email addresses.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Give your account the address to which the last code went.",
+        "description": "The address before gets a notice. A repeat succeeds and changes nothing.",
+        "operationId": "put_email",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The account has the address."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`email_code_wrong`: this is not the code that went out last. `device_too_new`, `device_paused`: as for asking for one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`email_code_over`: the account waits for no code. The last one was used, is older than 10 minutes, or was wrong 5 times.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`email_unavailable`: this hub keeps no email addresses.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "own_keys"
+      }
+    },
+    "/identity/email-requests": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Say that you cannot get into your account.",
+        "description": "The answer is the same whether or not an account has the address, and\nwhether or not a mail goes out. Only the mailbox learns more. An address\ngets 3 mails in an hour and 10 in a day this way.",
+        "operationId": "ask_way_back",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewEmailCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "If the address got no more than its share, a mail is on its way."
+          },
+          "400": {
+            "description": "`malformed`, or `email_invalid`: no mail can go to this address.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`email_unavailable`: this hub keeps no email addresses.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "account_creation"
+      }
+    },
+    "/identity/email/codes": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Ask for a code to an address that your account shall have.",
+        "description": "The hub sends 8 digits that hold for 10 minutes and 5 tries. They end the\nones before.",
+        "operationId": "ask_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewEmailCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The mail is on its way."
+          },
+          "400": {
+            "description": "`malformed`, or `email_invalid`: no mail can go to this address.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`device_too_new`, `device_paused`: the device signed in less than 14 days ago, or somebody blocked it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the account got 3 codes in this hour or 5 in this day. Or `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`email_unavailable`: this hub keeps no email addresses.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "own_keys"
+      }
+    },
     "/identity/key-shares": {
       "get": {
         "tags": [
@@ -9512,7 +9806,7 @@
           "identity"
         ],
         "summary": "Reserve an account id for a root key.",
-        "description": "The first of two steps to create an account. The hub draws a random\naccount id, which it never hands out again, and keeps it for this root\nkey for 600 seconds. The app then signs the first device certificate\nover that id with the root key and sends it to `POST /identity/accounts`.\n\nNot signed: there is no device key yet. A reservation binds nothing to\nanyone: only the holder of this root key can complete it, and the id is\nrandom, so no one can pick or squat a particular id.\n\nThis is where the hub decides whether it is open to one more account. An\ninvitation keeps its use until the account is created, so of two people\nwho reserve with the last one, the first to create an account gets it.\n\nNobody gives an email address: the device key and the recovery phrase are\nall an account has.",
+        "description": "The first of two steps to create an account. The hub draws a random\naccount id, which it never hands out again, and keeps it for this root\nkey for 600 seconds. The app then signs the first device certificate\nover that id with the root key and sends it to `POST /identity/accounts`.\n\nNot signed: there is no device key yet. A reservation binds nothing to\nanyone: only the holder of this root key can complete it, and the id is\nrandom, so no one can pick or squat a particular id.\n\nThis is where the hub decides whether it is open to one more account. An\ninvitation keeps its use until the account is created, so of two people\nwho reserve with the last one, the first to create an account gets it.\n\nIt asks for no email address. An account can confirm one later, see\n`POST /identity/email/codes`.",
         "operationId": "reserve",
         "requestBody": {
           "content": {
@@ -43970,6 +44264,62 @@
         ],
         "description": "The video or the sound of a shared draft, as its block in a post states it\n(sections 8.6 and 8.7 of docs/protocol/posts.md). Its files are originals of the\nupload list, each named by its content id of 66 lowercase hex digits."
       },
+      "EmailAddress": {
+        "type": "object",
+        "description": "An address that the account confirmed.",
+        "required": [
+          "address",
+          "language",
+          "confirmed_on"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "As the person typed it."
+          },
+          "confirmed_on": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The day it was confirmed, in days since 1 January 1970, UTC.",
+            "minimum": 0
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language",
+            "description": "The language of the mails."
+          }
+        }
+      },
+      "EmailConfirmation": {
+        "type": "object",
+        "description": "The code from the last mail.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "8 digits."
+          }
+        },
+        "additionalProperties": false
+      },
+      "EmailView": {
+        "type": "object",
+        "description": "The email address of the caller's account.",
+        "properties": {
+          "email": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EmailAddress",
+                "description": "Null without one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "EndReason": {
         "type": "string",
         "description": "Why a monthly support ended, as its giver reads it.",
@@ -45296,6 +45646,14 @@
             "description": "The name of the list."
           }
         }
+      },
+      "Language": {
+        "type": "string",
+        "description": "The language of the mails to an address.",
+        "enum": [
+          "en",
+          "de"
+        ]
       },
       "LeaveInput": {
         "type": "object",
@@ -46767,6 +47125,25 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewEmailCode": {
+        "type": "object",
+        "description": "Where a code goes.",
+        "required": [
+          "address",
+          "language"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address, at most 254 bytes."
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language",
+            "description": "The language of the mails."
           }
         },
         "additionalProperties": false

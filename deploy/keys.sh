@@ -5,7 +5,8 @@
 #
 #   keys.sh new <folder>              the root key, the seeds, the passwords
 #   keys.sh web-push <folder>         the key of web push alone, for a folder
-#                                     that an earlier `new` made without it
+#   keys.sh email <folder>            that an earlier `new` made without it, or
+#                                     the key of the email addresses
 #   keys.sh certify <folder>          30-day certificates of the hub's keys
 #   keys.sh pack <folder> <site.env>  hub/, database/ and transcoder/, each
 #                                     server's /etc/whitespace, the last one
@@ -32,7 +33,7 @@ case $command in
 new)
   mkdir "$dir" "$dir/secrets" "$dir/certificates"
   "$rootkey" generate "$dir/root"
-  for name in media.seed directory.seed grant.seed provider.seed franking.key database.password files.password wal.password web-push.key; do
+  for name in media.seed directory.seed grant.seed provider.seed franking.key database.password files.password wal.password web-push.key email.key; do
     openssl rand -hex 32 >"$dir/secrets/$name"
   done
   for role in media directory grant provider; do
@@ -42,10 +43,10 @@ new)
     ssh-keygen -q -t ed25519 -N '' -C "whitespace-$server-backup" -f "$dir/secrets/$server.ssh"
   done
   ;;
-web-push)
-  # Another key would end the push of every browser.
-  ! has web-push.key || stop "there is one already"
-  openssl rand -hex 32 >"$dir/secrets/web-push.key"
+web-push | email)
+  # Another key would end the push of every browser, or lose every address.
+  ! has "$command.key" || stop "there is one already"
+  openssl rand -hex 32 >"$dir/secrets/$command.key"
   ;;
 certify)
   now=$(date +%s)
@@ -64,7 +65,7 @@ pack)
   for name in ${DATABASE_URL+DATABASE_URL} "${!WS_@}" "${!ORDERS_@}"; do
     case $name in
     # Both servers get the site file.
-    DATABASE_URL | WS_HUB_*_SEED | WS_HUB_*FRANKING_KEY* | WS_WEB_PUSH_KEY | WS_APPLE_PUSH_KEY | WS_GOOGLE_PUSH_SERVICE_ACCOUNT | WS_REVIEWER_TOKEN | WS_STRIPE_KEY | WS_STRIPE_WEBHOOK_SECRETS | WS_SHIELD_PASSWORD | WS_MAIL_PASSWORD | ORDERS_PASSWORD | WS_OPS_HETZNER_TOKEN*)
+    DATABASE_URL | WS_HUB_*_SEED | WS_HUB_*FRANKING_KEY* | WS_HUB_EMAIL_KEY | WS_WEB_PUSH_KEY | WS_APPLE_PUSH_KEY | WS_GOOGLE_PUSH_SERVICE_ACCOUNT | WS_REVIEWER_TOKEN | WS_STRIPE_KEY | WS_STRIPE_WEBHOOK_SECRETS | WS_SHIELD_PASSWORD | WS_MAIL_PASSWORD | ORDERS_PASSWORD | WS_OPS_HETZNER_TOKEN*)
       stop "$name is a secret and does not belong in the site file: see docs/deploy.md" ;;
     esac
   done
@@ -133,7 +134,9 @@ pack)
   if has mail.password; then
     : "${WS_MAIL_HOST:?is not in the site file}" "${WS_MAIL_USER:?is not in the site file}" \
       "${WS_MAIL_FROM:?is not in the site file}"
-    mail="$(settings ^WS_MAIL_)"$'\n'"WS_MAIL_PASSWORD=\"$(secret mail.password | sed 's/[\\"]/\\&/g')\""
+    # Never a new one here: it would lose the addresses under the one before.
+    has email.key || stop "$dir/secrets/email.key is missing or empty. If the hub had one, bring it back. If not, make it with keys.sh email"
+    mail="WS_HUB_EMAIL_KEY=$(secret email.key)"$'\n'"$(settings ^WS_MAIL_)"$'\n'"WS_MAIL_PASSWORD=\"$(secret mail.password | sed 's/[\\"]/\\&/g')\""
   elif [ -n "$(settings ^WS_MAIL_)" ]; then
     stop "the site file has WS_MAIL settings, and $dir/secrets/mail.password is missing or empty"
   else
@@ -248,7 +251,7 @@ pg1-path=/srv/whitespace/postgres
 EOF
   ;;
 *)
-  echo "usage: keys.sh new|web-push|certify <folder> | keys.sh pack <folder> <site.env>" >&2
+  echo "usage: keys.sh new|web-push|email|certify <folder> | keys.sh pack <folder> <site.env>" >&2
   exit 2
   ;;
 esac

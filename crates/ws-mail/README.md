@@ -1,6 +1,6 @@
 # ws-mail
 
-`Smtp` hands the hub's emails to the server of a mail provider: a `MailSender` (`crates/ws-core/src/mail.rs`) that `ws-worker` holds when its settings are there. Who gets a mail, when and with which words is decided where the mail is written, not here. No module writes one yet: the hub's emails are step 7 of [decision 0016](../../docs/decisions/0016-sign-in.md#7-the-email-address).
+`Smtp` hands the hub's emails to the server of a mail provider: a `MailSender` (`crates/ws-core/src/mail.rs`) that `ws-worker` holds when its settings are there. Who gets a mail, when and with which words is decided where the mail is written, not here. [The identity module](../modules/identity/README.md#the-email-address) writes them.
 
 - **Encrypted or not at all.** The connection starts in the clear, as port 587 asks, and says only the hub's own domain until TLS runs. A provider without `STARTTLS`, or without a certificate the system trusts for its name, gets no address and no password. There is no setting to allow it.
 - **What the provider sees:** the address, the subject and the text of each mail. So the hub names no account in them.
