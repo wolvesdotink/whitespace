@@ -21,7 +21,9 @@ use ws_crypto::{
 };
 use ws_protocol::{
     AccountId, Error, KeyId, StructureType, UnixTime,
-    directory::{HubKeyring, RootKeyPins, SignInAnswer, SignedRootKeyStatement, open_account},
+    directory::{
+        DirectoryState, HubKeyring, RootKeyPins, SignInAnswer, SignedRootKeyStatement, open_account,
+    },
     identity::{
         Audience, Opener, OpenerEntry, OpenerKind, OpenerRequest, OpenerShare, Openers,
         SignedOpenerRequest, SignedOpeners,
@@ -379,7 +381,7 @@ fn request_cases() -> Cases {
 
 /// The shares that hold randomness: name, account, the root key they name,
 /// the root key whose seed they hold, and the opener.
-const STORED: [(&str, [u8; 16], &str, &str, &str); 7] = [
+const STORED: [(&str, [u8; 16], &str, &str, &str); 8] = [
     ("true", ACCOUNT, "root", "root", "passkey"),
     ("second", ACCOUNT, "second-root", "second-root", "passkey"),
     ("third", ACCOUNT, "third-root", "third-root", "key-file"),
@@ -399,6 +401,13 @@ const STORED: [(&str, [u8; 16], &str, &str, &str); 7] = [
         "passkey",
     ),
     ("false-seed", ACCOUNT, "root", "other-root", "passkey"),
+    (
+        "second-to-key-file",
+        ACCOUNT,
+        "second-root",
+        "second-root",
+        "key-file",
+    ),
 ];
 
 /// A share by sections 20.4 and 21.3, without the crate's encoder.
@@ -435,6 +444,7 @@ fn sign_in_outcome(case: &Value) -> Result<Value, Error> {
     let bytes = |name: &str| unhex(text(name));
     let mut keyring = HubKeyring::new(dkey("hub-root").verifying_key()).unwrap();
     keyring.add(&directory_certificate(), now()).unwrap();
+    let mut state = DirectoryState::new(keyring, RootKeyPins::new());
     let changes = case["changes"].as_array().unwrap().iter();
     let changes: Vec<_> = changes.map(|c| unhex(c.as_str().unwrap())).collect();
     let changes: Vec<&[u8]> = changes.iter().map(Vec::as_slice).collect();
@@ -448,15 +458,16 @@ fn sign_in_outcome(case: &Value) -> Result<Value, Error> {
             statement: &statement,
             changes: &changes,
         },
-        &keyring,
+        state.keyring(),
         now,
     )?;
-    let mut pins = RootKeyPins::new();
     // Not with `?`: what `open_account` lets through has to be right alone.
     let statement = SignedRootKeyStatement::from_bytes(&statement).unwrap();
-    pins.pin(&opened.account, &statement, &changes, &keyring, now)
+    let (account, root_key) = (&opened.account, opened.root_key.verifying_key());
+    state
+        .pin_recovered(account, &statement, &changes, now, root_key)
         .unwrap();
-    assert!(pins.root_key(&opened.account) == Some(opened.root_key.verifying_key()));
+    assert!(state.pins().root_key(account) == Some(root_key));
     Ok(json!({
         "account": hex(opened.account.as_bytes()),
         "root_secret": hex(opened.root_key.export_seed()),
@@ -483,10 +494,16 @@ fn sign_in_cases(stored: &[Vec<u8>]) -> Cases {
     let end = unsigned.len() - 1;
     unsigned[end - 100] ^= 1;
     let from_nowhere = change(["third-root", "other-root"], None);
-    let way_back = root_key_replacement(["root", "other-root"], None, NOW - DAY, &devices);
-    let way_back_later = root_key_replacement(
-        ["second-root", "other-root"], Some(&to_second), NOW - DAY, &devices,
-    );
+    // With a true consent of the root key before, which the hub has.
+    let way_back = |keys: [&str; 2], previous: Option<&[u8]>| {
+        root_key_recovery(keys, previous, NOW - DAY, &["device"], &recovery_consent(keys[0], 3))
+    };
+    let way_back_first = way_back(["root", "other-root"], None);
+    let way_back_later = way_back(["second-root", "other-root"], Some(&to_second));
+    // Before the key file got its tag.
+    let way_back_before = way_back(["root", "second-root"], None);
+    let third_after_it = change(["second-root", "third-root"], Some(&way_back_before));
+    let replacement = root_key_replacement(["root", "other-root"], None, NOW - DAY, &devices);
     let changed = |change: &dyn Fn(&mut HandEntry)| {
         let mut entry = hand_entry("passkey");
         change(&mut entry);
@@ -516,6 +533,8 @@ fn sign_in_cases(stored: &[Vec<u8>]) -> Cases {
         passkey("the-first-root-key", share("true"), true_list(), statement("root"), &[], None),
         passkey("after-a-new-root-key", share("second"), list("second-root", &["passkey", "key-file"]), statement("second-root"), &[&to_second], None),
         case("an-opener-added-between-two-new-root-keys", "key-file", share("third"), list("third-root", &["passkey", "key-file"]), statement("third-root"), &[&to_second, &to_third], None),
+        case("an-opener-added-after-a-way-back", "key-file", share("second-to-key-file"), list("second-root", &["key-file"]), statement("second-root"), &[&way_back_before], None),
+        case("a-new-root-key-after-a-way-back-and-an-opener", "key-file", share("third"), list("third-root", &["key-file"]), statement("third-root"), &[&way_back_before, &third_after_it], None),
 
         // A root secret of the hub's own, sealed to the opener's true public
         // key, with a statement that calls it the account's.
@@ -532,8 +551,9 @@ fn sign_in_cases(stored: &[Vec<u8>]) -> Cases {
         passkey("true-changes-that-lead-elsewhere", share("false"), false_list(), statement("other-root"), &[&to_second], Some(BrokenChain)),
         passkey("a-change-that-the-root-key-did-not-sign", share("false"), false_list(), statement("other-root"), &[&unsigned], Some(BadSignature)),
         passkey("changes-from-a-root-key-of-somebody-else", share("false"), false_list(), statement("other-root"), &[&from_nowhere], Some(RootKeyChanged)),
-        passkey("a-way-back-in-place-of-a-change", share("false"), false_list(), statement("other-root"), &[&way_back], Some(RootKeyReplaced)),
+        passkey("a-way-back-in-place-of-a-change", share("false"), false_list(), statement("other-root"), &[&way_back_first], Some(RootKeyReplaced)),
         passkey("a-way-back-after-a-true-change", share("false"), false_list(), statement("other-root"), &[&to_second, &way_back_later], Some(RootKeyReplaced)),
+        passkey("a-replacement-as-of-an-organisation", share("false"), false_list(), statement("other-root"), &[&replacement], Some(RootKeyReplaced)),
         passkey("a-new-root-key-without-its-change", share("second"), list("second-root", &["passkey"]), statement("second-root"), &[], Some(RootKeyChanged)),
 
         // Single parts that do not fit.

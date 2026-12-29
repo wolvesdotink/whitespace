@@ -83,7 +83,7 @@ fn main() {
         let file = crates.join(format!("ws-protocol/tests/vectors/{name}-v1.json"));
         serde_json::from_slice(&fs::read(file).expect("read a file")).expect("JSON")
     };
-    let mut identity = of(&[16, 17, 18, 19, 21, 23, 24, 27, 30]);
+    let mut identity = of(&[16, 17, 18, 19, 21, 23, 24, 27, 28, 29, 30]);
     // The target gives a change the layout of a replacement.
     let changes = of(&[24]).into_iter();
     identity.extend(changes.map(|input| after(20, &input[1..])));

@@ -24,7 +24,10 @@ use ws_crypto::{ContentHash, SignatureAlgorithm, SigningKey};
 use ws_fetch::{Answer, CheckedAddress, Egress, FetchError};
 use ws_organisations::{CodePlace, Organisations, ReadFuture, RecordFuture, WebsiteReader};
 use ws_protocol::KeyId;
-use ws_protocol::identity::{DeviceState, RootKeyChange, RootKeyChangeFields, RootKeyReplacement};
+use ws_protocol::identity::{
+    DeviceState, RecoveryAddress, RecoveryConsent, RootKeyChange, RootKeyChangeFields,
+    RootKeyRecovery, RootKeyReplacement,
+};
 use ws_protocol::limits::MAX_ROOT_KEY_CHANGE_AGE_SECS;
 
 use DeviceState::{Ended, GoesOn};
@@ -57,6 +60,17 @@ fn fields(setup: &Setup, org: &Device, previous: Option<&[u8]>) -> RootKeyChange
 
 fn planned(fields: RootKeyChangeFields, org: &Device, root: &SigningKey) -> Vec<u8> {
     let change = RootKeyChange::sign(fields, &org.root, root).unwrap();
+    change.as_bytes().to_vec()
+}
+
+/// The way back by mail, which only a person has.
+fn recovery(fields: RootKeyChangeFields, org: &Device, root: &SigningKey) -> Vec<u8> {
+    let address = RecoveryAddress::WayBack(ContentHash::of(b"an address"));
+    let (audience, account, at) = (fields.audience, fields.account, fields.signed_at);
+    let consent = RecoveryConsent::new(audience, account, 1, address, at).unwrap();
+    let consent = consent.sign(&org.root).unwrap();
+    let old = org.root.verifying_key();
+    let change = RootKeyRecovery::sign(fields, old, consent, root).unwrap();
     change.as_bytes().to_vec()
 }
 
@@ -225,6 +239,13 @@ async fn a_change_of_the_root_key_is_refused_unless_it_keeps_the_voice(pool: PgP
             );
         }
     }
+    // Not even with the consent of its own root key.
+    let ended = listing(vec![(current, Ended), (old, Ended)]);
+    refused(
+        &change(&setup, &owner, &org, &recovery(ended, &org, &root)).await,
+        400,
+        "wrong_structure_type",
+    );
     let used = planned(good(), &org, &owner.root);
     refused(
         &change(&setup, &owner, &org, &used).await,

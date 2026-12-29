@@ -47,8 +47,11 @@ pub struct OpenedAccount {
 /// The device has sent nothing but the hash of the opener's public key so
 /// far, and on an error it sends nothing more. Without one it pins the root
 /// key by the same statement and changes
-/// ([`RootKeyPins::pin`](super::RootKeyPins::pin)), which refuses an account
-/// that this device knows with a later root key.
+/// ([`RootKeyPins::pin_recovered`](super::RootKeyPins::pin_recovered) with the
+/// root key of the share), which refuses an account that this device knows with
+/// a later root key. [`RootKeyPins::pin`](super::RootKeyPins::pin) would also
+/// refuse every account that took the way back by mail before it got the
+/// opener.
 ///
 /// It does not find a false change that the hub made together with somebody
 /// who holds an older root secret of the account, section 21.7.

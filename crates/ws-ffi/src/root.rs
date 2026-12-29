@@ -235,7 +235,7 @@ impl RootKey {
         end: Vec<Vec<u8>>,
         signed_at: u64,
     ) -> Result<Vec<u8>> {
-        let previous = previous_change.as_deref();
+        let previous = step_before(previous_change.as_deref(), &ANY_STEP)?;
         let fields = change_fields(account, hub_root_key, previous, &keep, &end, signed_at)?;
         let signed = RootKeyChange::sign(fields, &self.key, &new_root_key.key)?;
         Ok(signed.as_bytes().to_vec())
@@ -249,7 +249,8 @@ impl RootKey {
     ///
     /// # Errors
     ///
-    /// Those of [`change`](Self::change), and
+    /// Those of [`change`](Self::change), which here takes no recovery as the
+    /// change before, since no organisation has one, and
     /// [`InvalidInput`](crate::ErrorCode::InvalidInput) or
     /// [`UnsupportedAlgorithm`](crate::ErrorCode::UnsupportedAlgorithm) for
     /// an old root key that is not an ML-DSA-87 verifying key.
@@ -269,7 +270,12 @@ impl RootKey {
         signed_at: u64,
     ) -> Result<Vec<u8>> {
         let old = encoding::verifying_key(old_root_key, ROOT_KEY_ALGORITHM)?;
-        let previous = previous_change.as_deref();
+        // No organisation has a recovery.
+        let steps = [
+            StructureType::RootKeyChange,
+            StructureType::RootKeyReplacement,
+        ];
+        let previous = step_before(previous_change.as_deref(), &steps)?;
         let fields = change_fields(account, hub_root_key, previous, &keep, &end, signed_at)?;
         let signed = RootKeyReplacement::sign(fields, &old, &self.key)?;
         Ok(signed.as_bytes().to_vec())
@@ -307,28 +313,35 @@ impl RootKey {
     }
 }
 
+/// What leads from one root key of an account to the next.
+const ANY_STEP: [StructureType; 3] = [
+    StructureType::RootKeyChange,
+    StructureType::RootKeyReplacement,
+    StructureType::RootKeyRecovery,
+];
+
+/// The hash of `envelope`, the change before, which is one of `kinds`.
+fn step_before(envelope: Option<&[u8]>, kinds: &[StructureType]) -> Result<Option<ContentHash>> {
+    // The layout does not depend on the structure type.
+    let Some(step) = envelope.map(SignedRootKeyChange::from_bytes).transpose()? else {
+        return Ok(None);
+    };
+    let kind = step.structure_type_code();
+    if !kinds.iter().any(|allowed| allowed.code() == kind) {
+        return Err(ErrorCode::WrongStructureType.into());
+    }
+    Ok(Some(ContentHash::of(step.as_bytes())))
+}
+
 /// What a root key change and a replacement state alike.
 fn change_fields(
     account: &[u8],
     hub_root_key: &[u8],
-    previous_change: Option<&[u8]>,
+    previous_change: Option<ContentHash>,
     keep: &[Vec<u8>],
     end: &[Vec<u8>],
     signed_at: u64,
 ) -> Result<RootKeyChangeFields> {
-    let previous = previous_change
-        .map(SignedRootKeyChange::from_bytes)
-        .transpose()?;
-    let steps = [
-        StructureType::RootKeyChange.code(),
-        StructureType::RootKeyReplacement.code(),
-    ];
-    if previous
-        .as_ref()
-        .is_some_and(|p| !steps.contains(&p.structure_type_code()))
-    {
-        return Err(ErrorCode::WrongStructureType.into());
-    }
     let kept = keep.iter().map(|id| (id, DeviceState::GoesOn));
     let ended = end.iter().map(|id| (id, DeviceState::Ended));
     let devices = kept
@@ -338,7 +351,7 @@ fn change_fields(
     Ok(RootKeyChangeFields {
         account: encoding::account(account)?,
         audience: encoding::hub_audience(hub_root_key)?,
-        previous_change: previous.map(|change| ContentHash::of(change.as_bytes())),
+        previous_change,
         signed_at: UnixTime::from_secs(signed_at),
         devices,
         extensions: Vec::new(),

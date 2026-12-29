@@ -203,6 +203,8 @@ fn standing_json(v: &VerifiedKeyStanding) -> Value {
             json!(r.as_secs()),
             json!(if step.is_replacement() {
                 "root-key-replacement"
+            } else if step.is_recovery() {
+                "root-key-recovery"
             } else {
                 "root-key-change"
             }),
@@ -254,13 +256,15 @@ fn root_outcome(
     let before = pins.chain(&account).cloned();
     let signed = SignedRootKeyStatement::from_bytes(envelope)?;
     let served = named_changes(changes, &case["changes"]);
-    let pinned = match case["agreed"].as_str() {
-        None => pins.pin(&account, &signed, &served, keyring, t(now)),
-        Some(name) => {
-            let agreed = dkey(name);
-            let agreed = agreed.verifying_key();
-            pins.pin_replaced(&account, &signed, &served, keyring, t(now), agreed)
-        }
+    let named = |input: &str| case[input].as_str().map(dkey);
+    let pinned = if let Some(agreed) = named("agreed") {
+        let agreed = agreed.verifying_key();
+        pins.pin_replaced(&account, &signed, &served, keyring, t(now), agreed)
+    } else if let Some(told) = named("told") {
+        let told = told.verifying_key();
+        pins.pin_recovered(&account, &signed, &served, keyring, t(now), told)
+    } else {
+        pins.pin(&account, &signed, &served, keyring, t(now))
     };
     let v = pinned.inspect_err(|_| assert_eq!(pins.chain(&account), before.as_ref()))?;
     assert_eq!(pins.root_key(&account), Some(v.contents().root_key()));
@@ -729,6 +733,12 @@ fn change_cases() -> Vec<(&'static str, &'static str, Vec<u8>)> {
         CHANGED + 1000,
         &later,
     );
+    let recovery = |consent: &[u8]| {
+        let keys = ["second-root", "third-root"];
+        let devices = ["device", "new-device"];
+        root_key_recovery(keys, Some(&first), CHANGED + 1000, &devices, consent)
+    };
+    let recovered = recovery(&recovery_consent("second-root", 3));
     let again = one("root", "hub-root", CHANGED + 1);
     #[rustfmt::skip]
     let cases = vec![
@@ -740,6 +750,11 @@ fn change_cases() -> Vec<(&'static str, &'static str, Vec<u8>)> {
         ("third-after-replacement", "From third-root to other-root, after replacement.", next("third-root", "other-root", &replaced)),
         ("replacement", "A root key replacement: third-root states alone that it takes the place of second-root, after first, with the devices of second.",
          replaced),
+        ("third-after-recovery", "From third-root to other-root, after recovery.", next("third-root", "other-root", &recovered)),
+        ("recovery", "A root key recovery: third-root takes the place of second-root, after first, with the consent of second-root. device and new-device ended.",
+         recovered),
+        ("recovery-with-its-own-consent", "As recovery, with a consent that third-root signed itself.", recovery(&recovery_consent("third-root", 3))),
+        ("recovery-switched-off", "As recovery, with a consent of second-root for notices only.", recovery(&recovery_consent("second-root", 2))),
         ("second-after-again", "As second, after first-again.", next("second-root", "third-root", &again)),
         ("second-of-other-root", "From other-root to third-root, after first.", next("other-root", "third-root", &first)),
         ("back-to-root", "From second-root back to root, after first.", next("second-root", "root", &first)),
@@ -781,6 +796,7 @@ fn standing_cases_after_changes() -> Vec<Case> {
     let new = ("second-root", &[][..]);
     let later = ("third-root", &["first", "second"][..]);
     let replaced = ("third-root", &["first", "replacement"][..]);
+    let recovered = ("third-root", &["first", "recovery"][..]);
     #[rustfmt::skip]
     let cases = [
         ("kept", "A device that the change keeps, certified by the replaced root key.", current, kept, None, None),
@@ -814,6 +830,8 @@ fn standing_cases_after_changes() -> Vec<Case> {
         ("kept-through-replacement", "A device that the replacement of a lost root key keeps.", replaced, joined, None, None),
         ("ended-by-replacement", "A device that the replacement ended, with the replacement as the revocation.",
          replaced, kept, Some((CHANGED + 1000, change("replacement"))), None),
+        ("ended-by-recovery", "A device that the way back by mail ended, with the recovery as the revocation.",
+         recovered, kept, Some((CHANGED + 1000, change("recovery"))), None),
     ];
     cases
         .into_iter()
@@ -892,51 +910,72 @@ fn chain_cases() -> Vec<Case> {
         &["first", "replacement"],
         Some(RootKeyReplaced),
     ));
-    let agreed = |case: Case| case.input("agreed", json!("third-root"));
-    out.push(agreed(first_contact(
+    let to_third = |case: Case| case.input("agreed", json!("third-root"));
+    out.push(to_third(first_contact(
         "replaced-first-contact-agreed",
         "A replacement in the chain, no pin, and the verifier agrees to the statement's root key.",
         "third-root",
         &["first", "replacement"],
         None,
     )));
-    out.push(agreed(first_contact(
+    out.push(to_third(first_contact(
         "replaced-first-contact-agreed-to-another",
         "No pin, no changes, and the statement names another root key than the agreed one.",
         "second-root",
         &[],
         Some(RootKeyReplaced),
     )));
+    out.push(first_contact(
+        "recovered-first-contact",
+        "A recovery in the chain and no pin.",
+        "third-root",
+        &["first", "recovery"],
+        Some(RootKeyRecovered),
+    ));
     let behind = ("root", &[][..]);
     let taken = ("third-root", &["first", "replacement"][..]);
+    let back = ("third-root", &["first", "recovery"][..]);
+    let (agreed, told) = (|key| Some(("agreed", key)), |key| Some(("told", key)));
     #[rustfmt::skip]
     let replaced = [
         ("replaced", "The replacement is new to the verifier, and nobody agreed to it.", "third-root", behind, taken.1, None, Some(RootKeyReplaced)),
-        ("replaced-agreed", "The person agreed to the statement's root key.", "third-root", behind, taken.1, Some("third-root"), None),
-        ("replaced-agreed-to-another", "The person agreed to another root key than the hub then names.", "third-root", behind, taken.1, Some("other-root"), Some(RootKeyReplaced)),
+        ("replaced-agreed", "The person agreed to the statement's root key.", "third-root", behind, taken.1, agreed("third-root"), None),
+        ("replaced-agreed-to-another", "The person agreed to another root key than the hub then names.", "third-root", behind, taken.1, agreed("other-root"), Some(RootKeyReplaced)),
         ("replaced-agreed-and-changed", "The person agreed to a root key, and the hub then leads to another by a change that both root keys signed.",
-         "second-root", behind, &["first"], Some("third-root"), Some(RootKeyReplaced)),
+         "second-root", behind, &["first"], agreed("third-root"), Some(RootKeyReplaced)),
         ("replaced-agreed-old-statement", "The person agreed to a root key, and an older answer still names the pinned one.",
-         "root", behind, &[], Some("third-root"), Some(RootKeyReplaced)),
+         "root", behind, &[], agreed("third-root"), Some(RootKeyReplaced)),
         ("replaced-pin-current", "The pin has the root key that the replacement leads to, and no changes.", "third-root", ("third-root", &[]), taken.1, None, None),
         ("replaced-and-changed", "After the replacement that the pin has, a change that both root keys signed.",
          "other-root", taken, &["first", "replacement", "third-after-replacement"], None, None),
         ("replaced-late-change-after", "After the replacement, the replaced root key signs a change.",
-         "other-root", taken, &["first", "replacement", "second-late-after-replacement"], Some("other-root"), Some(BrokenChain)),
+         "other-root", taken, &["first", "replacement", "second-late-after-replacement"], agreed("other-root"), Some(BrokenChain)),
         ("replaced-late-change-instead", "A change by the replaced root key in place of the replacement.",
-         "other-root", taken, &["first", "second-late"], Some("other-root"), Some(RootKeyChanged)),
+         "other-root", taken, &["first", "second-late"], agreed("other-root"), Some(RootKeyChanged)),
+        ("replaced-told", "The verifier tells of a way back, and the chain holds a replacement.", "third-root", behind, taken.1, told("third-root"), Some(RootKeyReplaced)),
+        ("recovered", "The recovery is new to the verifier, which has not said that it tells the person.", "third-root", behind, back.1, None, Some(RootKeyRecovered)),
+        ("recovered-told", "The verifier tells the person of the statement's root key.", "third-root", behind, back.1, told("third-root"), None),
+        ("recovered-told-of-another", "The verifier tells of another root key than the hub then names.", "third-root", behind, back.1, told("other-root"), Some(RootKeyRecovered)),
+        ("recovered-agreed", "Somebody agreed to the root key as to that of an organisation.", "third-root", behind, back.1, agreed("third-root"), Some(RootKeyRecovered)),
+        ("recovered-pin-current", "The pin has the root key that the recovery leads to, and no changes.", "third-root", ("third-root", &[]), back.1, None, None),
+        ("recovered-and-changed", "After the recovery that the pin has, a change that both root keys signed.",
+         "other-root", back, &["first", "recovery", "third-after-recovery"], None, None),
+        ("recovered-with-its-own-consent", "The new root key signed the consent itself: a way back that nobody allowed.",
+         "third-root", behind, &["first", "recovery-with-its-own-consent"], told("third-root"), Some(WrongSigner)),
+        ("recovered-switched-off", "The consent keeps the address for notices only.",
+         "third-root", behind, &["first", "recovery-switched-off"], told("third-root"), Some(Malformed)),
     ];
     out.extend(replaced.into_iter().map(
-        |(name, description, root, (key, chain), changes, agreed, intended)| {
+        |(name, description, root, (key, chain), changes, said, intended)| {
             let case = pinned_by(
                 case(name, description, statement(root), intended),
                 key,
                 chain,
             );
             let case = case.input("changes", json!(changes));
-            match agreed {
+            match said {
                 None => case,
-                Some(key) => case.input("agreed", json!(key)),
+                Some((input, key)) => case.input(input, json!(key)),
             }
         },
     ));
@@ -2276,6 +2315,7 @@ fn committed_vectors_pass() {
         Error::RevocationMismatch,
         Error::RootKeyChanged,
         Error::RootKeyReplaced,
+        Error::RootKeyRecovered,
         Error::BrokenChain,
         Error::RoleConflict,
     ] {
