@@ -4088,5 +4088,11 @@
   "takeBack.next": "Next you make a new way to open it. If you lose this device before that, you can ask for your account by email again.",
   "takeBack.waits": "This device is new to your account. For 14 days it cannot delete the account, change its email address, make a new key for it or set up where your money goes.",
   "takeBack.others": "For 90 days people see that your account got a new key by email, and in conversations they are asked about it. Call those who matter to you and tell them that it was you.",
-  "takeBack.owner": "If nobody else has the main key of your organisation, you can replace it after these 14 days. The website of the organisation has to confirm that."
+  "takeBack.owner": "If nobody else has the main key of your organisation, you can replace it after these 14 days. The website of the organisation has to confirm that.",
+  "stopped.readMessages": "Read your messages",
+  "messages.kept.only": "These messages are only on this device: nothing new comes here, and you cannot write.",
+  "messages.kept.none": "There are no messages on this device.",
+  "messages.kept.read": "Read",
+  "messages.kept.readWith": "Read: {who}",
+  "messages.photo.notHere": "This is a photo. Photos no longer load on this device."
 }

@@ -237,7 +237,14 @@ function Navigation() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { state, actions } = useSession();
-  const [stopped, setStopped] = useState<Stopped | null>(null);
+  // Another tab can put another account in place at any moment, of which this says nothing.
+  const record = state.status === "signed_in" ? state.record : null;
+  const [ended, setEnded] = useState<{ record: string | null; stopped: Stopped } | null>(null);
+  const setStopped = useCallback(
+    (stopped: Stopped | null) => setEnded(stopped && { record, stopped }),
+    [record],
+  );
+  const stopped = ended?.record === record ? ended.stopped : null;
   const theme = useMemo(() => navigationTheme(colors), [colors]);
   // A notice above the screens keeps clear of the top edge for them.
   const [notice, setNotice] = useState(false);

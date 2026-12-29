@@ -4088,5 +4088,11 @@
   "takeBack.next": "Als Nächstes machst du einen neuen Weg, es zu öffnen. Wenn du dieses Gerät vorher verlierst, kannst du wieder per E-Mail um dein Konto bitten.",
   "takeBack.waits": "Dieses Gerät ist neu in deinem Konto. 14 Tage lang kann es das Konto nicht löschen, seine E-Mail-Adresse nicht ändern, keinen neuen Schlüssel dafür machen und nicht einrichten, wohin dein Geld geht.",
   "takeBack.others": "90 Tage lang sehen andere, dass dein Konto per E-Mail einen neuen Schlüssel bekommen hat, und in Unterhaltungen werden sie danach gefragt. Ruf an, wer dir wichtig ist, und sag, dass du es warst.",
-  "takeBack.owner": "Wenn niemand sonst den Hauptschlüssel deiner Organisation hat, kannst du ihn nach diesen 14 Tagen ersetzen. Die Website der Organisation muss das bestätigen."
+  "takeBack.owner": "Wenn niemand sonst den Hauptschlüssel deiner Organisation hat, kannst du ihn nach diesen 14 Tagen ersetzen. Die Website der Organisation muss das bestätigen.",
+  "stopped.readMessages": "Deine Nachrichten lesen",
+  "messages.kept.only": "Diese Nachrichten gibt es nur auf diesem Gerät: Hier kommt nichts Neues mehr an, und du kannst nicht schreiben.",
+  "messages.kept.none": "Auf diesem Gerät sind keine Nachrichten.",
+  "messages.kept.read": "Lesen",
+  "messages.kept.readWith": "Lesen: {who}",
+  "messages.photo.notHere": "Das ist ein Foto. Auf diesem Gerät laden keine Fotos mehr."
 }

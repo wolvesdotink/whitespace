@@ -951,6 +951,8 @@ export interface AccountApi extends BlocksApi {
   readProfileByHandle(handle: string): Promise<Outcome<PublicProfile | null>>;
   /** The profile of this account, or `null` if the hub serves none. */
   readProfileOf(account: string): Promise<Outcome<PublicProfile | null>>;
+  /** The same as somebody without an account reads it: this device signs nothing for it. */
+  readonly unsigned: Pick<VisitorApi, "account" | "readProfileOf">;
   /** Whether the hub deleted this account. */
   readDeleted(account: string): Promise<Outcome<boolean>>;
   /** Whether this account follows `account`. */
@@ -1289,7 +1291,8 @@ export interface AccountApi extends BlocksApi {
    * verified. `kept`: when each one was signed that left it signed in.
    * `endedAt`: when the one was signed that signed it out, or `null`.
    * `recoveredAt`: when somebody came back into the account by mail, whose
-   * key this device never takes, or `null`.
+   * key this device never takes, or `null`. `endedByWayBack`: that signed it
+   * out, and nothing before.
    */
   readReplacements(): Promise<Outcome<Replacements>>;
   /** Replaces the recovery phrase. `ReplacementStore` alone calls all but `check` and `fresh`. */
@@ -1841,6 +1844,11 @@ export class SessionController {
     this.#started = this.#start();
   }
 
+  /** No signer and no reading passes: the hub answers as it does anybody. */
+  #unsigned(env: Available): ApiClient {
+    return createApiClient({ baseUrl: env.hub.baseUrl, fetch: uncached(env.fetch) });
+  }
+
   /**
    * The reads of a person without an account, or `null` before the client
    * core is there. They answer only while the state is `none`.
@@ -1849,9 +1857,7 @@ export class SessionController {
     const env = this.#ready;
     if (env === undefined || this.#crypto === undefined) return null;
     if (this.#visitor === undefined) {
-      // No signer and no reading passes: the hub answers as it does anybody.
-      const client = createApiClient({ baseUrl: env.hub.baseUrl, fetch: uncached(env.fetch) });
-      const api = this.#accountApi(env, this.#crypto, client, null);
+      const api = this.#accountApi(env, this.#crypto, this.#unsigned(env), null);
       this.#visitor = {
         ...api,
         account: null,
@@ -3145,6 +3151,19 @@ export class SessionController {
       if (this.#othersPins !== undefined) return this.#othersPins;
       return this.#newOthersPins(env, crypto, hub, account, live, stored).catch(() => null);
     };
+    const readProfileFrom =
+      (client: ApiClient): AccountApi["readProfileOf"] =>
+      async (other) => {
+        if (!isAccountId(other)) return { ok: true, value: null };
+        const answer = await client.get("/profiles/by-account/{account}", {
+          path: { account: other },
+        });
+        if (answer.ok) return checkedProfile(answer.data, { account: other });
+        if (answer.error.kind === "problem" && answer.error.is("profile_not_found")) {
+          return { ok: true, value: null };
+        }
+        return { ok: false, problem: problemOf(answer.error) };
+      };
     /** The root key that `from` opens and which passkey that was, or this device's own key for `null`. The caller disposes of it. */
     const openKey = async (
       from: KeyFrom | null,
@@ -4088,17 +4107,8 @@ export class SessionController {
         }
         return { ok: false, problem: problemOf(answer.error) };
       },
-      readProfileOf: async (other) => {
-        if (!isAccountId(other)) return { ok: true, value: null };
-        const answer = await hub.get("/profiles/by-account/{account}", {
-          path: { account: other },
-        });
-        if (answer.ok) return checkedProfile(answer.data, { account: other });
-        if (answer.error.kind === "problem" && answer.error.is("profile_not_found")) {
-          return { ok: true, value: null };
-        }
-        return { ok: false, problem: problemOf(answer.error) };
-      },
+      readProfileOf: readProfileFrom(hub),
+      unsigned: { account: null, readProfileOf: readProfileFrom(this.#unsigned(env)) },
       readDeleted: async (other) => {
         if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
         const answer = await hub.get("/identity/accounts/{account}/deletion", {

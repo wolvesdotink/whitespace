@@ -67,6 +67,27 @@ function opened(
   return { store, messages, openMessages, advance, pending };
 }
 
+it("looks no more, uploads nothing and marks nothing once it rests under a page that is still open", async () => {
+  const { store, messages, advance, pending } = opened([
+    conversation("1", { lines: 1, unread: true }),
+  ]);
+  const seen = jest.fn(async () => {});
+  const uploadPhotos: typeof messages.uploadPhotos = (options) => {
+    options?.onStart?.("1", 1);
+    return new Promise(() => {});
+  };
+  Object.assign(messages, { seen, uploadPhotos });
+  store.watch(ADA);
+  await advance(0);
+  expect(store.getSnapshot().uploads.size).toBe(1);
+  await store.rest(async () => new Map());
+  expect(store.getSnapshot().uploads.size).toBe(0);
+  await store.seen(ADA);
+  expect(seen).not.toHaveBeenCalled();
+  expect(pending()).toEqual([]);
+  expect(messages.sync).toHaveBeenCalledTimes(1);
+});
+
 it("looks every five seconds while something comes, then every thirty, and never without a page", async () => {
   const { store, messages, openMessages, advance, pending } = opened([]);
   const leave = [store.watch(null), store.watch(ADA)];

@@ -20,7 +20,7 @@ use super::{
     NewDevice, begin, check_chain, check_change_time, check_dated, check_fresh, conflict_refusal,
     from_db, hub_clock, insert_device, key_id, lock_keys, lock_root_key, peek_hub_clock,
     recorded_change, root_key_replaced, stamp_device, unpublished, unstage_device, write_change,
-    write_due,
+    write_due, write_undue,
 };
 use crate::email_key::{EmailKey, ID_LEN};
 use crate::env::Env;
@@ -239,6 +239,9 @@ pub(crate) async fn finish(
         }
         Err(failure) => return Err(failure),
     };
+    // Only now, because a step that is refused leaves a block as it was. What is
+    // written first is what the directory says ended the device.
+    write_undue(&mut tx, account, &keys, clock).await?;
     record(&mut tx, account, step, &hash, checked, key, clock).await?;
     hook!(env, ChangeRecorded);
     tx.commit().await?;

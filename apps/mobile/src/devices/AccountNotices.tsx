@@ -19,7 +19,7 @@ import { STOP_PATH } from "../stop/token";
 import { type AccountNotice, DEVICES_PATH, noticesOf, someoneElse } from "./devices";
 import { NoticePanel } from "./NoticePanel";
 import { ReplacementOutcome } from "./ReplacementOutcome";
-import { REPLACE_PATH } from "./replacement";
+import { REPLACE_PATH, type ReplacementStore } from "./replacement";
 import type { Stopped } from "./StoppedDevice";
 import { TakeoverNotice } from "./TakeoverNotice";
 import { takeoverId } from "./takeover";
@@ -92,8 +92,11 @@ export function AccountNotices({
   // The page of the link in the mail stops one too, and knows nothing of this account.
   const isAtLink = pathname === STOP_PATH;
   useEffect(() => {
-    return isAtLink ? () => void takeoverStore.look() : undefined;
-  }, [isAtLink, takeoverStore]);
+    if (!isAtLink) return;
+    return () => {
+      if (!isOver(replacement)) void takeoverStore.look();
+    };
+  }, [isAtLink, replacement, takeoverStore]);
 
   const own = all?.find((device) => device.own);
   const listed = useSnapshot(passkeys);
@@ -142,11 +145,12 @@ export function AccountNotices({
   const loading = first.kind === "loading";
   const replaced = replacements !== null && replacements.endedAt !== null;
   const recoveredAt = replacements?.recoveredAt ?? null;
+  const reads = replacements?.endedByWayBack === true;
   useEffect(() => {
     // The directory's answer verified, so it needs no list of the devices.
     if (recoveredAt !== null) {
       kept.block(true);
-      onStopped({ kind: "recovered", at: recoveredAt });
+      onStopped({ kind: "recovered", at: recoveredAt, reads });
       return;
     }
     // What it was last holds until the next answer.
@@ -154,20 +158,22 @@ export function AccountNotices({
     kept.block(ended || pausedUntil !== null);
     if (ended) onStopped({ kind: "ended", replaced });
     else onStopped(pausedUntil === null ? null : { kind: "paused", until: pausedUntil, replaces });
-  }, [kept, onStopped, loading, pausedUntil, ended, replaced, recoveredAt, replaces]);
+  }, [kept, onStopped, loading, pausedUntil, ended, replaced, recoveredAt, reads, replaces]);
   useEffect(() => () => onStopped(null), [onStopped]);
 
   useEffect(() => {
     const look = () => {
+      // Whether the way back itself ended this device is all there is to learn then.
+      if (replacement.getSnapshot().seen?.endedByWayBack !== true) void replacement.look();
+      if (isOver(replacement)) return;
       void devices.refresh();
-      void replacement.look();
       void takeoverStore.look();
       if (only !== undefined) return;
       void passkeys.refresh();
       if (VOICES_OFFERED) void api.voice.receiveAll();
     };
     const check = () => {
-      if (only === undefined) void push.check(texts);
+      if (only === undefined && !isOver(replacement)) void push.check(texts);
     };
     look();
     check();
@@ -186,6 +192,7 @@ export function AccountNotices({
       // A page that is open already reads nothing by itself. A sign-in that it
       // finds shows above the page the press leads to.
       look();
+      if (isOver(replacement)) return;
       const anythingNew = async () => {
         await newNotifications.check();
         return newNotifications.getSnapshot();
@@ -351,6 +358,10 @@ export function AccountNotices({
 }
 
 const NOTHING: ReturnType<typeof changesSince> = { came: [], went: [] };
+
+/** Whether somebody came back by mail since, so the hub takes nothing that this device signs. */
+const isOver = (replacement: ReplacementStore) =>
+  (replacement.getSnapshot().seen?.recoveredAt ?? null) !== null;
 
 const hasChanged = ({ came, went }: ReturnType<typeof changesSince>) =>
   came.length + went.length > 0;

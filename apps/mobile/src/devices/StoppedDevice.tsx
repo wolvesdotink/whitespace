@@ -1,9 +1,11 @@
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { StyleSheet, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
+import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { KeptMessages } from "../messages/KeptMessages";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { AccountApi, SessionState } from "../session/controller";
@@ -21,28 +23,33 @@ export type Stopped =
   | { readonly kind: "paused"; readonly until: number; readonly replaces: boolean }
   /** It is signed out for good. `replaced`: because the words were replaced without it. */
   | { readonly kind: "ended"; readonly replaced: boolean }
-  /** So is every device since somebody came back into the account by mail, `at` by their clock. */
-  | { readonly kind: "recovered"; readonly at: number };
+  /**
+   * So is every device since somebody came back into the account by mail, `at`
+   * by their clock. `reads`: nothing signed this one out before, so whoever
+   * holds it can go on reading its messages. Another device that blocked it
+   * may have done so because it was stolen.
+   */
+  | { readonly kind: "recovered"; readonly at: number; readonly reads: boolean };
 
 /**
  * Whether this device holds messages of the account, which nobody can read
- * anywhere else after a way back by mail. Until it is read, and if it cannot
- * be, it does.
+ * anywhere else after a way back by mail. `null` until it is read, and if it
+ * cannot be.
  */
-function useHoldsMessages(api: AccountApi, asks: boolean): boolean {
-  const [holds, setHolds] = useState(MESSAGES_OFFERED);
+function useHoldsMessages(api: AccountApi, asks: boolean): boolean | null {
+  const [holds, setHolds] = useState<boolean | null>(null);
   useEffect(() => {
     if (!MESSAGES_OFFERED || !asks) return;
     let live = true;
     void api
       .holdsMessages()
-      .catch(() => true)
+      .catch(() => null)
       .then((value) => live && setHolds(value));
     return () => {
       live = false;
     };
   }, [api, asks]);
-  return asks && holds;
+  return MESSAGES_OFFERED && asks && holds;
 }
 
 /** In place of the app on a paused or ended device: what happened, and the way out. */
@@ -63,7 +70,16 @@ export function StoppedDevice({
   // Whatever became of a new key that this device sent, it holds no more.
   const outcome = useSnapshot(store).said;
   const said = recovered ? null : outcome;
-  const holdsMessages = useHoldsMessages(state.api, recovered);
+  const holds = useHoldsMessages(state.api, recovered);
+  const holdsMessages = holds !== false;
+  const reads = recovered && stopped.reads && holds === true;
+  const [reading, setReading] = useState(false);
+  const readButton = useRef<FocusTarget>(null);
+  const wasReading = useRef(false);
+  useEffect(() => {
+    if (wasReading.current && !reading) focus(readButton.current);
+    wasReading.current = reading;
+  }, [reading]);
   const { confirming, ask, cancel, trigger } = useConfirmation();
   const [replacing, setReplacing] = useState(false);
   const cover = { ...StyleSheet.absoluteFill, backgroundColor: theme.colors.frame };
@@ -72,6 +88,13 @@ export function StoppedDevice({
     return (
       <View style={cover}>
         <ReplaceWords api={state.api} leave={() => setReplacing(false)} />
+      </View>
+    );
+  }
+  if (reading && reads) {
+    return (
+      <View style={cover}>
+        <KeptMessages api={state.api} leave={() => setReading(false)} />
       </View>
     );
   }
@@ -96,11 +119,20 @@ export function StoppedDevice({
             <>
               <PillButton
                 ref={trigger}
-                variant={stopped.kind === "paused" ? "outline" : "primary"}
+                variant={stopped.kind === "paused" || reads ? "outline" : "primary"}
                 label={intl.formatMessage({ id: busy ? "account.signingOut" : "account.signOut" })}
                 onPress={holdsMessages ? ask : signOut}
                 disabled={busy}
               />
+              {reads && (
+                <PillButton
+                  ref={readButton}
+                  variant="primary"
+                  label={intl.formatMessage({ id: "stopped.readMessages" })}
+                  onPress={() => setReading(true)}
+                  disabled={busy}
+                />
+              )}
               {replaces && said === null && (
                 <PillButton
                   variant="primary"

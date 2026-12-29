@@ -51,6 +51,8 @@ export type Replacements = {
   readonly endedAt: number | null;
   /** When somebody came back into the account by mail, which signed out every device before. */
   readonly recoveredAt: number | null;
+  /** That itself signed this device out, and no other device blocked it before. */
+  readonly endedByWayBack?: true;
 };
 
 /**

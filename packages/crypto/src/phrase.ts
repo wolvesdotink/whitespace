@@ -33,7 +33,14 @@ import {
   type ViewerState,
   type WhitespaceCrypto,
 } from "./core.ts";
-import { addCertificates, keyHash, pinServedRootKey, servedRecovery } from "./directory.ts";
+import {
+  addCertificates,
+  endedByWayBack,
+  keyHash,
+  pinServedRootKey,
+  type ServedRootKey,
+  servedRecovery,
+} from "./directory.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
 import {
   type KeyFrom,
@@ -201,6 +208,10 @@ interface Recovered {
   readonly step: "unverified";
   readonly code: "root_key_recovered";
   readonly known: OwnReplacements;
+  readonly served: {
+    readonly certificates: readonly string[];
+    readonly rootKey: ServedRootKey;
+  };
 }
 
 /**
@@ -236,6 +247,12 @@ export interface OwnReplacements {
    * person's mail can have made it (section 23).
    */
   readonly recoveredAt: number | null;
+  /**
+   * That way back itself signed this device out, as the hub's signed answer
+   * says. Missing if something else did before, such as a block by another
+   * device, and as long as nobody knows.
+   */
+  readonly endedByWayBack?: true;
 }
 
 /**
@@ -249,11 +266,39 @@ export async function readReplacements(
 ): Promise<OwnReplacements | Extract<NotReady, { step: "not_signed_in" | "read" | "unverified" }>> {
   return signedIn(crypto, options, async (own) => {
     const seen = await lookUp(crypto, options, own);
-    if ("known" in seen) return seen.known;
+    if ("known" in seen) {
+      const ended = await wayBackEnded(crypto, options, own, seen.served);
+      return ended ? { ...seen.known, endedByWayBack: true } : seen.known;
+    }
     if ("ok" in seen) return seen;
     if (own.replacement === null) await follow(crypto, options, own, seen);
     return replacementsOf(seen, null);
   });
+}
+
+/** Whether the hub's answer about the key of this device shows it. */
+async function wayBackEnded(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  { session }: Own,
+  { certificates, rootKey }: Recovered["served"],
+): Promise<boolean> {
+  const keyId = toHex(session.deviceKeyId);
+  const path = { key_id: keyId };
+  const answer = await directory(options).get("/directory/key-standings/{key_id}", { path });
+  if (!answer.ok) return false;
+  // The state of this device never takes the new root key.
+  const viewer = crypto.createViewerState(options.hubRootKey, options.clock);
+  try {
+    addCertificates(viewer, certificates);
+    const standing = fromBase64(answer.data.answer);
+    return endedByWayBack(crypto, viewer, session.account, keyId, rootKey, standing);
+  } catch {
+    // It does not verify, or does not decode, so nobody knows.
+    return false;
+  } finally {
+    viewer.dispose();
+  }
 }
 
 const replacementsOf = (
@@ -485,7 +530,8 @@ async function lookUp(
       if (recovery !== null) {
         const known = replacementsOf(past(), recovery.recoveredAt);
         recovery.dispose();
-        return { ok: false, step: "unverified", code: "root_key_recovered", known };
+        const served = { certificates: keys.data.certificates, rootKey: answer.data };
+        return { ok: false, step: "unverified", code: "root_key_recovered", known, served };
       }
       const answeredAt = pinServedRootKey(viewer, account, answer.data);
       const seen = past();
