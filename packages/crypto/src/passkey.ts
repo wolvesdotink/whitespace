@@ -4,6 +4,8 @@
 // opens the account's root key.
 //
 // Each call shows the system's sheet once, so an app makes it from a press.
+// Android can show a small bar in its place, which stays until somebody closes
+// it and leaves the page in use. So a page can end the question itself.
 
 import { markNew } from "./newSecret.ts";
 
@@ -28,7 +30,8 @@ export type NewPasskey = {
  * - `unsupported`: this browser or phone has no passkeys, or none with a
  *   secret, as an iPhone before iOS 18.
  * - `dismissed`: the person closed the sheet, waited too long, or has no
- *   passkey that fits. A browser and an iPhone do not say which.
+ *   passkey that fits. A browser and an iPhone do not say which. Also the
+ *   answer to a question that the app closed.
  * - `already_there`: the provider has a passkey of this account.
  * - `no_secret`: the provider keeps the passkey and has no PRF.
  * - `failed`: anything else, such as a page on another host than the
@@ -61,9 +64,25 @@ export type OpenedPasskey = {
   readonly secret: Uint8Array;
 };
 
+/** The question of the system for a passkey: one at a time, for the whole app. */
+export interface PasskeyQuestion {
+  isOpen(): boolean;
+  /** Hears when one opens and when it is over. The answer ends it. */
+  subscribe(listener: () => void): () => void;
+  /**
+   * Ends the open question, whose caller hears `dismissed` at once. What the
+   * system still answers is dropped, also where it cannot close its sheet.
+   */
+  close(): void;
+}
+
 export interface Passkeys {
+  readonly question: PasskeyQuestion;
   create(passkey: NewPasskey): Promise<CreatedPasskey | PasskeyFailure>;
-  /** Lets the person pick one of `ids`, or without them any passkey of the host. */
+  /**
+   * Lets the person pick one of `ids`, or without them any passkey of the
+   * host. An empty list names none, so nothing opens and no sheet shows.
+   */
   open(ids?: readonly Uint8Array[]): Promise<OpenedPasskey | PasskeyFailure>;
 }
 
@@ -77,10 +96,16 @@ export function passkeyHost(webAppUrl: string | undefined): string {
 
 /** The passkeys of `host` in a browser. The page has to stand on that host or below it. */
 export function browserPasskeys(host: string): Passkeys {
+  let ended = new AbortController();
+  const ask = (show: (signal: AbortSignal) => Promise<Credential | null>) => {
+    ended = new AbortController();
+    return answerOf(() => show(ended.signal));
+  };
   return passkeysOf(
     ({ account, name, existing }) =>
-      ask(() =>
+      ask((signal) =>
         navigator.credentials.create({
+          signal,
           publicKey: {
             rp: { id: host, name: "Whitespace" },
             user: { id: bytesOf(account), name, displayName: name },
@@ -98,8 +123,9 @@ export function browserPasskeys(host: string): Passkeys {
         }),
       ),
     (ids) =>
-      ask(() =>
+      ask((signal) =>
         navigator.credentials.get({
+          signal,
           publicKey: {
             rpId: host,
             challenge: challenge(),
@@ -109,6 +135,7 @@ export function browserPasskeys(host: string): Passkeys {
           },
         }),
       ),
+    () => ended.abort(),
   );
 }
 
@@ -125,6 +152,8 @@ export type PasskeyModule = {
     input: Uint8Array,
   ): Promise<PhoneAnswer>;
   open(host: string, ids: readonly Uint8Array[], input: Uint8Array): Promise<PhoneAnswer>;
+  /** Closes the sheet that is open, and does nothing without one. */
+  close(): void;
 };
 
 /** The passkeys of `host` in a phone app, which that host has to name in its two `.well-known` files. */
@@ -143,6 +172,7 @@ export function nativePasskeys(module: PasskeyModule, host: string): Passkeys {
     ({ account, name, existing }) =>
       answered(module.create(host, bytesOf(account), name, existing.map(bytesOf), PRF_INPUT)),
     (ids) => answered(module.open(host, ids.map(bytesOf), PRF_INPUT)),
+    () => module.close(),
   );
 }
 
@@ -152,18 +182,78 @@ type Answer = {
   readonly secret: Uint8Array | null;
 };
 
+/**
+ * The question of one source of passkeys. `asking` starts one and holds its
+ * answer until it is there or `close` was called, and `end` closes the
+ * system's sheet. A question that is still open ends first: nobody could
+ * close it any more, and its late answer would do what it was asked for.
+ */
+export function passkeyQuestion(end: () => void) {
+  const listeners = new Set<() => void>();
+  let close: (() => void) | null = null;
+  const set = (next: typeof close) => {
+    close = next;
+    for (const listener of [...listeners]) listener();
+  };
+  const question: PasskeyQuestion = {
+    isOpen: () => close !== null,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    close: () => close?.(),
+  };
+  const asking = <T extends object>(start: () => Promise<T>): Promise<T | PasskeyFailure> =>
+    new Promise((resolve, reject) => {
+      close?.();
+      let isOver = false;
+      const over = () => {
+        isOver = true;
+        if (close === mine) set(null);
+      };
+      const mine = () => {
+        over();
+        resolve({ ok: false, reason: "dismissed" });
+        end();
+      };
+      start().then(
+        (given) => {
+          if (isOver) return wipe(given);
+          over();
+          resolve(given);
+        },
+        (error: unknown) => {
+          if (!isOver) over();
+          reject(error);
+        },
+      );
+      set(mine);
+    });
+  return { question, asking };
+}
+
+/** Nobody waits for this answer any more. */
+function wipe(answer: object): void {
+  if ("secret" in answer && answer.secret instanceof Uint8Array) answer.secret.fill(0);
+}
+
 function passkeysOf(
   create: (passkey: NewPasskey) => Promise<Answer | PasskeyFailure>,
   open: (ids: readonly Uint8Array[]) => Promise<Answer | PasskeyFailure>,
+  end: () => void,
 ): Passkeys {
+  const { question, asking } = passkeyQuestion(end);
   return {
+    question,
     async create(passkey) {
-      const made = await create(passkey);
+      const made = await asking(() => create(passkey));
       if ("reason" in made) return made;
       return { ok: true, id: made.id, secret: made.secret && markNew(made.secret) };
     },
-    async open(ids = []) {
-      const used = await open(ids);
+    async open(ids) {
+      // A browser takes an empty list for any passkey.
+      if (ids?.length === 0) return { ok: false, reason: "dismissed" };
+      const used = await asking(() => open(ids ?? []));
       if ("reason" in used) return used;
       const { id, account, secret } = used;
       return secret === null
@@ -173,7 +263,7 @@ function passkeysOf(
   };
 }
 
-async function ask(show: () => Promise<Credential | null>): Promise<Answer | PasskeyFailure> {
+async function answerOf(show: () => Promise<Credential | null>): Promise<Answer | PasskeyFailure> {
   if (typeof PublicKeyCredential === "undefined") return { ok: false, reason: "unsupported" };
   try {
     const credential = await show();
@@ -202,14 +292,19 @@ function reasonOf(error: unknown): PasskeyFailure["reason"] {
   }
 }
 
-/** The secret as bytes of its own. Some password managers answer in a form of theirs, which counts as none. */
+/**
+ * The secret as bytes of its own, and the ones that came are wiped. Some
+ * password managers answer in a form of theirs, which counts as none.
+ */
 function secretOf(value: unknown): Uint8Array | null {
-  const bytes = ArrayBuffer.isView(value)
-    ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice()
+  const came = ArrayBuffer.isView(value)
+    ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     : value instanceof ArrayBuffer
       ? new Uint8Array(value)
       : null;
-  return bytes?.length === SECRET_BYTES ? bytes : null;
+  const bytes = came?.length === SECRET_BYTES ? came.slice() : null;
+  came?.fill(0);
+  return bytes;
 }
 
 const challenge = () => crypto.getRandomValues(new Uint8Array(32));

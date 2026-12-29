@@ -7,6 +7,8 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { MESSAGE_BACKUP_PATH } from "../messages/routes";
 import type { ReplacementStore, Settled } from "./replacement";
 
+type Sentences = Record<Settled["kind"], readonly [MessageId, MessageId, MessageId]>;
+
 /** Which paper counts, and the one thing to do now. */
 const SENTENCES = {
   replaced: ["replace.replaced", "replace.replacedHelp", "replace.done"],
@@ -15,7 +17,17 @@ const SENTENCES = {
   other_window: ["replace.otherWindow", "replace.otherWindowHelp", "devices.dismiss"],
   waiting: ["replace.waiting", "replace.waitingHelp", "common.tryAgain"],
   refused: ["replace.waiting", "replace.refusedHelp", "replace.typeAgain"],
-} as const satisfies Record<Settled["kind"], readonly [MessageId, MessageId, MessageId]>;
+} as const satisfies Sentences;
+
+/** The same for a key that came with no words. */
+const BY_PASSKEY = {
+  replaced: ["replace.replacedPasskey", "replace.replacedPasskeyHelp", "replace.done"],
+  expired: ["replace.expiredPasskey", "replace.expiredPasskeyHelp", "replace.again"],
+  elsewhere: SENTENCES.elsewhere,
+  other_window: ["replace.otherWindow", "replace.otherWindowPasskeyHelp", "devices.dismiss"],
+  waiting: ["replace.waitingPasskey", "replace.waitingPasskeyHelp", "common.tryAgain"],
+  refused: ["replace.waitingPasskey", "replace.refusedPasskeyHelp", "replace.chooseAgain"],
+} as const satisfies Sentences;
 
 /**
  * What became of the replacement that this device sent, on every screen
@@ -35,7 +47,8 @@ export function ReplacementOutcome({
   const [resealing, setResealing] = useState(false);
   const [left, setLeft] = useState<Awaited<ReturnType<ReplacementStore["reseal"]>>>(null);
   const { navigate } = useRouter();
-  const [title, help, next] = SENTENCES[said.kind];
+  const byPasskey = said.byPasskey === true;
+  const [title, help, next] = (byPasskey ? BY_PASSKEY : SENTENCES)[said.kind];
   const behind = said.kind === "replaced" && said.behind === true;
   const reseal = async () => {
     if (resealing) return;
@@ -63,12 +76,17 @@ export function ReplacementOutcome({
       <Text role="alert" variant="label">
         {intl.formatMessage({ id: title })}
       </Text>
-      <Text>{intl.formatMessage({ id: behind ? "replace.behindHelp" : help })}</Text>
+      <Text>
+        {intl.formatMessage({
+          id: behind ? (byPasskey ? "replace.behindPasskeyHelp" : "replace.behindHelp") : help,
+        })}
+      </Text>
       {behind && left === "behind" && (
         <Text role="alert">{intl.formatMessage({ id: "replace.stillBehind" })}</Text>
       )}
       {behind && left !== null && typeof left === "object" && <ProblemNotice problem={left} />}
-      {behind && (
+      {/* The key that went is gone with it, so there is nothing to try again with. */}
+      {behind && !byPasskey && (
         <PillButton
           label={intl.formatMessage({ id: resealing ? "replace.resealing" : "replace.reseal" })}
           onPress={() => void reseal()}

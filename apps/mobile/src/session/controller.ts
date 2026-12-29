@@ -31,12 +31,14 @@ import type {
   HubHints,
   ImageStoryOptions,
   ImageVersion,
+  KeyFrom,
   MediaStoryResult,
   MediaStoryResumable,
   MemoryPendingStore,
   Messages,
   OrganisationKeys,
   PartOfTerms,
+  PasskeySignInResult,
   PendingPost,
   PostBlock,
   ProviderAddresses,
@@ -70,6 +72,7 @@ import {
   recordingRead,
 } from "@whitespace/crypto/feed";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
+import type { PasskeyQuestion } from "@whitespace/crypto/passkey";
 import type { Area, Areas } from "../areas/areas";
 import {
   collaborationsApi,
@@ -97,6 +100,8 @@ import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import { type SharedDraftsApi, type SharedFiles, sharedDraftsApi } from "../organisations/drafts";
 import type { Payer } from "../page/advertising";
+import type { KnownPasskey } from "../passkeys/known";
+import { type PasskeyApi, passkeyOf } from "../passkeys/passkeys";
 import type { Camera } from "../photos/camera";
 import { PUBLISH_TYPE } from "../photos/plan";
 import {
@@ -132,8 +137,10 @@ import {
   exportFileName,
 } from "./accountExport";
 import type { HubConfig } from "./config";
+import { deviceName } from "./deviceName";
 import type { AccountValue } from "./deviceValue";
 import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-types";
+import { PasskeySetup } from "./passkeySetup";
 import {
   collaborationRefusal,
   isCommentTextCode,
@@ -144,6 +151,9 @@ import {
   problemOf,
   problemOfDeletion,
   problemOfExport,
+  problemOfOpening,
+  problemOfOwnKey,
+  problemOfPasskey,
   problemOfSignIn,
   problemOfThrown,
   searchProblemOf,
@@ -188,6 +198,8 @@ export type PostPlaces = {
  * a project that went public meanwhile.
  */
 export type AskedPlaces = PostPlaces & { readonly membersOnly?: true };
+
+const NO_PASSKEYS = { ok: false, reason: "unsupported" } as const;
 
 const placesBody = ({ organisation, project, onTimeline, membersOnly }: AskedPlaces) => ({
   organisation,
@@ -1236,7 +1248,8 @@ export interface AccountApi extends BlocksApi {
    * it: for good, with `null`, or while this device is new paused until the
    * time that this answers, and then for good.
    */
-  blockDevice(device: string, phrase: string): Promise<Outcome<number | null>>;
+  blockDevice(device: string, from: KeyFrom): Promise<Outcome<number | null>>;
+  readonly passkeys: PasskeyApi;
   /**
    * Opens the conversations of this device. The first call loads the
    * messenger, on the web a script of its own; it fails if that does not
@@ -1247,24 +1260,25 @@ export interface AccountApi extends BlocksApi {
   holdsMessages(): Promise<boolean>;
   /** When the hub got the newest backup of another device of the account, or `null`. Loads no messenger. */
   newestBackup(): Promise<Outcome<number | null>>;
-  /** Brings back into `messages` what other devices backed up, with the recovery phrase as typed. */
+  /** Brings back into `messages` what other devices backed up. */
   restoreMessages(
     messages: Pick<Messages, "backup">,
-    phrase: string,
+    from: KeyFrom,
     signal: AbortSignal,
   ): Promise<Outcome<readonly Restored[]>>;
   /**
-   * Runs `use` with the root key that `phrase` opens, as the person typed it,
-   * and drops the key after. With `phrase` `null` it is the one this device
-   * still holds, or `null`. The problem says why the phrase opens none, or why
-   * `use` failed.
+   * Runs `use` with the root key that `from` opens, and drops the key after.
+   * With `from` `null` it is the one this device still holds, or `null`. The
+   * problem says why `from` opens none, or why `use` failed.
    */
   withRootKey<T>(
-    phrase: string | null,
+    from: KeyFrom | null,
     use: (rootKey: RootKey | null) => Promise<T>,
   ): Promise<Outcome<T>>;
   /** What the person dismissed on this device (`devices/devices.ts`). */
   dismissedStorage(): AccountValue<readonly string[]>;
+  /** The passkeys that the person knows of on this device (`passkeys/known.ts`). */
+  knownPasskeys(): AccountValue<readonly KnownPasskey[]>;
   /** What the hub can wake, and whether it wakes this device. */
   readPush(): Promise<Outcome<components["schemas"]["PushSettings"]>>;
   /** Registers a browser's `endpoint` for this device. `false`: the hub takes none of that service. */
@@ -1437,7 +1451,12 @@ export type SessionState =
    * No account on this device. `busy` while a creation runs. `ended` says,
    * until the next start, that an account was here and how it left.
    */
-  | ({ readonly status: "none"; readonly ended?: Ended } & Busy)
+  | ({
+      readonly status: "none";
+      readonly ended?: Ended;
+      /** The sign-in with a passkey, from the first press on. Its page shows it, and `busy` holds, too. */
+      readonly passkey?: { readonly problem: Problem | null };
+    } & Busy)
   /**
    * A creation or a sign-in began and its outcome is not known. The keys are kept.
    * `attempts` says whether a request may have reached the hub. `record` is
@@ -1467,10 +1486,19 @@ export type SessionState =
       readonly status: "signed_in";
       readonly record: string;
       readonly account: string;
-      /** `recovery` while this device has the recovery phrase, until the person puts it off. */
+      /**
+       * `recovery` once the account has its profile and while this device holds the
+       * root key, until the person gave the account a passkey, kept the recovery
+       * phrase or put both off.
+       */
       readonly step: "recovery" | OnboardingStep;
       /** Whether this device still has the recovery phrase, which the person then has to write down. */
       readonly phraseDue: boolean;
+      /**
+       * The hub has a passkey, as far as this start knows, and nobody saw it open
+       * the account: this device keeps the root key, and the next start asks for it.
+       */
+      readonly passkeySaved?: true;
       readonly api: AccountApi;
       /**
        * Whether the browser agreed to keep the site's storage: `null` until
@@ -1552,6 +1580,8 @@ export class SessionController {
   #kept: { readonly record: string; readonly value: boolean | null } | undefined;
   /** The record whose recovery phrase the person put off, until the next start. */
   #putOff: string | undefined;
+  /** What `passkeySetup` hands out, for the record it was made for. */
+  #setup: { readonly record: string; readonly setup: PasskeySetup } | undefined;
 
   constructor(environment: SessionEnvironment) {
     this.#environment = environment;
@@ -1601,6 +1631,7 @@ export class SessionController {
     this.#ready?.feedSeen.clear(account);
     this.#ready?.nodes.clear(account);
     this.#ready?.dismissed.clear(account);
+    this.#ready?.knownPasskeys.clear(account);
     this.#ready?.pushChoice.clear(account);
     this.#ready?.kept?.clear(account);
     this.#ready?.removeRecordings?.().catch(() => {});
@@ -1853,6 +1884,68 @@ export class SessionController {
     return problem;
   }
 
+  /** The system's question for a passkey, or `undefined` where this device cannot use one. */
+  passkeyQuestion(): PasskeyQuestion | undefined {
+    return this.#ready?.passkeys?.question;
+  }
+
+  /** Whether this device can use a passkey at all. */
+  hasPasskeys(): boolean {
+    return this.passkeyQuestion() !== undefined;
+  }
+
+  /**
+   * Signs in to the account that a passkey opens. The system's sheet opens in
+   * the same moment, so call it from a press. Why nobody was signed in goes to
+   * the state's `passkey`. Once the enrolment is stored, it is as after `signIn`.
+   */
+  signInWithPasskey(): Promise<void> {
+    return this.#action("none", async (env, crypto) => {
+      const { ended } = this.#state.status === "none" ? this.#state : {};
+      const show = (busy: boolean, problem: Problem | null) => {
+        // Nobody is told of a sign-in whose page they left.
+        const isWatched = busy || (this.#state.status === "none" && this.#state.passkey);
+        this.#set({
+          ...{ status: "none", busy, problem: null },
+          ...(isWatched && { passkey: { problem } }),
+          ...(ended !== undefined && { ended }),
+        });
+      };
+      show(true, null);
+      let result: PasskeySignInResult;
+      try {
+        const used = await (env.passkeys?.open() ?? NO_PASSKEYS);
+        if (!used.ok) return show(false, problemOfPasskey(used));
+        result = await env.core.signInWithPasskey(crypto, {
+          ...this.#options(env),
+          passkey: used,
+        });
+      } catch (error: unknown) {
+        const problem = raceOrProblem(error);
+        await this.#settle({ problem, resumePending: false });
+        if (problem !== null && this.#state.status === "none") show(false, problem);
+        return;
+      }
+      if (!result.ok && result.step === "deleted") return show(false, problemOfSignIn(result));
+      if (!result.ok && result.step !== "account") return show(false, problemOfOpening(result));
+      // As in `create`: this call holds the record slot now.
+      await forgetViewerState(env);
+      await this.#afterCreation(env, crypto, result);
+    });
+  }
+
+  /**
+   * The person left the page of the passkey, for the words or for the way
+   * back. That ends a question that is still open, and the page says nothing
+   * of this try when they come back.
+   */
+  leavePasskey(): void {
+    this.passkeyQuestion()?.close();
+    if (this.#state.status !== "none") return;
+    const { passkey, ...rest } = this.#state;
+    if (passkey !== undefined) this.#set(rest);
+  }
+
   /** Sends the stored registration again, for a creation or a sign-in whose outcome is not known. */
   resume(): Promise<void> {
     return this.#action("pending", async (env, crypto) => {
@@ -2029,6 +2122,52 @@ export class SessionController {
     return problem;
   }
 
+  /**
+   * The way to a passkey for the signed-in account, or `null` where this device
+   * has none to offer or holds no root key. One for the time the record is here,
+   * so what one press left is there for the next.
+   */
+  passkeySetup(): PasskeySetup | null {
+    const env = this.#ready;
+    const crypto = this.#crypto;
+    const state = this.#state;
+    if (state.status !== "signed_in" || !state.phraseDue) return null;
+    if (env?.passkeys === undefined || crypto === undefined) return null;
+    if (this.#setup?.record !== state.record) {
+      const { api } = state;
+      const setup = new PasskeySetup({
+        core: env.core,
+        crypto,
+        settings: this.#options(env),
+        passkeys: env.passkeys,
+        oneTab: env.oneTab ?? (async () => () => {}),
+        account: env.core.fromHex(state.account),
+        handle: async () => {
+          const read = await api.readProfile();
+          return read.ok ? { ok: true, value: read.value?.handle ?? null } : read;
+        },
+        onListed: (listed) => this.#passkeyIs(state.record, listed),
+        onStored: (openers) =>
+          api
+            .knownPasskeys()
+            .write(openers.map(({ id, name }) => ({ id: env.core.toHex(id), name }))),
+      });
+      this.#setup = { record: state.record, setup };
+    }
+    return this.#setup.setup;
+  }
+
+  /** Follows `passkeySetup` once it says that the passkey is `saved` or `kept`. */
+  passkeyDone(how: "saved" | "kept"): void {
+    if (how === "saved") {
+      this.putPhraseOff();
+      return;
+    }
+    this.#setup = undefined;
+    this.#phraseIs(false);
+    this.#ready?.channel?.post();
+  }
+
   /** The person goes on without the recovery phrase. The next start asks again. */
   putPhraseOff(): void {
     const state = this.#state;
@@ -2043,7 +2182,7 @@ export class SessionController {
     const state = this.#state;
     if (env === undefined || state.status !== "signed_in" || state.step !== "profile") return;
     env.progress.set(state.account, "done");
-    this.#set({ ...state, step: "done" });
+    this.#set({ ...state, step: this.#stepAfter(state.record, state.phraseDue, "done") });
   }
 
   /**
@@ -2222,7 +2361,11 @@ export class SessionController {
    * refuses the new one, whose device key it no longer knows, and the status
    * says so.
    */
-  deleteAccount(phrase: string | null = null): Promise<void> {
+  deleteAccount(from: KeyFrom | null = null): Promise<void> {
+    return spending(from, () => this.#deleteAccount(from));
+  }
+
+  #deleteAccount(from: KeyFrom | null): Promise<void> {
     return this.#action("signed_in", async (env, crypto) => {
       const state = this.#state;
       const session = this.#session;
@@ -2255,13 +2398,13 @@ export class SessionController {
       }
       let rootKey: RootKey | null = null;
       try {
-        if (phrase === null) {
+        if (from === null) {
           rootKey = await env.core.loadRootKey(crypto, env.store);
         } else {
-          const opened = await env.core.openRootKey(crypto, env.store, phrase);
+          const opened = await env.core.openRootKeyFrom(crypto, this.#options(env), from);
           if (opened.ok) rootKey = opened.rootKey;
           else if (opened.step !== "not_signed_in") {
-            stay(problemOfSignIn(opened));
+            stay(problemOfOwnKey(opened));
             return;
           }
         }
@@ -2370,6 +2513,18 @@ export class SessionController {
     if (stored !== null) return stored;
     this.#ready?.progress.set(account, "profile");
     return "profile";
+  }
+
+  /**
+   * `step`, or before the app opens the one for a way back into the account.
+   * It comes after the profile, because a passkey carries the handle.
+   */
+  #stepAfter(
+    record: string,
+    phraseDue: boolean,
+    step: OnboardingStep,
+  ): OnboardingStep | "recovery" {
+    return step === "done" && phraseDue && this.#putOff !== record ? "recovery" : step;
   }
 
   /**
@@ -2584,7 +2739,16 @@ export class SessionController {
     const state = this.#state;
     if (state.status !== "signed_in" || state.phraseDue === phraseDue) return;
     const step = state.step === "recovery" ? this.#stepOf(state.account) : state.step;
-    this.#set({ ...state, step, phraseDue });
+    const { passkeySaved: _, ...rest } = state;
+    this.#set({ ...rest, step, phraseDue });
+  }
+
+  /** Whether the hub has a passkey of the account of `record`, while this device holds the root key. */
+  #passkeyIs(record: string, listed: boolean): void {
+    const state = this.#state;
+    if (state.status !== "signed_in" || state.record !== record || !state.phraseDue) return;
+    const { passkeySaved = false, ...rest } = state;
+    if (passkeySaved !== listed) this.#set({ ...rest, ...(listed && { passkeySaved: true }) });
   }
 
   /** Whether the state still describes `record`. */
@@ -2637,7 +2801,7 @@ export class SessionController {
       status: "signed_in",
       record: record.id,
       account: record.account,
-      step: phraseDue && this.#putOff !== record.id ? "recovery" : step,
+      step: this.#stepAfter(record.id, phraseDue, step),
       phraseDue,
       api: this.#accountApi(env, crypto, client, record),
       storageKept: kept,
@@ -2782,17 +2946,22 @@ export class SessionController {
       if (this.#othersPins !== undefined) return this.#othersPins;
       return this.#newOthersPins(env, crypto, hub, account, live, stored).catch(() => null);
     };
-    const withRootKey: AccountApi["withRootKey"] = async (phrase, use) => {
+    /** `AccountApi.withRootKey`, and `use` learns which passkey `from` was. */
+    const withRootKey = async <T>(
+      from: KeyFrom | null,
+      use: (rootKey: RootKey | null, opener: string | null) => Promise<T>,
+    ): Promise<Outcome<T>> => {
       let rootKey: RootKey | null = null;
+      let opener: string | null = null;
       try {
-        if (phrase === null) rootKey = await env.core.loadRootKey(crypto, env.store);
+        if (from === null) rootKey = await env.core.loadRootKey(crypto, env.store);
         else {
-          const opened = await env.core.openRootKey(crypto, env.store, phrase);
-          if (opened.ok) rootKey = opened.rootKey;
+          const opened = await env.core.openRootKeyFrom(crypto, this.#options(env), from);
+          if (opened.ok) ({ rootKey, opener } = opened);
           else if (opened.step === "not_signed_in") throw new Error("no session");
-          else return { ok: false, problem: problemOfSignIn(opened) };
+          else return { ok: false, problem: problemOfOwnKey(opened) };
         }
-        return { ok: true, value: await use(rootKey) };
+        return { ok: true, value: await use(rootKey, opener) };
       } catch (error: unknown) {
         return { ok: false, problem: problemOfThrown(error) };
       } finally {
@@ -4377,24 +4546,39 @@ export class SessionController {
             const ready = await env.core.prepareReplacement(crypto, this.#options(env));
             if (!ready.ok) return answerOf(ready);
             const held = (await env.core.readAccountRecord(env.store))?.rootKey === "held";
-            return { kind: "ready", devices: ready.devices.map(deviceOf(own)), held };
+            const devices = ready.devices.map(deviceOf(own));
+            return {
+              kind: "ready",
+              devices,
+              passkeys: ready.openers.map(passkeyOf(env.core.toHex)),
+              held,
+            };
           }),
         check: async (phrase) => {
           const opened = await withRootKey(phrase, async () => null);
           return opened.ok ? null : opened.problem;
         },
         fresh: () => phraseOf(crypto.generateRootKey()),
-        replace: ({ old, fresh, keep }) =>
-          replacing(true, async () => {
-            const held = old === null ? await env.core.loadRootKey(crypto, env.store) : null;
-            const replaced = await env.core.replacePhrase(crypto, {
-              ...this.#options(env),
-              oldPhrase: old ?? (held === null ? "" : phraseOf(held)),
-              newPhrase: fresh,
-              keep: keep.map(({ id, signedInAt }) => ({ key_id: id, recorded_at: signedInAt })),
-            });
-            return answerOf(replaced);
-          }),
+        replace: async ({ from, fresh, keep, keepPasskeys, loseBackups }) => {
+          const answer = await spending(from, () =>
+            replacing(true, async () => {
+              const held = from === null ? await env.core.loadRootKey(crypto, env.store) : null;
+              const replaced = await env.core.replaceRootKey(crypto, {
+                ...this.#options(env),
+                from: from ?? (held === null ? "" : phraseOf(held)),
+                newPhrase: fresh,
+                keep: keep.map(({ id, signedInAt }) => ({ key_id: id, recorded_at: signedInAt })),
+                keepOpeners: keepPasskeys.map(({ id }) => id),
+                loseEarlierBackups: loseBackups === true,
+              });
+              return answerOf(replaced);
+            }),
+          );
+          // A store that failed says nothing of the change.
+          return answer.kind === "waiting" && fresh === null
+            ? { ...answer, byPasskey: true }
+            : answer;
+        },
         reseal: async ({ old, fresh }) => {
           try {
             const phrases = { oldPhrase: old, newPhrase: fresh };
@@ -4446,8 +4630,8 @@ export class SessionController {
         const newest = Math.max(...others.map((one) => one.written_at));
         return { ok: true, value: others.length === 0 ? null : newest };
       },
-      restoreMessages: async ({ backup }, phrase, signal) => {
-        const restored = await withRootKey(phrase, async (rootKey) => {
+      restoreMessages: async ({ backup }, from, signal) => {
+        const restored = await withRootKey(from, async (rootKey) => {
           const viewer = await ownPins();
           if (rootKey === null || viewer === null) throw new Error("no session");
           return backup.restore(rootKey, { addresses: lookupOf(viewer), signal });
@@ -4458,21 +4642,84 @@ export class SessionController {
         return { ok: false, problem: problemOf(value.error, "signed") };
       },
       withRootKey,
-      blockDevice: async (device, phrase) => {
-        if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
-        const options = { ...this.#options(env), device, phrase };
-        const blocked = await env.core.blockDevice(crypto, options);
+      blockDevice: async (device, from) => {
+        const answer = await spending(from, async () => {
+          if (!live() || !(await stored())) return null;
+          return withRootKey(from, async (rootKey) => {
+            if (rootKey === null) throw new Error("no session");
+            return env.core.blockDevice(crypto, { ...this.#options(env), device, rootKey });
+          });
+        });
+        if (answer === null) return { ok: false, problem: { kind: "unexpected" } };
+        if (!answer.ok) return answer;
+        const blocked = answer.value;
         if (blocked.ok) return { ok: true, value: "dueAt" in blocked ? blocked.dueAt : null };
-        switch (blocked.step) {
-          case "not_signed_in":
-            return { ok: false, problem: { kind: "unexpected" } };
-          case "revocation":
-            return { ok: false, problem: problemOf(blocked.error, "signed") };
-          default:
-            return { ok: false, problem: problemOfSignIn(blocked) };
-        }
+        const problem: Problem =
+          blocked.step === "revocation"
+            ? problemOf(blocked.error, "signed")
+            : { kind: "unexpected" };
+        return { ok: false, problem };
+      },
+      passkeys: {
+        offered: env.passkeys !== undefined,
+        question: env.passkeys?.question,
+        read: async () => {
+          try {
+            const read = await env.core.readOpeners(crypto, this.#options(env));
+            if (!read.ok) return { ok: false, problem: problemOfOwnKey(read) };
+            const passkeys = read.openers.map(passkeyOf(env.core.toHex));
+            const { list, holdsRootKey } = read;
+            return { ok: true, value: { passkeys, list, holdsRootKey } };
+          } catch (error: unknown) {
+            return { ok: false, problem: problemOfThrown(error) };
+          }
+        },
+        use: async (among) => {
+          const ids = among?.flatMap(({ credentialId }) => credentialId ?? []);
+          const used = await (env.passkeys?.open(ids) ?? NO_PASSKEYS);
+          return used.ok
+            ? { ok: true, value: used }
+            : { ok: false, problem: problemOfPasskey(used) };
+        },
+        make: async (handle, known) => {
+          const existing = known.flatMap(({ credentialId }) => credentialId ?? []);
+          const to = { account: env.core.fromHex(account), name: handle, existing };
+          const made = await (env.passkeys?.create(to) ?? NO_PASSKEYS);
+          return made.ok
+            ? { ok: true, value: made }
+            : { ok: false, problem: problemOfPasskey(made) };
+        },
+        sign: async (from, { before, add, remove }) => {
+          const signed = await spending(add, () =>
+            withRootKey(from, async (rootKey, openedBy) => {
+              if (rootKey === null) throw new Error("no root key");
+              const passkey = add && { ...add, account: env.core.fromHex(account) };
+              return env.core.signOpeners(crypto, {
+                ...{ ...this.#options(env), rootKey, openedBy, before },
+                add: passkey === undefined ? null : { passkey, name: deviceName() },
+                remove: remove === undefined ? [] : [remove],
+              });
+            }),
+          );
+          if (!signed.ok) return signed;
+          const { value } = signed;
+          return value.ok
+            ? { ok: true, value: value.list }
+            : { ok: false, problem: problemOfOwnKey(value) };
+        },
+        send: async (list) => {
+          try {
+            const sent = await env.core.sendOpeners(crypto, { ...this.#options(env), list });
+            return sent.ok
+              ? { ok: true, value: null }
+              : { ok: false, problem: problemOfOwnKey(sent) };
+          } catch (error: unknown) {
+            return { ok: false, problem: problemOfThrown(error) };
+          }
+        },
       },
       dismissedStorage: () => whileLive(env.dismissed.of(account)),
+      knownPasskeys: () => whileLive(env.knownPasskeys.of(account)),
       readPush: async () => {
         const answer = await hub.get("/notifications/push");
         return answer.ok
@@ -5439,6 +5686,21 @@ type CoreLoad = { readonly promise: Promise<LoadedCore>; timeouts: number };
 
 class TimedOut extends Error {
   override name = "TimedOut";
+}
+
+/**
+ * Runs `act` with what the person used for it, and wipes the secret of a
+ * passkey after that, also if the act ends before anything reads it.
+ */
+async function spending<T>(
+  used: string | { readonly secret: Uint8Array } | null | undefined,
+  act: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await act();
+  } finally {
+    if (typeof used === "object") used?.secret.fill(0);
+  }
 }
 
 /** Runs `run`, and fails with `TimedOut` if it takes longer than `limit` milliseconds. */

@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
@@ -5,9 +6,10 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { VOICES_OFFERED } from "../members/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
-import { PhraseField } from "../onboarding/PhraseField";
+import { useOwnKey } from "../passkeys/useOwnKey";
+import { useOneAtATime } from "../passkeys/useQuestion";
 import type { AccountApi, Outcome } from "../session/controller";
-import { messageOf, type Problem } from "../session/problems";
+import type { Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { DecisionsPage, type DecisionsWords } from "../statements/DecisionsPage";
 import { dateOf } from "../statements/sentences";
@@ -26,11 +28,8 @@ const WORDS: DecisionsWords = {
   rule: "devices.rule",
 };
 
-/**
- * The account's devices: this one, the others that act for it, and those
- * that ended. `block` is the id of one whose block the page asks about.
- */
-export function DevicesScreen({ api, block }: { api: AccountApi; block?: string }) {
+/** The account's devices: this one, the others that act for it, and those that ended. */
+export function DevicesScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   const { devices } = storesFor(api);
@@ -50,30 +49,22 @@ export function DevicesScreen({ api, block }: { api: AccountApi; block?: string 
         </>
       }
     >
-      {(device) => (
-        <DevicePanel
-          key={device.id}
-          device={device}
-          own={own}
-          api={api}
-          asked={device.id === block}
-        />
-      )}
+      {(device) => <DevicePanel key={device.id} device={device} own={own} api={api} />}
     </DecisionsPage>
   );
 }
 
 /** One device, with only what the hub recorded of it, and its block. */
-function DevicePanel({
+export function DevicePanel({
   device,
   own,
   api,
-  asked,
+  asked = false,
 }: {
   device: Device;
   own: Device | undefined;
   api: AccountApi;
-  asked: boolean;
+  asked?: boolean;
 }) {
   const intl = useIntl();
   const { signedInAt, pausedUntil, endedAt } = device;
@@ -105,25 +96,27 @@ function DevicePanel({
   );
 }
 
-/** Blocks a device: the question asks for the words, which only the person has. */
+/** Blocks a device, which takes the key to the account. */
 function Block({ device, api, asked }: { device: string; api: AccountApi; asked: boolean }) {
   const intl = useIntl();
   const { confirming, ask, cancel, trigger } = useConfirmation();
-  const [phrase, setPhrase] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
+  const key = useOwnKey(api, { problem, busy });
+  const once = useOneAtATime();
   useEffect(() => {
     if (asked) ask();
   }, [asked, ask]);
   const block = async () => {
     setBusy(true);
     setProblem(null);
-    const answer = await api
-      .blockDevice(device, phrase)
+    const answer = await key
+      .take()
+      .then((from) => (from.ok ? api.blockDevice(device, from.value) : from))
       .catch((): Outcome<number | null> => ({ ok: false, problem: { kind: "unexpected" } }));
     setBusy(false);
     if (!answer.ok) return setProblem(answer.problem);
-    setPhrase("");
+    key.drop();
     cancel();
     // The notice of a block is for the other devices.
     const dismissed = api.dismissedStorage();
@@ -137,36 +130,26 @@ function Block({ device, api, asked }: { device: string; api: AccountApi; asked:
       <PillButton ref={trigger} label={intl.formatMessage({ id: "devices.block" })} onPress={ask} />
     );
   }
-  const typed = problem?.kind === "phrase" || problem?.kind === "sign_in" ? problem : null;
-  const error = typed === null ? null : messageOf(typed);
+  const say = (id: MessageId) => intl.formatMessage({ id });
   return (
     <>
       <Confirm
-        question={intl.formatMessage({ id: "devices.blockConfirm" })}
-        confirmLabel={intl.formatMessage({ id: busy ? "devices.blocking" : "devices.block" })}
-        cancelLabel={intl.formatMessage({ id: "common.cancel" })}
-        onConfirm={() => void block()}
+        question={say("devices.blockConfirm")}
+        confirmLabel={say(
+          busy ? "devices.blocking" : key.byWords ? "devices.block" : "devices.blockPasskey",
+        )}
+        cancelLabel={say("common.cancel")}
+        onConfirm={() => void once(block)}
         onCancel={() => {
-          setPhrase("");
+          key.drop();
           setProblem(null);
           cancel();
         }}
         busy={busy}
-        gate={{
-          ready: phrase.trim() !== "",
-          field: (
-            <PhraseField
-              value={phrase}
-              onChangeText={setPhrase}
-              disabled={busy}
-              {...(error !== null && {
-                error: intl.formatMessage({ id: error.id }, error.values),
-              })}
-            />
-          ),
-        }}
+        inScroll
+        {...key.confirm}
       />
-      {problem !== null && typed === null && <ProblemNotice problem={problem} />}
+      {problem !== null && !busy && !key.told && <ProblemNotice problem={problem} />}
     </>
   );
 }

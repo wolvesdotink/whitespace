@@ -11,6 +11,7 @@ import {
   type MediaStoryResumable,
   MemoryPendingStore,
   MemorySecretStore,
+  type NewOpeners,
   type PartOfTerms,
   type PendingPost,
   type ProviderAddresses,
@@ -22,6 +23,7 @@ import {
   type TermsRead,
   unixSecondsFromMillis,
 } from "@whitespace/crypto";
+import { type OpenedPasskey, passkeyQuestion } from "@whitespace/crypto/passkey";
 import type { Area, Areas } from "../areas/areas";
 import type {
   DraftRead,
@@ -59,6 +61,8 @@ import {
 import { storedSeen } from "../notifications/seen";
 import type { SharedDraftsApi } from "../organisations/drafts";
 import { edits } from "../organisations/voiceMenu";
+import { storedKnown } from "../passkeys/known";
+import type { NewPasskey, Passkey, PasskeyList } from "../passkeys/passkeys";
 import type { PostRecording } from "../player/read";
 import { type News, NO_PUSH, storedPushChoice } from "../push/push";
 import type { RecordingKit } from "../recordings/prepare";
@@ -178,7 +182,12 @@ type Method = Exclude<
   | keyof MoneyApi
   | keyof OwnCollaborationsApi
   | PagesMethod
-  | `sharedDrafts.${keyof SharedDraftsApi}`,
+  | `sharedDrafts.${keyof SharedDraftsApi}`
+  | "readPasskeys"
+  | "usePasskey"
+  | "makePasskey"
+  | "signPasskeys"
+  | "sendPasskeys",
   | "account"
   | "hub"
   | "money"
@@ -188,6 +197,7 @@ type Method = Exclude<
   | "organisations"
   | "projects"
   | "voice"
+  | "passkeys"
   | "collaborations"
   | "sharedDrafts"
   | "of"
@@ -336,6 +346,8 @@ export type World = {
   notifications: Notification[];
   /** The devices of the own account, as the app orders them. */
   devices: Device[];
+  /** Or `null` for a device that can use none. */
+  passkeys: readonly Passkey[] | null;
   /** The versions of the terms, if the own account accepted none of them. */
   changedTerms: string[];
   /** What the replacements of the words say of this device. */
@@ -532,6 +544,7 @@ export function memoryApi(
   const feedSeen = storedFeedSeen(options.storage ?? memoryStorage());
   const nodes = storedNodes(options.storage ?? memoryStorage());
   const dismissed = storedDismissed(options.storage ?? memoryStorage());
+  const knownPasskeys = storedKnown(options.storage ?? memoryStorage());
   const pushChoice = storedPushChoice(options.storage ?? memoryStorage());
   const payment = storedPayment(options.storage ?? memoryStorage());
   const state: World = {
@@ -563,6 +576,7 @@ export function memoryApi(
     reports: world.reports ?? [],
     notifications: world.notifications ?? [],
     devices: world.devices ?? [],
+    passkeys: world.passkeys ?? null,
     changedTerms: world.changedTerms ?? [],
     replacements: world.replacements ?? { kept: [], endedAt: null },
     organisations: world.organisations ?? new Map(),
@@ -627,6 +641,8 @@ export function memoryApi(
     const next = queue[method]?.shift();
     return next === undefined ? undefined : (Promise.resolve(next) as Promise<Outcome<T>>);
   };
+
+  const sheet = passkeyQuestion(() => {});
 
   /** What a member of `organisation` reads of `likers`: how many, and not who. */
   const totalFor = (organisation: string, likers: readonly string[]) => {
@@ -1954,8 +1970,56 @@ export function memoryApi(
     readReplacements: async () =>
       queued<Replacements>("readReplacements") ?? { ok: true, value: state.replacements },
     // It pauses the device for a day, as a new device does.
-    blockDevice: async (id, phrase) => {
-      requests.push(`block ${id} with ${phrase}`);
+    passkeys: {
+      offered: world.passkeys !== undefined && world.passkeys !== null,
+      question: sheet.question,
+      read: async () =>
+        queued<PasskeyList>("readPasskeys") ?? {
+          ok: true,
+          value: { passkeys: state.passkeys ?? [], list: null, holdsRootKey: false },
+        },
+      use: async (among) => {
+        // As the system's: an empty list names none, so no sheet opens.
+        if (among?.length === 0) return refused({ kind: "passkey", why: "dismissed" });
+        const id = among?.[0]?.credentialId ?? new Uint8Array();
+        const used = { ok: true, id, account: null, secret: new Uint8Array(32) } as const;
+        const answer = await sheet.asking<Outcome<OpenedPasskey>>(
+          async () => queued<OpenedPasskey>("usePasskey") ?? { ok: true, value: used },
+        );
+        return "reason" in answer ? refused({ kind: "passkey", why: answer.reason }) : answer;
+      },
+      make: async (handle, known) => {
+        requests.push(`make a passkey for ${handle} beside ${known.map(({ id }) => id)}`);
+        const value = { id: new Uint8Array([9]), secret: new Uint8Array(32) };
+        const answer = await sheet.asking<Outcome<NewPasskey>>(
+          async () => queued<NewPasskey>("makePasskey") ?? { ok: true, value },
+        );
+        return "reason" in answer ? refused({ kind: "passkey", why: answer.reason }) : answer;
+      },
+      // The list names what it changes, and `send` does that.
+      sign: async (from, { add, remove }) => {
+        const by = typeof from === "string" ? from : "a passkey";
+        requests.push(`sign with ${by}`);
+        const openers = add === undefined ? `remove ${remove}` : "add";
+        return queued<NewOpeners>("signPasskeys") ?? { ok: true, value: { openers, shares: [] } };
+      },
+      send: async ({ openers }) => {
+        requests.push(`send ${openers}`);
+        const answer = queued<null>("sendPasskeys");
+        if (answer !== undefined) return answer;
+        const all = state.passkeys ?? [];
+        const added: Passkey = {
+          ...{ id: "new", credentialId: new Uint8Array([9]), name: "new" },
+          ...{ madeAt: state.time, opened: false },
+          ...{ takenAt: state.time, takenBy: state.devices.find(({ own }) => own)?.id ?? null },
+        };
+        state.passkeys =
+          openers === "add" ? [...all, added] : all.filter(({ id }) => openers !== `remove ${id}`);
+        return { ok: true, value: null };
+      },
+    },
+    blockDevice: async (id, from) => {
+      requests.push(`block ${id} with ${typeof from === "string" ? from : "a passkey"}`);
       const refused = queued<number | null>("blockDevice");
       if (refused !== undefined) return refused;
       const until = state.time + 86_400;
@@ -1965,7 +2029,10 @@ export function memoryApi(
     },
     // It replaces the words at once. The tests of the steps bring their own answers.
     replacement: {
-      prepare: async () => ({ kind: "ready", devices: state.devices, held: false }),
+      prepare: async () => ({
+        ...{ kind: "ready", devices: state.devices, held: false },
+        passkeys: state.passkeys ?? [],
+      }),
       check: async () => null,
       fresh: () => "new ".repeat(24).trim(),
       replace: async () => ({ kind: "replaced", at: null }),
@@ -1973,6 +2040,7 @@ export function memoryApi(
       reseal: async () => ({ behind: false }),
     },
     dismissedStorage: () => dismissed.of(OWN),
+    knownPasskeys: () => knownPasskeys.of(OWN),
     // A hub that sends no push. The push tests bring their own.
     readPush: async () => ({ ok: true, value: { kinds: [], news, messages: messagePushes } }),
     registerPush: async () => ({ ok: true, value: false }),

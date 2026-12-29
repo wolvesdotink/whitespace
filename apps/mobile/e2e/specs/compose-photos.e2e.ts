@@ -786,8 +786,8 @@ test.describe("in German", () => {
     const de: Locale = "de";
     await openApp(page);
     await createAccount(page, de);
-    await confirmRecovery(page, de);
     await chooseProfile(page, newProfile(), de);
+    await confirmRecovery(page, de);
     await openTab(page, "tabs.create", de);
     await pick(page, views(3));
     for (const place of [1, 2, 3]) {

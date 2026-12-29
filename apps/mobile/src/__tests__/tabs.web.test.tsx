@@ -10,6 +10,7 @@ import { storedDismissed } from "../devices/devices";
 import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
+import { storedKnown } from "../passkeys/known";
 import { storedPushChoice } from "../push/push";
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
@@ -257,6 +258,7 @@ describe("the cover while the session loads", () => {
       feedSeen: storedFeedSeen(undefined),
       nodes: storedNodes(undefined),
       dismissed: storedDismissed(undefined),
+      knownPasskeys: storedKnown(undefined),
       pushChoice: storedPushChoice(undefined),
       payment: storedPayment(undefined),
       hub: {

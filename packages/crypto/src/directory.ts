@@ -49,7 +49,8 @@ export function shaped<T>(read: () => T): T {
   }
 }
 
-const decoded = (answer: ServedRootKey) =>
+/** The bytes of `answer`. Text that is no base64 fails with `malformed`. */
+export const decoded = (answer: ServedRootKey) =>
   shaped(() => ({
     statement: fromBase64(answer.statement),
     changes: (answer.changes ?? []).map((change) => fromBase64(change)),

@@ -1,32 +1,29 @@
-// Replacing the recovery phrase and blocking a device, on a signed-in
-// device: identity protocol sections 6.5, 9.6 and 9.7.
+// A new root key for the account, with a new recovery phrase or for its
+// passkeys alone, and blocking a device, on a signed-in device: identity
+// protocol sections 6.5, 9.6, 9.7 and 21.4.
 
+import { type ApiClient, type ApiError, ApiProblem, type components } from "@whitespace/api-client";
 import {
-  type ApiClient,
-  type ApiError,
-  ApiProblem,
-  type components,
-  createApiClient,
-} from "@whitespace/api-client";
-import {
-  type AccountRecord,
   AccountRecordChangedError,
-  AccountRecordDamagedError,
   type CreateAccountOptions,
   keyIdOf,
-  type OpenRootKeyResult,
-  openKeys,
   openRootKey,
   reencode,
   rewrite,
   rootPublicOf,
   type StoredReplacement,
   sameBytes,
-  withRecord,
 } from "./account.ts";
-import { type BackupsLeft, backupsLeft, sealBackupsAnew } from "./backupPhrase.ts";
+import {
+  type BackupsLeft,
+  backupKeysOf,
+  backupsLeft,
+  dropEarlierKeys,
+  sealBackupsAnew,
+} from "./backupPhrase.ts";
 import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 import {
+  type Opener,
   type PhraseFault,
   type RootKey,
   type Session,
@@ -38,6 +35,18 @@ import {
 } from "./core.ts";
 import { addCertificates, keyHash, pinServedRootKey } from "./directory.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
+import {
+  type KeyFrom,
+  listOpeners,
+  type NotOwn,
+  type NotVerified,
+  type OwnOpener,
+  type OwnOpeners,
+  openerOf,
+  openOwn,
+  verifiedOpeners,
+} from "./openers.ts";
+import { directory, type Own, signedIn, signing } from "./own.ts";
 import { loadViewerState, saveViewerState } from "./store.ts";
 
 /** A device key of the account in the hub's list, which the hub does not sign. */
@@ -62,53 +71,88 @@ export type NotReady =
 
 export type PreparationResult =
   /** Every device key that acts or acted since the last change, this device's too. */
-  | { readonly ok: true; readonly devices: readonly ListedDevice[] }
+  | {
+      readonly ok: true;
+      readonly devices: readonly ListedDevice[];
+      readonly openers: readonly OwnOpener[];
+    }
   | NotReady
-  /** The change this device sent earlier was recorded: the new phrase holds. */
-  | { readonly ok: false; readonly step: "replaced_here"; readonly at: number | null };
+  /** The change this device sent earlier was recorded: the new root key holds. */
+  | {
+      readonly ok: false;
+      readonly step: "replaced_here";
+      readonly at: number | null;
+      readonly only_openers: boolean;
+    };
 
-export interface ReplacePhraseOptions extends CreateAccountOptions {
-  /** The account's phrase as the person typed it. */
-  readonly oldPhrase: string;
+export interface ReplaceRootKeyOptions extends CreateAccountOptions {
+  /** What opens the root key that goes. */
+  readonly from: KeyFrom;
   /**
    * The phrase that takes over: of a new `RootKey`, once the person
    * confirmed that they wrote it down. While the record is `replacing`, the
-   * same one again, typed from their paper.
+   * same one again, typed from their paper. `null` for a root key that nobody
+   * sees: then `from` is a passkey, one of those that stay, and it shows that
+   * it opens the new root key before anything is stored or sent.
    */
-  readonly newPhrase: string;
+  readonly newPhrase: string | null;
   /**
    * The other devices that stay signed in, as `prepareReplacement` gave them
    * and the person saw them. Every other device ends.
    */
   readonly keep: readonly ListedDevice[];
+  /** The ids in hex of the openers that stay, as the person saw them. Every other one ends. */
+  readonly keepOpeners: readonly string[];
+  /**
+   * Goes on after `earlier_backups_closed`. The person knows by then that
+   * backups from before the last root key change may be lost.
+   */
+  readonly loseEarlierBackups?: boolean;
 }
 
 /** What became of the stored change after it was sent. */
 export type ReplacementResult =
   /**
-   * The new phrase holds, and the old one can be destroyed. `at` is when the
+   * The new root key holds, and a phrase of the old one can be destroyed. `at` is when the
    * recorded change was signed, one of `OwnReplacements.kept`, or `null` if
    * another tab finished it and this one did not read it in the directory.
    * `backups` is what the new phrase does not open of the messages, or `null`
    * if the hub did not say. While some are `behind`, only the old phrase opens
-   * them, and `resealBackups` takes both.
+   * them, and `resealBackups` takes both. With `only_openers` there is no new
+   * phrase.
    */
-  | { readonly ok: true; readonly at: number | null; readonly backups: BackupsLeft | null }
+  | {
+      readonly ok: true;
+      readonly at: number | null;
+      readonly backups: BackupsLeft | null;
+      readonly only_openers: boolean;
+    }
   /**
    * The hub's directory does not show the change yet, and either phrase can
    * hold: the person keeps both papers. `resumeReplacement` sends it again.
    * `error` is what the hub or the network answered, or `null` if the hub
    * took the change. A refusal is not signed, so it decides nothing: after
-   * `revoked`, call `replacePhrase` again with the two phrases.
+   * `revoked`, call `replaceRootKey` again with the two phrases, or with a
+   * passkey that the change keeps.
    */
-  | { readonly ok: false; readonly step: "waiting"; readonly error: ApiError | null }
-  /** The hub can no longer record the change. The old phrase still holds. */
-  | { readonly ok: false; readonly step: "expired" }
+  | {
+      readonly ok: false;
+      readonly step: "waiting";
+      readonly error: ApiError | null;
+      readonly only_openers: boolean;
+    }
+  /** The hub can no longer record the change. The old root key still holds. */
+  | { readonly ok: false; readonly step: "expired"; readonly only_openers: boolean }
   | ReplacedElsewhere;
 
-export type ReplacePhraseResult =
+export type ReplaceRootKeyResult =
   | ReplacementResult
   | NotReady
+  | Exclude<NotOwn, { readonly step: "read" | "unverified" | "not_signed_in" }>
+  /** The passkey is not one of those that stay, so nothing shows that one of them opens the account. */
+  | { readonly ok: false; readonly step: "opener_ends" }
+  /** The change that waits is not sealed to this passkey, which another one it named still opens. */
+  | { readonly ok: false; readonly step: "not_chosen" }
   /** The text is no recovery phrase. */
   | {
       readonly ok: false;
@@ -123,21 +167,25 @@ export type ReplacePhraseResult =
   | { readonly ok: false; readonly step: "other_root_key"; readonly which: "old" | "new" }
   /** The hub says that the new phrase opens an account already. The person needs another one. */
   | { readonly ok: false; readonly step: "new_phrase_used" }
-  /** The list of devices does not match what the hub signed. */
-  | { readonly ok: false; readonly step: "list_mismatch" };
+  /** The devices or the openers are not those that the person saw. */
+  | { readonly ok: false; readonly step: "list_mismatch" }
+  /**
+   * What the hub keeps of the backup keys of earlier root keys does not open.
+   * Backups that are not sealed anew yet may be lost with this change, and
+   * only `loseEarlierBackups` goes on.
+   */
+  | { readonly ok: false; readonly step: "earlier_backups_closed" };
+
+/** The phrase that opened the account before, and the one that does now. */
+interface BothPhrases {
+  readonly oldPhrase: string;
+  readonly newPhrase: string;
+}
 
 /** After this many seconds the hub cannot record a change any more (section 6.5, step 7). */
 const changeLifetime = 86_700;
 const maxChanges = 32;
 const maxListed = 1024;
-
-/** The open account record of a signed-in device. */
-interface Own {
-  readonly info: AccountRecord;
-  readonly rootPublic: Uint8Array;
-  readonly session: Session;
-  readonly replacement: StoredReplacement | null;
-}
 
 /** What the directory says of the account, verified from its pinned root key. */
 interface Seen {
@@ -160,7 +208,9 @@ export async function prepareReplacement(
 ): Promise<PreparationResult> {
   return signedIn(crypto, options, async (own) => {
     const ready = await prepare(crypto, options, own);
-    return ready.ok ? { ok: true, devices: ready.devices } : ready;
+    if (!ready.ok) return ready;
+    const { devices, openers } = ready;
+    return { ok: true, devices, openers: openers.openers };
   });
 }
 
@@ -195,8 +245,9 @@ export async function readReplacements(
 
 /**
  * Replaces the account's root key, and with it the recovery phrase: section
- * 6.5 from step 5 on. It signs the change with both root keys, stores it in
- * the account record, wipes both keys and sends it. The record is then
+ * 6.5 from step 5 on. It signs the change with both root keys, seals the new
+ * one to the openers that stay, stores that in the account record and sends
+ * it. Both keys are gone once the backups are sealed anew. The record is then
  * `replacing` until the directory shows which root key the account has, and
  * `resumeReplacement` goes on at the next start.
  *
@@ -212,48 +263,72 @@ export async function readReplacements(
  * `AccountRecordChangedError` if another tab replaced the phrase, stored a
  * change to another new phrase or signed this one later. Nothing was sent.
  */
-export async function replacePhrase(
+export async function replaceRootKey(
   crypto: WhitespaceCrypto,
-  options: ReplacePhraseOptions,
-): Promise<ReplacePhraseResult> {
-  return signedIn(crypto, options, async (own) => {
-    const ready = await prepare(crypto, options, own);
-    if (!ready.ok) {
-      if (ready.step !== "replaced_here") return ready;
-      return { ok: true, at: ready.at, backups: await resealWith(crypto, options, own.session) };
-    }
-    const signed = await sign(crypto, options, own, ready);
-    if ("ok" in signed) return signed;
-    const stored = await rewrite(options.store, own.info, (parsed) => {
-      const before = parsed.replacement;
-      const goesOn =
-        parsed.info.state === "finalized" &&
-        sameBytes(rootPublicOf(crypto, parsed), own.rootPublic) &&
-        (before === null ||
-          (before.root_key_id === signed.root_key_id && before.signed_at <= signed.signed_at));
-      if (!goesOn) return { done: null };
-      return { write: reencode(parsed, { replacement: signed }) };
-    });
-    if (stored === null) throw new AccountRecordChangedError();
-    const result = await submit(crypto, options, own, signed);
-    if (!result.ok || result.backups?.behind === 0) return result;
-    return { ...result, backups: await resealWith(crypto, options, own.session) };
+  options: ReplaceRootKeyOptions,
+): Promise<ReplaceRootKeyResult> {
+  // The caller's secret goes at once, whatever becomes of the change.
+  const opener = typeof options.from === "string" ? null : openerOf(crypto, options.from.secret);
+  const keys: RootKey[] = [];
+  try {
+    return await signedIn(crypto, options, (own) => replace(crypto, options, own, opener, keys));
+  } finally {
+    opener?.dispose();
+    for (const key of keys) key.dispose();
+  }
+}
+
+/** `keys` takes the root keys that it opens, which its caller disposes. */
+async function replace(
+  crypto: WhitespaceCrypto,
+  options: ReplaceRootKeyOptions,
+  own: Own,
+  opener: Opener | null,
+  keys: RootKey[],
+): Promise<ReplaceRootKeyResult> {
+  const ready = await prepare(crypto, options, own);
+  if (!ready.ok) {
+    if (ready.step !== "replaced_here") return ready;
+    const { at, only_openers } = ready;
+    const { from, newPhrase } = options;
+    const typed = typeof from === "string" && newPhrase !== null;
+    const backups = typed
+      ? await resealWith(crypto, options, own.session, { oldPhrase: from, newPhrase })
+      : null;
+    return { ok: true, at, backups, only_openers };
+  }
+  const signed = await sign(crypto, options, own, ready, opener, keys);
+  if ("ok" in signed) return signed;
+  const stored = await rewrite(options.store, own.info, (parsed) => {
+    const before = parsed.replacement;
+    const goesOn =
+      parsed.info.state === "finalized" &&
+      sameBytes(rootPublicOf(crypto, parsed), own.rootPublic) &&
+      (before === null ||
+        (before.root_key_id === signed.root_key_id && before.signed_at <= signed.signed_at));
+    if (!goesOn) return { done: null };
+    return { write: reencode(parsed, { replacement: signed }) };
   });
+  if (stored === null) throw new AccountRecordChangedError();
+  const result = await submit(crypto, options, own, signed);
+  const [from, to] = keys;
+  if (!result.ok || result.backups?.behind === 0 || !from || !to) return result;
+  return { ...result, backups: await reseal(crypto, options, own.session, [from, to]) };
 }
 
 /**
  * Seals the backups that the old phrase opens to the new one, which is the
- * account's by now: `replacePhrase` does it, and this is for after a stop in
+ * account's by now: `replaceRootKey` does it, and this is for after a stop in
  * between. A device that signed in less than 14 days ago seals none but its
  * own: the hub refuses the others.
  */
 export async function resealBackups(
   crypto: WhitespaceCrypto,
-  options: CreateAccountOptions & Pick<ReplacePhraseOptions, "oldPhrase" | "newPhrase">,
+  options: CreateAccountOptions & BothPhrases,
 ): Promise<
   | { readonly ok: true; readonly backups: BackupsLeft | null }
   | { readonly ok: false; readonly step: "not_signed_in" }
-  | Extract<ReplacePhraseResult, { readonly step: "phrase" | "other_root_key" }>
+  | Extract<ReplaceRootKeyResult, { readonly step: "phrase" | "other_root_key" }>
 > {
   const right = await openRootKey(crypto, options.store, options.newPhrase);
   if (!right.ok) return right.step === "not_signed_in" ? right : { ...right, which: "new" };
@@ -263,27 +338,39 @@ export async function resealBackups(
   old.rootKey.dispose();
   return signedIn(crypto, options, async ({ session }) => ({
     ok: true,
-    backups: await resealWith(crypto, options, session),
+    backups: await resealWith(crypto, options, session, options),
   }));
 }
 
 /** `null` also for a text that is no phrase. */
 async function resealWith(
   crypto: WhitespaceCrypto,
-  options: CreateAccountOptions & Pick<ReplacePhraseOptions, "oldPhrase" | "newPhrase">,
+  options: CreateAccountOptions,
   session: Session,
+  { oldPhrase, newPhrase }: BothPhrases,
 ): Promise<BackupsLeft | null> {
-  const [from, to] = [crypto.readPhrase(options.oldPhrase), crypto.readPhrase(options.newPhrase)];
-  const viewer = await storedViewer(crypto, options);
+  const [from, to] = [crypto.readPhrase(oldPhrase), crypto.readPhrase(newPhrase)];
   try {
     if (!from.ok || !to.ok) return null;
+    return await reseal(crypto, options, session, [from.rootKey, to.rootKey]);
+  } finally {
+    for (const reading of [from, to]) if (reading.ok) reading.rootKey.dispose();
+  }
+}
+
+async function reseal(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  session: Session,
+  keys: readonly [RootKey, RootKey],
+): Promise<BackupsLeft | null> {
+  const viewer = await storedViewer(crypto, options);
+  try {
     const hub = signing(options, session);
     const now = (options.clock ?? systemClock)();
-    const keys = [from.rootKey, to.rootKey] as const;
-    return await sealBackupsAnew(crypto, hub, viewer, session.accountText, keys, now);
+    return await sealBackupsAnew(crypto, hub, viewer, session, keys, now);
   } finally {
     viewer.dispose();
-    for (const reading of [from, to]) if (reading.ok) reading.rootKey.dispose();
   }
 }
 
@@ -303,8 +390,8 @@ export async function resumeReplacement(
 }
 
 export interface BlockDeviceOptions extends CreateAccountOptions {
-  /** The account's phrase as the person typed it. */
-  readonly phrase: string;
+  /** The account's root key, opened for this block. The caller disposes it. */
+  readonly rootKey: RootKey;
   /** The key id of the other device, 64 lowercase hex digits. */
   readonly device: string;
 }
@@ -317,74 +404,26 @@ export type BlockDeviceResult =
    * at `dueAt`. Only a replaced phrase lifts that.
    */
   | { readonly ok: true; readonly dueAt: number }
-  | Exclude<OpenRootKeyResult, { readonly ok: true }>
+  | { readonly ok: false; readonly step: "not_signed_in" }
   /** The hub did not take the revocation, or its answer was lost. Sending it again is safe. */
   | { readonly ok: false; readonly step: "revocation"; readonly error: ApiError };
 
-/** Revokes another device of the account with the phrase (section 9.7). */
+/** Revokes another device of the account (section 9.7). */
 export async function blockDevice(
   crypto: WhitespaceCrypto,
   options: BlockDeviceOptions,
 ): Promise<BlockDeviceResult> {
   return signedIn(crypto, options, async ({ session }) => {
-    const opened = await openRootKey(crypto, options.store, options.phrase);
-    if (!opened.ok) return opened;
-    const { rootKey } = opened;
-    try {
-      const now = (options.clock ?? systemClock)();
-      const { body } = rootKey.revokeDevice(session.account, fromHex(options.device), now);
-      const answer = await signing(options, session).post(
-        "/identity/accounts/{account}/revocations",
-        { path: { account: session.accountText }, body },
-      );
-      if (!answer.ok) return { ok: false, step: "revocation", error: answer.error };
-      return "due_at" in answer.data
-        ? { ok: true, dueAt: answer.data.due_at }
-        : { ok: true, endedAt: answer.data.recorded_at };
-    } finally {
-      rootKey.dispose();
-    }
-  });
-}
-
-/** Runs `run` with the keys of the `finalized` record, and releases them. */
-async function signedIn<T>(
-  crypto: WhitespaceCrypto,
-  options: CreateAccountOptions,
-  run: (own: Own) => Promise<T>,
-): Promise<T | { readonly ok: false; readonly step: "not_signed_in" }> {
-  const own = await withRecord<Own>(options.store, (parsed) => {
-    if (parsed.info.state !== "finalized") return null;
-    const { rootPublic, session } = openKeys(crypto, options.hubRootKey, parsed);
-    if (session === null) throw new AccountRecordDamagedError();
-    return { info: parsed.info, rootPublic, session, replacement: parsed.replacement };
-  });
-  if (own === null) return { ok: false, step: "not_signed_in" };
-  try {
-    return await run(own);
-  } finally {
-    own.session.dispose();
-  }
-}
-
-function signing(options: CreateAccountOptions, session: Session): ApiClient {
-  return createApiClient({
-    baseUrl: options.baseUrl,
-    signer: session.signer(options.clock ?? systemClock),
-    allowCleartextSigning: options.allowCleartextSigning === true,
-    ...(options.fetch !== undefined && { fetch: options.fetch }),
-  });
-}
-
-/**
- * A client for the directory that goes past the browser's HTTP cache, which
- * can hold an answer from before the change for 12 hours.
- */
-function directory(options: CreateAccountOptions): ApiClient {
-  const send = options.fetch ?? ((input: string, init: RequestInit) => fetch(input, init));
-  return createApiClient({
-    baseUrl: options.baseUrl,
-    fetch: (input, init) => send(input, { ...init, cache: "reload" }),
+    const now = (options.clock ?? systemClock)();
+    const { body } = options.rootKey.revokeDevice(session.account, fromHex(options.device), now);
+    const answer = await signing(options, session).post(
+      "/identity/accounts/{account}/revocations",
+      { path: { account: session.accountText }, body },
+    );
+    if (!answer.ok) return { ok: false, step: "revocation", error: answer.error };
+    return "due_at" in answer.data
+      ? { ok: true, dueAt: answer.data.due_at }
+      : { ok: true, endedAt: answer.data.recorded_at };
   });
 }
 
@@ -476,12 +515,6 @@ async function follow(
 ): Promise<"replaced_here" | "replaced_elsewhere" | null> {
   if (sameBytes(current, own.rootPublic)) return null;
   const how = replacedBy(crypto, own.replacement, current);
-  if (how === "replaced_here" && own.replacement !== null) {
-    // The other devices back up again once the hub has it. If it does not
-    // arrive, they ask for the phrase.
-    const { statement } = own.replacement.backup;
-    await signing(options, own.session).put("/identity/backup-key", { body: { statement } });
-  }
   const written = await rewrite(options.store, own.info, (parsed) => {
     if (parsed.info.state !== "finalized") return { done: null };
     // Another tab did it, and may have stored a change of the new key since.
@@ -550,6 +583,7 @@ interface Ready {
   readonly ok: true;
   readonly seen: Seen;
   readonly devices: readonly ListedDevice[];
+  readonly openers: OwnOpeners;
 }
 
 /** Step 1 of section 6.5. */
@@ -561,7 +595,10 @@ async function prepare(
   const seen = await lookUp(crypto, options, own);
   if ("ok" in seen) return seen;
   const replaced = await follow(crypto, options, own, seen);
-  if (replaced === "replaced_here") return { ok: false, step: replaced, at: lastKept(seen) };
+  if (replaced === "replaced_here") {
+    const only_openers = own.replacement?.only_openers === true;
+    return { ok: false, step: replaced, at: lastKept(seen), only_openers };
+  }
   if (replaced !== null) return { ok: false, step: replaced };
   if (seen.changes.length >= maxChanges) return { ok: false, step: "too_many_changes" };
 
@@ -575,85 +612,193 @@ async function prepare(
   const { devices } = listed;
   const until = devices.find((d) => d.key_id === toHex(own.session.deviceKeyId))?.new_until;
   if (until !== undefined && until !== null) return { ok: false, step: "too_new", until };
-  return { ok: true, seen, devices };
+  const openers = await listOpeners(crypto, options, own);
+  return openers.ok ? { ok: true, seen, devices, openers } : openers;
 }
 
-/** Steps 2 and 5 of section 6.5: checks everything, signs, and wipes both root keys. */
+type NotSigned = Exclude<ReplaceRootKeyResult, { readonly ok: true }>;
+
+/** The root key that goes, and the one that takes over. */
+async function bothKeys(
+  crypto: WhitespaceCrypto,
+  { from, newPhrase, ...options }: ReplaceRootKeyOptions,
+  own: Own,
+  { seen }: Ready,
+  opener: Opener | null,
+  keys: RootKey[],
+): Promise<readonly [RootKey, RootKey] | NotSigned> {
+  const read = (which: "old" | "new", phrase: string): RootKey | NotSigned => {
+    const reading = crypto.readPhrase(phrase);
+    if (!reading.ok) return { ok: false, step: "phrase", which, fault: reading.fault };
+    keys.push(reading.rootKey);
+    const isOld = sameBytes(reading.rootKey.verifyingKey, seen.current);
+    const waiting = own.replacement?.root_key_id ?? toHex(reading.rootKey.keyId);
+    const right = which === "old" ? isOld : !isOld && waiting === toHex(reading.rootKey.keyId);
+    return right ? reading.rootKey : { ok: false, step: "other_root_key", which };
+  };
+  let old: RootKey;
+  if (typeof from === "string" || opener === null) {
+    const typed = read("old", typeof from === "string" ? from : "");
+    if ("ok" in typed) return typed;
+    old = typed;
+  } else {
+    const opened = await openOwn(crypto, { ...options, passkey: from }, own, opener);
+    if ("step" in opened) return opened;
+    keys.push(opened.rootKey);
+    old = opened.rootKey;
+  }
+  if (newPhrase !== null) {
+    const typed = read("new", newPhrase);
+    return "ok" in typed ? typed : [old, typed];
+  }
+  if (opener === null) throw new CryptoError("invalid_input");
+  // Whichever of two changes the hub records, the same new root key holds.
+  const fresh =
+    own.replacement === null
+      ? crypto.generateRootKey()
+      : sealedIn(own.replacement.openers, own.session.account, opener);
+  if (fresh === null) return { ok: false, step: "not_chosen" };
+  keys.push(fresh);
+  return [old, fresh];
+}
+
+/** The new root key of a stored change, from the copy that is sealed to `opener`, or `null` if none is. */
+function sealedIn(
+  openers: StoredReplacement["openers"],
+  account: Uint8Array,
+  opener: Opener,
+): RootKey | null {
+  for (const share of openers?.shares ?? []) {
+    try {
+      return opener.openShare(account, fromBase64(openers?.root_key ?? ""), fromBase64(share));
+    } catch (error: unknown) {
+      if (!(error instanceof CryptoError)) throw error;
+    }
+  }
+  return null;
+}
+
+/** Steps 2 and 5 of section 6.5: checks everything and signs. */
 async function sign(
   crypto: WhitespaceCrypto,
-  options: ReplacePhraseOptions,
+  options: ReplaceRootKeyOptions,
   own: Own,
-  { seen, devices }: Ready,
-): Promise<StoredReplacement | Exclude<ReplacePhraseResult, { readonly ok: true }>> {
-  const opened: RootKey[] = [];
-  try {
-    for (const which of ["old", "new"] as const) {
-      const reading = crypto.readPhrase(which === "old" ? options.oldPhrase : options.newPhrase);
-      if (!reading.ok) return { ok: false, step: "phrase", which, fault: reading.fault };
-      opened.push(reading.rootKey);
-      const isOld = sameBytes(reading.rootKey.verifyingKey, seen.current);
-      const waiting = own.replacement?.root_key_id ?? toHex(reading.rootKey.keyId);
-      const right = which === "old" ? isOld : !isOld && waiting === toHex(reading.rootKey.keyId);
-      if (!right) return { ok: false, step: "other_root_key", which };
-    }
-    const [rootKey, newRootKey] = opened;
-    if (rootKey === undefined || newRootKey === undefined) throw new CryptoError("unexpected");
+  ready: Ready,
+  opener: Opener | null,
+  keys: RootKey[],
+): Promise<StoredReplacement | NotSigned> {
+  const { seen, devices } = ready;
+  const stays = new Set(options.keepOpeners);
+  const known = ready.openers.openers.filter(({ id }) => stays.has(toHex(id)));
+  if (known.length !== stays.size) return { ok: false, step: "list_mismatch" };
+  if (options.newPhrase === null && !(opener && stays.has(toHex(opener.id)))) {
+    return { ok: false, step: "opener_ends" };
+  }
+  const both = await bothKeys(crypto, options, own, ready, opener, keys);
+  if ("ok" in both) return both;
+  const [rootKey, newRootKey] = both;
 
-    const hub = directory(options);
-    if (own.replacement === null) {
-      // Before anything is stored, so that a wrong answer costs only new words.
-      const used = await hub.post("/identity/account-lookups", {
-        body: { root_key: toBase64Url(newRootKey.verifyingKey) },
-      });
-      if (used.ok) return { ok: false, step: "new_phrase_used" };
-      const free = used.error instanceof ApiProblem && used.error.is("unknown_account");
-      if (!free) return { ok: false, step: "read", error: used.error };
-    }
-
-    const ownId = toHex(own.session.deviceKeyId);
-    const kept = new Map(
-      [...devices.filter((d) => d.key_id === ownId), ...options.keep].map((d) => [d.key_id, d]),
-    );
-    const ended = new Set(devices.map((d) => d.key_id).filter((id) => !kept.has(id)));
-    const readable = [...ended].every((id) => /^[0-9a-f]{64}$/.test(id));
-    if (!kept.has(ownId) || !readable) return { ok: false, step: "list_mismatch" };
-    const answers: { readonly device: ListedDevice; readonly answer: string }[] = [];
-    for (const device of kept.values()) {
-      const path = { key_id: device.key_id };
-      const answer = await hub.get("/directory/key-standings/{key_id}", { path });
-      if (!answer.ok) return { ok: false, step: "read", error: answer.error };
-      answers.push({ device, answer: answer.data.answer });
-    }
-    // Every answer, so that none of the revocations in them is lost.
-    const wrong = await learn(crypto, options, (viewer) =>
-      answers.filter(
-        ({ device, answer }) =>
-          certifiedAt(viewer, own, device.key_id, answer) !== device.recorded_at,
-      ),
-    );
-    if (wrong.length > 0) return { ok: false, step: "list_mismatch" };
-
-    const now = (options.clock ?? systemClock)();
-    const signedAt = unixSeconds(Math.max(now, own.replacement?.signed_at ?? 0));
-    const previous = seen.changes.at(-1);
-    const change = rootKey.change({
-      account: own.session.account,
-      hubRootKey: options.hubRootKey,
-      newRootKey,
-      previous: previous ?? null,
-      keep: [...kept.keys()].map(fromHex),
-      end: listedAsEnded([...ended], maxListed - kept.size).map(fromHex),
-      signedAt,
+  const hub = directory(options);
+  if (own.replacement === null && options.newPhrase !== null) {
+    // Before anything is stored, so that a wrong answer costs only new words.
+    const used = await hub.post("/identity/account-lookups", {
+      body: { root_key: toBase64Url(newRootKey.verifyingKey) },
     });
-    const { statement } = newRootKey.signBackupKey(own.session.account, 1, signedAt).body;
+    if (used.ok) return { ok: false, step: "new_phrase_used" };
+    const free = used.error instanceof ApiProblem && used.error.is("unknown_account");
+    if (!free) return { ok: false, step: "read", error: used.error };
+  }
+
+  const ownId = toHex(own.session.deviceKeyId);
+  const kept = new Map(
+    [...devices.filter((d) => d.key_id === ownId), ...options.keep].map((d) => [d.key_id, d]),
+  );
+  const ended = new Set(devices.map((d) => d.key_id).filter((id) => !kept.has(id)));
+  const readable = [...ended].every((id) => /^[0-9a-f]{64}$/.test(id));
+  if (!kept.has(ownId) || !readable) return { ok: false, step: "list_mismatch" };
+  const answers: { readonly device: ListedDevice; readonly answer: string }[] = [];
+  for (const device of kept.values()) {
+    const path = { key_id: device.key_id };
+    const answer = await hub.get("/directory/key-standings/{key_id}", { path });
+    if (!answer.ok) return { ok: false, step: "read", error: answer.error };
+    answers.push({ device, answer: answer.data.answer });
+  }
+  // Every answer, so that none of the revocations in them is lost.
+  const wrong = await learn(crypto, options, (viewer) =>
+    answers.filter(
+      ({ device, answer }) =>
+        certifiedAt(viewer, own, device.key_id, answer) !== device.recorded_at,
+    ),
+  );
+  if (wrong.length > 0) return { ok: false, step: "list_mismatch" };
+
+  const now = (options.clock ?? systemClock)();
+  const signedAt = unixSeconds(Math.max(now, own.replacement?.signed_at ?? 0));
+  const previous = seen.changes.at(-1);
+  const change = rootKey.change({
+    account: own.session.account,
+    hubRootKey: options.hubRootKey,
+    newRootKey,
+    previous: previous ?? null,
+    keep: [...kept.keys()].map(fromHex),
+    end: listedAsEnded([...ended], maxListed - kept.size).map(fromHex),
+    signedAt,
+  });
+  const { account } = own.session;
+  const { statement } = newRootKey.signBackupKey(account, 1, signedAt).body;
+  // The device that wrote a backup may be gone, and after this nobody has the old root key.
+  const earlier = options.loseEarlierBackups === true ? null : ready.openers.earlierBackups;
+  const backupKeys = backupKeysOf(rootKey, account, earlier);
+  if (backupKeys === null) return { ok: false, step: "earlier_backups_closed" };
+  let earlierBackups: Uint8Array;
+  try {
+    earlierBackups = backupKeys.sealFor(newRootKey);
+  } finally {
+    backupKeys.dispose();
+  }
+  const { list } = ready.openers;
+  const openers = list && sealedTo(crypto, options, own, list, newRootKey, signedAt);
+  if (openers && "ok" in openers) return openers;
+  // No device stores the new root key, so a passkey has to open it first.
+  if (options.newPhrase === null) {
+    const copy = opener && openers && sealedIn(openers, own.session.account, opener);
+    if (!copy) throw new CryptoError("unexpected");
+    copy.dispose();
+  }
+  return {
+    change: toBase64Url(change),
+    root_key_id: toHex(newRootKey.keyId),
+    signed_at: signedAt,
+    backup: { statement, recipient: keyHash(crypto, newRootKey.backupKey) },
+    earlier_backups: toBase64Url(earlierBackups),
+    ...(openers && { openers }),
+    ...(options.newPhrase === null && { only_openers: true }),
+  };
+}
+
+/** The first list of openers of the new root key, with a copy of it for each that stays. */
+function sealedTo(
+  crypto: WhitespaceCrypto,
+  options: ReplaceRootKeyOptions,
+  own: Own,
+  list: string,
+  newRootKey: RootKey,
+  signedAt: UnixSeconds,
+): NonNullable<StoredReplacement["openers"]> | NotVerified {
+  const before = verifiedOpeners(crypto, options, own, list);
+  if ("ok" in before) return before;
+  try {
+    const keep = before.openers
+      .map(({ id }) => id)
+      .filter((id) => options.keepOpeners.includes(toHex(id)));
+    const { envelope, shares } = newRootKey.signOpeners({ before, keep, add: null, signedAt });
     return {
-      change: toBase64Url(change),
-      root_key_id: toHex(newRootKey.keyId),
-      signed_at: signedAt,
-      backup: { statement, recipient: keyHash(crypto, newRootKey.backupKey) },
+      list: toBase64Url(envelope),
+      shares: shares.map(({ share }) => toBase64Url(share)),
+      root_key: toBase64Url(newRootKey.verifyingKey),
     };
   } finally {
-    for (const key of opened) key.dispose();
+    before.dispose();
   }
 }
 
@@ -691,15 +836,26 @@ async function submit(
   own: Own,
   replacement: StoredReplacement,
 ): Promise<ReplacementResult> {
+  const { change, openers, backup, earlier_backups } = replacement;
+  const only_openers = replacement.only_openers === true;
   const sent = await signing(options, own.session).post(
     "/identity/accounts/{account}/root-key-changes",
-    { path: { account: own.info.account }, body: { change: replacement.change } },
+    {
+      path: { account: own.info.account },
+      body: {
+        change,
+        ...(openers && { openers: { openers: openers.list, shares: [...openers.shares] } }),
+        // With the change, so that the other devices back up again at once.
+        backup_key: backup.statement,
+        earlier_backups,
+      },
+    },
   );
   const error = sent.ok ? null : sent.error;
   const seen = await lookUp(crypto, options, own);
   if ("ok" in seen) {
     const unread = seen.step === "read" ? seen.error : null;
-    return { ok: false, step: "waiting", error: error ?? unread };
+    return { ok: false, step: "waiting", error: error ?? unread, only_openers };
   }
   let replaced = await follow(crypto, options, { ...own, replacement }, seen);
   const at = replaced === null ? null : lastKept(seen);
@@ -711,7 +867,7 @@ async function submit(
       if (parsed.info.state === "finalized") left.root = rootPublicOf(crypto, parsed).slice();
       return { done: parsed.info };
     });
-    if (left.dropped) return { ok: false, step: "expired" };
+    if (left.dropped) return { ok: false, step: "expired", only_openers };
     // Another tab went on: it signed anew, or it finished.
     if (!sameBytes(left.root, own.rootPublic)) {
       replaced = replacedBy(crypto, replacement, left.root);
@@ -719,8 +875,11 @@ async function submit(
   }
   if (replaced === "replaced_here") {
     const hub = signing(options, own.session);
-    return { ok: true, at, backups: await backupsLeft(hub, replacement.backup.recipient) };
+    const backups = await backupsLeft(hub, replacement.backup.recipient);
+    // Without the hub's list nobody knows whether a backup still needs them.
+    if (backups?.behind === 0) await dropEarlierKeys(hub, replacement.root_key_id);
+    return { ok: true, at, backups, only_openers };
   }
   if (replaced !== null) return { ok: false, step: replaced };
-  return { ok: false, step: "waiting", error };
+  return { ok: false, step: "waiting", error, only_openers };
 }

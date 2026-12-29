@@ -127,24 +127,28 @@ After every result from `phrase` to `lookup` the device has enrolled nothing and
 - `account_deleted` removes the record of a sign-in, although the answer is unsigned: the person has the phrase, so nothing is lost if it was forged. Rejected: keeping the record as after a creation, which would leave the device between signed in and signed out until the person discards it.
 - The words alone find the account. Rejected: asking for the handle too, which locks out a person without a public profile.
 
-### Replacing the recovery phrase
+### A new root key
 
 `src/phrase.ts` follows identity protocol section 6.5, on a signed-in device that is not new:
 
-1. `prepareReplacement` reads the root key changes and every page of the device list. It says why the phrase cannot be replaced now, or gives the devices to show.
-2. The app lets the person pick the devices to keep, then makes the new phrase with `crypto.generateRootKey().phrase()` and lets them confirm it.
-3. `replacePhrase` takes both phrases and those devices as shown, checks each against the hub's signed answer, stores the signed change in the account record and sends it.
+1. `prepareReplacement` reads the root key changes and every page of the device list. It says why the root key cannot be replaced now, or gives the devices and the openers to show.
+2. The app lets the person pick the devices and openers to keep. For a new phrase it makes one with `crypto.generateRootKey().phrase()` and lets them confirm it.
+3. `replaceRootKey` takes what opens the old root key, a phrase or a passkey as `Passkeys.open` gave it, the new phrase or `null`, and those devices and openers as shown. It checks each device against the hub's signed answer, seals the new root key to each opener that stays, stores the signed change in the account record and sends it with the list, the copies and the backup key in one request.
 
-While `AccountRecord.replacing` is true either phrase can hold, and the app says to keep both papers and calls `resumeReplacement` at each start. Only `ok: true` means that the new one holds, and its `at` says when the change was signed that the hub recorded, so the app tells its own change from another device's. Only `expired` means that the old one does. `new_phrase_used` comes before anything is signed, and the person needs other new words. `replaced_elsewhere` means that neither does. After a refusal, such as `revoked`, the same two phrases go into `replacePhrase` again.
+With a new phrase any passkey on the list can open the old root key, also one that goes. With `newPhrase: null` nobody sees the new root key. The passkey has to be one of those that stay, or the answer is `opener_ends`, and it opens its copy of the new root key before anything is stored or sent. The account record holds the change and the sealed copies, and no root key. After a refusal the same call takes the new root key from the copy, so any passkey that the first change kept can go on, and for another one the answer is `not_chosen`, although it may still open the account. `only_openers` in a result says that there is no new phrase to speak of.
 
-- The functions take phrases and no `RootKey`, so one call opens, uses and wipes both keys, and a second try after a restart has the same form as the first. Rejected: passing the new `RootKey`, which the app would have to keep and dispose.
-- With `ok: true` comes `backups`, what the new phrase does not open of the backups of messages. `replacePhrase` seals them to it, also those of devices that are gone. The app calls `resealBackups` with both phrases while some are `behind`, as after a stop in between or when the change was recorded only at a later start. Until then only the old phrase opens those. Any that no device of the account wrote as they are count as `unverified` and stay.
+While `AccountRecord.replacing` is true either phrase can hold, and the app says to keep both papers and calls `resumeReplacement` at each start. Only `ok: true` means that the new one holds, and its `at` says when the change was signed that the hub recorded, so the app tells its own change from another device's. Only `expired` means that the old one does. `new_phrase_used` comes before anything is signed, and the person needs other new words. `replaced_elsewhere` means that neither does. After a refusal, such as `revoked`, the same two phrases go into `replaceRootKey` again.
+
+- The functions take phrases or a passkey and no `RootKey`, so one call opens, uses and wipes both keys, and a second try after a restart has the same form as the first. Rejected: passing the new `RootKey`, which the app would have to keep and dispose.
+- An opener that stays has to open the new root key once before the old one goes, because no device keeps either. Rejected: sending the change after a check of the bytes alone, which would lock the person out if the sealing were wrong.
+- With `ok: true` comes `backups`, what the new phrase does not open of the backups of messages. `replaceRootKey` seals them to it, also those of devices that are gone. The app calls `resealBackups` with both phrases while some are `behind`, as after a stop in between or when the change was recorded only at a later start. Any that no device of the account wrote as they are, or that no key opens, count as `unverified` and stay.
+- The change brings the keys of all backups so far, sealed for the new root key, and the hub keeps them until no backup needs them (identity protocol section 21.8). So a later change also seals what an earlier one left behind. If what the hub keeps does not open, the answer is `earlier_backups_closed` and nothing was signed: say that older backups may be lost, and call it again with `loseEarlierBackups` if the person goes on.
 - The answer to the change decides nothing, because it is not signed. The directory does, read past the browser's cache.
 - A device that another one kept finds the new root key in `prepareReplacement`, and its record takes it over.
 - All of them write what they learned to the viewer state, also when they end without a new root key, so that a hub cannot show an older answer later. An app that holds a state in memory loads it again after them.
 - Two tabs can run them at once. One that lost the race throws `AccountRecordChangedError` or gives the result of the other.
 
-`blockDevice` revokes another device with the phrase, at once from a device that is not new, and else at `dueAt`.
+`blockDevice` revokes another device with the root key that `openRootKeyFrom` opened, at once from a device that is not new, and else at `dueAt`.
 
 A session after a restart:
 
@@ -297,7 +301,7 @@ Times that come out are checked against the same range before they get the brand
 
 ### Storage
 
-`SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account`, `viewer-state-2` and `organisation-keys`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`, and `forgetRootKey` where a store has it (see "Storage on a phone"). An implementation must guarantee:
+`SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account`, `viewer-state-2`, `openers` and `organisation-keys`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`, and `forgetRootKey` where a store has it (see "Storage on a phone"). An implementation must guarantee:
 
 - Atomicity: each call acts on one name in one step, also across tabs or processes that share the storage. Each `replace` compares against the value present at its own atomic write point.
 - Durability: a persistent implementation must retain a completed change across restart and return it on a later read unless another operation has changed the value.
@@ -769,7 +773,7 @@ Decisions:
 
 ## Passkeys
 
-`@whitespace/crypto/passkey` gets one secret of 32 bytes from each passkey, by the PRF extension of WebAuthn. Nothing uses it yet: [decision 0016](../../docs/decisions/0016-sign-in.md) says what it is for, and signing in still takes the 24 words.
+`@whitespace/crypto/passkey` gets one secret of 32 bytes from each passkey, by the PRF extension of WebAuthn. [Decision 0016](../../docs/decisions/0016-sign-in.md) says what it is for, and ["Openers"](#openers) what becomes of the secret.
 
 ```ts
 const passkeys = browserPasskeys(passkeyHost(process.env.EXPO_PUBLIC_WEB_APP_URL));
@@ -780,15 +784,33 @@ const used = await passkeys.open([made.id]);
 
 - `used.account` is the account id that the passkey was made with, or `null`. It says whose passkey it is when the hub knows no copy for it, and proves nothing.
 - Each call shows the system's sheet once. An app calls it from a press, or a browser may refuse.
+- `passkeys.question` says whether the system asks right now, and `close()` ends that. The caller hears `dismissed` at once, and what the system still answers is wiped. Android shows somebody without a passkey a small bar that stays until it is closed, and a browser can keep its sheet behind the page, so offer the other ways while the question is open, and close it when the person takes one or leaves the page.
 - A failure is a value with a `reason`. `dismissed` covers a closed sheet and a person without a passkey, because a browser and an iPhone do not tell them apart.
 - Passkeys belong to the host for good. Another host reaches none of them. Without `EXPO_PUBLIC_WEB_APP_URL` it is `localhost`, which only the development server allows: every other build of the app fails without the setting, and `deploy/setup.sh` refuses a release that was built for another host than its own. A browser takes no address in numbers, so a page on `127.0.0.1` has no passkeys.
 - In the phone apps `nativePasskeys(module, host)` gives the same `Passkeys`, from the module [passkey](../../apps/mobile/modules/passkey/README.md), which says what is different there. It asks for the same PRF input, so a passkey that syncs from a phone to a computer should give the same secret in both. Nobody has seen that yet.
-- `memoryPasskeys()` of `@whitespace/crypto/test-passkeys` is a password manager in memory for tests. It can refuse, keep the secret back at creation, have no PRF and lose everything. No source that ships may import it, which `apps/mobile/src/__tests__/no-test-code.test.ts` checks.
+- `memoryPasskeys()` of `@whitespace/crypto/test-passkeys` is a password manager in memory for tests. It can refuse, leave the question open, keep the secret back at creation, have no PRF and lose everything. No source that ships may import it, which `apps/mobile/src/__tests__/no-test-code.test.ts` checks.
 - The challenge is random and thrown away. Rejected: checking the signature, which protects nothing here, as the decision says.
 
 ## Openers
 
-An opener is a passkey or a key file that opens the account (identity protocol section 21). The 32 bytes that `passkeys.create` and `passkeys.open` give, or those of the file, make an `Opener`. The hub keeps a copy of the root key sealed to each opener, and a list of the openers that the root key signs. No route of the hub takes either yet.
+An opener is a passkey or a key file that opens the account (identity protocol section 21). The 32 bytes that `passkeys.create` and `passkeys.open` give, or those of the file, make an `Opener`. The hub keeps a copy of the root key sealed to each opener, and a list of the openers that the root key signs.
+
+**What an app calls.** `openers.ts` does the steps below against the hub, for passkeys:
+
+| Call | What it does |
+|---|---|
+| `signInWithPasskey` | Finds the account of a used passkey, checks what the hub sent, and enrols this device. From there on it is as after `signInWithPhrase` |
+| `readOpeners` | The account's openers, verified with the root key that this device holds, whether each ever opened the account, and which day the hub took it and from which device (`takenOn`, `takenBy`, by the word of the hub). The device keeps the newest list that it has seen, also over a restart and for all tabs, and refuses an older one or none (`unverified`) |
+| `openRootKeyFrom` | Opens the account's root key for one act, by a used passkey, whose secret it wipes, or by the typed words. The caller disposes it. `opener` says which passkey it was. `closed` and `other_account` say why a passkey does not |
+| `signPasskey` | Signs the list with a new passkey. It asks the hub nothing, so whoever is offline after the touch keeps what it gave |
+| `signOpeners` | Signs the list that follows `before` on a device without the root key, which the caller opened: with another passkey, without one, or both. `openedBy` is the `opener` of that key, and a list without it is refused as `opener_ends` |
+| `sendOpeners` | Sends a signed list, as often as it takes. Do not sign another one for a lost answer |
+| `provePasskey` | Runs a whole sign-in with a used passkey, up to the enrolment, from what the hub answers now. If it ends at the root key of this device, and the hub confirms the list, the device forgets its root key |
+
+- The device that made the account keeps its root key until `provePasskey` succeeded. Each step before can fail or be cut off, and `readOpeners` says at the next start how far it got.
+- `closed` is the answer for a passkey whose account is there and does not have it, and `no_account` for one whose account is not there. Both follow from what the hub says, unsigned.
+
+The rest of this section is what these calls do, for an opener of another kind.
 
 **A new account, with its first passkey**
 
@@ -848,19 +870,20 @@ Rejected: one call for each act, "add", "remove" and "replace". A new root key c
 
 ### What a screen calls, in which order
 
-"Reads the openers" is `GET /identity/openers`, then `verifyOpeners` with the newest list this device knows of. "Touch" is `passkeys.open`, then the lookup of the opener and its `openShare`, which gives the root key. "Wipes" means `dispose()` of every key and `fill(0)` of every secret.
+"Reads the openers" is `GET /identity/openers`, then `verifyOpeners` with the newest list this device knows of. "Touch" is `passkeys.open`, then the lookup of the opener and its `openShare`, which gives the root key. As long as an account can have 24 words, `crypto.readPhrase` of them is another way to the root key wherever this page says touch. "Wipes" means `dispose()` of every key and `fill(0)` of every secret.
 
 | The person | The calls, in this order |
 |---|---|
-| gives the account a passkey | Reads the openers. `passkeys.create`, `entry`, `signOpeners` with all ids and the new entry, `PUT /identity/openers`. Then a second touch with the new passkey, on the copy that the hub gives out now, and `PUT /identity/openers/opened`. Only after that the last other way in may go. Wipes |
+| gives the account its first passkey | Reads the openers. `passkeys.create`, `entry`, `signOpeners` with all ids and the new entry, `PUT /identity/openers`. Then a second touch with the new passkey, on the copy that the hub gives out now, and `PUT /identity/openers/opened`. Only after that the last other way in may go. Wipes |
 | signs in | Touch without `openShare`: `POST /identity/opener-lookups`, `GET /directory/accounts/{account}/root-key`, `signIn`. Then it certifies and enrols the device, `PUT /identity/openers/opened`. Wipes |
-| removes an opener | Reads the openers and shows them all. After the choice a touch with one that stays, `signOpeners` without the id, `PUT /identity/openers`. Wipes |
+| adds another passkey | Reads the openers and shows them all. `passkeys.create`, then a touch with one that is on the list, `entry`, `signOpeners` with all ids and the new entry, `PUT /identity/openers`. Wipes. In this order nothing holds the root key between two presses. No other way in goes, so the new one needs no second touch: the list shows that no device has seen it open the account |
+| removes an opener | Reads the openers and shows them all. Asks whether somebody else may have it: then they may hold the root key too, and only a new one helps. Otherwise a touch with one that stays, `signOpeners` without the id, `PUT /identity/openers`. The last one goes only with the 24 words. Wipes |
 | wants a passkey on a device that was let in without one | `passkeys.create`, `entry`, `session.requestOpener`, `PUT /identity/opener-request`. It shows that another device has to agree within 7 days |
 | answers such a request | Reads the openers with their `requests`. `verifyOpenerRequest` with the standing of the device that asks, from the directory. Shows which device asks and the opener's name. Yes: touch, `signOpeners` with all ids and the entry, `PUT /identity/openers`, which ends the request. No: `DELETE /identity/opener-requests/{device}`. Wipes |
 | replaces the root key | Reads the openers and the devices. The person picks which of both stay. Touch, which gives the old root key. `old.backupKeys(account, earlier)`, `crypto.generateRootKey()`, then on the new one `signOpeners` with those that stay and `signBackupKey` with number 1, `keys.sealFor(new)`, and `old.change`. It stores the whole body, sends it as `POST /identity/accounts/{account}/root-key-changes`, and sends the same bytes again until the directory shows the change. Then it seals the backups anew, as in the next row. Wipes |
 | comes back to backups that were not sealed anew | Touch, `root.backupKeys(account, earlier)`. For each entry of `GET /media/backups` whose `recipient` is not the hash of `root.backupKey`: read it, `keys.reseal`, `PUT` it back. Once a new list names no other recipient, `DELETE /identity/earlier-backups/{key id of the root key}`. Wipes |
 
-The body of the change is `{ change, openers: { openers, shares }, backup_key, earlier_backups }`. `openers` is needed if the account has a list, also when none of them stays, and `earlier_backups` if the hub has some. An account that has its backups turned off sends no `backup_key`, but `earlier_backups` all the same if the hub still has some: a change without them gets `earlier_backups_missing`.
+The body of the change is `{ change, openers: { openers, shares }, backup_key, earlier_backups }`. `openers` is needed if the account has a list, also when none of them stays. Every change brings `backup_key` and `earlier_backups`, also the first one, and also from a device that keeps no backup: that is a state of one device, and it does not know what the others keep. `backup_key` turns no backup on. Without `earlier_backups`, what is still sealed to the old root key opens with nothing any more if the sealing stops halfway. The hub cannot see that, and refuses with `earlier_backups_missing` only where it holds a copy already.
 
 **What a screen must never do**
 

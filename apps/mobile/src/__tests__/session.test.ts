@@ -272,15 +272,15 @@ describe("creating an account", () => {
     await controller.create();
     const state = signedIn(controller.getState());
     expect(seen[0]).toBe("none"); // busy
-    expect(state.step).toBe("recovery");
+    expect(state.step).toBe("profile");
     expect((await readAccountRecord(device.store))?.state).toBe("finalized");
     expect(hub.created.has(state.account)).toBe(true);
 
-    controller.putPhraseOff();
-    expect(signedIn(controller.getState()).step).toBe("profile");
     const saved = await state.api.saveProfile({ handle: "Quill.Fern", display_name: "Quill" });
     expect(saved).toMatchObject({ ok: true, value: { handle: "quill.fern" } });
     controller.finishOnboarding();
+    expect(signedIn(controller.getState()).step).toBe("recovery");
+    controller.putPhraseOff();
     expect(signedIn(controller.getState()).step).toBe("done");
     // The next start asks for the phrase again, and the step outlives it.
     const again = await start(device, hub);
@@ -300,7 +300,6 @@ describe("creating an account", () => {
     const { device, hub } = setup();
     const first = await start(device, hub);
     await first.create();
-    first.putPhraseOff();
     first.finishOnboarding();
     const account = signedIn(first.getState()).account;
     first.dispose();
@@ -309,7 +308,6 @@ describe("creating an account", () => {
     // profile step comes again, and ends on its own if the profile exists.
     const cleared = { ...device, progress: memoryProgress() };
     const again = await start(cleared, hub);
-    again.putPhraseOff();
     expect(signedIn(again.getState()).step).toBe("profile");
     expect(cleared.progress.get(account)).toBe("profile");
   });
@@ -350,7 +348,7 @@ describe("creating an account", () => {
       problem: { kind: "unreachable" },
     });
     await controller.resume();
-    expect(signedIn(controller.getState()).step).toBe("recovery");
+    expect(signedIn(controller.getState()).step).toBe("profile");
     expect(hub.count("POST /identity/accounts")).toBe(2);
   });
 
@@ -371,7 +369,7 @@ describe("creating an account", () => {
     await controller.start();
     // It shows the creation as running, then finishes it without a tap.
     expect(seen[0]).toMatchObject({ status: "pending", busy: true });
-    expect(signedIn(controller.getState()).step).toBe("recovery");
+    expect(signedIn(controller.getState()).step).toBe("profile");
     expect((await readAccountRecord(device.store))?.state).toBe("finalized");
   });
 
@@ -389,7 +387,7 @@ describe("creating an account", () => {
     expect((await readAccountRecord(device.store))?.state).toBe("acknowledged");
     const before = hub.requests.length;
     const controller = await start(device, hub);
-    expect(signedIn(controller.getState()).step).toBe("recovery");
+    expect(signedIn(controller.getState()).step).toBe("profile");
     expect(hub.requests.length).toBe(before);
   });
 
@@ -433,7 +431,7 @@ describe("creating an account", () => {
       expect(controller.getState()).toEqual({ status: "none", busy: false, problem: why });
       expect(await device.store.get("account")).toBeNull();
       await controller.create();
-      expect(signedIn(controller.getState()).step).toBe("recovery");
+      expect(signedIn(controller.getState()).step).toBe("profile");
     },
   );
 
@@ -460,7 +458,7 @@ describe("creating an account", () => {
     };
     const controller = await start(device, { ...hub, fetch });
     await controller.create();
-    expect(signedIn(controller.getState())).toMatchObject({ step: "recovery", problem: null });
+    expect(signedIn(controller.getState())).toMatchObject({ step: "profile", problem: null });
   });
 
   it("keeps a 404 of another kind at creation a refusal that a retry may cure", async () => {
@@ -680,8 +678,8 @@ describe("signing out", () => {
     const { device, hub } = setup();
     const controller = await start(device, hub, hubRootKey, extras);
     await controller.create();
-    controller.putPhraseOff();
     controller.finishOnboarding();
+    controller.putPhraseOff();
     return { device, hub, controller, state: signedIn(controller.getState()) };
   }
 

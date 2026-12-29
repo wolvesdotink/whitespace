@@ -92,9 +92,6 @@ it("likes another account's post, which the author sees with the total, and take
   await renderRouter(ROUTES, { initialUrl: "/", wrapper });
   jest.useRealTimers();
   await fireEvent.press(await button(en["welcome.create"]));
-  await heading(en["recovery.title"]);
-  await typePhrase(en);
-  await fireEvent.press(screen.getByRole("button", { name: en["recovery.finish"] }));
   await heading(en["profileSetup.title"]);
   await fireEvent.changeText(
     await screen.findByLabelText(en["profileForm.handle"], {}, WAIT),
@@ -102,6 +99,9 @@ it("likes another account's post, which the author sees with the total, and take
   );
   await fireEvent.changeText(screen.getByLabelText(en["profileForm.name"]), "Liker One");
   await fireEvent.press(screen.getByRole("button", { name: en["profileSetup.save"] }));
+  await heading(en["recovery.title"]);
+  await typePhrase(en);
+  await fireEvent.press(screen.getByRole("button", { name: en["recovery.finish"] }));
   await heading(en["feed.emptyTitle"]);
 
   const openPage = async () => {

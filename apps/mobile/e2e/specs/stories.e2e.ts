@@ -288,6 +288,7 @@ test("a follower opens an account's new story from the row above the feed, and t
       "GET /identity/accounts/{own}/keys",
       "GET /directory/accounts/{own}/root-key",
       "GET /directory/hub-keys",
+      "GET /identity/openers",
       "GET /notifications/push",
       "GET /notifications/mine",
       "GET /identity/reading-pass",

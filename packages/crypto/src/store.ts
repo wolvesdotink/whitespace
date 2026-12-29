@@ -18,6 +18,8 @@ import type { Clock, ViewerState, WhitespaceCrypto } from "./core.ts";
  * - `organisation-keys` holds the keys of organisations, sealed to the device
  *   key of the session, and the public root key of each organisation that the
  *   person follows or belongs to (`OrganisationKeys`).
+ * - `openers` holds the newest list of the account's openers that the device
+ *   has seen, after the account id. It holds no secret.
  * - Names that begin with `story-archive` are the app's, for the stories the
  *   person keeps on the device. This package reads and writes none of them.
  */
@@ -26,6 +28,7 @@ export type StoreName =
   | "viewer-state"
   | "viewer-state-2"
   | "organisation-keys"
+  | "openers"
   | `story-archive${string}`;
 
 /**
@@ -173,8 +176,12 @@ export async function saveViewerState(store: SecretStore, state: ViewerState): P
   await store.delete("viewer-state");
 }
 
-/** Removes the viewer state, also one that an earlier version stored. */
+/**
+ * Removes what the device learned from hubs: the viewer state, also one that an
+ * earlier version stored, and the newest list of openers.
+ */
 export async function deleteViewerState(store: SecretStore): Promise<void> {
+  await store.delete("openers");
   await store.delete("viewer-state");
   await store.delete("viewer-state-2");
 }

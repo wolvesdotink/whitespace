@@ -5,6 +5,7 @@
 
 import { createApiClient } from "@whitespace/api-client";
 import { loadCrypto, readAccountRecord, type WhitespaceCrypto } from "@whitespace/crypto";
+import type { OpenedPasskey } from "@whitespace/crypto/passkey";
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import { type ReactNode, useState } from "react";
@@ -14,7 +15,7 @@ import { ExportScreen } from "../account/ExportScreen";
 import { isolate } from "../i18n/isolate";
 import { organisationsApi } from "../organisations/api";
 import type { ExportFile } from "../session/accountExport";
-import type { SessionState } from "../session/controller";
+import type { Outcome, SessionState } from "../session/controller";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { StoryArchive } from "../state/storyArchive";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
@@ -85,7 +86,6 @@ async function accountScreen(
   await renderApp(device, hub, { tag, extras });
   const m = tag.startsWith("de") ? de : en;
   await fireEvent.press(await button(m["welcome.create"]));
-  await putPhraseOff(m);
   await heading(m["profileSetup.title"]);
   if (handle === null) {
     // Profile setup offers the account screen before there is a profile.
@@ -94,6 +94,7 @@ async function accountScreen(
     await fireEvent.changeText(await screen.findByLabelText(m["profileForm.handle"]), handle);
     await fireEvent.changeText(await screen.findByLabelText(m["profileForm.name"]), "Quill");
     await fireEvent.press(await button(m["profileSetup.save"]));
+    await putPhraseOff(m);
     await fireEvent.press(await screen.findByRole("button", { name: /^(Profile|Profil), Tab/i }));
     await fireEvent.press(await button(m["ownProfile.account"]));
   }
@@ -362,6 +363,39 @@ describe("deleting the account", () => {
     expect(screen.getByTestId("phrase")).toHaveProp("value", "");
     expect(screen.queryByText(en["signIn.error.wrong_count"])).toBeNull();
   });
+});
+
+it("deletes the account with a passkey, whose sheet the last button opens", async () => {
+  const passkey = {
+    ...{ id: "p", credentialId: new Uint8Array([7]), name: "iPhone", madeAt: 0, opened: true },
+    ...{ takenAt: null, takenBy: null },
+  };
+  const memory = memoryApi({ passkeys: [passkey] });
+  const { api } = memory;
+  const onDelete = jest.fn();
+  const state: SignedIn = {
+    ...{ status: "signed_in", record: "r", account: "a", step: "done", phraseDue: false },
+    ...{ api, storageKept: null, busy: null, problem: null },
+  };
+  await renderScreens(api, { index: () => <DeleteScreen state={state} onDelete={onDelete} /> });
+  expect(await screen.findByText(en["deleteAccount.passkey"])).toBeOnTheScreen();
+  await fireEvent.press(await button(en["deleteAccount.delete"]));
+  memory.queue("usePasskey", { ok: false, problem: { kind: "passkey", why: "dismissed" } });
+  await fireEvent.press(await button(en["deleteAccount.confirmPasskey"]));
+  expect(await screen.findByText(en["passkey.error.dismissed"])).toBeOnTheScreen();
+  expect(onDelete).not.toHaveBeenCalled();
+  const used = deferred<Outcome<OpenedPasskey>>();
+  memory.queue("usePasskey", used.promise);
+  await fireEvent.press(await button(en["deleteAccount.confirmPasskey"]));
+  // A second press would open a second sheet.
+  expect(await button(en["passkey.busy"])).toBeDisabled();
+  const id = passkey.credentialId;
+  const value = { ok: true, id, account: null, secret: new Uint8Array(32) } as const;
+  await act(async () => used.resolve({ ok: true, value }));
+  await waitFor(() =>
+    expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: passkey.credentialId })),
+  );
+  expect(screen.queryByText(en["passkey.error.dismissed"])).toBeNull();
 });
 
 it("names the organisations and projects that end or change hands with the account, or says the rule when it cannot read them", async () => {

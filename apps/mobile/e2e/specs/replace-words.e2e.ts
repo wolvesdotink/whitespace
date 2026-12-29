@@ -39,20 +39,24 @@ test("new words lock out whoever learned the old ones", async ({ page, newContex
   };
   await openApp(page);
   await createAccount(page);
-  const old = await confirmRecovery(page);
   await chooseProfile(page, newProfile());
+  const old = await confirmRecovery(page);
 
   const thief = await startSignIn();
   await signIn(thief, old);
   await expectTabs(thief);
   await page.reload();
   await page.getByRole("button", { name: text("devices.someoneElse") }).click();
-  await expect(page).toHaveURL("/new-recovery-words");
+  // The address names the device that somebody else signed in on, and nothing else.
+  const steps = /\/new-recovery-words\?without=[0-9a-f]{64}$/;
+  await expect(page).toHaveURL(steps);
   await expect(page.getByTestId("phrase")).toBeVisible();
   await check(page, "replace the words");
   await page.getByTestId("phrase").fill(old);
   await next.click();
-  await expect(page.getByTestId("keep-device")).not.toBeChecked();
+  const [goes] = text("replace.goes", { date: new Date(0) }).split("1 January");
+  await expect(page.getByText(goes ?? "", { exact: false })).toBeVisible();
+  await expect(page.getByTestId("keep-device")).toHaveCount(0);
   await check(page, "devices that stay signed in");
   await next.click();
   await expect(page.locator(":focus")).toHaveText(text("replace.newTitle"));
@@ -65,7 +69,7 @@ test("new words lock out whoever learned the old ones", async ({ page, newContex
   await expect(page.getByText(text("replace.replacedHelp"))).toBeVisible();
   await check(page, "words replaced");
   // The whole address: a word of the phrase, such as "over", can stand in it by chance.
-  await expect(page).toHaveURL("/new-recovery-words");
+  await expect(page).toHaveURL(steps);
   expect(JSON.stringify(await stored(page))).not.toContain(fresh);
   await page.getByRole("button", { name: text("replace.done") }).click();
   await expectTabs(page);

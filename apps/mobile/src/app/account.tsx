@@ -19,6 +19,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { PhotoComputerPanel } from "../node/PhotoComputer";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
+import { PASSKEYS_PATH } from "../passkeys/passkeys";
 import { useLeave } from "../people/useLeave";
 import { PROJECTS_PATH } from "../projects/routes";
 import { PushControl } from "../push/PushControl";
@@ -223,20 +224,30 @@ function SignedInDevice({
       </Panel>
       <Panel gap="lg">
         <Text variant="title" level={2}>
-          {intl.formatMessage({ id: "recovery.title" })}
+          {intl.formatMessage({ id: "account.keepTitle" })}
         </Text>
-        <Text>
-          {intl.formatMessage({ id: state.phraseDue ? "account.phraseDue" : "account.phraseKept" })}
-        </Text>
+        <Text>{intl.formatMessage({ id: wayBackOf(state) })}</Text>
         {!state.phraseDue && !needsOnboarding(state) && (
           <Text>{intl.formatMessage({ id: "account.phraseSeen" })}</Text>
         )}
         {state.phraseDue && (
           <PillButton
-            label={intl.formatMessage({ id: "account.phraseWrite" })}
+            label={intl.formatMessage({
+              id: state.passkeySaved ? "passkey.check.title" : "account.keep",
+            })}
             {...linkTo("/recovery-phrase")}
             disabled={busy}
           />
+        )}
+        {!needsOnboarding(state) && (
+          <>
+            <Text>{intl.formatMessage({ id: "passkeys.accountBody" })}</Text>
+            <PillButton
+              label={intl.formatMessage({ id: "passkeys.title" })}
+              {...linkTo(PASSKEYS_PATH)}
+              disabled={busy}
+            />
+          </>
         )}
       </Panel>
       {MESSAGES_OFFERED && !needsOnboarding(state) && (
@@ -339,4 +350,13 @@ function SignedInDevice({
       {!needsOnboarding(state) && <MoneyPanel api={state.api} disabled={busy} />}
     </ActionScreen>
   );
+}
+
+/** What the page says of the way back into the account. */
+function wayBackOf(state: {
+  readonly phraseDue: boolean;
+  readonly passkeySaved?: true;
+}): MessageId {
+  if (!state.phraseDue) return "account.phraseKept";
+  return state.passkeySaved ? "account.passkeySaved" : "account.phraseDue";
 }

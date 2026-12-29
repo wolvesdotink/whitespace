@@ -36,7 +36,13 @@ test.describe("in German", () => {
     await shoot(page, "sign in");
     await page.getByRole("button", { name: text("common.back", undefined, de) }).click();
     await page.getByRole("button", { name: text("welcome.create", undefined, de) }).click();
-    await expect(page.getByTestId("recovery")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("profile-handle")).toBeVisible({ timeout: 30_000 });
+    await expectNoHorizontalOverflow(page, "profile step");
+    await shoot(page, "profile step");
+    const profile = newProfile("Jördis Übermaß-Beispielname");
+    await page.getByTestId("profile-handle").fill(profile.handle);
+    await page.getByTestId("profile-name").fill(profile.name);
+    await page.getByRole("button", { name: text("profileSetup.save", undefined, de) }).click();
     await page.getByRole("button", { name: text("recovery.show", undefined, de) }).click();
     await expectNoHorizontalOverflow(page, "recovery");
     await shoot(page, "recovery");
@@ -46,12 +52,6 @@ test.describe("in German", () => {
     await page.getByRole("button", { name: text("recovery.again", undefined, de) }).click();
     await page.getByRole("button", { name: text("recovery.hide", undefined, de) }).click();
     await confirmRecovery(page, de);
-    await expectNoHorizontalOverflow(page, "profile step");
-    await shoot(page, "profile step");
-    const profile = newProfile("Jördis Übermaß-Beispielname");
-    await page.getByTestId("profile-handle").fill(profile.handle);
-    await page.getByTestId("profile-name").fill(profile.name);
-    await page.getByRole("button", { name: text("profileSetup.save", undefined, de) }).click();
     await openProfile(page, de);
     await expectProfileHeader(page, profile);
     await expectNoHorizontalOverflow(page, "profile");
@@ -64,13 +64,13 @@ test("a right-to-left name shows in full and fits 360 wide", async ({ page, shoo
   await page.goto("/");
   await appReady(page);
   await page.getByRole("button", { name: text("welcome.create") }).click();
-  await expect(page.getByTestId("recovery")).toBeVisible({ timeout: 30_000 });
-  await confirmRecovery(page);
+  await expect(page.getByTestId("profile-handle")).toBeVisible({ timeout: 30_000 });
   await page.getByTestId("profile-handle").fill(profile.handle);
   await page.getByTestId("profile-name").fill(profile.name);
   await expectNoHorizontalOverflow(page, "profile step");
   await shoot(page, "profile step");
   await page.getByRole("button", { name: text("profileSetup.save") }).click();
+  await confirmRecovery(page);
   await openProfile(page);
   await expectProfileHeader(page, profile);
   await expectNoHorizontalOverflow(page, "profile");
@@ -87,8 +87,8 @@ test.describe("the feed screens in German", () => {
     const de = "de" as const;
     await openApp(page);
     await createAccount(page, de);
-    await confirmRecovery(page, de);
     await chooseProfile(page, newProfile("Jördis Übermaß-Beispielname"), de);
+    await confirmRecovery(page, de);
     await expect(
       page.getByRole("heading", { name: text("feed.title", undefined, de) }),
     ).toBeVisible();

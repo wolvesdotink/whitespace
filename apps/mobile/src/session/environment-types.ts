@@ -5,8 +5,10 @@
 import type { FetchFunction } from "@whitespace/api-client";
 import type * as Core from "@whitespace/crypto";
 import type { MessageStore, SecretStore } from "@whitespace/crypto";
+import type { Passkeys } from "@whitespace/crypto/passkey";
 import type { ImageDecoder } from "../images/read";
 import type { DeviceSeen } from "../notifications/seen";
+import type { KnownPasskey } from "../passkeys/known";
 import type { Camera } from "../photos/camera";
 import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
 import type { PushPlatform } from "../push/push";
@@ -24,6 +26,12 @@ export type CryptoCore = Pick<
   | "loadCrypto"
   | "createAccount"
   | "signInWithPhrase"
+  | "signInWithPasskey"
+  | "readOpeners"
+  | "signOpeners"
+  | "signPasskey"
+  | "sendOpeners"
+  | "provePasskey"
   | "resumeAccount"
   | "finalizeAccount"
   | "discardPendingAccount"
@@ -35,10 +43,10 @@ export type CryptoCore = Pick<
   | "loadRootPublicKey"
   | "deleteViewerState"
   | "forgetRootKey"
-  | "openRootKey"
+  | "openRootKeyFrom"
   | "readReplacements"
   | "prepareReplacement"
-  | "replacePhrase"
+  | "replaceRootKey"
   | "resumeReplacement"
   | "resealBackups"
   | "blockDevice"
@@ -121,6 +129,12 @@ export interface SessionChannel {
   listen(onChange: (ended?: Ended) => void): () => void;
 }
 
+/**
+ * Keeps the other tabs away from the passkey until the function it gives is
+ * called, or resolves `null` at once if one of them is at it.
+ */
+export type OneTab = () => Promise<(() => void) | null>;
+
 export type SessionEnvironment =
   | { readonly kind: "unavailable"; readonly reason: Unavailable }
   | {
@@ -147,6 +161,8 @@ export type SessionEnvironment =
       readonly nodes: DeviceValue<readonly string[]>;
       /** The device keys whose sign-in the person dismissed on this device. */
       readonly dismissed: DeviceValue<readonly string[]>;
+      /** The passkeys of the signed-in account that the person knows of on this device. */
+      readonly knownPasskeys: DeviceValue<readonly KnownPasskey[]>;
       /** What the person chose about pushes on this device (`push/push.ts`). */
       readonly pushChoice: DeviceValue<string>;
       /** The id of the payment that the signed-in account has under way (`money/api.ts`). */
@@ -156,6 +172,10 @@ export type SessionEnvironment =
       /** How this device takes a push. Without it, it takes none. */
       readonly push?: PushPlatform;
       readonly hub: HubConfig;
+      /** The passkeys of this device or browser. Without them the app offers the recovery phrase alone. */
+      readonly passkeys?: Passkeys;
+      /** Keeps the tabs of a browser apart. Left out where the app runs once, as on a phone. */
+      readonly oneTab?: OneTab;
       /** The transport for every hub request, with a timeout. */
       readonly fetch: FetchFunction;
       /**

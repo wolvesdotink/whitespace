@@ -98,9 +98,19 @@ export interface WorkerFixtures {
   stack: Stack;
 }
 
-/** The origins the app may call: its own, the hub's and that of the hub's storage. */
+/**
+ * The address of the app under a name, for a page that uses passkeys: they
+ * refuse one in numbers.
+ */
+export function namedUrl(stack: Pick<Stack, "url">): string {
+  const named = new URL(stack.url);
+  named.hostname = "localhost";
+  return named.href;
+}
+
+/** The origins the app may call: its own, by number and by name, the hub's and that of the hub's storage. */
 function allowedOrigins({ url, hubUrl, storageUrl = hubUrl }: Stack): string[] {
-  return [url, hubUrl, storageUrl].map((one) => new URL(one).origin);
+  return [url, namedUrl({ url }), hubUrl, storageUrl].map((one) => new URL(one).origin);
 }
 
 function sharedStack(): Stack {

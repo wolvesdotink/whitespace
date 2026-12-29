@@ -86,9 +86,6 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   await renderRouter(ROUTES, { initialUrl: "/", wrapper });
   jest.useRealTimers();
   await fireEvent.press(await button(en["welcome.create"]));
-  await heading(en["recovery.title"]);
-  await typePhrase(en);
-  await fireEvent.press(screen.getByRole("button", { name: en["recovery.finish"] }));
   // The step shows its heading while it reads the profile; the form follows.
   await heading(en["profileSetup.title"]);
   await fireEvent.changeText(
@@ -97,6 +94,9 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   );
   await fireEvent.changeText(screen.getByLabelText(en["profileForm.name"]), "Reader One");
   await fireEvent.press(screen.getByRole("button", { name: en["profileSetup.save"] }));
+  await heading(en["recovery.title"]);
+  await typePhrase(en);
+  await fireEvent.press(screen.getByRole("button", { name: en["recovery.finish"] }));
   expect(await heading(en["feed.emptyTitle"])).toBeOnTheScreen();
 
   // Explore searches for the author's handle; the reader follows.
