@@ -54,11 +54,12 @@ The tests run in Chromium, on emulators and on simulators. Nobody has tried thes
     - Block the second device from the first, with a touch.
     - Create an account with "Use 24 words instead", and sign in with the words on a second device.
     - Make a key file on a phone and on a computer, put it on a USB stick, and sign in with it on both.
+    - In Safari on a Mac, an iPhone and an iPad, close the sheet of the passkey and press the button again: the sheet has to come back. Then open another website in the tab, sign out of Whitespace in a second tab, and go back in the first: it must show nothing of the account.
     - Follow "Keep your key off your phone" to its end with two key files. The passkey of the phone must open nothing afterwards.
     - Give an account an address. Begin the way back on another device, stop it once from the mail and once from a device of the account. Then begin again, wait the 14 days and finish it.
     - Try a phone without a screen lock, and one below Android 14 without Google's services: each has to say what to do, and go on.
 
-    Then add a device with "Add a device", once with the code of the new device and once with "This device has no camera", between two phones and between a phone and a computer.
+    Then add a device with "Add a device", once with the code of the new device and once with "This device has no camera", between two phones and between a phone and a computer. Also between Safari and Firefox, with a yes and with a no to the question for the camera.
 28. **Photos:** post pictures from the phone's own camera, several at once, on an old phone too. Post one in Safari on the iPhone.
 29. **Reading:** the feed, stories with taps and swipes, a comment with the keyboard open, large text, dark mode, the edges around the camera and the clock.
 30. **Pushes:** a sign-in on another device, with the app closed. On both phones, and in Chrome, Firefox and Safari.

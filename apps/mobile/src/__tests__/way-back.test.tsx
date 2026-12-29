@@ -192,6 +192,25 @@ it("says that the storage does not work, and goes on once it does", async () => 
   expect(screen.getByRole("button", { name: "Ask for this account" })).toBeEnabled();
 });
 
+it("asks for the account while the browser still asks whether it may keep the data", async () => {
+  const api = wayBackOf(
+    {
+      fetch,
+      persist: () => new Promise(() => {}),
+      core: { ...core, beginWayBack: async () => ({ ok: true, times: TIMES }) },
+    },
+    await core.loadCrypto(),
+    {
+      baseUrl: "http://127.0.0.1:1",
+      hubRootKey: new Uint8Array(),
+      store: new core.MemorySecretStore(),
+    },
+    async () => {},
+  );
+  const mine = { account: MINE, handle: "mira", way_back: true, running: false };
+  expect(await api.begin(mine, PROOF)).toEqual({ ok: true, value: "began" });
+});
+
 it("goes back to the address when the code ended while the person read", async () => {
   await open([], {
     begin: async () => ({ ok: false, problem: { kind: "email", why: "code_over" } }),

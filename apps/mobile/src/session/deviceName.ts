@@ -14,8 +14,11 @@ const SYSTEMS: readonly [RegExp, string][] = [
  * What the account's list calls a passkey that is made here: the system of
  * this device. The app cannot see which password manager keeps it.
  */
-export function deviceName(agent = globalThis.navigator?.userAgent ?? ""): string {
+export function deviceName(): string {
   if (Platform.OS === "ios") return Platform.isPad ? "iPad" : "iPhone";
   if (Platform.OS === "android") return "Android";
-  return SYSTEMS.find(([known]) => known.test(agent))?.[1] ?? "Passkey";
+  const { userAgent = "", maxTouchPoints = 0 } = globalThis.navigator ?? {};
+  const name = SYSTEMS.find(([known]) => known.test(userAgent))?.[1] ?? "Passkey";
+  // Safari on an iPad calls itself a Mac, and no Mac has a touch screen.
+  return name === "Mac" && maxTouchPoints > 0 ? "iPad" : name;
 }

@@ -52,7 +52,7 @@
   "unavailable.coreSlowTitle": "Still loading",
   "unavailable.coreSlowBody": "The app is still loading a part it needs. On a slow connection this can take a few minutes. The app goes on by itself as soon as the part has arrived.",
   "unavailable.storageTitle": "This browser cannot keep an account",
-  "unavailable.storageBody": "Your account keys stay in your browser, and this one does not let the site store data. A private window often blocks it.",
+  "unavailable.storageBody": "Your account keys stay in your browser, and this one does not let the site store data. It may block all cookies: allow them for this site, then load the page again.",
   "unavailable.hubTitle": "This build is not connected to Whitespace",
   "unavailable.hubBody": "It does not say which server to create accounts on. Whoever built it has to set one.",
   "storeFailed.title": "The app could not read this device's storage",
