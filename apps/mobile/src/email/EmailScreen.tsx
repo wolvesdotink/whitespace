@@ -1,3 +1,4 @@
+import type { OwnAddress } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useEffect, useReducer, useRef, useState } from "react";
@@ -12,7 +13,7 @@ import { useRead, useReadOnReturn } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { LockNote } from "../passkeys/LockNote";
-import { dayOf } from "../passkeys/passkeys";
+import { dayOf, namedOr, type PasskeyList } from "../passkeys/passkeys";
 import { useOneAtATime } from "../passkeys/useQuestion";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
@@ -71,6 +72,7 @@ export function EmailScreen({ api, holdsKey }: { api: AccountApi; holdsKey: bool
   const intl = useIntl();
   const theme = useTheme();
   const say = (id: MessageId) => intl.formatMessage({ id });
+  const linkTo = useLinkTo();
   const leave = useLeave("/account");
   const [answer, again] = useRead(api.email.read, false);
   const newUntil = useNewUntil(api);
@@ -88,6 +90,7 @@ export function EmailScreen({ api, holdsKey }: { api: AccountApi; holdsKey: bool
     onChanged();
   };
   const state = answer?.ok ? answer.value : null;
+  const left = useLeft(api, state?.address?.use === "way-back");
   return (
     <ActionScreen testID="email" back={leave}>
       <View ref={top} tabIndex={-1}>
@@ -97,7 +100,7 @@ export function EmailScreen({ api, holdsKey }: { api: AccountApi; holdsKey: bool
       </View>
       <Panel gap="lg">
         <Text>{say("email.what")}</Text>
-        <Text>{say(WAY_BACK_OFFERED ? "email.wayBack" : "email.noWayBack")}</Text>
+        {state !== null && <Text>{say(meansOf(state))}</Text>}
         {answer === null && (
           <Text tone="muted" aria-live="polite">
             {say("email.loading")}
@@ -124,18 +127,20 @@ export function EmailScreen({ api, holdsKey }: { api: AccountApi; holdsKey: bool
           {holdsKey && <LockNote lock={api.screenLock} />}
           {state.address !== null && (
             <Panel gap="md">
-              {state.address.use === null && (
-                <Act
-                  act="confirm"
-                  {...{ api, holdsKey, state }}
-                  onDone={(byAnother) => void changed(byAnother)}
-                />
+              {holdsKey && state.address.use === "way-back" ? (
+                <>
+                  <Text>{say("email.keepFirst")}</Text>
+                  <PillButton label={say("account.keep")} {...linkTo("/recovery-phrase")} />
+                </>
+              ) : (
+                actsOn(state.address.use).map((act) => (
+                  <Act
+                    key={act}
+                    {...{ act, api, holdsKey, state, left }}
+                    onDone={(byAnother) => void changed(byAnother)}
+                  />
+                ))
               )}
-              <Act
-                act="remove"
-                {...{ api, holdsKey, state }}
-                onDone={(byAnother) => void changed(byAnother)}
-              />
             </Panel>
           )}
           <Panel gap="md">
@@ -162,28 +167,78 @@ function Now({ state: { address, fits } }: { state: EmailState }) {
   return (
     <>
       <Text testID="email-now">{intl.formatMessage({ id: "email.now" }, values)}</Text>
-      {address.use === null && <Text>{intl.formatMessage({ id: "email.unconfirmed" })}</Text>}
+      {address.use === null && (
+        <Text>
+          {intl.formatMessage({ id: "email.unconfirmed" })}{" "}
+          {WAY_BACK_OFFERED && intl.formatMessage({ id: "email.wayOff" })}
+        </Text>
+      )}
     </>
   );
 }
 
-const ASKS = {
-  confirm: "email.askConfirm",
-  remove: "email.askRemove",
-} as const satisfies Record<string, MessageId>;
+/** What the address does, or could do. */
+function meansOf({ address }: EmailState): MessageId {
+  if (address?.use === "way-back") return "email.wayBack";
+  if (!WAY_BACK_OFFERED) return "email.noWayBack";
+  return address?.use === "notices" ? "email.notices" : "email.wayBack";
+}
 
-/** One change without a code: the hub keeps the address, or forgets it. */
+/** Each change without a code: what it asks, what the key signs, and what it says once the hub took it. */
+const ACTS = {
+  confirmAll: { asks: "email.askOn", wayBack: true, said: "email.saved" },
+  confirm: { asks: "email.askConfirm", wayBack: false, said: "email.saved" },
+  on: { asks: "email.askOn", wayBack: true, said: "email.wayBackOn" },
+  off: { asks: "email.askOff", wayBack: false, said: "email.wayBackOff" },
+  remove: { asks: "email.askRemove", wayBack: null, said: "email.removed" },
+} as const satisfies Record<string, { asks: MessageId; wayBack: boolean | null; said: MessageId }>;
+
+/** What the page offers for an address, by what it does now. */
+const OFFERS = {
+  "way-back": ["off", "remove"],
+  notices: ["on", "remove"],
+  unconfirmed: ["confirmAll", "confirm", "remove"],
+} as const satisfies Record<string, readonly (keyof typeof ACTS)[]>;
+
+const actsOn = (use: OwnAddress["use"]): readonly (keyof typeof ACTS)[] =>
+  OFFERS[use ?? "unconfirmed"].filter(
+    (act) => WAY_BACK_OFFERED || (act !== "on" && act !== "confirmAll"),
+  );
+
+/** Without a way back nothing of it can end, so the page asks for no list. */
+const readNone = async () => ({ ok: true, value: null }) as const;
+
+/**
+ * What still opens the account without the way back, for the question before
+ * it `ends`, or `null` while the app reads it. The page reads it for itself:
+ * the list of the session can hold what another device removed since.
+ */
+function useLeft(api: AccountApi, ends: boolean): string | null {
+  const intl = useIntl();
+  const [answer] = useRead<PasskeyList | null>(ends ? api.passkeys.read : readNone, false);
+  if (answer?.ok === false) return intl.formatMessage({ id: "email.leftUnread" });
+  if (!answer?.value) return null;
+  const opened = answer.value.passkeys.filter((one) => one.opened);
+  const noName = intl.formatMessage({ id: "passkeys.noName" });
+  const names = intl.formatList(opened.map(({ name }) => namedOr(name, noName)));
+  return intl.formatMessage({ id: "email.left" }, { ways: opened.length, names });
+}
+
+/** One change without a code: the hub keeps the address for what the key says, or forgets it. */
 function Act({
   act,
   api,
   holdsKey,
   state,
+  left,
   onDone,
 }: {
-  act: keyof typeof ASKS;
+  act: keyof typeof ACTS;
   api: AccountApi;
   holdsKey: boolean;
   state: EmailState;
+  /** What the question says is left if the way back goes (`useLeft`). */
+  left: string | null;
   onDone: (overtaken?: true) => void;
 }) {
   const intl = useIntl();
@@ -191,7 +246,13 @@ function Act({
   const change = useSigned(api, holdsKey);
   const { busy, signed, shown } = change;
   const once = useOneAtATime();
+  const { asks, wayBack, said } = ACTS[act];
   const text = state.address?.text ?? "";
+  const ends = state.address?.use === "way-back";
+  const question = intl.formatMessage(
+    { id: ends && act === "remove" ? "email.askRemoveBoth" : asks },
+    { address: isolate(text) },
+  );
   const send = async (statement: NonNullable<typeof signed>) => {
     const sent = await change.tell(() => api.email.send(statement, null));
     if (!sent.ok) {
@@ -199,14 +260,13 @@ function Act({
       return;
     }
     change.drop();
-    storesFor(api).announcer.say(act === "remove" ? "email.removed" : "email.saved");
+    storesFor(api).announcer.say(said);
     onDone();
   };
   const go = async () => {
     // It got no answer, so the hub may have it already.
     if (signed !== null) return send(signed);
-    // After a new key the hub writes notices alone to the address, and this asks for no more.
-    const address = act === "remove" ? null : { text, wayBack: false };
+    const address = wayBack === null ? null : { text, wayBack };
     const made = await change.sign({ before: state.consent, address });
     if (made.ok) await send(made.value);
     else if (isOvertaken(made.problem)) onDone(true);
@@ -217,12 +277,14 @@ function Act({
         ref={trigger}
         label={intl.formatMessage({ id: "email.do" }, { act, by: "words" })}
         onPress={ask}
+        // The question says what is left without it.
+        disabled={ends && left === null}
       />
     );
   }
   return (
     <Confirm
-      question={intl.formatMessage({ id: ASKS[act] }, { address: isolate(text) })}
+      question={ends ? `${question} ${left ?? ""}` : question}
       confirmLabel={intl.formatMessage(
         { id: busy ? "email.working" : signed === null ? "email.do" : "common.tryAgain" },
         { act, by: change.by },

@@ -7,8 +7,7 @@ import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import type { Device } from "../devices/devices";
 import { REPLACE_PATH } from "../devices/replacement";
-import type { EmailState } from "../email/email";
-import { countsAsWayIn, WAY_BACK_OFFERED } from "../email/offered";
+import { useComesBack } from "../email/useComesBack";
 import { useRead } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
@@ -41,9 +40,6 @@ const WORDS: DecisionsWords = {
   rule: null,
 };
 
-/** While an address opens no way back, the page asks for none. */
-const readNone = async () => ({ ok: true, value: null }) as const;
-
 /**
  * The passkeys that open the account, each with what its maker said of it and
  * what the hub saw. Another list needs the key to the account, so a change
@@ -70,8 +66,7 @@ export function PasskeysScreen({ api }: { api: AccountApi }) {
   useEffect(() => {
     if (gone > 0) refocus(top.current);
   }, [gone]);
-  const [address] = useRead<EmailState | null>(WAY_BACK_OFFERED ? api.email.read : readNone);
-  const comesBack = countsAsWayIn(address?.ok ? address.value : null);
+  const comesBack = useComesBack(api);
   const requests = meta?.requests ?? [];
   const own = requests.find((one) => one.own);
   const wish = useWish(api, items);
@@ -95,7 +90,7 @@ export function PasskeysScreen({ api }: { api: AccountApi }) {
                 />
               ),
           )}
-          {items.length === 1 && !comesBack && (
+          {items.length === 1 && comesBack !== "yes" && (
             <Text>
               {intl.formatMessage({
                 id: items[0]?.credentialId === null ? "keyFile.single" : "passkeys.single",

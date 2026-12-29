@@ -104,8 +104,8 @@ describe("after a new key that said nothing of the address", () => {
     const store = await replaced({ ok: true, value: has(null) });
     expect(await screen.findByText(new RegExp(en["email.unconfirmed"]))).toBeOnTheScreen();
     await press(en["email.look"]);
-    await press("Confirm the address");
-    await press("Confirm the address");
+    await press("Confirm it for notices only");
+    await press("Confirm it for notices only");
     await waitFor(() => expect(store.getSnapshot().said).not.toHaveProperty("addressUnread"));
     expect(store.getSnapshot().said).toMatchObject({ kind: "replaced" });
   });

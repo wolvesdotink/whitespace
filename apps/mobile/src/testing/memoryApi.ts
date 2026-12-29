@@ -2039,7 +2039,7 @@ export function memoryApi(
         const by = from === null ? "the key here" : typeof from === "string" ? from : nameOf(from);
         const what = address && `${address.text}${address.wayBack ? " for the way back" : ""}`;
         requests.push(`sign ${what} with ${by}`);
-        const value = { consent: address?.text ?? "none", salt: null };
+        const value = { consent: what ?? "none", salt: null };
         return queued<SignedAddress>("signEmail") ?? { ok: true, value };
       },
       askCode: async (address, language) => {
@@ -2050,10 +2050,10 @@ export function memoryApi(
         requests.push(`send ${consent} with ${code}`);
         const answer = queued<null>("sendEmail");
         if (answer !== undefined) return answer;
+        const [text = "", back] = consent.split(" for the way back");
+        const use = back === undefined ? "notices" : "way-back";
         const address =
-          consent === "none"
-            ? null
-            : ({ text: consent, language: "en", confirmedOn: 20_000, use: "notices" } as const);
+          consent === "none" ? null : ({ text, language: "en", confirmedOn: 20_000, use } as const);
         state.email = { address, fits: true, consent };
         return { ok: true, value: null };
       },

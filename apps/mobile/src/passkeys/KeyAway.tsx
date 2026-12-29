@@ -7,6 +7,8 @@ import { ActionScreen } from "../components/ActionScreen";
 import { type EntriesWords, PagedEntries } from "../components/PagedEntries";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { REPLACE_PATH } from "../devices/replacement";
+import { EMAIL_PATH } from "../email/email";
+import { useComesBack } from "../email/useComesBack";
 import { useLinkTo } from "../navigation/useLinkTo";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -17,7 +19,11 @@ import { useFileQuestion, useOneAtATime, useQuestion } from "./useQuestion";
 
 const WORDS: EntriesWords = { loading: "passkeys.loading", empty: "away.none", rule: null };
 
-const COSTS = ["away.costKeys", "away.costActs", "away.costLoss", "away.costStill"] as const;
+const LOSS = {
+  yes: "away.costLossMail",
+  no: "away.costLoss",
+  unknown: "away.costLossUnknown",
+} as const;
 
 /** So many keys the person needs somewhere else, or losing one loses the account. */
 const NEEDED = 2;
@@ -41,6 +47,8 @@ export function KeyAway({ api, leave }: { api: AccountApi; leave: () => void }) 
   const sheet = useQuestion(api.passkeys.question);
   const file = useFileQuestion(api.passkeys.keyFile);
   const once = useOneAtATime();
+  const comesBack = useComesBack(api);
+  const costs = ["away.costKeys", "away.costActs", LOSS[comesBack], "away.costStill"] as const;
   useEffect(() => {
     void passkeys.refresh();
   }, [passkeys]);
@@ -71,7 +79,7 @@ export function KeyAway({ api, leave }: { api: AccountApi; leave: () => void }) 
         <Text variant="title" level={2}>
           {say("away.costsTitle")}
         </Text>
-        <List items={COSTS.map(say)} />
+        <List items={costs.map(say)} />
       </Panel>
       {meta?.holdsRootKey === true && items.length === 0 ? (
         <Panel gap="md">
@@ -148,6 +156,15 @@ export function KeyAway({ api, leave }: { api: AccountApi; leave: () => void }) 
             )}
           </Panel>
         </>
+      )}
+      {comesBack !== "no" && (
+        <Panel gap="md">
+          <Text variant="title" level={2}>
+            {say("away.mailTitle")}
+          </Text>
+          <Text>{say("away.mailBody")}</Text>
+          <PillButton label={say("email.look")} {...linkTo(EMAIL_PATH)} />
+        </Panel>
       )}
       <Panel gap="md">
         <Text variant="title" level={2}>
