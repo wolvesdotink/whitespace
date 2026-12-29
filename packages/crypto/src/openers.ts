@@ -1,7 +1,8 @@
 // Passkeys that open an account, over the hub's routes for openers (identity
 // protocol section 21): signing in with one, giving one to an account whose
 // root key this device still holds, the proof that one opens the account,
-// after which the device forgets that root key, and opening it for one act.
+// after which the device forgets that root key, opening it for one act, and
+// taking it back before the last opener goes.
 
 import { type ApiError, ApiProblem, createApiClient } from "@whitespace/api-client";
 import {
@@ -11,9 +12,11 @@ import {
   checkHubKey,
   checkSlotFree,
   claim,
+  dropLeaving,
   type EnrolmentResult,
   enrol,
-  forgetRootKey,
+  forgetProvenRootKey,
+  holdRootKey,
   loadRootKey,
   loadRootPublicKey,
   type OpenRootKeyResult,
@@ -571,6 +574,82 @@ export async function sendOpeners(
   });
 }
 
+export interface LastOpenerRemoval extends CreateAccountOptions {
+  /** The account's root key, which the opener opened for this. The caller disposes it. */
+  readonly rootKey: RootKey;
+  /** The list that comes before, from `readOpeners`. The person has seen it. */
+  readonly before: string;
+  /** The ids in hex of the openers that go. */
+  readonly remove: readonly string[];
+}
+
+/**
+ * Takes the last opener that opens the account off the list, for an account
+ * that has another way back. The device takes the root key back first: one
+ * write puts the key and the signed list into the account record, and only then
+ * the list goes to the hub. So whenever the app ends, the device or the opener
+ * opens the account. Whether the account may be without an opener, the caller
+ * asks.
+ *
+ * The list stays in the record until the hub took it or refused it for what it
+ * is. Until then nothing makes the device forget the root key, and the app calls
+ * `resumeLastOpener` at its next start. After a refusal the opener is still on
+ * the list, and `provePasskey` makes the device forget the root key again.
+ *
+ * `replacing` says that a root key change waits, and nothing was stored. Throws
+ * `AccountRecordChangedError` if another tab was first, and then nothing was sent.
+ */
+export async function removeLastOpener(
+  crypto: WhitespaceCrypto,
+  options: LastOpenerRemoval,
+): Promise<
+  | { readonly ok: true }
+  | { readonly ok: false; readonly step: "replacing" }
+  | NotSignedIn
+  | NotVerified
+  | NotRead
+> {
+  return signedIn(crypto, options, async (own) => {
+    if (own.replacement !== null) return { ok: false, step: "replacing" };
+    const { rootKey, before, remove } = options;
+    const signed = signWith(crypto, options, own, { rootKey, before, add: null, remove });
+    if (!signed.ok) return signed;
+    const leaving = signed.list.openers;
+    await holdRootKey(crypto, options.store, own.info, rootKey, leaving);
+    return sendLeaving(crypto, options, own.info, leaving);
+  });
+}
+
+/** Sends the list that `removeLastOpener` stored once more. `null` if none waits. */
+export async function resumeLastOpener(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+): Promise<{ readonly ok: true } | NotSignedIn | NotRead | null> {
+  return signedIn(crypto, options, async ({ info, leaving }) =>
+    leaving === null ? null : sendLeaving(crypto, options, info, leaving),
+  );
+}
+
+async function sendLeaving(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  record: AccountRecord,
+  leaving: string,
+): Promise<{ readonly ok: true } | NotSignedIn | NotRead> {
+  // Nobody new is on the list, so no copy of the root key goes with it.
+  const sent = await sendOpeners(crypto, { ...options, list: { openers: leaving, shares: [] } });
+  const isOver = sent.ok || (sent.step === "read" && isRefusal(sent.error));
+  if (isOver) await dropLeaving(options.store, record, leaving);
+  return sent;
+}
+
+/** Whether the hub refused what was asked, and not only this one request for it. */
+const isRefusal = (error: ApiError): boolean =>
+  error instanceof ApiProblem &&
+  error.status >= 400 &&
+  error.status < 500 &&
+  ![401, 408, 425, 429].includes(error.status);
+
 /** Why a passkey did not open the account that is signed in here. */
 export type NotOwn =
   | NotSignedIn
@@ -634,7 +713,9 @@ export type ProofResult =
  * The proof is a sign-in up to the enrolment, from what the hub answers now
  * and not from anything this device kept. It has to end at the root key that
  * the device holds, and the hub has to confirm that the list it was checked
- * against is the account's. If anything fails, the root key stays.
+ * against is the account's. If anything fails, the root key stays. Throws
+ * `AccountRecordChangedError` if another write of the record came between, or if
+ * a list of `removeLastOpener` still waits.
  */
 export async function provePasskey(
   crypto: WhitespaceCrypto,
@@ -653,7 +734,7 @@ export async function provePasskey(
       const noted = await noteOpened(signing(options, own.session), opened.opener);
       if (!noted.ok) return notRead(noted.error);
 
-      const record = await forgetRootKey(crypto, options.store, own.info);
+      const record = await forgetProvenRootKey(crypto, options.store, own.info);
       if (record === null || record === "removed") throw new AccountRecordChangedError();
       return { ok: true, record };
     });

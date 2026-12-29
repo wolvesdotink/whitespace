@@ -4,9 +4,24 @@
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  claim,
+  dropLeaving,
+  forgetProvenRootKey,
+  holdRootKey,
+  storeEnrolled,
+} from "../src/account.ts";
 import { deviceStore } from "../src/deviceStore.ts";
 import { PieceServer } from "../src/generated/native/index";
-import { CryptoError, loadCrypto } from "../src/index.ts";
+import {
+  CryptoError,
+  discardPendingAccount,
+  forgetRootKey,
+  loadCrypto,
+  loadRootKey,
+  markSignedOut,
+  readAccountRecord,
+} from "../src/index.ts";
 import { getRandomValues } from "../src/nativeModule.ts";
 import { change, forgetWayBack, withKept } from "../src/wayBackStore.ts";
 import { hexOf, loadFixture } from "./helpers.ts";
@@ -206,6 +221,69 @@ test("the new root key of a way back outlives the end of another account's", asy
   await forgetWayBack(secrets, account);
   await secrets.forgetRootKey?.(null);
   expect(codeOf(() => crypto.restoreRootKey(copy))).toBe("state_corrupt");
+});
+
+test("the storage key of a root key that comes back is there before the record needs it, and goes only after it", async () => {
+  const crypto = await loadCrypto();
+  let forgotten = 0;
+  let uses = Number.POSITIVE_INFINITY;
+  const vault = {
+    unlock,
+    handRootKey: () => {
+      if (uses-- === 0) throw new Error("the phone is locked");
+      handRootKey();
+    },
+    forgetRootKey: () => {
+      forgotten++;
+      unlock(true);
+    },
+  };
+  const { secrets } = deviceStore(vault);
+  /** The key id of the root key in the record, as the next start of the app opens it. */
+  const opened = async () => {
+    const next = deviceStore(vault).secrets;
+    await readAccountRecord(next);
+    return hexOf((await loadRootKey(crypto, next))?.keyId ?? new Uint8Array());
+  };
+  const root = crypto.generateRootKey();
+  const id = hexOf(root.keyId);
+  const session = crypto.generateSession(f.account, f.hubRootKey);
+  await secrets.delete("account");
+  await secrets.forgetRootKey?.(null);
+  const bare = await storeEnrolled(secrets, session, root.verifyingKey);
+  await readAccountRecord(secrets);
+  forgotten = 0;
+
+  // The phone locks after it sealed the root key: nothing shows that the copy opens.
+  uses = 1;
+  await expect(holdRootKey(crypto, secrets, bare, root, "list")).rejects.toThrow("unexpected");
+  expect(await readAccountRecord(secrets)).toEqual(bare);
+  uses = Number.POSITIVE_INFINITY;
+  await holdRootKey(crypto, secrets, bare, root, "list");
+  expect(await opened()).toBe(id);
+  expect(await forgetRootKey(crypto, secrets, bare)).toBeNull();
+  expect(await opened()).toBe(id);
+  await dropLeaving(secrets, bare, "list");
+  expect(await opened()).toBe(id);
+
+  // Signing out, signing in again and giving up leave the same root key.
+  const signedOut = await markSignedOut(secrets, bare);
+  const before = await secrets.get("account");
+  const options = { baseUrl: "", hubRootKey: f.hubRootKey, store: secrets };
+  const { parsed } = await claim(crypto, options, root, "held", f.account, { before });
+  expect(await opened()).toBe("");
+  expect(await discardPendingAccount(secrets, parsed.info)).toBe(true);
+  expect(await opened()).toBe(id);
+  expect(signedOut).toMatchObject({ state: "signed_out" });
+  expect(forgotten).toBe(0);
+
+  await secrets.delete("account");
+  const held = await storeEnrolled(secrets, session, root);
+  expect(await forgetProvenRootKey(crypto, secrets, held)).toMatchObject({
+    rootKey: "phrase_only",
+  });
+  expect(forgotten).toBe(1);
+  await secrets.delete("account");
 });
 
 test("a root key made after a failed forget opens at the next start", async () => {

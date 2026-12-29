@@ -926,7 +926,10 @@ describe("a key file as the first way in", () => {
         throw new core.AccountRecordChangedError();
       },
     });
-    expect(await signedIn(other).api.passkeys.prove(await choose())).toMatchObject({ ok: false });
+    expect(await signedIn(other).api.passkeys.prove(await choose())).toEqual({
+      ok: false,
+      problem: { kind: "passkey", why: "other_tab" },
+    });
     await waitFor(() => expect(signedIn(other).phraseDue).toBe(false));
   });
 });

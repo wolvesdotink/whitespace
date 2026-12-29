@@ -226,7 +226,8 @@ A signed-in device stores its own device key and, of the root key, only the publ
 
 - A device that signs in with the phrase MUST use the root key in memory only, to certify its device key, and MUST NOT store it. It stores the certificate, so an enrolment whose answer was lost can be sent again without the root key.
 - The device that creates the account stores the root key until the account holder has confirmed that they kept the phrase. It MUST then delete it, and can no longer show the phrase. It MUST NOT delete it before the hub acknowledged the account.
-- A sign-out deletes the device key. If the device still holds the root key, it keeps it, because it can be the only copy, until the account holder confirms the phrase or removes the account from the device. Otherwise it deletes its record of the account, and the next sign-in starts on an empty device.
+- A sign-out deletes the device key. If the device still holds the root key, it keeps it, because it can be the only copy, until the account holder confirms the phrase or removes the account from the device. With this root key it MAY certify a new device key of its own (section 10.8), and it keeps the root key through that sign-in and after it, whatever the hub answers. Otherwise it deletes its record of the account, and the next sign-in starts on an empty device.
+- The device that takes the last opener off the list (section 21), for an account that keeps another way back, stores the root key again. It MUST do so before it sends the list.
 - Revoking a device key and deleting the account take the phrase, typed on a signed-in device. The device MUST check that the phrase's root key is this account's, sign the one statement and forget the root key again.
 
 What this costs: an account holder who confirmed the phrase and lost it can go on with the devices they have, and can add no device, revoke none and never delete the account.

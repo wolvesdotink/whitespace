@@ -7,7 +7,8 @@ import type { Clock, ViewerState, WhitespaceCrypto } from "./core.ts";
  *
  * - `account` holds the account record: the root key, the session until
  *   `markSignedOut`, a state and an attempt count. It holds the enrolment
- *   body too until account creation has been finalized locally, and it is
+ *   body too until account creation has been finalized locally, then a signed
+ *   change that waits for its answer (`phrase.ts`, `removeLastOpener`), and it is
  *   gone once the record has been discarded. Only the account helpers
  *   write it (see `createAccount`).
  * - `viewer-state-2` holds the stored `ViewerState`, whose form has the

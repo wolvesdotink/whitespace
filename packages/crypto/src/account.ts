@@ -68,6 +68,7 @@ export interface AcceptedTerms {
  * - `signed_out`: the app called `markSignedOut` while the record held the
  *   root key. The device key is gone, and the root key stays, because it
  *   can be the only copy. A record without the root key is removed instead.
+ *   `signInAgain` makes a new `pending` record of it.
  */
 export type AccountState = "pending" | "acknowledged" | "finalized" | "signed_out";
 
@@ -76,7 +77,8 @@ export type AccountState = "pending" | "acknowledged" | "finalized" | "signed_ou
  *
  * - `held`: in the record, on the device that created the account, until
  *   the person has confirmed that they kept the phrase, or a passkey opened
- *   the account (`provePasskey`). `loadRootKey` returns it.
+ *   the account (`provePasskey`), and on the device that took the last opener
+ *   off (`removeLastOpener`). `loadRootKey` returns it.
  * - `phrase_only`: only the person's recovery phrase or passkey gives it. The
  *   record holds the public half, and `openRootKey` opens the root key from
  *   the phrase.
@@ -175,7 +177,9 @@ export type CreateAccountResult =
       /**
        * The hub answered that it deleted the account this device was signing
        * in to. The record is gone: the person has the phrase, so it held
-       * nothing that is lost with it.
+       * nothing that is lost with it. After `signInAgain` the record is
+       * `signed_out` again and keeps the root key, because nobody signed that
+       * answer.
        */
       readonly step: "deleted";
       readonly error: ApiError;
@@ -209,7 +213,24 @@ export type CreateAccountResult =
       /** The record as this call last read it. */
       readonly record: AccountRecord;
       readonly error: ApiError | AcknowledgementError;
+    }
+  | {
+      readonly ok: false;
+      readonly step: "account";
+      /**
+       * After `signInAgain` alone: the hub refused the device, and its signed
+       * statement says that the account has another root key. The record is
+       * `signed_out` again and keeps the root key.
+       */
+      readonly outcome: "ended";
+      readonly record: AccountRecord;
+      readonly error: ApiError;
+      /** What became of the root key. */
+      readonly why: RootKeyEnded;
     };
+
+/** The root key was the account's, until a new one took its place. */
+export type RootKeyEnded = Extract<SignInResult, { readonly step: "replaced" | "recovered" }>;
 
 export interface SignInOptions extends CreateAccountOptions {
   /** The recovery phrase as the person typed it. */
@@ -253,6 +274,19 @@ export type SignInResult =
    * statement names another root key. `code` is what failed.
    */
   | { readonly ok: false; readonly step: "unverified"; readonly code: ErrorCode };
+
+export type SignInAgainResult =
+  | EnrolmentResult
+  /** The store holds no `signed_out` record. Another tab can have signed in. */
+  | { readonly ok: false; readonly step: "not_signed_out" }
+  /** The hub does not confirm the root key. The record is as it was, and no enrolment was sent. */
+  | NotStated;
+
+/** Why the hub's signed statement does not name the root key that this device has. */
+type NotStated = Extract<
+  SignInResult,
+  { readonly step: "lookup" | "replaced" | "recovered" | "unverified" }
+>;
 
 /** `createAccount` or `signInWithPhrase` found an account record in the store, or lost the claim to another call. */
 export class StoreOccupiedError extends Error {
@@ -365,7 +399,7 @@ export async function createAccount(
     if (!reserved.ok) return { ok: false, step: "reservation", error: reserved.error };
 
     const account = fromHex(reserved.data.account);
-    held = await claim(crypto, options, rootKey, "held", account, terms);
+    held = await claim(crypto, options, rootKey, "held", account, { terms });
   } finally {
     rootKey.dispose();
   }
@@ -409,6 +443,46 @@ export async function signInWithPhrase(
 }
 
 /**
+ * Signs this device in once more with the root key that its `signed_out`
+ * record kept: it checks that the hub's directory states this key for the
+ * account, and then enrols a new device key as `signInWithPhrase` does.
+ *
+ * One write turns the `signed_out` record into a new `pending` one, before
+ * anything is sent, and both hold the root key. From there on it goes the way
+ * of a sign-in, with one difference: whatever ends it before the hub took the
+ * device (`account_deleted`, another root key, `discardPendingAccount`) turns
+ * the record back into a `signed_out` one with the root key. Only
+ * `forgetRootKey` deletes that.
+ *
+ * Throws `AccountRecordChangedError` if another tab was first. Nothing was
+ * sent then.
+ */
+export async function signInAgain(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+): Promise<SignInAgainResult> {
+  checkHubKey(crypto, options.hubRootKey);
+  const before = await options.store.get("account");
+  try {
+    const parsed = before && parseRecord(before);
+    if (parsed?.info.state !== "signed_out") return { ok: false, step: "not_signed_out" };
+    const rootKey = heldRootKey(crypto, parsed);
+    let held: Held;
+    try {
+      const { account } = parsed.header;
+      const not = await notStated(crypto, options, account, rootKey.verifyingKey);
+      if (not !== null) return not;
+      held = await claim(crypto, options, rootKey, "held", account, { before });
+    } finally {
+      rootKey.dispose();
+    }
+    return await enrolKnown(crypto, options, held, true);
+  } finally {
+    before?.fill(0);
+  }
+}
+
+/**
  * The account id of `rootKey`, once the hub's signed root key statement
  * names that key for it, or why this device cannot sign in.
  */
@@ -444,10 +518,7 @@ export async function notStated(
   account: Uint8Array,
   rootPublic: Uint8Array,
   ask: <T extends HubAnswer>(request: () => Promise<T>) => Promise<T> = (request) => request(),
-): Promise<Extract<
-  SignInResult,
-  { readonly step: "lookup" | "replaced" | "recovered" | "unverified" }
-> | null> {
+): Promise<NotStated | null> {
   const client = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
   // A browser can keep an answer from before the words were replaced for 12 hours.
   const cache = "reload";
@@ -533,8 +604,10 @@ export async function checkSlotFree(store: SecretStore): Promise<void> {
 
 /**
  * Makes a device key for `account`, certifies it with `rootKey`, and stores
- * the record: with the root key and a new account's body if `place` is
- * `held`, and else with its public half and a further device's body.
+ * the record: with the root key if `place` is `held`, and else with its public
+ * half. The body is a new account's if the device holds its root key and had no
+ * record, and else a further device's. `before` is the `signed_out` record whose
+ * place the new one takes, in the same write. Without it the slot has to be free.
  */
 export async function claim(
   crypto: WhitespaceCrypto,
@@ -542,7 +615,10 @@ export async function claim(
   rootKey: RootKey,
   place: RootKeyPlace,
   account: Uint8Array,
-  terms?: Acceptance,
+  {
+    terms,
+    before = null,
+  }: { readonly terms?: Acceptance | undefined; readonly before?: Uint8Array | null } = {},
 ): Promise<Held> {
   const clock = options.clock ?? systemClock;
   const session = crypto.generateSession(account, options.hubRootKey);
@@ -551,7 +627,7 @@ export async function claim(
     const certificate = rootKey.certifyDevice(account, session.deviceKey, clock());
     const rootPublic = rootKey.verifyingKey;
     const body =
-      place === "held"
+      place === "held" && before === null
         ? {
             ...session.createAccountBody(certificate, rootPublic, clock()),
             ...(terms && { terms }),
@@ -560,7 +636,8 @@ export async function claim(
 
     // Nothing irreversible has happened yet. From the next step on the hub
     // can record the device key, so the record is created first, and only
-    // if no record exists.
+    // if the store holds what it did before. The id is new also in the place
+    // of a signed-out record, so a tab that still has that one ends nothing.
     const id = globalThis.crypto.getRandomValues(new Uint8Array(16));
     const header: Header = {
       id,
@@ -571,7 +648,9 @@ export async function claim(
       rootKey: place,
     };
     record = encodeRecord(header, rootKey, session, body);
-    if (!(await options.store.replace("account", null, record))) throw new StoreOccupiedError();
+    if (!(await options.store.replace("account", before, record))) {
+      throw before === null ? new StoreOccupiedError() : new AccountRecordChangedError();
+    }
     const rootKeyId = keyIdOf(crypto, rootPublic);
     return { rootKeyId, session, body, parsed: parseRecord(record) };
   } catch (error: unknown) {
@@ -602,6 +681,51 @@ export async function enrol(
 }
 
 /**
+ * `enrol`, for a record that can be one of `signInAgain`. If the hub refuses
+ * that device because the account has another root key, no later try can
+ * succeed. The refusal is unsigned, so the hub's signed statement decides.
+ */
+async function enrolKnown(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  held: Held,
+  firstAttempt: boolean,
+): Promise<EnrolmentResult> {
+  const isAgain = isSignInAgain(held.parsed);
+  const { account } = held.session;
+  const rootPublic = held.parsed.root.slice();
+  const result = await enrol(options, held, firstAttempt);
+  if (!isAgain || result.ok || result.step !== "account") return result;
+  const { error } = result;
+  const isRefused =
+    error instanceof ApiProblem && (error.is("wrong_signer") || error.is("bad_signature"));
+  if (!isRefused) return result;
+  const why = await notStated(crypto, options, account, rootPublic);
+  if (why?.step !== "replaced" && why?.step !== "recovered") return result;
+  const record = await giveUp(options.store, result.record);
+  // Another call finished this sign-in, so its record stands.
+  if (record === null || record === "removed") throw new AccountRecordChangedError();
+  return { ok: false, step: "account", outcome: "ended", record, error, why };
+}
+
+/** Whether the record is one that `signInAgain` made and nobody finalized. */
+const isSignInAgain = ({ info, body }: Parsed): boolean =>
+  info.rootKey === "held" && body !== null && !("account" in body);
+
+/** What an enrolment that ends leaves: after `signInAgain` the root key, and else nothing. */
+const endedEnrolment = (parsed: Parsed): Uint8Array | null => {
+  if (!isSignInAgain(parsed)) return null;
+  const none = new Uint8Array();
+  return reencode(parsed, { state: "signed_out", device: none, json: none });
+};
+
+/** Ends the enrolment of a sign-in, unless another call finished it, and then the result is `null`. */
+const giveUp = (store: SecretStore, record: AccountRecord) =>
+  rewrite(store, record, (parsed) =>
+    parsed.body === null ? { done: null } : { write: endedEnrolment(parsed) },
+  );
+
+/**
  * Sends the enrolment of a `pending` or `acknowledged` account record
  * again, signed anew, and finishes as `createAccount` does. Before it
  * sends, it records its attempt with a compare-and-write, so a record that
@@ -619,7 +743,7 @@ export async function enrol(
  * A fresh retry of the same certificate can return 200 if it passes the
  * enrolment checks and the device key has no recorded revocation (identity
  * protocol section 10.8), so this recovers an account whose creation answer
- * was lost. Nothing deletes the record here either. A resume that cannot build or
+ * was lost. Nothing deletes a root key here. A resume that cannot build or
  * sign its request returns `unknown` because an earlier copy may have
  * reached the hub.
  *
@@ -646,7 +770,7 @@ export async function resumeAccount(
       body: parsed.body,
       parsed,
     };
-    return await enrol(options, held, false);
+    return await enrolKnown(crypto, options, held, false);
   } finally {
     bytes.fill(0);
   }
@@ -735,7 +859,8 @@ export async function finalizeAccount(
 /**
  * Deletes the account record that `record` names, if it has not been
  * finalized. Returns `true` if the supplied unfinalized version was deleted
- * and `false` otherwise.
+ * and `false` otherwise. A record of `signInAgain` is not deleted: it becomes
+ * the `signed_out` record again, with the root key.
  *
  * If `record.attempts` is 0, no helper has sent this record's creation
  * request, and none can send it afterwards: each send first writes a newer
@@ -750,13 +875,17 @@ export async function discardPendingAccount(
 ): Promise<boolean> {
   const bytes = await store.get("account");
   if (bytes === null) return false;
+  let next: Uint8Array | null = null;
   try {
-    const { info } = parseRecord(bytes);
+    const parsed = parseRecord(bytes);
+    const { info } = parsed;
     if (info.id !== record.id || info.revision !== record.revision) return false;
     if (info.state !== "pending" && info.state !== "acknowledged") return false;
-    return await store.replace("account", bytes, null);
+    next = endedEnrolment(parsed);
+    return await store.replace("account", bytes, next);
   } finally {
     bytes.fill(0);
+    next?.fill(0);
   }
 }
 
@@ -791,7 +920,9 @@ export async function markSignedOut(
 
 /**
  * Deletes the root key from the record that `record` names, once the person
- * has confirmed that they kept the phrase, or a passkey opened the account.
+ * has confirmed that they kept the phrase, or removes a signed-out account from
+ * this device. For a passkey or a key file that opened the account call
+ * `provePasskey`, which also sees that nothing changed since the proof began.
  * From then on this device has no copy. Returns the `phrase_only` record, also when the root key was
  * gone before, so a repeated call and one from another tab end the same way.
  * A `signed_out` record holds nothing else, so it goes, and the result is
@@ -799,23 +930,52 @@ export async function markSignedOut(
  *
  * Returns `null` and changes nothing if the store holds no such record, or
  * if it is `pending`: the hub has not acknowledged the account, and a
- * creation that is given up and made again has another phrase.
+ * creation that is given up and made again has another phrase. Neither does it
+ * while a list without the last opener can be on its way (`removeLastOpener`).
  */
-export async function forgetRootKey(
+export function forgetRootKey(
   crypto: WhitespaceCrypto,
   store: SecretStore,
   record: AccountRecord,
 ): Promise<AccountRecord | "removed" | null> {
+  return forgetHeld(crypto, store, record, () => true);
+}
+
+/**
+ * `forgetRootKey` for a passkey that opened the account: only if nothing wrote
+ * the record since `record`. Another tab can have taken that passkey off the
+ * list meanwhile, and then this root key is what opens the account.
+ */
+export function forgetProvenRootKey(
+  crypto: WhitespaceCrypto,
+  store: SecretStore,
+  record: AccountRecord,
+): Promise<AccountRecord | "removed" | null> {
+  return forgetHeld(crypto, store, record, ({ revision }) => revision === record.revision);
+}
+
+async function forgetHeld(
+  crypto: WhitespaceCrypto,
+  store: SecretStore,
+  record: AccountRecord,
+  isProven: (current: AccountRecord) => boolean,
+): Promise<AccountRecord | "removed" | null> {
   // The app can have ended before `finishWayBack` deleted its copy.
   const holds = await withRecord(
     store,
-    ({ info }) => info.id === record.id && info.state !== "pending" && info.rootKey === "held",
+    ({ info, leaving }) =>
+      info.id === record.id &&
+      info.state !== "pending" &&
+      info.rootKey === "held" &&
+      leaving === null &&
+      isProven(info),
   );
   if (holds) await forgetWayBack(store, record.account);
   const forgotten = await rewrite(store, record, (parsed) => {
     const { state, rootKey } = parsed.info;
     if (state === "pending") return { done: null };
     if (rootKey === "phrase_only") return { done: parsed.info };
+    if (parsed.leaving !== null || !isProven(parsed.info)) return { done: null };
     if (state === "signed_out") return { write: null };
     return { write: reencode(parsed, { rootPublic: rootPublicOf(crypto, parsed) }) };
   });
@@ -823,6 +983,56 @@ export async function forgetRootKey(
   // leave a record whose root key no longer opens.
   if (store.forgetRootKey !== undefined) await readAccountRecord(store);
   return forgotten;
+}
+
+/**
+ * Puts `rootKey` back into the `finalized` record that `record` names, and in
+ * the same write `leaving`, the signed list without the last opener. So the
+ * device holds the root key before that list goes out, and as long as it can
+ * be on its way. Throws `AccountRecordChangedError` if another tab went on, also
+ * if it put a new root key in the record.
+ */
+export async function holdRootKey(
+  crypto: WhitespaceCrypto,
+  store: SecretStore,
+  record: AccountRecord,
+  rootKey: RootKey,
+  leaving: string,
+): Promise<void> {
+  const stored = await rewrite(store, record, (parsed) => {
+    const goesOn =
+      parsed.info.state === "finalized" &&
+      parsed.replacing.length === 0 &&
+      sameBytes(parsed.root, rootKey.verifyingKey);
+    if (!goesOn) return { done: null };
+    const held = rootKey.exportForDeviceStorage();
+    let write: Uint8Array | undefined;
+    try {
+      write = reencode(parsed, { held, leaving });
+      // What the record is about to hold has to open: a phone can lock in between.
+      heldRootKey(crypto, parseRecord(write)).dispose();
+      return { write };
+    } catch (error: unknown) {
+      write?.fill(0);
+      throw error;
+    } finally {
+      held.fill(0);
+    }
+  });
+  if (stored === null) throw new AccountRecordChangedError();
+}
+
+/** Drops the list `leaving` once the hub took or refused it. The root key stays. */
+export async function dropLeaving(
+  store: SecretStore,
+  record: AccountRecord,
+  leaving: string,
+): Promise<void> {
+  await rewrite(store, record, (parsed) =>
+    parsed.leaving === leaving
+      ? { write: reencode(parsed, { replacement: null }) }
+      : { done: parsed.info },
+  );
 }
 
 /**
@@ -1195,13 +1405,8 @@ async function submit(
     const record = await currentRecord(store, held.parsed.info.id);
     const { error } = created;
     if (!("account" in body) && error instanceof ApiProblem && error.is("account_deleted")) {
-      const gone = await rewrite(store, record, ({ info }) =>
-        info.state === "pending" || info.state === "acknowledged"
-          ? { write: null }
-          : { done: null },
-      );
       // Another call finished this sign-in, so its record stands.
-      if (gone !== "removed") throw new AccountRecordChangedError();
+      if ((await giveUp(store, record)) === null) throw new AccountRecordChangedError();
       return { ok: false, step: "deleted", error };
     }
     const outcome = firstAttempt && !seen.reachedFetch ? "not_sent" : "unknown";
@@ -1376,7 +1581,7 @@ function acknowledgementMismatch(data: unknown, held: Held): AcknowledgementReas
 // | 4 + n | the root key's stored form if held, else empty |
 // | 4 + n | the session's stored form; empty once signed out |
 // | 4 + n | the enrolment body (`EnrolmentBody`), UTF-8 JSON; empty once finalized |
-// | 4 + n | the root key change under way (`StoredReplacement`), UTF-8 JSON, or empty |
+// | 4 + n | the root key change (`StoredReplacement`) or the list of openers (`StoredLeaving`) under way, UTF-8 JSON, or empty |
 // | 4 | CRC-32 of every byte before it |
 //
 // Lengths, the revision, the attempts and the checksum are big-endian
@@ -1402,7 +1607,7 @@ const maxCounter = 0xffff_ffff;
  * root key. Every write keeps that many revisions free, so an attempt can
  * never use up the revisions that the later ones need. Without the root key
  * the last one is not needed: signing out then removes the record. A record
- * with a root key change needs one more, which drops it.
+ * with a root key change or a list under way needs one more, which drops it.
  */
 const laterWrites: Readonly<Record<AccountState, number>> = {
   pending: 3,
@@ -1516,6 +1721,11 @@ export interface StoredReplacement {
   readonly address_unread?: true;
 }
 
+/** The signed list without the last opener, base64url, until the hub took or refused it. */
+interface StoredLeaving {
+  readonly leaving: string;
+}
+
 export interface Parsed {
   readonly info: AccountRecord;
   readonly header: Header;
@@ -1527,23 +1737,28 @@ export interface Parsed {
   readonly json: Uint8Array;
   /** The enrolment body, or `null` once finalized. */
   readonly body: EnrolmentBody | null;
-  /** The bytes of `replacement`, a view as well. */
+  /** The bytes of `replacement` or `leaving`, a view as well. Never both are there. */
   readonly replacing: Uint8Array;
   readonly replacement: StoredReplacement | null;
+  /** The list in `StoredLeaving`. The record holds the root key then. */
+  readonly leaving: string | null;
 }
 
 function partsOf(parsed: Parsed): Uint8Array[] {
   return [parsed.root, parsed.held, parsed.device, parsed.json, parsed.replacing];
 }
 
-function jsonOf(value: EnrolmentBody | StoredReplacement): Uint8Array {
+function jsonOf(value: EnrolmentBody | StoredReplacement | StoredLeaving): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(value));
 }
 
 /**
  * The next version of a parsed record: the next revision, with the given
  * changes. `attempt` counts one more attempt, and with `rootPublic` the
- * record holds no root key any more. `replacement` stores a root key change, or drops it.
+ * record holds no root key any more, with `held` this stored form of it.
+ * `replacement` stores a root key change, and `null` drops what is under way.
+ * A change does not take the place of a list without the last opener, which may
+ * be on its way: that throws `AccountRecordChangedError`. `leaving` stores such a list.
  */
 export function reencode(
   parsed: Parsed,
@@ -1551,22 +1766,28 @@ export function reencode(
     readonly state?: AccountState;
     readonly attempt?: boolean;
     readonly rootPublic?: Uint8Array;
+    readonly held?: Uint8Array;
     readonly device?: Uint8Array;
     readonly json?: Uint8Array;
     readonly replacement?: StoredReplacement | null;
+    readonly leaving?: string;
   },
 ): Uint8Array {
   const { header } = parsed;
   const state = change.state ?? header.state;
   const revision = header.revision + 1;
   const attempts = header.attempts + (change.attempt === true ? 1 : 0);
-  const rootKey = change.rootPublic === undefined ? header.rootKey : "phrase_only";
+  const held = change.held ?? (change.rootPublic === undefined ? parsed.held : new Uint8Array());
+  const rootKey = held.length === 0 ? "phrase_only" : "held";
+  const { replacement, leaving } = change;
+  if (replacement && parsed.leaving !== null) throw new AccountRecordChangedError();
+  const underWay = leaving === undefined ? replacement : { leaving };
   const replacing =
-    change.replacement === undefined
+    underWay === undefined
       ? parsed.replacing
-      : change.replacement === null
+      : underWay === null
         ? new Uint8Array()
-        : jsonOf(change.replacement);
+        : jsonOf(underWay);
   const later =
     laterWrites[state] - (rootKey === "held" ? 0 : 1) + (replacing.length === 0 ? 0 : 1);
   if (revision + later > maxCounter || attempts > maxCounter) {
@@ -1575,7 +1796,7 @@ export function reencode(
   const next: Header = { ...header, state, revision, attempts, rootKey };
   return encode(next, [
     change.rootPublic ?? parsed.root,
-    change.rootPublic === undefined ? parsed.held : new Uint8Array(),
+    held,
     change.device ?? parsed.device,
     change.json ?? parsed.json,
     replacing,
@@ -1629,6 +1850,15 @@ function isReplacement(value: unknown): value is StoredReplacement {
     typeof value.backup.recipient === "string" &&
     (!("openers" in value) || isSealed(value.openers)) &&
     (!("email" in value) || isAddress(value.email))
+  );
+}
+
+function isLeaving(value: unknown): value is StoredLeaving {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "leaving" in value &&
+    typeof value.leaving === "string"
   );
 }
 
@@ -1712,11 +1942,13 @@ function parseRecord(bytes: Uint8Array): Parsed {
     body = value as EnrolmentBody;
   }
   let replacement: StoredReplacement | null = null;
+  let leaving: string | null = null;
   if (replacing.length !== 0) {
     if (state !== "finalized") throw damaged();
     const value = parseJson(replacing);
-    if (!isReplacement(value)) throw damaged();
-    replacement = value;
+    if (isReplacement(value)) replacement = value;
+    else if (rootKey === "held" && isLeaving(value)) leaving = value.leaving;
+    else throw damaged();
   }
   const info: AccountRecord = Object.freeze({
     id: toHex(header.id),
@@ -1727,5 +1959,5 @@ function parseRecord(bytes: Uint8Array): Parsed {
     account,
     replacing: replacement !== null,
   });
-  return { info, header, root, held, device, json, body, replacing, replacement };
+  return { info, header, root, held, device, json, body, replacing, replacement, leaving };
 }

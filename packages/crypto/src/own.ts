@@ -19,6 +19,8 @@ export interface Own {
   readonly rootPublic: Uint8Array;
   readonly session: Session;
   readonly replacement: StoredReplacement | null;
+  /** The signed list without the last opener that waits for the hub's answer. */
+  readonly leaving: string | null;
 }
 
 /** Runs `run` with the keys of the `finalized` record, and releases them. */
@@ -31,7 +33,8 @@ export async function signedIn<T>(
     if (parsed.info.state !== "finalized") return null;
     const { rootPublic, session } = openKeys(crypto, options.hubRootKey, parsed);
     if (session === null) throw new AccountRecordDamagedError();
-    return { info: parsed.info, rootPublic, session, replacement: parsed.replacement };
+    const { info, replacement, leaving } = parsed;
+    return { info, rootPublic, session, replacement, leaving };
   });
   if (own === null) return { ok: false, step: "not_signed_in" };
   try {

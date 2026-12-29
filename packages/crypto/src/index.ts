@@ -19,12 +19,15 @@ export {
   markSignedOut,
   type OpenRootKeyResult,
   openRootKey,
+  type RootKeyEnded,
   type RootKeyPlace,
   readAccountRecord,
   resumeAccount,
+  type SignInAgainResult,
   type SignInOptions,
   type SignInResult,
   StoreOccupiedError,
+  signInAgain,
   signInWithPhrase,
 } from "./account.ts";
 export {
@@ -216,6 +219,7 @@ export {
 export {
   endPasskeyRequest,
   type KeyFrom,
+  type LastOpenerRemoval,
   type NewOpeners,
   type NotOpened,
   type NotOwn,
@@ -232,7 +236,9 @@ export {
   type ProofResult,
   provePasskey,
   readOpeners,
+  removeLastOpener,
   requestPasskey,
+  resumeLastOpener,
   type SignedOpeners,
   type SignPasskeyOptions,
   sendOpeners,
