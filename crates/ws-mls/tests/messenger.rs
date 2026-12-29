@@ -4,6 +4,7 @@
 use crate::support;
 
 use std::collections::VecDeque;
+use std::mem::take;
 use std::slice::from_ref;
 
 use openmls::group::LeafNodeLifetimePolicy;
@@ -563,6 +564,13 @@ fn a_welcome_leads_only_into_the_conversation_it_should() {
 fn a_conversation_holds_the_valid_devices_of_two_accounts() {
     let mut world = World::new([1, 2, 3]);
     let [bob, carol] = [1, 2].map(|n| world.package(n, false, NOW));
+    // Each with other MLS keys than the device has or had.
+    let [own_again, bob_again] = [0, 1].map(|n| {
+        let disk = take(&mut world.0[n].disk);
+        let package = world.package(n, false, NOW);
+        world.0[n].disk = disk;
+        package
+    });
     let create = |world: &World, packages: &[Vec<u8>]| {
         let created = world.save(0, |m, basis| {
             m.create(&[account(2)], false, packages, basis)
@@ -572,6 +580,10 @@ fn a_conversation_holds_the_valid_devices_of_two_accounts() {
     let wrong = MessengerError::WrongDevices;
     assert_eq!(create(&world, &[bob.clone(), carol.clone()]), wrong);
     assert_eq!(create(&world, &[carol]), wrong);
+    for again in [own_again, bob_again] {
+        let twice = MessengerError::Group(Error::DeviceTwice);
+        assert_eq!(create(&world, &[bob.clone(), again]), twice);
+    }
     let revoked = MessengerError::Group(Error::CertificateInvalid(0, Invalid::WrongSigner));
     world.0[1].listed = Some(KeyStatus::RevokedAt(NOW));
     assert_eq!(create(&world, &[bob]), revoked);
@@ -700,9 +712,11 @@ fn a_commit_that_no_member_may_make_stops_the_conversation() {
 fn a_device_names_whose_commit_it_refused_unless_the_hub_can_be_the_cause() {
     let mls = MessengerError::Mls;
     let forbidden = MessengerError::Group(Error::ForbiddenProposal);
+    let twice = MessengerError::Group(Error::DeviceTwice);
     for (case, error, named) in [
         ("wrong secrets", MessengerError::BadCommit, true),
         ("forbidden proposal", forbidden, true),
+        ("a device twice", twice, true),
         ("another confirmation tag", mls.clone(), false),
         ("a proposal held back", mls, false),
         ("a revoked device", MessengerError::SenderGone, false),
@@ -715,6 +729,12 @@ fn a_device_names_whose_commit_it_refused_unless_the_hub_can_be_the_cause() {
                 let none = Extensions::empty();
                 let sent = group.update_group_context_extensions(&state, none, &signer);
                 serialize(&sent.expect("sent").0)
+            }
+            "a device twice" => {
+                // It lost its disk, and the commit leaves its old leaf in.
+                world.0[2].disk = Disk::default();
+                let package = world.package(2, false, NOW);
+                world.forge(&[], None, Some(&package))
             }
             "another confirmation tag" => {
                 // It stands before the membership tag, which is as long.

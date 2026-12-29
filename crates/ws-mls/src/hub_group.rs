@@ -18,7 +18,7 @@ use openmls_traits::OpenMlsProvider as _;
 use ws_protocol::post::KeyStatus;
 use ws_protocol::{AccountId, Error as Invalid, KeyId, UnixTime};
 
-use crate::verify::{claims, first_key, verify_parents};
+use crate::verify::{claims, first_key, verify_tree};
 use crate::{
     CIPHERSUITE, DeviceKeyAnswer, Error, KeyPackageCheckError, Provider, capabilities, provider,
     verify_key_package, verify_leaf,
@@ -262,7 +262,7 @@ impl HubGroup {
         self.group
             .merge_commit(self.provider.storage(), *staged)
             .map_err(broken)?;
-        verify_parents(&self.group)?;
+        verify_tree(&self.group)?;
         if !has_distinct_keys(&self.group) {
             return Err(HubError::Malformed);
         }
@@ -621,7 +621,8 @@ impl From<Error> for HubError {
             | Error::MissingCertificateExtension(_)
             | Error::CertificateKeyMismatch(_)
             | Error::BadEncryptionKey(_)
-            | Error::BadParentNode => Self::Malformed,
+            | Error::BadParentNode
+            | Error::DeviceTwice => Self::Malformed,
             Error::AccountChanged(_) => Self::Protocol(Invalid::WrongAccount),
             Error::NotAMember => Self::NotAMember,
             Error::ForbiddenProposal => Self::ForbiddenProposal,
