@@ -121,18 +121,27 @@ Rule: everything Whitespace designs uses post-quantum algorithms only, and no se
 | Key encapsulation | ML-KEM-768, ML-KEM-1024 where the protocol asks for it |
 | Symmetric encryption | AES-256-GCM or XChaCha20-Poly1305 |
 | Content hashing | BLAKE3, 256-bit |
-| Password-derived keys | Argon2id |
+| Password-derived keys | None. Nothing we build makes a key from a password |
 
 How this plays out:
 
-- Each account has a root signing key. Each device has its own signing key, certified by the root. On iOS 26 and later the device key lives in the Secure Enclave. On Android it lives in Keystore where the device supports ML-DSA, and in software wrapped by a Keystore key elsewhere.
+- Each account has a root signing key. Each device has its own signing key, certified by the root. The device key is a software key on every platform today: a phone keeps it sealed under a key of its Keychain or Keystore, and it is in the app's memory while it signs. On iOS 26 and later it is to live in the Secure Enclave. On Android it stays in software, sealed under a Keystore key, for the owner to confirm: the Keystore signs with ML-DSA from Android 17 on, but takes no context string, and everything our keys sign has one, so that a signature made for one purpose counts for no other. Rejected: a second form of our signatures without a context string, which every verifier would have to accept for the few phones that can use it.
 - The app signs every API request with the device key. The server does not trust a request because it arrived over TLS.
 - Creators sign their posts and media manifests, so neither the hub nor a storage node can alter them unnoticed.
 - TLS prefers ML-KEM key exchange: Caddy in front of the hub, and rustls in our own programs.
 
 What stays classical, because we do not control it: public TLS certificates, Stripe, Apple and Google push services, app store signing. Push messages carry a wake-up signal and no content. Code served to a browser, the web build and the admin app included, is only as trustworthy as the TLS that serves it, so a signing key in a browser depends on TLS. See "Staff and roles".
 
-What strict post-quantum rules out: passkeys, Sign in with Apple, Sign in with Google. Login is email plus a device key. This part changes: the owner decided on 2026-12-28 that passkeys, email and other secure forms replace the recovery phrase, and a decision record will say how that keeps the keys safe. Until that is built, recovery uses a recovery phrase, which is the only copy of the account's root key: a signed-in device holds its own key and cannot add or block another device without the phrase. If somebody else learned the phrase, a device that signed in at least 14 days ago, or created the account, replaces it with a new one, and the old one opens nothing any more.
+How somebody gets into their account, by [decision 0016](decisions/0016-sign-in.md) of 2026-12-28:
+
+- **A passkey, a key file or a recovery phrase of 24 words gives the account's root key.** From a passkey or a key file the device makes an ML-KEM-1024 key, and the hub keeps the root key's secret sealed to it, which the hub cannot open. The device that created the account keeps that secret until a passkey has opened the account once or the person has confirmed the 24 words. Every other device holds its own key alone, and cannot add or block another one without one of the three.
+- **A device that is signed in lets a new one in** with a QR code.
+- **An email address, if the person gives one, brings notices.** The way back by mail, which takes 14 days, is not in the app yet.
+- **If somebody else may have one of the three,** a device that signed in at least 14 days ago, or created the account, gives it a new root key. Only the passkeys and key files that the person picked open the account then.
+
+The owner decided that the 24 words go. They stay at least until a passkey has opened an account on a real iPhone and a real Android phone.
+
+What strict post-quantum rules out: Sign in with Apple and Sign in with Google, and every check that rests on the signature of a passkey, which is classical. So nothing checks that signature. A passkey that syncs is as strong as the encryption of Apple, Google or the password manager that syncs it, and that is not post-quantum. The owner accepted this, with security keys and key files for people who want more.
 
 The library is libcrux, behind `ws-crypto`: of the three we compared, it alone met every criterion without changes, see [decision 0001](decisions/0001-crypto-library.md).
 
@@ -298,7 +307,7 @@ Direct and group messages, end-to-end encrypted from the first release.
 - Implementation: OpenMLS with its libcrux provider, running in the app through `ws-ffi`. Keys of `ws-crypto` sign. The fallback is a provider of our own, see [decision 0002](decisions/0002-mls.md).
 - The server stores and forwards ciphertext. It knows who belongs to a conversation, and not what they say.
 - Attachments are encrypted on the device and stored as ordinary blobs in the hub's storage, also for a person who has a node: whoever opens the conversation would show that person's computer their address.
-- Backups are encrypted with a key derived from the recovery phrase.
+- Backups are encrypted to a key derived from the secret of the account's root key, so a passkey, a key file or the recovery phrase opens them.
 - Reporting abuse: the reporter's app sends the reported messages to moderation. Nothing else is readable by us.
 
 ## Organisations, projects and collaborations
@@ -454,7 +463,7 @@ The people who run the platform work in a second app, `apps/admin`: a web app fo
 
 ### Staff and roles
 
-Staff are not user accounts. An owner enrols a staff member, and the staff member signs every request with a device key, by the same signed-request scheme the app uses (see "Cryptography"). Staff access depends on no password, and the hub does not trust a request because it arrived over TLS. The key does depend on the browser: the admin app keeps the key in its origin's storage, in software unless the browser offers a store for ML-DSA keys that does not give the key out, and the code that uses it is served over TLS. The admin app therefore runs on its own origin with a strict content security policy and no scripts of others, and an owner can revoke a staff device key at once. Rejected: passwords with a second factor, because a password can be phished and reused, and passkeys, which are not post-quantum. This sign-in is a proposal, see open question 9.
+Staff are not user accounts. An owner enrols a staff member, and the staff member signs every request with a device key, by the same signed-request scheme the app uses (see "Cryptography"). Staff access depends on no password, and the hub does not trust a request because it arrived over TLS. The key does depend on the browser: the admin app keeps the key in its origin's storage, in software unless the browser offers a store for ML-DSA keys that does not give the key out, and the code that uses it is served over TLS. The admin app therefore runs on its own origin with a strict content security policy and no scripts of others, and an owner can revoke a staff device key at once. Rejected: passwords with a second factor, because a password can be phished and reused, and passkeys whose signature the hub checks, because that signature is not post-quantum. This sign-in is a proposal, see open question 9.
 
 A role is a named set of permissions. The `staff` module holds enrolment, device keys, roles and the staff log. The `moderation` module holds reports, cases, decisions and complaints. A module asks whether a staff member holds a permission through one `ws-core` interface, on every request, and each staff action writes its entry to the log in the transaction of the change, so neither exists without the other. `ws-ops` runs apart from the hub. As built, it checks each staff request itself against the hub's database (see `bins/ws-ops/README.md`). The alternative, a short-lived grant of a staff member's roles that the hub signs, would keep the service off the hub's database. Open question 9 holds the choice. The first roles:
 
@@ -554,8 +563,8 @@ A part of the platform is open to people only once its switch is on. None of the
 
 This plan describes these as if they were there. No code does them.
 
-- **In the app:** choosing or filming a video on a phone and posting it. Drafts that the members of an organisation write together.
-- **Keys:** the device key in the phone's own chip. It is a software key that the phone's key store seals. The sign-in the owner decided on 2026-12-28: passkey, email and other secure forms in place of the recovery phrase. Today an account has no email address, and the device key and the phrase are all.
+- **Keys:** the device key in the chip of an iPhone, see "Cryptography". It is a software key that the phone's key store seals.
+- **Sign-in:** the way back by mail in the app. The hub has it, and the web app has the page that stops one. The recovery phrase is still there, see "Cryptography".
 - **Money:** invoices with VAT, the check of VAT IDs, and the report to the tax office.
 - **Servers:** no server has been rented. Changing servers from the admin app comes after the first version, see "Infrastructure in the admin app".
 - **Tests:** flows on an iOS simulator, and a walk through the app on real phones, with their own recordings.

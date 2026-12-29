@@ -1,6 +1,6 @@
 # 0016: Sign-in without the 24 words
 
-Status: accepted, 28 December 2026. The owner decided that day that the 24 words go, and that sign-in is by email, passkey and other secure forms. This record says how, and holds the owner's answers. Nothing of it is built. It answers questions 2 to 4 of [identity, section 18](../protocol/identity.md#18-open-questions).
+Status: accepted, 28 December 2026. The owner decided that day that the 24 words go, and that sign-in is by email, passkey and other secure forms. This record says how, and holds the owner's answers. On 29 December 2026 step 9 of section 10 is not built, and of step 12 only the page behind the link of the mails and what the account's devices say of a way back. It answers questions 2 to 4 of [identity, section 18](../protocol/identity.md#18-open-questions).
 
 Marks: **[R]** read on 28 December 2026 in the platform's own documentation, source or bug tracker, **[S]** read in a secondary source only, **[code]** read in this repository at `da62907995`, or at `26aa9621d1` for what the review changed, **[?]** not checked. Nothing was tried on a device.
 

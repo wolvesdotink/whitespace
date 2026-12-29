@@ -76,7 +76,7 @@ In your DNS, give `hub.example.org`, `app.example.org` and `admin.example.org` a
 dig +short hub.example.org app.example.org admin.example.org
 ```
 
-**Choose the app's name for good.** Passkeys will belong to it ([decision 0016](decisions/0016-sign-in.md)), and each of them opens nothing under another name. For Whitespace it is `app.whitespace.ink`, and it never changes. **Put no other host below it**, the admin app least of all: a page on `admin.app.example.org` could ask for the passkeys of `app.example.org`. `setup.sh` refuses such a name. Beside it, as above, is right.
+**Choose the app's name for good.** Passkeys belong to it ([decision 0016](decisions/0016-sign-in.md)), and each of them opens nothing under another name. For Whitespace it is `app.whitespace.ink`, and it never changes. **Put no other host below it**, the admin app least of all: a page on `admin.app.example.org` could ask for the passkeys of `app.example.org`. `setup.sh` refuses such a name. Beside it, as above, is right.
 
 ## 4. Pack the release
 
@@ -545,11 +545,11 @@ This works as long as the new release brought no migration. An older hub refuses
 
 ## When somebody who cannot sign in asks
 
-Somebody without their 24 words and devices still has a right to a copy of their data and to its deletion, and an answer within a month. So may a parent or an heir. For an authority read the next section. Whoever has the 24 words does both in the app, on the account screen, after signing in with them if need be: send them there. A device that signed in with the words exports at once, and can delete the account 14 days later. The app names the day. Whoever is signed in without the words exports in the app, but the app asks for the words before it deletes: that deletion is yours to do.
+Somebody who lost their devices and has no passkey, no key file and no 24 words still has a right to a copy of their data and to its deletion, and an answer within a month. So may a parent or an heir. For an authority read the next section. Whoever has one of the three does both in the app, on the account screen, after signing in with it if need be: send them there. A device that just signed in exports at once, and can delete the account 14 days later. The app names the day. Whoever is signed in and has none of the three exports in the app. Only the device that made the account can then delete it, as long as it still holds the key. Otherwise the deletion is yours to do.
 
 **Know who is asking.** This is the hard part, and the hub helps little: it knows no phone number and no legal name. An account can have a confirmed email address where [emails](#emails) are on, and no command and no screen shows it to you: never ask the person to prove it by a mail you write yourself.
 
-- *What proves nothing:* the handle, the name, the account id, what the account published and when. Anyone can read that. An identity card says who a person is, not that the account is theirs. A signed-in phone proves only who has the phone: that is why the app asks for the words before it deletes.
+- *What proves nothing:* the handle, the name, the account id, what the account published and when. Anyone can read that. An identity card says who a person is, not that the account is theirs. A signed-in phone proves only who has the phone: that is why the app asks for a passkey, a key file or the words before it deletes.
 - *What speaks for them:* the name and email address in a report of illegal content that the account sent, or that the payment provider confirms the person behind an account that takes payments. Both can be missing, and the first is only what somebody typed.
 - *For somebody else's account* you need both: that the account belongs to the child or the dead person, and that the one who asks may act for them.
 - *The right account:* a handle can change hands after 30 days. Ask when they had it, and compare with "Made on" and "held since" that the commands show. If the handle is held since a later day, it is another person's account: stop.
@@ -580,7 +580,7 @@ The file is in the clear and only root can read it. `/root` is in no backup. Cop
   /opt/whitespace/current/bin/ws-api --delete-account <handle or id> --by <owner> --reason "asked by the person, file 14" )
 ```
 
-It is the deletion the app makes, and nobody can undo it. If the person still has their keys, every device is signed out at its next request and the 24 words open nothing any more; the hub warns them of neither.
+It is the deletion the app makes, and nobody can undo it. If the person still has their keys, every device is signed out at its next request, and their passkeys, key files and 24 words open nothing any more. The hub does not warn them. An account with an email address gets one mail that says it was deleted.
 
 **The record** is an entry in the staff log, which the admin app shows and nobody can change. It is there also when an export failed. The reasons are beside it, and one that names a person after all must be corrected:
 

@@ -10,7 +10,7 @@ Orders arrive by mail, in a mailbox that takes nothing else. A small script on t
 
 A moderator enters an order against content by hand. It becomes a case like any other, stands first in the queue and shows its deadline. It opens only what everybody can read already. If the authority demands silence, the hub tells nobody and ends the silence by itself on the day the moderator entered.
 
-An order for information about a user belongs to the owner alone. The answer comes from the export that exists, on the server, cut down to what the order names. The hub sends no mail to anybody.
+An order for information about a user belongs to the owner alone. The answer comes from the export that exists, on the server, cut down to what the order names. The hub sends no mail about an order to anybody.
 
 ## 1. What the law asks
 
@@ -171,6 +171,7 @@ The same calls come from `cases.sh` for an order that is entered and not decided
 | Email address | The confirmed address of the account, if it has one, on a hub that takes them ([decision 0016](0016-sign-in.md#7-the-email-address)). It is in the part `identity` of the export. The way from an address to an account does not exist: no command looks one up. At most also what the person typed into a report or a legal notice |
 | Network addresses | Nothing. Caddy writes no access log, and the limiter keeps addresses in memory [code] |
 | Account | Id, handles and devices with their dates, the accepted terms; posts, comments, stories, follows, likes and blocks with times |
+| Ways to sign in | For each passkey and key file its kind, its name, the id by which a password manager finds the passkey, the days on which it was made, taken and first used, and the device that sent it. If a way back by mail runs, when it began. All of it is in the part `identity`. The hub has no password. It has the account's key only sealed, and cannot open it |
 | Private messages | **Not readable, for nobody at the hub.** They are encrypted between the devices. There is: who is in which group, and for up to 30 days encrypted packets |
 | Payments | Amounts, times and the account's id at the payment provider, which knows the person |
 | Not in the export | The address at Apple, Google or a browser maker through which a device is woken. It can lead to a person. Question 6 for the lawyer |

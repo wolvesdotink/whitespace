@@ -49,7 +49,15 @@ The answers take weeks, and the later steps need them.
 
 The tests run in Chromium, on emulators and on simulators. Nobody has tried these on real devices. Use an iPhone, an iPad, a current and an old Android phone, and a computer with Safari and Firefox.
 
-27. **Start:** create an account, write the 24 words down, sign in with them on a second device, block that one from the first. Then add a device with "Add a device", once with the code of the new device and once with "This device has no camera", between two phones and between a phone and a computer.
+27. **Start:** create an account with a passkey, on the iPhone, on both Android phones and in Safari and Firefox on the computer. Then:
+    - Sign in with that passkey on a second device to which it syncs. Make the account on an iPhone and sign in on a Mac, then the same from an Android phone to a browser. The passkey has to open the account in the app and in the web app alike.
+    - Block the second device from the first, with a touch.
+    - Create an account with "Use 24 words instead", and sign in with the words on a second device.
+    - Make a key file on a phone and on a computer, put it on a USB stick, and sign in with it on both.
+    - Follow "Keep your key off your phone" to its end with two key files. The passkey of the phone must open nothing afterwards.
+    - Try a phone without a screen lock, and one below Android 14 without Google's services: each has to say what to do, and go on.
+
+    Then add a device with "Add a device", once with the code of the new device and once with "This device has no camera", between two phones and between a phone and a computer.
 28. **Photos:** post pictures from the phone's own camera, several at once, on an old phone too. Post one in Safari on the iPhone.
 29. **Reading:** the feed, stories with taps and swipes, a comment with the keyboard open, large text, dark mode, the edges around the camera and the clock.
 30. **Pushes:** a sign-in on another device, with the app closed. On both phones, and in Chrome, Firefox and Safari.
