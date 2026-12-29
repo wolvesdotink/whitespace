@@ -800,11 +800,13 @@ An opener is a passkey or a key file that opens the account (identity protocol s
 | Call | What it does |
 |---|---|
 | `signInWithPasskey` | Finds the account of a used passkey, checks what the hub sent, and enrols this device. From there on it is as after `signInWithPhrase` |
-| `readOpeners` | The account's openers, verified with the root key that this device holds, whether each ever opened the account, and which day the hub took it and from which device (`takenOn`, `takenBy`, by the word of the hub). The device keeps the newest list that it has seen, also over a restart and for all tabs, and refuses an older one or none (`unverified`) |
+| `readOpeners` | The account's openers, verified with the root key that this device holds, whether each ever opened the account, and which day the hub took it and from which device (`takenOn`, `takenBy`, by the word of the hub). The device keeps the newest list that it has seen, also over a restart and for all tabs, and refuses an older one or none (`unverified`). `requests` holds what devices ask for, each verified with what the directory says of its device and with what this device learned before, so a hub cannot bring back a device that this one saw revoked. One that does not verify, or whose device the directory did not show, is left out |
 | `openRootKeyFrom` | Opens the account's root key for one act, by a used passkey, whose secret it wipes, or by the typed words. The caller disposes it. `opener` says which passkey it was. `closed` and `other_account` say why a passkey does not |
 | `signPasskey` | Signs the list with a new passkey. It asks the hub nothing, so whoever is offline after the touch keeps what it gave |
-| `signOpeners` | Signs the list that follows `before` on a device without the root key, which the caller opened: with another passkey, without one, or both. `openedBy` is the `opener` of that key, and a list without it is refused as `opener_ends` |
+| `signOpeners` | Signs the list that follows `before` on a device without the root key, which the caller opened: with another passkey, without one, or both. `openedBy` is the `opener` of that key, and a list without it is refused as `opener_ends`. For a passkey that a device asks for, `add` is that entry of `requests`, and it is verified again with a fresh answer of the directory |
 | `sendOpeners` | Sends a signed list, as often as it takes. Do not sign another one for a lost answer |
+| `requestPasskey` | Asks the other devices of the account to put a new passkey of this one on the list, for 7 days. Asking again takes the place of the last request, so after a lost answer do that |
+| `endPasskeyRequest` | Ends the request of a device: a no, or the device takes back its own. A new device gets `device_too_new` for that of another one |
 | `provePasskey` | Runs a whole sign-in with a used passkey, up to the enrolment, from what the hub answers now. If it ends at the root key of this device, and the hub confirms the list, the device forgets its root key |
 
 - The device that made the account keeps its root key until `provePasskey` succeeded. Each step before can fail or be cut off, and `readOpeners` says at the next start how far it got.
@@ -854,7 +856,7 @@ fresh.dispose();
 - `keep` has no default. Before a new root key the person chooses what stays, and nothing is chosen for them.
 - The name and the day of an opener are what its maker wrote. Refuse a name that nobody can see when you make an entry, and show such a name as "without a name".
 
-**A device without an opener at hand** makes one and sends `session.requestOpener(entry, signedAt)`. Another device of the account checks it with `viewer.verifyOpenerRequest(account, standing, request)`, shows it, and after the person's consent passes the result to `signOpeners` as `add`. A request ends after 7 days.
+**A device without an opener at hand** calls `requestPasskey`, and the others read `requests` and call `signOpeners` or `endPasskeyRequest`. Below these, it makes an entry and sends `session.requestOpener(entry, signedAt)`. Another device of the account checks it with `viewer.verifyOpenerRequest(account, standing, request)`, shows it, and after the person's consent passes the result to `signOpeners` as `add`. A request ends after 7 days.
 
 `Opener` has no stored form. Make one for the act that needs it, and `dispose()` of it and of the root key afterwards. `crypto.opener(secret)` wipes only its own copies: overwrite yours with `secret.fill(0)`.
 

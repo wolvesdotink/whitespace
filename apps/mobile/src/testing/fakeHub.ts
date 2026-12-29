@@ -440,7 +440,7 @@ export function fakeHub(
         return answer(200, { shares: [] });
       case "GET /identity/openers": {
         const list = openers.get(signer.account) ?? null;
-        return answer(200, { openers: list, notes: [] });
+        return answer(200, { openers: list, notes: [], requests: [] });
       }
       case "PUT /identity/openers": {
         if (next !== undefined) return answer(0, null);

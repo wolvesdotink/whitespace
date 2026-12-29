@@ -21,19 +21,21 @@ import {
   sameBytes,
   transportOf,
 } from "./account.ts";
-import { fromBase64, toBase64Url, toHex } from "./bytes.ts";
+import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 import {
   type OpenedAccount,
   type Opener,
+  type OpenerEntry,
   type OpenerInfo,
   type OpenerList,
   type RootKey,
   systemClock,
+  type UnixSeconds,
   type WhitespaceCrypto,
 } from "./core.ts";
 import { addCertificates, decoded } from "./directory.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
-import { type Own, signedIn, signing } from "./own.ts";
+import { directory, learn, type Own, signedIn, signing } from "./own.ts";
 import type { OpenedPasskey } from "./passkey.ts";
 
 /** The hub or the network did not answer what was asked. */
@@ -115,6 +117,21 @@ export interface OwnOpener extends OpenerInfo {
   readonly takenBy: string | null;
 }
 
+/**
+ * A device of the account asks for a passkey of its own (section 21.6). This
+ * device verified that the device signed it, and that it is for the current
+ * root key. The name in `opener` is what whoever asks chose.
+ */
+export interface OpenerRequest {
+  /** The key id in hex of the device that asks. It can be this one. */
+  readonly device: string;
+  /** When the hub recorded that device, by its signed answer. */
+  readonly recordedAt: UnixSeconds;
+  readonly opener: OpenerInfo;
+  /** The signed request itself. */
+  readonly request: string;
+}
+
 /** The hub's list of the account's openers. */
 export interface OwnOpeners {
   readonly openers: readonly OwnOpener[];
@@ -129,29 +146,100 @@ export interface OwnOpeners {
   readonly earlierBackups: string | null;
 }
 
+/** A request as the hub hands it out, which nobody verified. */
+type Asked = Pick<OpenerRequest, "device" | "request">;
+
 /**
  * Reads the openers of the account, verified with the root key that this
  * device pinned. The store keeps the newest list that the device has seen: an
- * older one, or none, is an answer that does not hold.
+ * older one, or none, is an answer that does not hold. `requests` leaves out
+ * those that do not verify or whose device the directory did not show.
  */
 export async function readOpeners(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
-): Promise<({ readonly ok: true } & OwnOpeners) | NotSignedIn | NotRead | NotVerified> {
-  return signedIn(crypto, options, (own) => listOpeners(crypto, options, own));
+): Promise<
+  | ({ readonly ok: true; readonly requests: readonly OpenerRequest[] } & OwnOpeners)
+  | NotSignedIn
+  | NotRead
+  | NotVerified
+> {
+  return signedIn(crypto, options, async (own) => {
+    const read = await listOpeners(crypto, options, own);
+    if (!read.ok) return read;
+    const verified = await verifyRequests(crypto, options, own, read.requests);
+    const requests = verified.flatMap(({ asked, answer }) => {
+      if ("ok" in answer) return [];
+      const { entry, recordedAt } = answer;
+      const opener = entry.info;
+      entry.dispose();
+      return [{ ...asked, recordedAt, opener }];
+    });
+    return { ...read, requests };
+  });
 }
 
-/** `readOpeners`, for the device of `own`. */
+/** A request that holds, whose entry the caller disposes, or why it does not. */
+type CheckedRequest =
+  | { readonly entry: OpenerEntry; readonly recordedAt: UnixSeconds }
+  | NotRead
+  | NotVerified;
+
+/**
+ * What each of `requests` asks for, checked with what the directory says of its
+ * device now and with what this device learned before: a device that it saw
+ * revoked asks for nothing, whatever the hub answers today.
+ */
+async function verifyRequests(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  { session: { account }, rootPublic }: Own,
+  requests: readonly Asked[],
+): Promise<readonly { readonly asked: Asked; readonly answer: CheckedRequest }[]> {
+  if (requests.length === 0) return [];
+  const hub = directory(options);
+  const [keys, standings] = await Promise.all([
+    hub.get("/directory/hub-keys"),
+    Promise.all(
+      requests.map(async ({ device, request }) => ({
+        asked: { device, request },
+        standing: await hub.get("/directory/key-standings/{key_id}", { path: { key_id: device } }),
+      })),
+    ),
+  ]);
+  return learn(crypto, options, (viewer) =>
+    standings.map(({ asked, standing }) => {
+      if (!keys.ok) return { asked, answer: notRead(keys.error) };
+      if (!standing.ok) return { asked, answer: notRead(standing.error) };
+      try {
+        addCertificates(viewer, keys.data.certificates);
+        if (viewer.pinnedRootKey(account) === null) viewer.pinOwnRootKey(account, rootPublic);
+        const says = fromBase64(standing.data.answer);
+        const recordedAt = viewer.verifyStanding(account, fromHex(asked.device), says);
+        if (recordedAt === null) return { asked, answer: notVerified("wrong_signer") };
+        const entry = viewer.verifyOpenerRequest(account, says, fromBase64(asked.request));
+        return { asked, answer: { entry, recordedAt } };
+      } catch (error: unknown) {
+        return { asked, answer: failed(error) };
+      }
+    }),
+  );
+}
+
+/** `readOpeners`, for the device of `own`, with the requests as the hub gave them. */
 export async function listOpeners(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
   own: Own,
-): Promise<({ readonly ok: true } & OwnOpeners) | NotRead | NotVerified> {
+): Promise<
+  ({ readonly ok: true; readonly requests: readonly Asked[] } & OwnOpeners) | NotRead | NotVerified
+> {
   for (;;) {
     const newest = await options.store.get("openers");
     const answer = await signing(options, own.session).get("/identity/openers");
     if (!answer.ok) return notRead(answer.error);
-    const { openers: list = null, notes, earlier_backups: earlierBackups = null } = answer.data;
+    const { openers: list = null, notes, requests } = answer.data;
+    const { earlier_backups: earlierBackups = null } = answer.data;
     const verified = await keepNewest(crypto, options, own, list, newest);
     // Another tab saw a list meanwhile, which this answer may be older than.
     if (verified === null) continue;
@@ -168,7 +256,7 @@ export async function listOpeners(
     });
     verified.dispose();
     const holdsRootKey = own.info.rootKey === "held";
-    return { ok: true, openers, list, holdsRootKey, earlierBackups };
+    return { ok: true, openers, list, holdsRootKey, earlierBackups, requests };
   }
 }
 
@@ -273,7 +361,7 @@ export async function signPasskey(
   try {
     return await holding(crypto, options, async (own, rootKey) => {
       const { before, replaces: remove } = options;
-      return signList(crypto, options, own, { rootKey, before, add: options, remove });
+      return signWith(crypto, options, own, { rootKey, before, add: options, remove });
     });
   } finally {
     options.passkey.secret.fill(0);
@@ -290,52 +378,93 @@ export interface OpenersChange {
   readonly openedBy: string | null;
   /** The list that comes before, from `readOpeners`. The person has seen it. */
   readonly before: string | null;
-  readonly add: PasskeyToAdd | null;
+  /** A new passkey, or the one that a device asks for and the person agreed to. */
+  readonly add: PasskeyToAdd | OpenerRequest | null;
   /** The ids in hex of the openers that go. `openedBy` must stay, or nothing shows that anything opens the account. */
   readonly remove: readonly string[];
 }
 
-/** `signPasskey`, on a device that holds no root key, and for removing openers too. */
+/**
+ * `signPasskey`, on a device that holds no root key, for removing openers, and
+ * for one that a device asks for: then the directory has to say once more that
+ * the device acts for the account.
+ */
 export async function signOpeners(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions & OpenersChange,
-): Promise<SignedOpeners | OpenerEnds> {
+): Promise<SignedOpeners | OpenerEnds | NotRead> {
+  const { add, openedBy, ...change } = options;
   try {
-    const { openedBy, remove } = options;
-    if (openedBy !== null && remove.includes(openedBy)) return { ok: false, step: "opener_ends" };
-    return await signedIn(crypto, options, async (own) => signList(crypto, options, own, options));
+    if (openedBy !== null && change.remove.includes(openedBy)) {
+      return { ok: false, step: "opener_ends" };
+    }
+    return await signedIn(crypto, options, async (own) => {
+      if (add === null || "passkey" in add) {
+        return signWith(crypto, options, own, { ...change, add });
+      }
+      const [checked] = await verifyRequests(crypto, options, own, [add]);
+      if (checked === undefined) throw new Error("no answer about the request");
+      if ("ok" in checked.answer) return checked.answer;
+      return signList(crypto, options, own, change, checked.answer.entry);
+    });
   } finally {
-    options.add?.passkey.secret.fill(0);
+    if (add !== null && "passkey" in add) add.passkey.secret.fill(0);
   }
 }
 
-/** Signs the list after `before`. */
+/** `signList`, with a passkey of this device. */
+function signWith(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  own: Own,
+  {
+    add,
+    ...change
+  }: Omit<OpenersChange, "openedBy" | "add"> & { readonly add: PasskeyToAdd | null },
+): SignedOpeners {
+  const entry = add && entryOf(crypto, options, own, add);
+  return entry !== null && "ok" in entry ? entry : signList(crypto, options, own, change, entry);
+}
+
+/** The entry of a new passkey. The caller disposes it. */
+function entryOf(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  { session, rootPublic }: Own,
+  { passkey, name }: PasskeyToAdd,
+): OpenerEntry | NotSignedIn {
+  // Another tab can put another account here while the sheet is open.
+  if (!sameBytes(passkey.account, session.account)) return { ok: false, step: "not_signed_in" };
+  const opener = openerOf(crypto, passkey.secret);
+  try {
+    return opener.entry({
+      account: session.account,
+      hubRootKey: options.hubRootKey,
+      rootKey: rootPublic,
+      credentialId: passkey.id,
+      name,
+      madeAt: (options.clock ?? systemClock)(),
+    });
+  } finally {
+    opener.dispose();
+  }
+}
+
+/** Signs the list after `before`. It disposes `entry`. */
 function signList(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
   own: Own,
-  { rootKey, before: list, add, remove }: Omit<OpenersChange, "openedBy">,
+  { rootKey, before: list, remove }: Omit<OpenersChange, "openedBy" | "add">,
+  entry: OpenerEntry | null,
 ): SignedOpeners {
-  // Another tab can put another account here while the sheet is open.
-  if (add !== null && !sameBytes(add.passkey.account, own.session.account)) {
-    return { ok: false, step: "not_signed_in" };
-  }
   const before = verifiedOpeners(crypto, options, own, list);
-  if ("ok" in before) return before;
-  const signedAt = (options.clock ?? systemClock)();
-  const opener = add && openerOf(crypto, add.passkey.secret);
-  const entry =
-    add &&
-    opener &&
-    opener.entry({
-      account: own.session.account,
-      hubRootKey: options.hubRootKey,
-      rootKey: rootKey.verifyingKey,
-      credentialId: add.passkey.id,
-      name: add.name,
-      madeAt: signedAt,
-    });
+  if ("ok" in before) {
+    entry?.dispose();
+    return before;
+  }
   try {
+    const signedAt = (options.clock ?? systemClock)();
     const keep = before.openers.map(({ id }) => id).filter((id) => !remove.includes(toHex(id)));
     const { envelope, shares } = rootKey.signOpeners({ before, keep, add: entry, signedAt });
     const signed = {
@@ -349,9 +478,53 @@ function signList(
     return { ok: true, list: signed, openers };
   } finally {
     entry?.dispose();
-    opener?.dispose();
     before.dispose();
   }
+}
+
+/**
+ * Asks the other devices of the account to put a passkey of this one on the
+ * list, for a person who has nothing here that opens the account. The hub
+ * keeps the last request of each device for 7 days. After a lost answer ask
+ * again with the same passkey.
+ */
+export async function requestPasskey(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions & PasskeyToAdd,
+): Promise<{ readonly ok: true } | NotSignedIn | NotRead> {
+  try {
+    return await signedIn(crypto, options, async (own) => {
+      const entry = entryOf(crypto, options, own, options);
+      if ("ok" in entry) return entry;
+      let request: Uint8Array;
+      try {
+        request = own.session.requestOpener(entry, (options.clock ?? systemClock)());
+      } finally {
+        entry.dispose();
+      }
+      const body = { request: toBase64Url(request) };
+      const sent = await signing(options, own.session).put("/identity/opener-request", { body });
+      return sent.ok ? { ok: true } : notRead(sent.error);
+    });
+  } finally {
+    options.passkey.secret.fill(0);
+  }
+}
+
+/**
+ * Ends the request of `device`: the person said no, or this device takes back
+ * its own. A device that is new ends no other's (`device_too_new`).
+ */
+export async function endPasskeyRequest(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions & { readonly device: string },
+): Promise<{ readonly ok: true } | NotSignedIn | NotRead> {
+  return signedIn(crypto, options, async (own) => {
+    const path = { device: options.device };
+    const hub = signing(options, own.session);
+    const ended = await hub.delete("/identity/opener-requests/{device}", { path });
+    return ended.ok ? { ok: true } : notRead(ended.error);
+  });
 }
 
 /**

@@ -9,6 +9,7 @@ import type { Passkeys } from "@whitespace/crypto/passkey";
 import type { ImageDecoder } from "../images/read";
 import type { DeviceSeen } from "../notifications/seen";
 import type { KnownPasskey } from "../passkeys/known";
+import type { PasskeyWish } from "../passkeys/wish";
 import type { Camera } from "../photos/camera";
 import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
 import type { PushPlatform } from "../push/push";
@@ -33,6 +34,8 @@ export type CryptoCore = Pick<
   | "signOpeners"
   | "signPasskey"
   | "sendOpeners"
+  | "requestPasskey"
+  | "endPasskeyRequest"
   | "provePasskey"
   | "resumeAccount"
   | "finalizeAccount"
@@ -165,6 +168,8 @@ export type SessionEnvironment =
       readonly dismissed: DeviceValue<readonly string[]>;
       /** The passkeys of the signed-in account that the person knows of on this device. */
       readonly knownPasskeys: DeviceValue<readonly KnownPasskey[]>;
+      /** Whether this device waits for a passkey of its own (`passkeys/wish.ts`). */
+      readonly passkeyWish: DeviceValue<PasskeyWish>;
       /** What the person chose about pushes on this device (`push/push.ts`). */
       readonly pushChoice: DeviceValue<string>;
       /** The id of the payment that the signed-in account has under way (`money/api.ts`). */

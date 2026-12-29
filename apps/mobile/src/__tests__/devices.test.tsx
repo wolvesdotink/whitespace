@@ -11,12 +11,13 @@ import { DevicesScreen } from "../devices/DevicesScreen";
 import { blockableFrom, type Device, noticesOf } from "../devices/devices";
 import { ReplaceWords } from "../devices/ReplaceWords";
 import { useRead } from "../money/useRead";
+import { storedWish } from "../passkeys/wish";
 import { PushControl } from "../push/PushControl";
 import { NO_PUSH, type PushMessage } from "../push/push";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { type Page, PagedList } from "../state/pagedList";
-import { deferred, memoryApi, refused } from "../testing/memoryApi";
+import { deferred, memoryApi, OWN, refused, requestFrom } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
 import { renderScreens } from "../testing/screens";
 
@@ -197,8 +198,12 @@ it("someone else's device is blocked with the words, and the app says so until n
 });
 
 it("a device is blocked with a passkey, or with the words by who asks for them", async () => {
-  const memory = memoryApi({ devices: [own, device("a", AT + 1)], passkeys: [passkey] });
+  const other = device("a", AT + 1);
+  const passkeyRequests = [requestFrom(other, new Uint8Array([9]))];
+  const memory = memoryApi({ devices: [own, other], passkeys: [passkey], passkeyRequests });
   const { api } = memory;
+  const { passkeys } = storesFor(api);
+  await passkeys.load();
   const use = jest.spyOn(api.passkeys, "use");
   await renderScreens(api, { index: () => <DevicesScreen api={api} /> });
   await fireEvent.press(await screen.findByRole("button", { name: en["devices.block"] }));
@@ -218,6 +223,8 @@ it("a device is blocked with a passkey, or with the words by who asks for them",
   expect(await screen.findByText(/^Blocked, and signed out for good from/)).toBeOnTheScreen();
   expect(use).toHaveBeenLastCalledWith([passkey]);
   expect(memory.requests).toContain("block a with a passkey");
+  // The notice of what it asked for goes by this list.
+  await waitFor(() => expect(passkeys.getSnapshot().meta?.requests).toEqual([]));
 });
 
 it.each([
@@ -523,7 +530,10 @@ it.each([
 
 describe("the notices of the passkeys", () => {
   // The hub says that this device sent it, which nobody signed.
-  const key = { ...passkey, id: "k", name: "Security key", takenBy: "own" };
+  const key = {
+    ...{ ...passkey, id: "k", credentialId: new Uint8Array([8]) },
+    ...{ name: "Security key", takenBy: "own" },
+  };
   const alerts = () => screen.queryAllByTestId("account-notice");
 
   /** `unread`: what every read of the replacements gives in place of them. */
@@ -572,6 +582,53 @@ describe("the notices of the passkeys", () => {
       { id: "p", name: "iPhone" },
       { id: "k", name: "Security key" },
     ]);
+  });
+
+  it("tell that a device wants one, which the page of the passkeys asks", async () => {
+    const { memory } = await start();
+    memory.world.passkeyRequests = [
+      requestFrom(own, new Uint8Array([8])),
+      requestFrom(device("a", AT + 1), key.credentialId),
+    ];
+    await toFront();
+    // What this device asks itself is no question for it.
+    expect(await screen.findAllByTestId("account-notice")).toHaveLength(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /^Your device of January 15, 2027 wants a passkey\. It can do everything with your account\.$/,
+    );
+    await fireEvent.press(screen.getByRole("button", { name: en["passkeys.later"] }));
+    expect(alerts()).toHaveLength(0);
+    await toFront();
+    expect(alerts()).toHaveLength(0);
+    // Another request of the same device is another question.
+    memory.world.passkeyRequests = [
+      { ...requestFrom(device("a", AT + 1), key.credentialId), id: "another" },
+    ];
+    await toFront();
+    await fireEvent.press(await screen.findByRole("link", { name: en["passkeys.answer"] }));
+    expect(screen).toHavePathname("/passkeys");
+    expect(alerts()).toHaveLength(0);
+  });
+
+  it("offer one to a device that another one let in, and tell it of the yes", async () => {
+    const storage = memoryStorage();
+    storedWish(storage).of(OWN).write("offer");
+    const { memory } = await start(storage);
+    expect(await screen.findByText(en["passkeys.offerNotice"])).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["passkeys.later"] }));
+    expect(alerts()).toHaveLength(0);
+
+    memory.api.passkeyWish().write([...key.credentialId]);
+    memory.world.passkeys = [passkey, { ...key, opened: false }];
+    await toFront();
+    // It is the person's own, so nothing asks whether it was somebody else.
+    expect(await screen.findByText(en["passkeys.readyNotice"])).toBeOnTheScreen();
+    expect(alerts()).toHaveLength(1);
+    memory.world.passkeys = [passkey, { ...key, opened: true }];
+    await toFront();
+    expect(alerts()).toHaveLength(0);
+    expect(memory.api.passkeyWish().read()).toBeNull();
+    expect(memory.api.knownPasskeys().read()).toHaveLength(2);
   });
 
   it("stay until the app knows whom to remind of, if somebody else added it", async () => {

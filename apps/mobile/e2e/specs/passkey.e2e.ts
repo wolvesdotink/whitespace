@@ -11,6 +11,8 @@ import { expect, namedUrl, test } from "../fixtures";
 import { appDir } from "../harness/paths";
 import {
   appReady,
+  chooseProfile,
+  confirmRecovery,
   createAccount,
   expectProfileHeader,
   expectTabs,
@@ -19,6 +21,7 @@ import {
   openAccount,
   openApp,
   openProfile,
+  openWords,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
@@ -295,4 +298,76 @@ test("a passkey made at the sign-up opens the account at the next start, gives i
   await openAccount(page);
   await expect(page.getByText(text("account.phraseKept"))).toBeVisible();
   await shoot(page, "account opened by the passkey");
+});
+
+test("a browser without a passkey asks another one for its own, which then opens the account", async ({
+  page,
+  stack,
+  newContext,
+  shoot,
+}) => {
+  const check = async (on: Page, name: string) => {
+    await expectNoHorizontalOverflow(on, name);
+    await shoot(on, name);
+    await walkScreen(on, name);
+    await expectAccessible(on, name);
+  };
+  const press = (on: Page, id: Parameters<typeof text>[0]) =>
+    on.getByRole("button", { name: text(id), exact: true }).click();
+  // On an address in numbers, where a browser has no passkeys and takes the words.
+  await openApp(page);
+  await createAccount(page);
+  await chooseProfile(page, newProfile());
+  const phrase = await confirmRecovery(page);
+
+  const url = namedUrl(stack);
+  const other = await (await newContext()).newPage();
+  await openApp(other, url);
+  await openWords(other);
+  await other.getByTestId("phrase").fill(phrase);
+  await press(other, "signIn.submit");
+  await expectTabs(other);
+  const passkeys = new URL("/passkeys", url).href;
+  await openApp(other, passkeys);
+  await authenticator(other);
+  await press(other, "passkey.save.press");
+  await press(other, "passkeys.ask");
+  await expect(other.getByText(text("passkeys.askedTitle"))).toBeVisible();
+  // In a tab of its own, since axe ends the authenticator of the page that it looks at.
+  const looked = await other.context().newPage();
+  await openApp(looked, passkeys);
+  await expect(looked.getByText(text("passkeys.askedTitle"))).toBeVisible();
+  await check(looked, "waiting for a passkey");
+
+  await page.reload();
+  await appReady(page);
+  await check(page, "notice of a wish for a passkey");
+  await page.getByRole("link", { name: text("passkeys.answer") }).click();
+  await expect(page.getByTestId("passkey-request")).toBeVisible();
+  await check(page, "question for a passkey");
+  await page.getByTestId("phrase").fill(phrase);
+  await press(page, "passkeys.agree");
+  await expect(page.getByTestId("passkey")).toHaveCount(1);
+  await expect(page.getByTestId("passkey-request")).toHaveCount(0);
+
+  await openApp(looked, passkeys);
+  await expect(looked.getByText(text("passkeys.readyTitle"))).toBeVisible();
+  await check(looked, "passkey to use once");
+  // "Not now" leaves with the panel, and the focus stays on the page. The two tabs share the wish.
+  const wish = () => looked.evaluate(() => localStorage.getItem("whitespace.passkeyWish"));
+  const kept = await wish();
+  await press(looked, "passkeys.later");
+  await expect(looked.getByTestId("use-passkey-once")).toHaveCount(0);
+  await expect(looked.locator(":focus")).toHaveCount(1);
+  expect(await wish()).toBeNull();
+  await looked.evaluate((value) => {
+    localStorage.setItem("whitespace.passkeyWish", String(value));
+  }, kept);
+  await looked.close();
+  await expect(other.getByTestId("passkey")).toHaveCount(0);
+  await press(other, "passkeys.lookAgain");
+  await expect(other.getByText(text("replace.passkeyUnused"))).toBeVisible();
+  await press(other, "passkeys.useNew");
+  await expect(other.getByRole("button", { name: text("passkeys.add") })).toBeEnabled();
+  await expect(other.getByText(text("replace.passkeyUnused"))).toHaveCount(0);
 });

@@ -62,7 +62,8 @@ import { storedSeen } from "../notifications/seen";
 import type { SharedDraftsApi } from "../organisations/drafts";
 import { edits } from "../organisations/voiceMenu";
 import { storedKnown } from "../passkeys/known";
-import type { NewPasskey, Passkey, PasskeyList } from "../passkeys/passkeys";
+import type { NewPasskey, Passkey, PasskeyList, PasskeyRequest } from "../passkeys/passkeys";
+import { storedWish } from "../passkeys/wish";
 import type { PostRecording } from "../player/read";
 import { type News, NO_PUSH, storedPushChoice } from "../push/push";
 import type { RecordingKit } from "../recordings/prepare";
@@ -186,6 +187,7 @@ type Method = Exclude<
   | "readPasskeys"
   | "usePasskey"
   | "makePasskey"
+  | "requestPasskey"
   | "signPasskeys"
   | "sendPasskeys",
   | "account"
@@ -348,6 +350,10 @@ export type World = {
   devices: Device[];
   /** Or `null` for a device that can use none. */
   passkeys: readonly Passkey[] | null;
+  /** What devices of the account ask (`requestFrom`). */
+  passkeyRequests: readonly PasskeyRequest[];
+  /** Whether this device still holds the key to the account. */
+  holdsRootKey: boolean;
   /** The versions of the terms, if the own account accepted none of them. */
   changedTerms: string[];
   /** What the replacements of the words say of this device. */
@@ -514,6 +520,18 @@ export function imagePost(
   };
 }
 
+/** What `device` asks: that the passkey `credentialId` opens the account. */
+export const requestFrom = (
+  { id, own, signedInAt }: Pick<Device, "id" | "own" | "signedInAt">,
+  credentialId: Uint8Array,
+): PasskeyRequest => ({
+  ...{ id: `passkey of ${id}`, device: id, own, signedInAt, name: "Laptop" },
+  sent: {
+    ...{ device: id, recordedAt: unixSecondsFromMillis(signedInAt * 1000), request: "" },
+    opener: { id: new Uint8Array(), credentialId, name: "Laptop", madeOn: 0 },
+  },
+});
+
 /**
  * The API over a world. `pageSize` is how many items each page holds, so a
  * test can walk pages with few items.
@@ -545,6 +563,7 @@ export function memoryApi(
   const nodes = storedNodes(options.storage ?? memoryStorage());
   const dismissed = storedDismissed(options.storage ?? memoryStorage());
   const knownPasskeys = storedKnown(options.storage ?? memoryStorage());
+  const passkeyWish = storedWish(options.storage ?? memoryStorage());
   const pushChoice = storedPushChoice(options.storage ?? memoryStorage());
   const payment = storedPayment(options.storage ?? memoryStorage());
   const state: World = {
@@ -577,6 +596,8 @@ export function memoryApi(
     notifications: world.notifications ?? [],
     devices: world.devices ?? [],
     passkeys: world.passkeys ?? null,
+    passkeyRequests: world.passkeyRequests ?? [],
+    holdsRootKey: world.holdsRootKey ?? false,
     changedTerms: world.changedTerms ?? [],
     replacements: world.replacements ?? { kept: [], endedAt: null },
     organisations: world.organisations ?? new Map(),
@@ -1976,7 +1997,10 @@ export function memoryApi(
       read: async () =>
         queued<PasskeyList>("readPasskeys") ?? {
           ok: true,
-          value: { passkeys: state.passkeys ?? [], list: null, holdsRootKey: false },
+          value: {
+            ...{ passkeys: state.passkeys ?? [], requests: state.passkeyRequests },
+            ...{ list: null, holdsRootKey: state.holdsRootKey },
+          },
         },
       use: async (among) => {
         // As the system's: an empty list names none, so no sheet opens.
@@ -1998,9 +2022,10 @@ export function memoryApi(
       },
       // The list names what it changes, and `send` does that.
       sign: async (from, { add, remove }) => {
-        const by = typeof from === "string" ? from : "a passkey";
+        const by = from === null ? "the key here" : typeof from === "string" ? from : "a passkey";
         requests.push(`sign with ${by}`);
-        const openers = add === undefined ? `remove ${remove}` : "add";
+        const openers =
+          add === undefined ? `remove ${remove}` : "sent" in add ? `add for ${add.device}` : "add";
         return queued<NewOpeners>("signPasskeys") ?? { ok: true, value: { openers, shares: [] } };
       },
       send: async ({ openers }) => {
@@ -2008,13 +2033,31 @@ export function memoryApi(
         const answer = queued<null>("sendPasskeys");
         if (answer !== undefined) return answer;
         const all = state.passkeys ?? [];
+        const asks = state.passkeyRequests;
+        const asked = asks.find(({ device }) => openers === `add for ${device}`);
+        state.passkeyRequests = asks.filter((one) => one !== asked);
         const added: Passkey = {
-          ...{ id: "new", credentialId: new Uint8Array([9]), name: "new" },
+          ...{ id: asked?.id ?? "new", name: asked?.name ?? "new" },
+          credentialId: asked?.sent.opener.credentialId ?? new Uint8Array([9]),
           ...{ madeAt: state.time, opened: false },
           ...{ takenAt: state.time, takenBy: state.devices.find(({ own }) => own)?.id ?? null },
         };
         state.passkeys =
-          openers === "add" ? [...all, added] : all.filter(({ id }) => openers !== `remove ${id}`);
+          openers === "add" || asked !== undefined
+            ? [...all, added]
+            : all.filter(({ id }) => openers !== `remove ${id}`);
+        return { ok: true, value: null };
+      },
+      request: async ({ id }) => {
+        requests.push("ask for a passkey");
+        const answer = queued<null>("requestPasskey");
+        if (answer !== undefined) return answer;
+        state.passkeyRequests = [requestFrom({ id: "own", own: true, signedInAt: state.time }, id)];
+        return { ok: true, value: null };
+      },
+      endRequest: async (device) => {
+        requests.push(`end what ${device} asks`);
+        state.passkeyRequests = state.passkeyRequests.filter((one) => one.device !== device);
         return { ok: true, value: null };
       },
     },
@@ -2025,6 +2068,7 @@ export function memoryApi(
       const until = state.time + 86_400;
       const blocked = (d: Device) => (d.id === id ? { ...d, pausedUntil: until } : d);
       state.devices = state.devices.map(blocked);
+      state.passkeyRequests = state.passkeyRequests.filter((one) => one.device !== id);
       return { ok: true, value: until };
     },
     approveDevice: async () => null,
@@ -2042,6 +2086,7 @@ export function memoryApi(
     },
     dismissedStorage: () => dismissed.of(OWN),
     knownPasskeys: () => knownPasskeys.of(OWN),
+    passkeyWish: () => passkeyWish.of(OWN),
     // A hub that sends no push. The push tests bring their own.
     readPush: async () => ({ ok: true, value: { kinds: [], news, messages: messagePushes } }),
     registerPush: async () => ({ ok: true, value: false }),

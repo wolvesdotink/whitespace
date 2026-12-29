@@ -103,7 +103,8 @@ import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import { type SharedDraftsApi, type SharedFiles, sharedDraftsApi } from "../organisations/drafts";
 import type { Payer } from "../page/advertising";
 import type { KnownPasskey } from "../passkeys/known";
-import { type PasskeyApi, passkeyOf } from "../passkeys/passkeys";
+import { type MadePasskey, type PasskeyApi, passkeyOf, requestOf } from "../passkeys/passkeys";
+import type { PasskeyWish } from "../passkeys/wish";
 import type { Camera } from "../photos/camera";
 import { PUBLISH_TYPE } from "../photos/plan";
 import {
@@ -1287,6 +1288,8 @@ export interface AccountApi extends BlocksApi {
   dismissedStorage(): AccountValue<readonly string[]>;
   /** The passkeys that the person knows of on this device (`passkeys/known.ts`). */
   knownPasskeys(): AccountValue<readonly KnownPasskey[]>;
+  /** Whether this device waits for a passkey of its own (`passkeys/wish.ts`). */
+  passkeyWish(): AccountValue<PasskeyWish>;
   /** What the hub can wake, and whether it wakes this device. */
   readPush(): Promise<Outcome<components["schemas"]["PushSettings"]>>;
   /** Registers a browser's `endpoint` for this device. `false`: the hub takes none of that service. */
@@ -1642,6 +1645,7 @@ export class SessionController {
     this.#ready?.nodes.clear(account);
     this.#ready?.dismissed.clear(account);
     this.#ready?.knownPasskeys.clear(account);
+    this.#ready?.passkeyWish.clear(account);
     this.#ready?.pushChoice.clear(account);
     this.#ready?.kept?.clear(account);
     this.#ready?.removeRecordings?.().catch(() => {});
@@ -1981,6 +1985,8 @@ export class SessionController {
           problem = problemOfApproval(result, "new");
           return this.#set({ ...rest, busy: false });
         }
+        // It got in without a passkey, so it may have none at hand.
+        if (this.hasPasskeys()) env.passkeyWish.of(result.record.account).write("offer");
         // As in `create`: this call holds the record slot now.
         await forgetViewerState(env);
         await this.#afterCreation(env, crypto, result);
@@ -3030,6 +3036,22 @@ export class SessionController {
         return { ok: false, problem: problemOfThrown(error) };
       } finally {
         rootKey?.dispose();
+      }
+    };
+    /** A passkey that was made here, as the client core puts it on a list. */
+    const toAdd = (passkey: MadePasskey) => ({
+      passkey: { ...passkey, account: env.core.fromHex(account) },
+      name: deviceName(),
+    });
+    /** What the hub said to a change of the passkeys, or to a request for one. */
+    const answered = async (
+      run: () => ReturnType<typeof env.core.sendOpeners>,
+    ): Promise<Outcome<null>> => {
+      try {
+        const sent = await run();
+        return sent.ok ? { ok: true, value: null } : { ok: false, problem: problemOfOwnKey(sent) };
+      } catch (error: unknown) {
+        return { ok: false, problem: problemOfThrown(error) };
       }
     };
     /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
@@ -4756,8 +4778,11 @@ export class SessionController {
             const read = await env.core.readOpeners(crypto, this.#options(env));
             if (!read.ok) return { ok: false, problem: problemOfOwnKey(read) };
             const passkeys = read.openers.map(passkeyOf(env.core.toHex));
+            const session = this.#session;
+            const own = session === undefined ? "" : env.core.toHex(session.deviceKeyId);
+            const requests = read.requests.map(requestOf(env.core.toHex, own));
             const { list, holdsRootKey } = read;
-            return { ok: true, value: { passkeys, list, holdsRootKey } };
+            return { ok: true, value: { passkeys, requests, list, holdsRootKey } };
           } catch (error: unknown) {
             return { ok: false, problem: problemOfThrown(error) };
           }
@@ -4778,13 +4803,12 @@ export class SessionController {
             : { ok: false, problem: problemOfPasskey(made) };
         },
         sign: async (from, { before, add, remove }) => {
-          const signed = await spending(add, () =>
+          const signed = await spending(add && "secret" in add ? add : null, () =>
             withRootKey(from, async (rootKey, openedBy) => {
               if (rootKey === null) throw new Error("no root key");
-              const passkey = add && { ...add, account: env.core.fromHex(account) };
               return env.core.signOpeners(crypto, {
                 ...{ ...this.#options(env), rootKey, openedBy, before },
-                add: passkey === undefined ? null : { passkey, name: deviceName() },
+                add: add === undefined ? null : "sent" in add ? add.sent : toAdd(add),
                 remove: remove === undefined ? [] : [remove],
               });
             }),
@@ -4795,19 +4819,20 @@ export class SessionController {
             ? { ok: true, value: value.list }
             : { ok: false, problem: problemOfOwnKey(value) };
         },
-        send: async (list) => {
-          try {
-            const sent = await env.core.sendOpeners(crypto, { ...this.#options(env), list });
-            return sent.ok
-              ? { ok: true, value: null }
-              : { ok: false, problem: problemOfOwnKey(sent) };
-          } catch (error: unknown) {
-            return { ok: false, problem: problemOfThrown(error) };
-          }
-        },
+        send: (list) =>
+          answered(() => env.core.sendOpeners(crypto, { ...this.#options(env), list })),
+        request: (made) =>
+          spending(made, () =>
+            answered(() =>
+              env.core.requestPasskey(crypto, { ...this.#options(env), ...toAdd(made) }),
+            ),
+          ),
+        endRequest: (device) =>
+          answered(() => env.core.endPasskeyRequest(crypto, { ...this.#options(env), device })),
       },
       dismissedStorage: () => whileLive(env.dismissed.of(account)),
       knownPasskeys: () => whileLive(env.knownPasskeys.of(account)),
+      passkeyWish: () => whileLive(env.passkeyWish.of(account)),
       readPush: async () => {
         const answer = await hub.get("/notifications/push");
         return answer.ok

@@ -1,7 +1,7 @@
 // The passkeys that open the account, as the hub lists them and this device
 // verified them (identity protocol section 21).
 
-import type { KeyFrom, NewOpeners, OwnOpener } from "@whitespace/crypto";
+import type { KeyFrom, NewOpeners, OpenerRequest, OwnOpener } from "@whitespace/crypto";
 import type { OpenedPasskey, PasskeyQuestion } from "@whitespace/crypto/passkey";
 import type { IntlShape } from "react-intl";
 import { isolate } from "../i18n/isolate";
@@ -41,9 +41,35 @@ export const passkeyOf =
     takenAt: takenOn === null ? null : takenOn * DAY,
   });
 
+/** A device of the account wants a passkey of its own on the list. This device verified that it asks. */
+export type PasskeyRequest = {
+  /** The id that its passkey gets on the list. */
+  readonly id: string;
+  /** The key id of the device. */
+  readonly device: string;
+  /** Whether this device asks. */
+  readonly own: boolean;
+  /** When the device signed in, in seconds since the Unix epoch. */
+  readonly signedInAt: number;
+  /** The name that whoever asks gave it. */
+  readonly name: string;
+  readonly sent: OpenerRequest;
+};
+
+export const requestOf =
+  (toHex: (bytes: Uint8Array) => string, own: string) =>
+  (sent: OpenerRequest): PasskeyRequest => ({
+    ...{ id: toHex(sent.opener.id), device: sent.device, own: sent.device === own },
+    ...{ signedInAt: sent.recordedAt, name: sent.opener.name, sent },
+  });
+
+/** The id that puts off the notice of `request` on this device (`AccountApi.dismissedStorage`). */
+export const wantsId = ({ device, id }: PasskeyRequest) => `wants:${device}:${id}`;
+
 /** What the hub lists, and the signed list itself, which the next one follows. */
 export type PasskeyList = {
   readonly passkeys: readonly Passkey[];
+  readonly requests: readonly PasskeyRequest[];
   readonly list: string | null;
   /** Whether this device still holds the key to the account, from before it had a passkey. */
   readonly holdsRootKey: boolean;
@@ -52,10 +78,14 @@ export type PasskeyList = {
 /** A passkey that no list has yet. `secret`: `null` until it was used, where its provider gives it only then. */
 export type NewPasskey = { readonly id: Uint8Array; readonly secret: Uint8Array | null };
 
+/** A new passkey with its secret. Whoever takes it wipes the secret. */
+export type MadePasskey = { readonly id: Uint8Array; readonly secret: Uint8Array };
+
 /** What a new list changes: `before` is the one that the person saw. */
 export type PasskeyChange = {
   readonly before: string | null;
-  readonly add?: { readonly id: Uint8Array; readonly secret: Uint8Array };
+  /** One of this device, or the one that a device asks for. */
+  readonly add?: MadePasskey | PasskeyRequest;
   /** The id of the one that goes. */
   readonly remove?: string;
 };
@@ -77,10 +107,17 @@ export type PasskeyApi = {
    * `known`. It opens the sheet as `use` does, and opens nothing before a list has it.
    */
   make(handle: string, known: readonly Passkey[]): Promise<Outcome<NewPasskey>>;
-  /** Signs the next list. `from` opens the key to the account, and stays on the list. */
-  sign(from: KeyFrom, change: PasskeyChange): Promise<Outcome<NewOpeners>>;
+  /**
+   * Signs the next list. `from` opens the key to the account, and stays on the
+   * list. It is `null` for the key that this device still holds.
+   */
+  sign(from: KeyFrom | null, change: PasskeyChange): Promise<Outcome<NewOpeners>>;
   /** Sends a signed list. After a lost answer send the same one again. */
   send(list: NewOpeners): Promise<Outcome<null>>;
+  /** Asks the other devices to put this one on the list. After a lost answer ask again. */
+  request(passkey: MadePasskey): Promise<Outcome<null>>;
+  /** Ends what `device` asks: a no, or this device takes back its own. */
+  endRequest(device: string): Promise<Outcome<null>>;
 };
 
 /** The passkeys of the account, with the signed list. The hub answers all of them at once. */

@@ -8,7 +8,8 @@ import { legalHref } from "../legal/routes";
 import { VOICES_OFFERED } from "../members/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { changesSince, type KnownPasskey, knownOf, without } from "../passkeys/known";
-import { namedOr, PASSKEYS_PATH } from "../passkeys/passkeys";
+import { namedOr, PASSKEYS_PATH, wantsId } from "../passkeys/passkeys";
+import { useWish } from "../passkeys/wish";
 import { PushControl, usePushTexts } from "../push/PushControl";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -73,7 +74,17 @@ export function AccountNotices({
   const since = isRead ? changesSince(known, listed.items) : NOTHING;
   // The person chose what stays with a new key, so nothing about it is news.
   const chosen = said?.kind === "replaced";
-  const news = said === null && pathname !== PASSKEYS_PATH ? since : NOTHING;
+  const tells = said === null && pathname !== PASSKEYS_PATH;
+  // What this device asked for itself is told by a notice of its own.
+  const wish = useWish(api, listed.items);
+  const { listed: wished } = wish;
+  const came = since.came.filter(({ id }) => id !== wished?.id);
+  const news = tells ? { ...since, came } : NOTHING;
+  const isOffered = tells && isRead && wish.isOffered && api.passkeys.offered;
+  const isReady = tells && wished !== null && !wished.opened;
+  const wanting = (tells ? (listed.meta?.requests ?? []) : []).filter(
+    (one) => !one.own && !dismissed.includes(wantsId(one)),
+  );
   const hasNews = hasChanged(news);
   const know = (now: readonly KnownPasskey[]) => {
     knownPasskeys.write(now);
@@ -85,6 +96,11 @@ export function AccountNotices({
   useEffect(() => {
     if (learns) know(knownOf(listed.items));
   }, [learns, listed.items]);
+  const isDone = wished?.opened === true;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each passkey.
+  useEffect(() => {
+    if (isDone) wish.settle(wished);
+  }, [isDone]);
   const pausedUntil = own?.pausedUntil ?? null;
   const newUntil = own?.newUntil;
   const replaces = newUntil === null;
@@ -147,6 +163,7 @@ export function AccountNotices({
     // Until the devices are read, nobody knows what this one can do about it.
     newUntil !== undefined &&
     pathname !== DEVICES_PATH;
+  const isAboutOwn = isOffered || isReady;
   const stopped = ended || pausedUntil !== null;
   const shown =
     !stopped &&
@@ -154,6 +171,8 @@ export function AccountNotices({
     (said !== null ||
       notices.length > 0 ||
       hasNews ||
+      isAboutOwn ||
+      wanting.length > 0 ||
       terms.length > 0 ||
       reminder ||
       cutOff ||
@@ -229,11 +248,26 @@ export function AccountNotices({
                 />
               ),
           )}
+          {wanting.map((request) => (
+            <WantsNotice
+              key={wantsId(request)}
+              signedInAt={request.signedInAt}
+              dismiss={() => dismiss([wantsId(request)])}
+            />
+          ))}
+          {isAboutOwn && (
+            <OwnPasskeyNotice
+              how={isReady ? "ready" : "offer"}
+              dismiss={isReady ? null : wish.end}
+            />
+          )}
           {terms.length > 0 && <TermsNotice dismiss={() => dismiss(terms)} />}
           <CutOffNotices kept={kept} />
           {said === null &&
             notices.length === 0 &&
             !hasNews &&
+            !isAboutOwn &&
+            wanting.length === 0 &&
             terms.length === 0 &&
             !reminder &&
             !cutOff && (
@@ -281,6 +315,49 @@ function PasskeyNotice({
         label={intl.formatMessage({ id: "devices.someoneElse" })}
         onPress={wasSomeoneElse}
       />
+    </NoticePanel>
+  );
+}
+
+/** Another device wants a passkey of its own. The page of the passkeys asks. */
+function WantsNotice({ signedInAt, dismiss }: { signedInAt: number; dismiss: () => void }) {
+  const intl = useIntl();
+  const linkTo = useLinkTo();
+  return (
+    <NoticePanel
+      sentence={intl.formatMessage({ id: "passkeys.wants" }, { date: dateOf(signedInAt) })}
+    >
+      <PillButton
+        label={intl.formatMessage({ id: "passkeys.answer" })}
+        {...linkTo(PASSKEYS_PATH)}
+      />
+      <PillButton label={intl.formatMessage({ id: "passkeys.later" })} onPress={dismiss} />
+    </NoticePanel>
+  );
+}
+
+/** For a device that another one let in: that it can have a passkey, or that the others agreed to it. */
+function OwnPasskeyNotice({
+  how,
+  dismiss,
+}: {
+  how: "offer" | "ready";
+  /** `null` where the page has the way to put it off. */
+  dismiss: (() => void) | null;
+}) {
+  const intl = useIntl();
+  const linkTo = useLinkTo();
+  return (
+    <NoticePanel sentence={intl.formatMessage({ id: `passkeys.${how}Notice` })}>
+      <PillButton
+        label={intl.formatMessage({
+          id: how === "offer" ? "passkey.save.press" : "passkeys.title",
+        })}
+        {...linkTo(PASSKEYS_PATH)}
+      />
+      {dismiss !== null && (
+        <PillButton label={intl.formatMessage({ id: "passkeys.later" })} onPress={dismiss} />
+      )}
     </NoticePanel>
   );
 }

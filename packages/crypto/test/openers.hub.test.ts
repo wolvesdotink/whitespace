@@ -7,6 +7,7 @@ import {
   blockDevice,
   createAccount,
   deleteViewerState,
+  endPasskeyRequest,
   finalizeAccount,
   loadCrypto,
   loadRootKey,
@@ -19,6 +20,7 @@ import {
   readAccountRecord,
   readOpeners,
   replaceRootKey,
+  requestPasskey,
   type SecretStore,
   StoreOccupiedError,
   sendOpeners,
@@ -26,6 +28,7 @@ import {
   signInWithPhrase,
   signOpeners,
   signPasskey,
+  systemClock,
   toHex,
   type WhitespaceCrypto,
 } from "../src/index.ts";
@@ -120,7 +123,7 @@ test("a passkey takes the place of the root key on the device and signs another 
   const made = await newAccount();
   const { store, account, passkeys } = made;
   expect(await readOpeners(crypto, settings(store))).toEqual({
-    ...{ ok: true, openers: [], list: null },
+    ...{ ok: true, openers: [], list: null, requests: [] },
     ...{ holdsRootKey: true, earlierBackups: null },
   });
 
@@ -492,6 +495,137 @@ test("a passkey adds another one and takes it off again, on a device without the
   const gone = { ...settings(laptop), passkey: await used(other) };
   expect(await openRootKeyFrom(crypto, settings(laptop), gone.passkey)).toEqual({
     ...{ ok: false, step: "closed" },
+  });
+});
+
+describe("a device without a passkey at hand", () => {
+  /** An account, and a second device of it that asks for a passkey of its own. */
+  async function asking() {
+    const first = await withPasskey();
+    const laptop = new MemorySecretStore();
+    const options = { ...settings(laptop), passkey: await used(first.passkeys) };
+    const signedIn = await signInWithPasskey(crypto, options);
+    if (!signedIn.ok) throw new Error(signedIn.step);
+    await finalizeAccount(crypto, laptop, hub.rootKey, signedIn.record);
+    const own = memoryPasskeys();
+    const { account } = first;
+    const made = await own.create({ account, name: "alice", existing: [] });
+    if (!made.ok || made.secret === null) throw new Error("no passkey");
+    const passkey = { id: made.id, account, secret: made.secret };
+    expect(await requestPasskey(crypto, { ...settings(laptop), passkey, name: "two" })).toEqual(
+      done,
+    );
+    expect(made.secret).toEqual(new Uint8Array(32));
+    return { ...first, laptop, own, signedIn, device: toHex(signedIn.session.deviceKeyId) };
+  }
+
+  const requests = async (store: SecretStore, fetch?: FetchFunction) => {
+    const read = await readOpeners(crypto, settings(store, fetch));
+    if (!read.ok) throw new Error(read.step);
+    return read.requests;
+  };
+
+  /** Agrees on the device of `store`, which still holds the root key. */
+  async function agree(store: SecretStore, fetch?: FetchFunction) {
+    const read = await readOpeners(crypto, settings(store));
+    const rootKey = await loadRootKey(crypto, store);
+    const add = read.ok ? read.requests[0] : undefined;
+    if (!read.ok || rootKey === null || add === undefined) throw new Error("nobody asks");
+    const change = { rootKey, openedBy: null, before: read.list, add, remove: [] };
+    const signed = await signOpeners(crypto, { ...settings(store, fetch), ...change });
+    rootKey.dispose();
+    return signed;
+  }
+
+  test("asks another one, and its passkey opens the account after the yes", async () => {
+    const { store, laptop, own, device } = await asking();
+    const asked = [{ device, opener: { name: "two" }, recordedAt: expect.any(Number) }];
+    expect(await requests(store)).toMatchObject(asked);
+    expect(await requests(laptop)).toMatchObject(asked);
+    const open = async () => openRootKeyFrom(crypto, settings(laptop), await used(own));
+    expect(await open()).toEqual({ ok: false, step: "closed" });
+
+    const signed = await agree(store);
+    if (!signed.ok) throw new Error(signed.step);
+    expect(await sendOpeners(crypto, { ...settings(store), list: signed.list })).toEqual(done);
+    expect(await requests(store)).toEqual([]);
+    expect(await open()).toMatchObject(done);
+    const read = await readOpeners(crypto, settings(laptop));
+    // The list stands in the order of random ids.
+    const listed = read.ok ? read.openers.map(({ name }) => name).sort() : [];
+    expect(listed).toEqual(["one", "two"]);
+    expect(read.ok && read.openers.find(({ name }) => name === "two")).toMatchObject({
+      opened: true,
+    });
+  });
+
+  test("gets a no, and while it is new it ends no request but its own", async () => {
+    const { store, laptop, account, passkeys, device } = await asking();
+    const end = (on: SecretStore, device: string) =>
+      endPasskeyRequest(crypto, { ...settings(on), device });
+    const ask = async (on: SecretStore) => {
+      const made = await passkeys.create({ account, name: "alice", existing: [] });
+      if (!made.ok || made.secret === null) throw new Error("no passkey");
+      const passkey = { id: made.id, account, secret: made.secret };
+      expect(await requestPasskey(crypto, { ...settings(on), passkey, name: "three" })).toEqual(
+        done,
+      );
+    };
+    expect(await end(store, device)).toEqual(done);
+    expect(await requests(laptop)).toEqual([]);
+
+    await ask(store);
+    const [asked] = await requests(laptop);
+    if (asked === undefined) throw new Error("nobody asks");
+    const refused = await end(laptop, asked.device);
+    const error = !refused.ok && refused.step === "read" ? refused.error : null;
+    expect(error instanceof ApiProblem && error.is("device_too_new")).toBe(true);
+    await ask(laptop);
+    expect(await requests(store)).toHaveLength(2);
+    expect(await end(laptop, device)).toEqual(done);
+    expect(await requests(store)).toEqual([asked]);
+  });
+
+  test("is not taken for another one, and its request ends when it signs out", async () => {
+    const { store, account, signedIn } = await asking();
+    const { deviceKeyId } = (await loadSession(crypto, store, hub.rootKey)) ?? {};
+    if (deviceKeyId === undefined) throw new Error("not signed in");
+    const underOther = answering("/identity/openers", (body) => ({
+      ...body,
+      requests: (body["requests"] as object[]).map((one) => ({
+        ...one,
+        device: toHex(deviceKeyId),
+      })),
+    }));
+    expect(await requests(store, underOther)).toEqual([]);
+
+    // The person reads the question while the other device signs out.
+    const leaves: FetchFunction = async (url, init) => {
+      if (url.includes("/key-standings/")) {
+        const { body } = signedIn.session.signOut(systemClock());
+        const path = { account: toHex(account) };
+        await signedIn.client.post("/identity/accounts/{account}/sign-outs", { path, body });
+      }
+      return fetch(url, init);
+    };
+    // What the hub said while it still acted, which holds for a day by its own words.
+    const before = new Map<string, string>();
+    const keeps: FetchFunction = async (url, init) => {
+      const answer = await fetch(url, init);
+      before.set(url, await answer.clone().text());
+      return answer;
+    };
+    expect(await requests(store, keeps)).toHaveLength(1);
+    const again: FetchFunction = async (url, init) => {
+      const kept = before.get(url);
+      return kept === undefined
+        ? fetch(url, init)
+        : new Response(kept, { headers: { "content-type": "application/json" } });
+    };
+    expect(await requests(store, again)).toHaveLength(1);
+    expect(await agree(store, leaves)).toMatchObject({ ok: false, step: "unverified" });
+    // This device saw the end, so the hub cannot take it back.
+    expect(await requests(store, again)).toEqual([]);
   });
 });
 

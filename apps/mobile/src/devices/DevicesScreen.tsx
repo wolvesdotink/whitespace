@@ -128,7 +128,10 @@ function Block({ device, api, asked }: { device: string; api: AccountApi; asked:
     if (answer.value !== null) {
       dismissed.write([...(dismissed.read() ?? []), blockedId(device, answer.value)]);
     }
-    void storesFor(api).devices.refresh();
+    const { devices, passkeys } = storesFor(api);
+    void devices.refresh();
+    // What the device asked for ended with it.
+    void passkeys.refresh();
   };
   if (!confirming) {
     return (
