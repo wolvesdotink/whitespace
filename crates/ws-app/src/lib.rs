@@ -50,10 +50,7 @@ pub fn this_program(name: &'static str, open_parts: Vec<&'static str>) -> Progra
 /// Fails only on a programming mistake in a module, such as a duplicate
 /// name or a malformed migration list, so callers treat an error as fatal.
 pub fn registry() -> Result<ModuleRegistry, ws_core::Error> {
-    registry_with(
-        ws_costs::Costs::new(),
-        ws_organisations::Organisations::new(),
-    )
+    registry_with_email(None)
 }
 
 /// [`registry`] with `email_key` for the email addresses of accounts, or none
@@ -65,28 +62,21 @@ pub fn registry() -> Result<ModuleRegistry, ws_core::Error> {
 pub fn registry_with_email(
     email_key: Option<ws_identity::EmailKey>,
 ) -> Result<ModuleRegistry, ws_core::Error> {
-    modules(
+    registry_with(
         ws_identity::Identity::new().with_email_key(email_key),
         ws_costs::Costs::new(),
         ws_organisations::Organisations::new(),
     )
 }
 
-/// [`registry`] with `costs` as the costs module, such as one on a test
-/// clock, and `organisations` as that of the organisations, such as one that
-/// contacts no website.
+/// [`registry`] with `identity` as the module of the accounts, `costs` as that
+/// of the costs, such as one on a test clock, and `organisations` as that of
+/// the organisations, such as one that contacts no website.
 ///
 /// # Errors
 ///
 /// As [`registry`].
 pub fn registry_with(
-    costs: ws_costs::Costs,
-    organisations: ws_organisations::Organisations,
-) -> Result<ModuleRegistry, ws_core::Error> {
-    modules(ws_identity::Identity::new(), costs, organisations)
-}
-
-fn modules(
     identity: ws_identity::Identity,
     costs: ws_costs::Costs,
     organisations: ws_organisations::Organisations,

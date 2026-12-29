@@ -28,6 +28,15 @@ export {
   signInWithPhrase,
 } from "./account.ts";
 export {
+  type AddressState,
+  type OwnAddress,
+  readAddress,
+  type SignAddressOptions,
+  type SignedAddress,
+  sendAddress,
+  signAddress,
+} from "./address.ts";
+export {
   type ApproveDeviceOptions,
   approveDevice,
   type NotApproved,

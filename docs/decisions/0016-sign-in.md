@@ -377,10 +377,10 @@ Two authors: **C** for core and hub, **S** for the screens and native code. Each
 | 6b | C, S | What a device did: a read of the account's own posts, comments and stories by the key that signed them, and the list on the page of a blocked device | 400 | 6 |
 | 10 | C | Consent and recovery in protocol and directory | 600 | 1 |
 | 7 | C | Hub: mail sender, queue, address with codes, limits and the consent | 750 | 4, 10 |
-| 8 | S | Address: sign-up, settings, notices, texts. The consent goes into the root key change of step 6, and the address counts for the last way in | 450 | 6, 7 |
+| 8 | S | Address, in three parts. First the core, where the consent goes into the root key change of step 6. Then the page in the settings with its texts. Then the question after the sign-up and the notice after a change of the root key. Until step 12 the app signs for notices only | 1,230 | 6, 7 |
 | 9 | S | **The words go,** with core, screens, texts and flows. Identity 6 anew. Not before a passkey has opened an account on a real iPhone and a real Android phone | 200, minus 3,000 | 3, 6, 6a, 8, 15b |
 | 11 | C | Hub: the 14 days. 11a: beginning, stopping, the notices. 11b: finishing. It takes the certificate of the new device in the same transaction as the recovery, or an account could stand without a device and never come back again | 650 | 7 |
-| 12 | S | First the page behind the link of the mails. Then the way back, the mark on the profile, the question in conversations and on the page of an organisation's members, where a member who came back gets no key before a yes. What an old device of the account says after a way back | 700 | 9, 11 |
+| 12 | S | First the page behind the link of the mails. Then the way back, the mark on the profile, the question in conversations and on the page of an organisation's members, where a member who came back gets no key before a yes. What an old device of the account says after a way back. The switch for the way back, on for a new address and off only once an opener has opened its copy. Whoever gave an address before is asked once. The last passkey may go in exchange for an address with the way back on | 850 | 9, 11 |
 | 13 | C | Approval: box at the hub, core, decoder for QR codes | 650 | 1 |
 | 14 | S | Approval: screens on both sides, the opener request and its question | 600 | 9, 13 |
 | 15 | S | Key file, as identity section 21.9 defines it: settings, sign-in and each question that blocks, deletes, adds or removes | 300 | 6 |
@@ -389,6 +389,8 @@ Two authors: **C** for core and hub, **S** for the screens and native code. Each
 | 17 | S | "Important changes need a second passkey", see below. May come after the opening | | 15 |
 
 Side by side: 1 with 2 and 3, 4 with 3, 10 and 7 with 5 to 6a, 11 with 8 and 9, 13 with 12. Nobody may sign up in public before step 12: until then, somebody without a passkey has an address that does not bring them back.
+
+**Why the switch and the exchange wait for step 12.** While the way back does not exist, a switch for it would promise something that is not there, and somebody who gave their last passkey away for an address would have no way in at all. For the exchange the device also has to take the root key back into its record, because the hub then has no opener that holds it. Rejected: to sign for the way back from step 8 on and to say so later. The statement would then allow something that the person never read about.
 
 **Step 17** answers the row with the screen code in section 6, for those who want it: a setting with which blocking a device, a new root key, another address and deleting the account need the touch of two openers, one of which is not on the phone. It needs a record of its own, since an owner who loses one of the two stands before the same wall as a thief.
 

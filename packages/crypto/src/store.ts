@@ -20,6 +20,9 @@ import type { Clock, ViewerState, WhitespaceCrypto } from "./core.ts";
  *   person follows or belongs to (`OrganisationKeys`).
  * - `openers` holds the newest list of the account's openers that the device
  *   has seen, after the account id. It holds no secret.
+ * - `recovery-consent` holds the newest statement of the account's root key
+ *   about its email address that the device has seen, after the account id. It
+ *   holds neither the address nor the salt of its hash.
  * - Names that begin with `story-archive` are the app's, for the stories the
  *   person keeps on the device. This package reads and writes none of them.
  */
@@ -29,6 +32,7 @@ export type StoreName =
   | "viewer-state-2"
   | "organisation-keys"
   | "openers"
+  | "recovery-consent"
   | `story-archive${string}`;
 
 /**
@@ -178,10 +182,12 @@ export async function saveViewerState(store: SecretStore, state: ViewerState): P
 
 /**
  * Removes what the device learned from hubs: the viewer state, also one that an
- * earlier version stored, and the newest list of openers.
+ * earlier version stored, and the newest list of openers and statement about
+ * the email address.
  */
 export async function deleteViewerState(store: SecretStore): Promise<void> {
   await store.delete("openers");
+  await store.delete("recovery-consent");
   await store.delete("viewer-state");
   await store.delete("viewer-state-2");
 }

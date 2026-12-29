@@ -40,7 +40,7 @@ import { directory, learn, type Own, signedIn, signing } from "./own.ts";
 import type { OpenedPasskey } from "./passkey.ts";
 
 /** The hub or the network did not answer what was asked. */
-type NotRead = { readonly ok: false; readonly step: "read"; readonly error: ApiError };
+export type NotRead = { readonly ok: false; readonly step: "read"; readonly error: ApiError };
 
 /**
  * What the hub sent does not hold: it lies, another hub answers, or the device
@@ -53,7 +53,7 @@ export type NotVerified = {
   readonly code: ErrorCode;
 };
 
-type NotSignedIn = { readonly ok: false; readonly step: "not_signed_in" };
+export type NotSignedIn = { readonly ok: false; readonly step: "not_signed_in" };
 
 /** This device has no root key any more, so there is nothing it could sign a list with. */
 type NoRootKey = { readonly ok: false; readonly step: "no_root_key" };
@@ -241,7 +241,7 @@ export async function listOpeners(
     if (!answer.ok) return notRead(answer.error);
     const { openers: list = null, notes, requests } = answer.data;
     const { earlier_backups: earlierBackups = null } = answer.data;
-    const verified = await keepNewest(crypto, options, own, list, newest);
+    const verified = await keepList(crypto, options, own, list, newest);
     // Another tab saw a list meanwhile, which this answer may be older than.
     if (verified === null) continue;
     if ("ok" in verified) return verified;
@@ -261,46 +261,50 @@ export async function listOpeners(
   }
 }
 
+/** What `stored` holds of the account of `own`, without the account id before it. */
+export function ownSeen({ session: { account } }: Own, stored: Uint8Array | null) {
+  return stored !== null && sameBytes(stored.subarray(0, account.length), account)
+    ? stored.slice(account.length)
+    : null;
+}
+
 /**
- * Verifies `list` against `newest`, which the store held, and stores it in
- * its place: the account id, then the envelope. `null` if the store holds
- * another one by now.
+ * Verifies `signed`, which the root key said of the account, against `newest`,
+ * which the store held under `name`, and stores it in its place: the account
+ * id, then the envelope. `null` if the store holds another one by now.
  *
  * A tab that read its account before a root key change goes on with the old
- * root key. Its list must not take the place of a newer one, or this device
- * would then take an older list of the new root key, with openers that the
- * person removed. A list of the new root key is only ever stored after the
- * account record has that key, and the caller read `newest` before this reads
- * the record. So either the record says that the key is gone, or a later list
- * lets the write below fail.
+ * root key. Its statement must not take the place of a newer one, or this
+ * device would then take an older one of the new root key, such as a list with
+ * openers that the person removed. One of the new root key is only ever stored
+ * after the account record has that key, and the caller read `newest` before
+ * this reads the record. So either the record says that the key is gone, or a
+ * later statement lets the write below fail.
  */
-async function keepNewest(
+export async function keepNewest<T extends { dispose(): void }>(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
   own: Own,
-  list: string | null,
+  name: "openers" | "recovery-consent",
+  signed: string | null,
   newest: Uint8Array | null,
-): Promise<OpenerList | NotVerified | null> {
+  verify: (seen: Uint8Array | null) => T | NotVerified,
+): Promise<T | NotVerified | null> {
   const { account } = own.session;
   const current = await loadRootPublicKey(crypto, options.store);
   if (current === null || !sameBytes(current, own.rootPublic)) {
     return notVerified("root_key_changed");
   }
-  const seen =
-    newest !== null && sameBytes(newest.subarray(0, account.length), account)
-      ? newest.slice(account.length)
-      : null;
-  // A root key change brings a list too, so an account that had one has one.
-  if (list === null && seen !== null) return notVerified("broken_chain");
-  const verified = verifiedOpeners(crypto, options, own, list, seen);
-  if (list === null || "ok" in verified) return verified;
-  const envelope = fromBase64(list);
+  const seen = ownSeen(own, newest);
+  const verified = verify(seen);
+  if (signed === null || "ok" in verified) return verified;
+  const envelope = fromBase64(signed);
   if (seen !== null && sameBytes(seen, envelope)) return verified;
   const next = new Uint8Array(account.length + envelope.length);
   next.set(account);
   next.set(envelope, account.length);
   try {
-    if (await options.store.replace("openers", newest, next)) return verified;
+    if (await options.store.replace(name, newest, next)) return verified;
   } catch (error: unknown) {
     verified.dispose();
     throw error;
@@ -308,6 +312,21 @@ async function keepNewest(
   verified.dispose();
   return null;
 }
+
+/** `keepNewest` for a list of openers. */
+const keepList = (
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  own: Own,
+  list: string | null,
+  newest: Uint8Array | null,
+) =>
+  keepNewest(crypto, options, own, "openers", list, newest, (seen) =>
+    // A root key change brings a list too, so an account that had one has one.
+    list === null && seen !== null
+      ? notVerified("broken_chain")
+      : verifiedOpeners(crypto, options, own, list, seen),
+  );
 
 /** A signed list, as the hub takes it. It holds no secret. */
 export interface NewOpeners {
@@ -544,7 +563,7 @@ export async function sendOpeners(
     let kept: OpenerList | NotVerified | null = null;
     while (kept === null) {
       const newest = await options.store.get("openers");
-      kept = await keepNewest(crypto, options, own, openers, newest);
+      kept = await keepList(crypto, options, own, openers, newest);
     }
     // If it is not verified, another tab has seen a newer one, or changed the root key.
     if (!("ok" in kept)) kept.dispose();
@@ -643,11 +662,15 @@ export async function provePasskey(
   }
 }
 
-const notRead = (error: ApiError): NotRead => ({ ok: false, step: "read", error });
-const notVerified = (code: ErrorCode): NotVerified => ({ ok: false, step: "unverified", code });
+export const notRead = (error: ApiError): NotRead => ({ ok: false, step: "read", error });
+export const notVerified = (code: ErrorCode): NotVerified => ({
+  ok: false,
+  step: "unverified",
+  code,
+});
 
 /** The code of a check that failed. Bytes that do not decode throw no `CryptoError`. */
-const failed = (error: unknown): NotVerified =>
+export const failed = (error: unknown): NotVerified =>
   notVerified(error instanceof CryptoError ? error.code : "malformed");
 
 export function openerOf(crypto: WhitespaceCrypto, secret: Uint8Array): Opener {

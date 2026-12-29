@@ -40,6 +40,11 @@
 //! the review does: `pass` passes every comment, `rephrase` sends every
 //! comment back with the reason `mockery`. Without it comments wait, as on
 //! a hub without a reviewer; another value refuses to start.
+//! `WS_TEST_HUB_MAILS` names a file. With it the hub keeps email addresses,
+//! under a key of its own, and this process hands its mails out as `ws-worker`
+//! does: it adds each to the file, one line of JSON with `to`, `subject` and
+//! `text`, so a test can read a code. No mail leaves the computer. Without it the
+//! hub takes no address, as every hub does today.
 //! `WS_TEST_HUB_VOICES=yes` lets organisations have a voice of their own, which
 //! `ws-api` does not do yet (decision 0007, step 18).
 //! `WS_TEST_HUB_NODES=yes` sends new uploads of an account that connected a
@@ -420,7 +425,13 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     } else {
         Organisations::new()
     };
-    let registry = ws_app::registry_with(ws_costs::Costs::new(), organisations)?;
+    let mails = std::env::var("WS_TEST_HUB_MAILS").ok();
+    let mut identity = ws_identity::Identity::new();
+    if mails.is_some() {
+        let key = ws_identity::EmailKey::from_random_bytes(&ws_crypto::random_bytes()?);
+        identity = identity.with_email_key(Some(key));
+    }
+    let registry = ws_app::registry_with(identity, ws_costs::Costs::new(), organisations)?;
     registry.migrate(&pool).await?;
     take_in_costs(&pool).await?;
     prove_websites(&pool).await?;
@@ -568,6 +579,11 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         }
         _ => state,
     };
+    let sends = mails.is_some();
+    let state = match mails {
+        Some(file) => state.with_mail_sender(MailFile(file.into())),
+        None => state,
+    };
     let review_state = state.clone();
     // Every client of the tests comes from 127.0.0.1, so the budgets are
     // off but for the `WS_API_RATE_LIMIT_<CLASS>` settings a test passes.
@@ -609,7 +625,11 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     };
     let review: Vec<_> = registry
         .tasks()
-        .filter(|(module, _)| reviewer.is_some() && *module == "comments")
+        .filter(|(module, task)| match *module {
+            "comments" => reviewer.is_some(),
+            "identity" => sends && task.name() == "send_mails",
+            _ => false,
+        })
         .map(|(_, task)| tokio::spawn(task.run(review_state.clone(), shutdown.clone())))
         .collect();
     let stdin_closed = shutdown.clone();
@@ -655,6 +675,32 @@ async fn stop<T>(background: tokio::task::JoinHandle<T>) {
         .is_err()
     {
         abort.abort();
+    }
+}
+
+/// The file `WS_TEST_HUB_MAILS` names, which takes every mail.
+struct MailFile(std::path::PathBuf);
+
+impl MailFile {
+    fn add(&self, mail: &ws_core::Mail<'_>) -> std::io::Result<()> {
+        use std::io::Write;
+        let line = serde_json::json!({"to": mail.to, "subject": mail.subject, "text": mail.text});
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.0)?;
+        file.write_all(format!("{line}\n").as_bytes())
+    }
+}
+
+impl ws_core::MailSender for MailFile {
+    fn send<'a>(&'a self, mail: ws_core::Mail<'a>) -> ws_core::MailFuture<'a> {
+        Box::pin(async move {
+            self.add(&mail).map_err(|_| ws_core::MailError {
+                step: "write",
+                status: None,
+            })
+        })
     }
 }
 
