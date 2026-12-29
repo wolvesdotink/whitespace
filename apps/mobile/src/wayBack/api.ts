@@ -86,8 +86,8 @@ export function wayBackOf(
     sendLinks: (proof) => accounts({ ...proof, send_links: true }),
     begin: ({ account, handle = null }, { address, code }) =>
       stored(async () => {
-        // The key has to last for 44 days.
-        await env.persist?.();
+        // The key has to last for 44 days. Firefox asks the person, and answers only once they do.
+        void env.persist?.();
         const asks = { ...options, account, handle, address, code };
         const begun = await env.core.beginWayBack(crypto, asks);
         if (begun.ok) return { ok: true, value: "began" };

@@ -52,7 +52,7 @@
   "unavailable.coreSlowTitle": "Wird noch geladen",
   "unavailable.coreSlowBody": "Die App lädt noch einen Teil, den sie braucht. Bei einer langsamen Verbindung kann das einige Minuten dauern. Sobald er da ist, macht die App von selbst weiter.",
   "unavailable.storageTitle": "Dieser Browser kann kein Konto speichern",
-  "unavailable.storageBody": "Die Schlüssel deines Kontos bleiben in deinem Browser, und dieser lässt die Seite keine Daten speichern. Ein privates Fenster verhindert das oft.",
+  "unavailable.storageBody": "Die Schlüssel deines Kontos bleiben in deinem Browser, und dieser lässt die Seite keine Daten speichern. Vielleicht blockiert er alle Cookies: Erlaube sie für diese Seite und lade die Seite dann neu.",
   "unavailable.hubTitle": "Diese Version ist nicht mit Whitespace verbunden",
   "unavailable.hubBody": "Sie gibt keinen Server an, auf dem Konten entstehen. Wer sie gebaut hat, muss einen festlegen.",
   "storeFailed.title": "Die App konnte den Speicher dieses Geräts nicht lesen",

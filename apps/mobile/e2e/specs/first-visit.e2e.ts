@@ -18,3 +18,20 @@ test("a first visit paints the shell, lifts the cover and shows the welcome scre
   // The messenger is as large, and waits for a person who opens their messages.
   expect(requests).not.toContain(`${stack.url}${stack.messengerChunk}`);
 });
+
+test("a browser that refuses all storage says so, and still shows the public pages", async ({
+  page,
+}) => {
+  // As a browser that blocks all cookies does. jsdom does not throw at `typeof`.
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get: () => {
+        throw new DOMException("The operation is insecure.", "SecurityError");
+      },
+    });
+  });
+  await page.goto("/");
+  await expect(page.getByText(text("unavailable.storageTitle"))).toBeVisible();
+  await page.goto("/platform-costs");
+  await expect(page.getByRole("heading", { name: text("costs.title") })).toBeVisible();
+});

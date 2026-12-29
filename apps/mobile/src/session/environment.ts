@@ -35,11 +35,17 @@ const loadCleanCopy = () => import("@whitespace/crypto/clean-copy");
 export function defaultEnvironment(): SessionEnvironment {
   if (typeof WebAssembly === "undefined") return { kind: "unavailable", reason: "no_webassembly" };
   if (typeof indexedDB === "undefined") return { kind: "unavailable", reason: "no_storage" };
+  let storage: Storage | undefined;
+  try {
+    storage = typeof localStorage === "undefined" ? undefined : localStorage;
+  } catch {
+    // A browser that blocks all cookies throws at the name alone, and opens no IndexedDB either.
+    return { kind: "unavailable", reason: "no_storage" };
+  }
   const origin = typeof location === "undefined" ? undefined : location.origin;
   const hub = readHubConfig(buildHubSettings(), origin);
   if (!hub.ok) return { kind: "unavailable", reason: "no_hub" };
   const channel = broadcastChannel();
-  const storage = typeof localStorage === "undefined" ? undefined : localStorage;
   return {
     kind: "available",
     loadCore: () => import("@whitespace/crypto"),
