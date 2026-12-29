@@ -92,6 +92,9 @@
 		file_server
 	}
 	import web app
+	# The page behind the link in a mail is for whoever got the mail.
+	@stop path /stop /stop/
+	header @stop X-Robots-Tag noindex
 	# The camera for our own page alone, and the microphone for none.
 	header Permissions-Policy "camera=(self), microphone=()"
 	# connect-src: photos and videos come from any storage node a person connects.

@@ -157,7 +157,7 @@ The hub hands its emails to one mail provider, which delivers them. The provider
 
 **`WS_MAIL_PER_DAY`** is the most codes in a day, 1000 without the setting. Raise it when `check.sh` says that emails were held back and people asked for the codes, not one flood of strangers. Notices, such as the one about a new device, do not count.
 
-**Do not switch emails on yet.** The mail about a way back that runs has a link to a page of the web app, and the web app does not have that page yet ([decision 0016](decisions/0016-sign-in.md#4-the-way-back-by-mail), section 4). `keys.sh` writes `WS_MAIL_APP_URL` for the link from `APP_HOST`.
+**Do not switch emails on yet.** The app cannot begin a way back by mail yet, so an address would promise one that nobody can take ([decision 0016](decisions/0016-sign-in.md#4-the-way-back-by-mail), section 4). `keys.sh` writes `WS_MAIL_APP_URL` for the link from `APP_HOST`.
 
 `journalctl -u ws@worker -o cat | grep emails` on the hub shows whether it is on. The worker does not start with a part of the settings.
 

@@ -89,6 +89,7 @@ import SignInScreen from "../app/sign-in";
 import SignInWithDeviceScreen from "../app/sign-in-with-device";
 import SignInWithPhraseScreen from "../app/sign-in-with-phrase";
 import SignedInDevicesScreen from "../app/signed-in-devices";
+import StopScreen from "../app/stop";
 import StoryLikersScreen from "../app/story-likes/[story]";
 import SupportersScreen from "../app/supporters/[account]";
 import TopicRoute from "../app/topic/[topic]";
@@ -140,6 +141,7 @@ export const ROUTES = {
   "report/request/[request]": ReportRequestScreen,
   "report/story/[story]": ReportStoryScreen,
   "report-content": OpenReportScreen,
+  "stop/index": StopScreen,
   "account-stories/[account]": StoriesScreen,
   "your-organisations": OrganisationsScreen,
   "new-organisation": NewOrganisationScreen,

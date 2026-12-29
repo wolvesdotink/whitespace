@@ -232,7 +232,7 @@ The hub takes the last step only with both: the code, and a request signed with 
 
 **One attempt at a time.** While one runs, a second start gets a mail that says so and links the page that stops it. A thief and an owner who both have the mailbox can stop each other for ever, and this record has no answer to that.
 
-**The page behind the link comes before the first address.** It works signed out and in any browser. On a phone the link may open the app, and the part behind the `#` has to survive that. No hub may take addresses before this page exists.
+**The page behind the link comes before the first address.** It works signed out and in any browser. On a phone the link opens the browser too, so neither Apple's file nor Android's filters name `/stop`. Rejected: opening it in the app, where the part behind the `#` passes through the system and the router, and where an app from before this page would show nothing. No hub may take addresses before its web app has this page.
 
 **What ends an attempt:** a stop, a new root key, another address, switching the way back off, and the end of the account. The hub looks again in the step that records the new root key (identity section 9.6).
 

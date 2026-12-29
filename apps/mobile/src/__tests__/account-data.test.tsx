@@ -7,6 +7,7 @@ import { createApiClient } from "@whitespace/api-client";
 import { loadCrypto, readAccountRecord, type WhitespaceCrypto } from "@whitespace/crypto";
 import type { OpenedPasskey } from "@whitespace/crypto/passkey";
 import { MESSAGES } from "@whitespace/i18n";
+import { router } from "expo-router";
 import { act, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import { type ReactNode, useState } from "react";
 import { AccessibilityInfo, AppState } from "react-native";
@@ -18,6 +19,7 @@ import type { ExportFile } from "../session/accountExport";
 import type { Outcome, SessionState } from "../session/controller";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { StoryArchive } from "../state/storyArchive";
+import { STOP_PATH } from "../stop/token";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred, memoryApi, OWN, refused } from "../testing/memoryApi";
 import { confirmSignOut, putPhraseOff } from "../testing/phrase";
@@ -131,6 +133,12 @@ it("a blocked device shows that in place of the app, until the block is lifted o
   // It created the account, so it is not new and can replace the words.
   await fireEvent.press(await button(en["replace.title"]));
   await heading(en["replace.title"]);
+  await fireEvent.press(await button(en["common.back"]));
+  expect(await screen.findByText(en["stopped.blocked"])).toBeOnTheScreen();
+  // Whoever a thief blocked still stops what the thief asked for.
+  await act(() => router.push(STOP_PATH));
+  expect(await heading(en["stop.title"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["stopped.blocked"])).toBeNull();
   await fireEvent.press(await button(en["common.back"]));
   expect(await screen.findByText(en["stopped.blocked"])).toBeOnTheScreen();
   hub.pause(null);
