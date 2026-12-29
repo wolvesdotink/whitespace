@@ -11,7 +11,8 @@ use std::sync::{Mutex, PoisonError};
 use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::directory::SignedProviderEntry;
 use ws_protocol::directory::{
-    DirectoryState, HubKeyRole, HubKeyring, RootKeyChain, RootKeyPins, SignedRootKeyStatement,
+    DirectoryState, HubKeyRole, HubKeyring, RootKeyChain, RootKeyPins, RootKeyStep,
+    SignedRootKeyStatement,
 };
 use ws_protocol::identity::{Audience, DeviceState, ROOT_KEY_ALGORITHM};
 use ws_protocol::post::{Block, KeyStatus};
@@ -269,6 +270,20 @@ impl ViewerState {
         f(&mut inner.state, now)
     }
 
+    /// The signed at of the last change in the pin of `account` that `is` asks
+    /// for.
+    pub(crate) fn last_step(
+        &self,
+        account: &[u8],
+        is: fn(&RootKeyStep) -> bool,
+    ) -> Result<Option<u64>> {
+        let account = encoding::account(account)?;
+        let inner = self.lock();
+        let changes = inner.state.pins().chain(&account).map(|c| c.changes());
+        let last = changes.unwrap_or_default().iter().rfind(|step| is(step));
+        Ok(last.map(|step| step.fields().signed_at.as_secs()))
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         // Every method leaves the state consistent before it can fail, so
         // a poisoned lock still holds a consistent value.
@@ -408,7 +423,7 @@ impl ViewerState {
     /// [`RootKeyReplaced`](ErrorCode::RootKeyReplaced) if they do through an
     /// organisation's replacement of a lost key that the pin does not have, and
     /// [`RootKeyRecovered`](ErrorCode::RootKeyRecovered) if they do through a
-    /// person's way back by mail. No call here takes that one yet.
+    /// person's way back by mail, for which [`recovery`](Self::recovery) is.
     /// On an error no pin changes.
     #[expect(
         clippy::needless_pass_by_value,
@@ -501,12 +516,7 @@ impl ViewerState {
     /// [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
     /// 16 bytes.
     pub fn lost_key_replaced_at(&self, account: &[u8]) -> Result<Option<u64>> {
-        let account = encoding::account(account)?;
-        let inner = self.lock();
-        let changes = inner.state.pins().chain(&account).map(|c| c.changes());
-        let mut changes = changes.unwrap_or_default().iter().rev();
-        let last = changes.find(|step| step.is_replacement());
-        Ok(last.map(|step| step.fields().signed_at.as_secs()))
+        self.last_step(account, RootKeyStep::is_replacement)
     }
 
     /// Pins `root_key` for `account` without a statement: for the account's

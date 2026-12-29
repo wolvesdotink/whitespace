@@ -375,8 +375,8 @@ Two authors: **C** for core and hub, **S** for the screens and native code. Each
 | 7 | C | Hub: mail sender, queue, address with codes, limits and the consent | 750 | 4, 10 |
 | 8 | S | Address: sign-up, settings, notices, texts. The consent goes into the root key change of step 6, and the address counts for the last way in | 450 | 6, 7 |
 | 9 | S | **The words go,** with core, screens, texts and flows. Identity 6 anew. Not before a passkey has opened an account on a real iPhone and a real Android phone | 200, minus 3,000 | 3, 6, 6a, 8 |
-| 11 | C | Hub: the 14 days, stopping, finishing | 650 | 7 |
-| 12 | S | The way back, the mark on the profile, the question in conversations | 700 | 9, 11 |
+| 11 | C | Hub: the 14 days, stopping, finishing. It takes the certificate of the new device in the same transaction as the recovery, or an account could stand without a device and never come back again | 650 | 7 |
+| 12 | S | The way back, the mark on the profile, the question in conversations and on the page of an organisation's members, where a member who came back gets no key before a yes. What an old device of the account says after a way back | 700 | 9, 11 |
 | 13 | C | Approval: box at the hub, core, decoder for QR codes | 650 | 1 |
 | 14 | S | Approval: screens on both sides, the opener request and its question | 600 | 9, 13 |
 | 15 | S | Key file | 300 | 9 |

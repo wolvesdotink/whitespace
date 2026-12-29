@@ -55,6 +55,8 @@ const nativeKeys = new WeakMap<object, native.RootKey>();
 const nativeOpeners = new WeakMap<object, native.Opener>();
 const nativeEntries = new WeakMap<object, native.OpenerEntry>();
 const nativeLists = new WeakMap<object, native.OpenerList>();
+const nativeConsents = new WeakMap<object, native.RecoveryConsent>();
+const nativeRecoveries = new WeakMap<object, native.Recovery>();
 
 function handleOf<T>(handles: WeakMap<object, T>, made: object): T {
   const handle = handles.get(made);
@@ -95,6 +97,32 @@ function openerList(list: native.OpenerList): wasm.OpenerList {
     list,
   );
   nativeLists.set(made, list);
+  return made;
+}
+
+function recoveryConsent(consent: native.RecoveryConsent): wasm.RecoveryConsent {
+  const made: wasm.RecoveryConsent = owned(
+    {
+      hasAddress: () => consent.hasAddress(),
+      wayBack: () => consent.wayBack(),
+      isFor: (address: string, salt: Uint8Array) => consent.isFor(address, salt),
+      envelope: () => consent.envelope(),
+    },
+    consent,
+  );
+  nativeConsents.set(made, consent);
+  return made;
+}
+
+function foundRecovery(recovery: native.Recovery): wasm.Recovery {
+  const made: wasm.Recovery = owned(
+    {
+      rootKey: () => recovery.rootKey(),
+      recoveredAt: () => Number(recovery.recoveredAt()),
+    },
+    recovery,
+  );
+  nativeRecoveries.set(made, recovery);
   return made;
 }
 
@@ -211,6 +239,18 @@ function rootKey(key: native.RootKey): wasm.RootKey {
         const [account, hub, old, previous, keep, end, at] = given;
         const before = previous ?? undefined;
         return run(() => key.replaceLost(account, hub, old, before, keep, end, BigInt(at)));
+      },
+      signRecoveryConsent: (...given: Given<Parameters<wasm.RootKey["signRecoveryConsent"]>>) => {
+        const [before, address, wayBack, at] = given;
+        const consent = handleOf(nativeConsents, before);
+        const text = address ?? undefined;
+        const signed = run(() => key.signRecoveryConsent(consent, text, wayBack, BigInt(at)));
+        return owned({ envelope: signed.envelope, salt: signed.salt });
+      },
+      recover: (...given: Given<Parameters<wasm.RootKey["recover"]>>) => {
+        const [account, hub, old, previous, end, consent, at] = given;
+        const before = previous ?? undefined;
+        return run(() => key.recover(account, hub, old, before, end, consent, BigInt(at)));
       },
     },
     key,
@@ -600,6 +640,38 @@ class ViewerState extends Owned implements wasm.ViewerState {
     return at === undefined ? undefined : Number(at);
   }
 
+  recovery(
+    account: Uint8Array,
+    envelope: Uint8Array,
+    changes: Uint8Array[],
+    at: number,
+  ): wasm.Recovery | undefined {
+    const found = run(() => this.#state.recovery(account, envelope, changes, BigInt(at)));
+    return found === undefined ? undefined : foundRecovery(found);
+  }
+
+  takeRecovery(recovery: wasm.Recovery, at: number): number {
+    const found = handleOf(nativeRecoveries, recovery);
+    return Number(run(() => this.#state.takeRecovery(found, BigInt(at))));
+  }
+
+  recoveredAt(account: Uint8Array): number | undefined {
+    const at = run(() => this.#state.recoveredAt(account));
+    return at === undefined ? undefined : Number(at);
+  }
+
+  verifyRecoveryConsent(
+    account: Uint8Array,
+    envelope: Uint8Array,
+    newest: Uint8Array | null | undefined,
+    at: number,
+  ): wasm.RecoveryConsent {
+    const held = newest ?? undefined;
+    return recoveryConsent(
+      run(() => this.#state.verifyRecoveryConsent(account, envelope, held, BigInt(at))),
+    );
+  }
+
   pinOwnRootKey(account: Uint8Array, key: Uint8Array): void {
     run(() => this.#state.pinOwnRootKey(account, key));
   }
@@ -921,6 +993,9 @@ export const nativeModule: Module = {
   Opener: { fromSecret: (secret) => opener(run(() => native.Opener.fromSecret(secret))) },
   OpenerList: {
     none: (account, hub) => openerList(run(() => native.OpenerList.none(account, hub))),
+  },
+  RecoveryConsent: {
+    none: (account, hub) => recoveryConsent(run(() => native.RecoveryConsent.none(account, hub))),
   },
   NewDevice: {
     show: (hub) => newDevice(run(() => native.NewDevice.show(hub))),

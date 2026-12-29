@@ -87,6 +87,7 @@ export type Module = Calls<
   >;
   readonly Opener: Calls<Pick<typeof wasm.Opener, "fromSecret">>;
   readonly OpenerList: Calls<Pick<typeof wasm.OpenerList, "none">>;
+  readonly RecoveryConsent: Calls<Pick<typeof wasm.RecoveryConsent, "none">>;
   readonly NewDevice: Calls<Pick<typeof wasm.NewDevice, "show" | "scan">>;
   readonly OfferedDevice: Calls<Pick<typeof wasm.OfferedDevice, "fromCode">>;
   readonly ShownApproval: Calls<Pick<typeof wasm.ShownApproval, "show">>;
@@ -1164,6 +1165,24 @@ export interface RootKeyReplacement extends Omit<RootKeyChange, "newRootKey"> {
   readonly oldRootKey: Uint8Array;
 }
 
+/** What `RootKey.recover` signs, for a person who lost the root key and every device. */
+export interface RootKeyRecovery extends Omit<RootKeyReplacement, "keep" | "end"> {
+  /** The key ids of all devices that no earlier change ended. */
+  readonly end: readonly Uint8Array[];
+  /** The last consent of the lost root key, as the hub gave it out. */
+  readonly consent: Uint8Array;
+}
+
+/** What `RootKey.signRecoveryConsent` made, for the hub. */
+export interface NewRecoveryConsent {
+  readonly envelope: Uint8Array;
+  /**
+   * For the hub and for nobody else. `null` without an address. The caller
+   * wipes it with `fill(0)` once the hub has it.
+   */
+  readonly salt: Uint8Array | null;
+}
+
 /**
  * An account root key. It reserves the account, certifies device keys and
  * revokes them. Its secret stays in WebAssembly memory: the only ways out are
@@ -1270,6 +1289,48 @@ export class RootKey {
         input.previous ?? undefined,
         [...input.keep],
         [...input.end],
+        time,
+      ),
+    );
+  }
+
+  /**
+   * Signs which mail address the account has, after `before`, or with `null`
+   * that it has none (identity protocol section 23.1). `text` is the address as
+   * the person typed it, and `wayBack` says whether somebody who reads its mail
+   * may give the account a new root key. A new root key signs one too, with the
+   * consent of the old one as `before`.
+   */
+  signRecoveryConsent(input: {
+    readonly before: RecoveryConsent;
+    readonly address: { readonly text: string; readonly wayBack: boolean } | null;
+    readonly signedAt: UnixSeconds;
+  }): NewRecoveryConsent {
+    const { before, address } = input;
+    const text = address === null ? undefined : wellFormed(address.text);
+    const time = unixSeconds(input.signedAt);
+    const made = before.use((consent) =>
+      this.#key.signRecoveryConsent(consent, text, address?.wayBack ?? false, time),
+    );
+    return freed(made, ({ envelope, salt }) => Object.freeze({ envelope, salt: salt ?? null }));
+  }
+
+  /**
+   * Signs, with this new root key, that it takes over the account of a person
+   * who lost the old one (identity protocol section 23.2). Returns the
+   * envelope. A consent that does not allow it fails here: with `malformed` if
+   * the way back is off, and with `wrong_signer` if another root key signed it.
+   */
+  recover(input: RootKeyRecovery): Uint8Array {
+    const time = unixSeconds(input.signedAt);
+    return call(() =>
+      this.#key.recover(
+        input.account,
+        input.hubRootKey,
+        input.oldRootKey,
+        input.previous ?? undefined,
+        [...input.end],
+        input.consent,
         time,
       ),
     );
@@ -2199,6 +2260,81 @@ export class OpenerList {
   }
 }
 
+/** What the root key of an account says of its mail address, or that it said nothing yet. */
+export class RecoveryConsent {
+  #consent: wasm.RecoveryConsent;
+
+  /** @internal */
+  constructor(given: symbol, consent: wasm.RecoveryConsent) {
+    check(given);
+    this.#consent = consent;
+  }
+
+  /**
+   * `none` without an address, `notices` if the hub only writes to it, and
+   * `way-back` if somebody who reads its mail may give the account a new root
+   * key.
+   */
+  get address(): "none" | "notices" | "way-back" {
+    if (!call(() => this.#consent.hasAddress())) return "none";
+    return call(() => this.#consent.wayBack()) ? "way-back" : "notices";
+  }
+
+  /** Whether it is about the address `text`, which the hub gave out with `salt`. */
+  isFor(text: string, salt: Uint8Array): boolean {
+    const address = wellFormed(text);
+    return call(() => this.#consent.isFor(address, salt));
+  }
+
+  /** What to keep as the newest this device has seen, or `null` if there is none yet. */
+  get envelope(): Uint8Array | null {
+    return call(() => this.#consent.envelope()) ?? null;
+  }
+
+  /** @internal */
+  use<T>(run: (consent: wasm.RecoveryConsent) => T): T {
+    return call(() => run(this.#consent));
+  }
+
+  dispose(): void {
+    this.#consent.free();
+  }
+}
+
+/**
+ * The way back of a person that this device has not taken yet, from
+ * `ViewerState.recovery`: a new root key that the holder of the one before did
+ * not sign. Nobody can prove that it is the same person.
+ */
+export class Recovery {
+  #recovery: wasm.Recovery;
+
+  /** @internal */
+  constructor(given: symbol, recovery: wasm.Recovery) {
+    check(given);
+    this.#recovery = recovery;
+  }
+
+  /** The encoded root key that took over. */
+  get rootKey(): Uint8Array {
+    return call(() => this.#recovery.rootKey());
+  }
+
+  /** When it took over. Whoever made it wrote this, so it can lie before the real time. */
+  get recoveredAt(): UnixSeconds {
+    return unixSeconds(call(() => this.#recovery.recoveredAt()));
+  }
+
+  /** @internal */
+  use<T>(run: (recovery: wasm.Recovery) => T): T {
+    return call(() => run(this.#recovery));
+  }
+
+  dispose(): void {
+    this.#recovery.free();
+  }
+}
+
 /** The most pixels of a picture that `readCode` looks at: `MAX_PIXELS` of `crates/ws-qr`. */
 const MAX_CODE_PIXELS = 2 ** 22;
 
@@ -2476,8 +2612,8 @@ export class ViewerState {
    * another root key than the pinned one fails with `root_key_changed`, and
    * with a replacement of a lost key that the pin does not have, it fails with
    * `root_key_replaced`, and with a person's way back by mail with
-   * `root_key_recovered`, which no call here takes yet. Returns when the hub
-   * signed the statement.
+   * `root_key_recovered`, for which `recovery` is. Returns when the hub signed
+   * the statement.
    */
   pinRootKey(
     account: Uint8Array,
@@ -2523,6 +2659,60 @@ export class ViewerState {
   lostKeyReplacedAt(account: Uint8Array): UnixSeconds | null {
     const at = call(() => this.#state.lostKeyReplacedAt(account));
     return at === undefined ? null : unixSeconds(at);
+  }
+
+  /**
+   * The way back by mail in what the hub served for `account`, if `pinRootKey`
+   * fails with `root_key_recovered` for it. `null` if nobody has to be told.
+   * Pins nothing. Tell the person first, and then call `takeRecovery`
+   * (directory protocol section 8.8).
+   */
+  recovery(
+    account: Uint8Array,
+    envelope: Uint8Array,
+    changes: readonly Uint8Array[],
+  ): Recovery | null {
+    const now = this.#now();
+    const found = call(() => this.#state.recovery(account, envelope, [...changes], now));
+    return found === undefined ? null : new Recovery(token, found);
+  }
+
+  /**
+   * Pins the root key of `recovery`. Only once the screen shows that the
+   * account got a new key by mail, and in a conversation only after the person
+   * said yes. Returns when the hub signed the statement.
+   */
+  takeRecovery(recovery: Recovery): UnixSeconds {
+    const now = this.#now();
+    return unixSeconds(recovery.use((found) => this.#state.takeRecovery(found, now)));
+  }
+
+  /**
+   * When the last way back by mail in the pinned chain was signed, or `null`.
+   * Whoever made it chose this time, and it can lie before the real one. The 90
+   * days of the mark count from the later of it and of when this device took
+   * the pin, if the caller keeps that (directory protocol section 8.8).
+   */
+  recoveredAt(account: Uint8Array): UnixSeconds | null {
+    const at = call(() => this.#state.recoveredAt(account));
+    return at === undefined ? null : unixSeconds(at);
+  }
+
+  /**
+   * Verifies what the pinned root key of `account` says of its mail address.
+   * `newest` is the `envelope` of the newest consent that this device has seen,
+   * or `null`: an older one of the same root key fails with `broken_chain`.
+   */
+  verifyRecoveryConsent(
+    account: Uint8Array,
+    envelope: Uint8Array,
+    newest: Uint8Array | null,
+  ): RecoveryConsent {
+    const now = this.#now();
+    return new RecoveryConsent(
+      token,
+      call(() => this.#state.verifyRecoveryConsent(account, envelope, newest, now)),
+    );
   }
 
   /** Pins the viewer's own root key, which it knows first hand. */
@@ -3218,6 +3408,14 @@ export class WhitespaceCrypto {
     return new OpenerList(
       token,
       call(() => this.#module.OpenerList.none(account, hubRootKey)),
+    );
+  }
+
+  /** Of an account that never gave an address, for the first `RootKey.signRecoveryConsent`. */
+  noRecoveryConsent(account: Uint8Array, hubRootKey: Uint8Array): RecoveryConsent {
+    return new RecoveryConsent(
+      token,
+      call(() => this.#module.RecoveryConsent.none(account, hubRootKey)),
     );
   }
 

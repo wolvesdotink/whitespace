@@ -29,6 +29,7 @@
 mod approval;
 mod messenger;
 mod openers;
+mod recovery;
 mod results;
 
 use js_sys::Uint8Array;

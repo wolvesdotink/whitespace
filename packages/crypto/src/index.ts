@@ -85,6 +85,7 @@ export {
   type NewExportBody,
   type NewManifestBody,
   type NewPostBody,
+  type NewRecoveryConsent,
   type NewRevocationBody,
   type NewSignOutBody,
   type NewStoryBody,
@@ -100,9 +101,12 @@ export {
   type PostBlock,
   type PostDraft,
   type PostToVerify,
+  Recovery,
+  RecoveryConsent,
   type ReservationBody,
   RootKey,
   type RootKeyChange,
+  type RootKeyRecovery,
   type RootKeyReplacement,
   type SealedToOpener,
   Session,
@@ -139,7 +143,7 @@ export {
   ViewerState,
   WhitespaceCrypto,
 } from "./core.ts";
-export { checkWithPins, pinAccounts, pinFirstContact } from "./directory.ts";
+export { checkWithPins, pinAccounts, pinFirstContact, servedRecovery } from "./directory.ts";
 export {
   type DownloadAttempt,
   type DownloadOptions,

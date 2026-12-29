@@ -1735,6 +1735,59 @@ const FfiConverterTypeImageVersion = (() => {
 })();
 
 /**
+ * A new consent.
+ */
+export type NewRecoveryConsent = {
+    /**
+     * The envelope.
+     */
+    envelope: Uint8Array,
+    /**
+     * The salt in the hash of the address, for the hub and for nobody else.
+     * `None` without an address.
+     */
+    salt?: Uint8Array
+}
+
+/**
+ * Generated factory for {@link NewRecoveryConsent} record objects.
+ */
+export const NewRecoveryConsent = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<NewRecoveryConsent, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<NewRecoveryConsent>,
+    });
+})();
+
+const FfiConverterTypeNewRecoveryConsent = (() => {
+    type TypeName = NewRecoveryConsent;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                envelope: FfiConverterUint8Array.readFromCursor(c), 
+                salt: FfiConverterOptionalBytes.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterUint8Array.writeIntoCursor(value.envelope, c);
+            FfiConverterOptionalBytes.writeIntoCursor(value.salt, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterUint8Array.allocationSize(value.envelope) +
+             FfiConverterOptionalBytes.allocationSize(value.salt);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * An opener as the person reads it in the list.
  */
 export type OpenerInfo = {
@@ -4465,6 +4518,195 @@ const uniffiTypeOpenerEntryObjectFactory: UniffiObjectFactory<OpenerEntryLike> =
 }})();
 const FfiConverterTypeOpenerEntry = new FfiConverterObject(uniffiTypeOpenerEntryObjectFactory);
 
+export type RecoveryConsentLike = RecoveryConsent;
+
+
+/**
+ * What the root key of an account says of its mail address, verified, or
+ * that it said nothing yet.
+ */
+export class RecoveryConsent extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "RecoveryConsent";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeRecoveryConsentObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * Of an account that never signed one, on the hub whose root key is
+ * `hub_root_key`.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) and
+ * [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm).
+ */
+    static none(account: Uint8Array, hubRootKey: Uint8Array): RecoveryConsentLike /*throws*/ {
+    return FfiConverterTypeRecoveryConsent.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_recoveryconsent_none(
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(hubRootKey, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * The envelope, to keep as the newest that this device has seen.
+ */
+    envelope(): Uint8Array | undefined {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_recoveryconsent_envelope(
+                uniffiTypeRecoveryConsentObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalBytes.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Whether the account has an address.
+ */
+    hasAddress(): boolean {
+    return FfiConverterBool.lift(uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_recoveryconsent_has_address(
+                uniffiTypeRecoveryConsentObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * Whether it is about `address`, which the hub gave out with `salt`. If
+ * not, the hub shows another address than the person signed for.
+ */
+    isFor(address: string, salt: Uint8Array): boolean {
+    return FfiConverterBool.lift(uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_recoveryconsent_is_for(
+                uniffiTypeRecoveryConsentObjectFactory.clonePointer(this),
+        FfiConverterString.lower(address, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(salt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * Whether somebody who reads the mail of the address may give the
+ * account a new root key.
+ */
+    wayBack(): boolean {
+    return FfiConverterBool.lift(uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_recoveryconsent_way_back(
+                uniffiTypeRecoveryConsentObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeRecoveryConsentObjectFactory.pointer(this);
+            uniffiTypeRecoveryConsentObjectFactory.freePointer(pointer);
+            uniffiTypeRecoveryConsentObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is RecoveryConsent {
+        return uniffiTypeRecoveryConsentObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeRecoveryConsentObjectFactory: UniffiObjectFactory<RecoveryConsentLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeRecoveryConsentObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): RecoveryConsentLike {
+        const instance = Object.create(RecoveryConsent.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "RecoveryConsent";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: RecoveryConsentLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: RecoveryConsentLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_recoveryconsent(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_recoveryconsent(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is RecoveryConsentLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "RecoveryConsent";
+    },
+}})();
+const FfiConverterTypeRecoveryConsent = new FfiConverterObject(uniffiTypeRecoveryConsentObjectFactory);
+
 export type RootKeyLike = RootKey;
 
 
@@ -4754,6 +4996,46 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * Signs that this root key, a new one, takes over the account of a person
+ * who lost `old_root_key` and every device (identity section 23.2).
+ * Returns the envelope.
+ *
+ * `consent` is the last one of the old root key, as the hub gave it out,
+ * and `end` holds the key ids of all devices that no earlier change ended,
+ * so that what they signed stays valid. The other parameters are those of
+ * [`change`](Self::change).
+ *
+ * # Errors
+ *
+ * Those of [`replace_lost`](Self::replace_lost), and those of identity
+ * section 23.1 for a consent that does not allow the way back for this
+ * account.
+ */
+    recover(account: Uint8Array, hubRootKey: Uint8Array, oldRootKey: Uint8Array, previousChange: Uint8Array | undefined, end: Array<Uint8Array>, consent: Uint8Array, signedAt: bigint): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_rootkey_recover(
+                uniffiTypeRootKeyObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(hubRootKey, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(oldRootKey, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(previousChange, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(end, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(consent, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(signedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Signs a root key replacement (identity section 20.6): this root key
  * states alone that it takes over the organisation `account`, whose
  * root key `old_root_key` is lost. Returns the envelope. The other
@@ -4985,6 +5267,43 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * Signs which address the account has, after `before`: `address` as the
+ * person typed it, or `None` for no address, and with `way_back` that
+ * somebody who reads its mail may give the account a new root key. Each
+ * call makes a new salt.
+ *
+ * A new root key signs one too, with the consent of the old one as
+ * `before`. `signed_at` is the device's clock.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for a way back without an
+ * address, [`Malformed`](ErrorCode::Malformed) for an empty address,
+ * [`OverLimit`](ErrorCode::OverLimit) for one that is too long,
+ * [`Randomness`](ErrorCode::Randomness), and the signing errors.
+ */
+    signRecoveryConsent(before: RecoveryConsentLike, address: string | undefined, wayBack: boolean, signedAt: bigint): NewRecoveryConsent /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_rootkey_sign_recovery_consent(
+                uniffiTypeRootKeyObjectFactory.clonePointer(this),
+        FfiConverterTypeRecoveryConsent.lower(before, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(address, nativeModule().rustbuffer_alloc),
+        FfiConverterBool.lower(wayBack, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(signedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeNewRecoveryConsent.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * The encoded ML-DSA-87 verifying key, tag byte `0x41` included.
  */
     verifyingKey(): Uint8Array {
@@ -5082,6 +5401,143 @@ const uniffiTypeRootKeyObjectFactory: UniffiObjectFactory<RootKeyLike> = (() => 
     },
 }})();
 const FfiConverterTypeRootKey = new FfiConverterObject(uniffiTypeRootKeyObjectFactory);
+
+export type RecoveryLike = Recovery;
+
+
+/**
+ * The way back of a person that this device has not taken yet: a new root key
+ * that the holder of the one before did not sign. Nobody can prove that it is
+ * the same person.
+ */
+export class Recovery extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "Recovery";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeRecoveryObjectFactory.bless(pointer);
+}
+
+    
+
+    
+/**
+ * When it took over. Whoever made it wrote this, so it can lie before
+ * the real time.
+ */
+    recoveredAt(): bigint {
+    return FfiConverterUInt64.lift(uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_recovery_recovered_at(
+                uniffiTypeRecoveryObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * The encoded root key that took over.
+ */
+    rootKey(): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_recovery_root_key(
+                uniffiTypeRecoveryObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeRecoveryObjectFactory.pointer(this);
+            uniffiTypeRecoveryObjectFactory.freePointer(pointer);
+            uniffiTypeRecoveryObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is Recovery {
+        return uniffiTypeRecoveryObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeRecoveryObjectFactory: UniffiObjectFactory<RecoveryLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeRecoveryObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): RecoveryLike {
+        const instance = Object.create(Recovery.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "Recovery";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: RecoveryLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: RecoveryLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_recovery(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_recovery(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is RecoveryLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "Recovery";
+    },
+}})();
+const FfiConverterTypeRecovery = new FfiConverterObject(uniffiTypeRecoveryObjectFactory);
 
 export type OpenerLike = Opener;
 
@@ -5812,7 +6268,7 @@ export class ViewerState extends UniffiAbstractObject {
  * [`RootKeyReplaced`](ErrorCode::RootKeyReplaced) if they do through an
  * organisation's replacement of a lost key that the pin does not have, and
  * [`RootKeyRecovered`](ErrorCode::RootKeyRecovered) if they do through a
- * person's way back by mail. No call here takes that one yet.
+ * person's way back by mail, for which [`recovery`](Self::recovery) is.
  * On an error no pin changes.
  */
     pinRootKey(account: Uint8Array, envelope: Uint8Array, changes: Array<Uint8Array>, systemTime: bigint): bigint /*throws*/ {
@@ -5852,6 +6308,67 @@ export class ViewerState extends UniffiAbstractObject {
     );
     try {
         return FfiConverterOptionalBytes.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * When the last way back in the pin of `account` was signed, or `None` if
+ * it has none. Whoever made it chose the time, so it can lie before the
+ * real one: the 90 days of the mark count from the later of it and of when
+ * this device took the pin, if the caller keeps that (directory section
+ * 8.8).
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes.
+ */
+    recoveredAt(account: Uint8Array): bigint | undefined /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_recovered_at(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalUInt64.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The way back of `account` in what the hub served, for which
+ * [`pin_root_key`](Self::pin_root_key) answers
+ * [`RootKeyRecovered`](ErrorCode::RootKeyRecovered). `None` if that call
+ * needs nobody told. Pins nothing.
+ *
+ * # Errors
+ *
+ * Those of [`pin_root_key`](Self::pin_root_key), but for a recovery.
+ */
+    recovery(account: Uint8Array, envelope: Uint8Array, changes: Array<Uint8Array>, systemTime: bigint): RecoveryLike | undefined /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_recovery(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(envelope, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(changes, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalTypeRecovery.lift(__rb);
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
@@ -6001,6 +6518,30 @@ export class ViewerState extends UniffiAbstractObject {
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
+    }
+    
+/**
+ * Pins the root key of `recovery`. Only after the person was told of it,
+ * and in a conversation only after they said yes (directory section 8.8).
+ * Returns when the hub signed the statement.
+ *
+ * # Errors
+ *
+ * Those of [`pin_root_key`](Self::pin_root_key): the pin can have changed
+ * since [`recovery`](Self::recovery), and the statement can be too old.
+ */
+    takeRecovery(recovery: RecoveryLike, systemTime: bigint): bigint /*throws*/ {
+    return FfiConverterUInt64.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_take_recovery(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterTypeRecovery.lower(recovery, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
     }
     
 /**
@@ -6414,6 +6955,35 @@ export class ViewerState extends UniffiAbstractObject {
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
+    }
+    
+/**
+ * Verifies what the root key pinned for `account` says of its address.
+ * `newest` is the envelope of the newest consent that this device has
+ * seen: an older one of the same root key never takes its place. One of
+ * an earlier root key does not count.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes or has no pin, the errors of identity section 23.1, and
+ * [`BrokenChain`](ErrorCode::BrokenChain) for one that is older than
+ * `newest`.
+ */
+    verifyRecoveryConsent(account: Uint8Array, envelope: Uint8Array, newest: Uint8Array | undefined, systemTime: bigint): RecoveryConsentLike /*throws*/ {
+    return FfiConverterTypeRecoveryConsent.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_recovery_consent(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(envelope, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(newest, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
     }
     
 /**
@@ -10288,6 +10858,9 @@ const FfiConverterSequenceBytes = new FfiConverterArray(FfiConverterUint8Array);
 // FfiConverter for Array<OpenerInfo>
 const FfiConverterSequenceTypeOpenerInfo = new FfiConverterArray(FfiConverterTypeOpenerInfo);
 
+// FfiConverter for RecoveryLike | undefined
+const FfiConverterOptionalTypeRecovery = new FfiConverterOptional(FfiConverterTypeRecovery);
+
 // FfiConverter for Array<bigint>
 const FfiConverterSequenceUInt64 = new FfiConverterArray(FfiConverterUInt64);
 
@@ -10604,6 +11177,27 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_organisationkey_verifying_key() !== 53949) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_organisationkey_verifying_key");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_recovery_recovered_at() !== 6638) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_recovery_recovered_at");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_recovery_root_key() !== 40152) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_recovery_root_key");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_constructor_recoveryconsent_none() !== 35294) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_recoveryconsent_none");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_recoveryconsent_envelope() !== 659) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_recoveryconsent_envelope");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_recoveryconsent_has_address() !== 15717) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_recoveryconsent_has_address");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_recoveryconsent_is_for() !== 36605) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_recoveryconsent_is_for");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_recoveryconsent_way_back() !== 64946) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_recoveryconsent_way_back");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_rootkey_generate() !== 10541) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_rootkey_generate");
     }
@@ -10628,6 +11222,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_open_backup() !== 35548) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_open_backup");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_recover() !== 40119) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_recover");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_replace_lost() !== 56385) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_replace_lost");
     }
@@ -10648,6 +11245,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_sign_openers_with() !== 20754) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_sign_openers_with");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_sign_recovery_consent() !== 34180) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_sign_recovery_consent");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_verifying_key() !== 30100) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_verifying_key");
@@ -10772,11 +11372,17 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pin_replaced_root_key() !== 30264) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_pin_replaced_root_key");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pin_root_key() !== 53768) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pin_root_key() !== 53895) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_pin_root_key");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pinned_root_key() !== 35296) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_pinned_root_key");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_recovered_at() !== 56421) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_recovered_at");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_recovery() !== 4071) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_recovery");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_root_key_changes() !== 17396) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_root_key_changes");
@@ -10792,6 +11398,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_stated_root_key() !== 6050) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_stated_root_key");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_take_recovery() !== 64560) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_take_recovery");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_comment() !== 43891) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_comment");
@@ -10825,6 +11434,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_provider_entry() !== 64406) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_provider_entry");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_recovery_consent() !== 50391) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_recovery_consent");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_shared_derivation() !== 31815) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_shared_derivation");
@@ -10874,6 +11486,7 @@ export default Object.freeze({
     FfiConverterTypeImageVersion,
     FfiConverterTypeMessenger,
     FfiConverterTypeNewDevice,
+    FfiConverterTypeNewRecoveryConsent,
     FfiConverterTypeObjectCheck,
     FfiConverterTypeOfferedDevice,
     FfiConverterTypeOpenedAccount,
@@ -10885,6 +11498,8 @@ export default Object.freeze({
     FfiConverterTypePhraseFault,
     FfiConverterTypePostBlock,
     FfiConverterTypePostDraft,
+    FfiConverterTypeRecovery,
+    FfiConverterTypeRecoveryConsent,
     FfiConverterTypeRootKey,
     FfiConverterTypeScannedCode,
     FfiConverterTypeSealedToOpener,

@@ -191,7 +191,8 @@ async function moveIn(
     );
     if (not?.step === "lookup") throw refusedBy(not.error);
     if (not !== null) {
-      throw unverified(not.step === "replaced" ? "root_key_replaced" : not.code);
+      const { step } = not;
+      throw unverified(step === "unverified" ? not.code : `root_key_${step}`);
     }
     const body = session.addDeviceBody(certificate, rootKey, clock());
     const enrolled = await patiently(options, null, () => {

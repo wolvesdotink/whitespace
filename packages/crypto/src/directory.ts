@@ -5,7 +5,7 @@
 import { type ApiClient, type ApiError, ApiProblem } from "@whitespace/api-client";
 import { Halt, need } from "./answers.ts";
 import { fromBase64, fromHex, toHex } from "./bytes.ts";
-import type { UnixSeconds, ViewerState, WhitespaceCrypto } from "./core.ts";
+import type { Recovery, UnixSeconds, ViewerState, WhitespaceCrypto } from "./core.ts";
 import { CryptoError } from "./errors.ts";
 
 /**
@@ -82,6 +82,21 @@ export function pinServedRootKey(
   }
 }
 
+/**
+ * The way back by mail in the hub's answer about a person, for which
+ * `pinServedRootKey` fails with `root_key_recovered`, or `null` if nobody has
+ * to be told. Pins nothing: `viewer.takeRecovery` does, once the person was
+ * told (directory protocol section 8.8).
+ */
+export function servedRecovery(
+  viewer: ViewerState,
+  account: Uint8Array,
+  answer: ServedRootKey,
+): Recovery | null {
+  const { statement, changes } = decoded(answer);
+  return viewer.recovery(account, statement, changes);
+}
+
 /** A root key that took the place of a lost one, and what the replacement says about when. */
 export interface Replacement {
   readonly rootKey: Uint8Array;
@@ -113,7 +128,10 @@ export function pinOrganisation(
     viewer.pinRootKey(organisation, statement, changes);
     return null;
   } catch (error: unknown) {
-    if (!(error instanceof CryptoError && error.code === "root_key_replaced")) throw error;
+    const code = error instanceof CryptoError ? error.code : null;
+    // An organisation has its website for this, and no way back by mail.
+    if (code === "root_key_recovered") throw new CryptoError("root_key_changed");
+    if (code !== "root_key_replaced") throw error;
   }
   const rootKey = viewer.statedRootKey(organisation, statement);
   viewer.pinReplacedRootKey(organisation, statement, changes, rootKey);

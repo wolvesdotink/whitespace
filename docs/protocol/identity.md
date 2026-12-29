@@ -1546,7 +1546,7 @@ Structure type 28, signed by the account's root key.
 | signed at | `u64` | seconds since the Unix epoch, device clock |
 | extensions | extension list | storage section 6.6 |
 
-The hash of the address is BLAKE3 `derive_key` with the context `whitespace/identity/v1/recovery-address` over a salt of 32 random bytes, then the address: the 1 to 254 bytes of UTF-8 that the person sent. Capital letters stay as they are, and nobody brings the address into another form first. The hub stores and returns these bytes. The device that signs for a new address makes a new salt.
+The hash of the address is BLAKE3 `derive_key` with the context `whitespace/identity/v1/recovery-address` over a salt of 32 random bytes, then the address: the 1 to 254 bytes of UTF-8 that the person sent. Capital letters stay as they are, and nobody brings the address into another form first. The hub stores and returns these bytes. Each consent has a new salt.
 
 **The salt never goes where others read the consent.** The directory shows the consent after a way back, and whoever has hash and salt can try addresses against it. The device sends the salt beside the consent. The hub keeps it with the address, and hands both to the account's own devices. So the hash ties the consent to one address for the hub and for these devices, and proves nothing to others.
 
@@ -1554,7 +1554,7 @@ Parsing: version other than 1 gives `unknown_version`, number 0 and another stat
 
 Verifying, with the root key the verifier expects: storage section 6.2 as structure type 28, then parsing, then `wrong_audience`, `wrong_account`, `not_yet_valid`, and last `broken_chain` if the verifier holds a consent of the same root key with a higher number, or one with the same number and other contents. The number goes up over all three states, so an old way back never beats a later "no address".
 
-**When it counts.** Only the newest one, and only under the account's current root key. An account without one allows nothing. A new root key therefore signs a new consent in the request that brings it, with the same address, salt and state.
+**When it counts.** Only the newest one, and only under the account's current root key. An account without one allows nothing. A new root key therefore signs a new consent in the request that brings it, with the same address and state.
 
 Decisions:
 

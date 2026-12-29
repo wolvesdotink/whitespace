@@ -524,7 +524,7 @@ export type Problem =
    */
   | { readonly kind: "sign_in"; readonly why: SignInFault }
   /** Newer words replaced these ones, at `at` in seconds since the Unix epoch. */
-  | { readonly kind: "phrase_replaced"; readonly at: number }
+  | { readonly kind: "phrase_replaced" | "phrase_recovered"; readonly at: number }
   | { readonly kind: "passkey"; readonly why: PasskeyFault }
   /** Why a device let no other one in, or was not let in itself. */
   | { readonly kind: "approval"; readonly why: ApprovalFault }
@@ -1149,6 +1149,8 @@ export function problemOfSignIn(
       return problemOf(result.error);
     case "replaced":
       return { kind: "phrase_replaced", at: result.at };
+    case "recovered":
+      return { kind: "phrase_recovered", at: result.at };
     case "no_account":
     case "other_root_key":
     case "unverified":
@@ -1314,6 +1316,8 @@ export function messageOf(problem: Problem): {
         : { id: `signIn.error.${problem.fault.kind}` };
     case "phrase_replaced":
       return { id: "signIn.error.replaced", values: { date: new Date(problem.at * 1000) } };
+    case "phrase_recovered":
+      return { id: "signIn.error.recovered", values: { date: new Date(problem.at * 1000) } };
     case "sign_in":
       return { id: `signIn.error.${problem.why}` };
     case "passkey":

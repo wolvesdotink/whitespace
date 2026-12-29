@@ -363,6 +363,23 @@ export class NewDevice {
 }
 
 /**
+ * A new consent.
+ */
+export class NewRecoveryConsent {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The envelope.
+     */
+    readonly envelope: Uint8Array;
+    /**
+     * The salt, for the hub.
+     */
+    readonly salt: Uint8Array | undefined;
+}
+
+/**
  * Checks downloaded bytes against a content id and size.
  */
 export class ObjectCheck {
@@ -666,6 +683,52 @@ export class PostDraft {
 }
 
 /**
+ * The way back of a person that this device has not taken yet.
+ */
+export class Recovery {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * When it took over.
+     */
+    recoveredAt(): number;
+    /**
+     * The root key that took over.
+     */
+    rootKey(): Uint8Array;
+}
+
+/**
+ * What the root key of an account says of its mail address.
+ */
+export class RecoveryConsent {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The envelope.
+     */
+    envelope(): Uint8Array | undefined;
+    /**
+     * Whether the account has an address.
+     */
+    hasAddress(): boolean;
+    /**
+     * Whether it is about `address`.
+     */
+    isFor(address: string, salt: Uint8Array | number[]): boolean;
+    /**
+     * Of an account that never signed one.
+     */
+    static none(account: Uint8Array | number[], hub_root_key: Uint8Array | number[]): RecoveryConsent;
+    /**
+     * Whether the way back is open.
+     */
+    wayBack(): boolean;
+}
+
+/**
  * An account root key.
  */
 export class RootKey {
@@ -719,6 +782,10 @@ export class RootKey {
      */
     phrase(): Uint8Array;
     /**
+     * Signs that this root key takes over with the consent of the lost one.
+     */
+    recover(account: Uint8Array | number[], hub_root_key: Uint8Array | number[], old_root_key: Uint8Array | number[], previous_change: Uint8Array | number[] | null | undefined, end: Uint8Array[], consent: Uint8Array | number[], signed_at: number): Uint8Array;
+    /**
      * Signs that this root key takes the place of the lost `old_root_key`.
      */
     replaceLost(account: Uint8Array | number[], hub_root_key: Uint8Array | number[], old_root_key: Uint8Array | number[], previous_change: Uint8Array | number[] | null | undefined, keep: Uint8Array[], end: Uint8Array[], signed_at: number): Uint8Array;
@@ -751,6 +818,10 @@ export class RootKey {
      * names.
      */
     signOpeners(before: OpenerList, keep: Uint8Array[], signed_at: number): SignedOpenerList;
+    /**
+     * Signs which address the account has, after `before`.
+     */
+    signRecoveryConsent(before: RecoveryConsent, address: string | null | undefined, way_back: boolean, signed_at: number): NewRecoveryConsent;
     /**
      * The encoded verifying key.
      */
@@ -1469,6 +1540,14 @@ export class ViewerState {
      */
     pinnedRootKey(account: Uint8Array | number[]): Uint8Array | undefined;
     /**
+     * When the last way back in the pin was signed.
+     */
+    recoveredAt(account: Uint8Array | number[]): number | undefined;
+    /**
+     * The way back of `account` in what the hub served. Pins nothing.
+     */
+    recovery(account: Uint8Array | number[], envelope: Uint8Array | number[], changes: Uint8Array[], system_time: number): Recovery | undefined;
+    /**
      * Loads a stored state. A state that restores in the Rust core must
      * also have a floor at or below [`MAX_TIME`] to restore through this
      * adapter; a higher floor fails with
@@ -1495,6 +1574,10 @@ export class ViewerState {
      * The root key that a root key statement names.
      */
     statedRootKey(account: Uint8Array | number[], envelope: Uint8Array | number[], system_time: number): Uint8Array;
+    /**
+     * Pins the root key of `recovery`, after the person was told.
+     */
+    takeRecovery(recovery: Recovery, system_time: number): number;
     /**
      * Verifies a published comment.
      */
@@ -1539,6 +1622,10 @@ export class ViewerState {
      * Verifies a provider entry and returns the provider's base URLs.
      */
     verifyProviderEntry(provider: Uint8Array | number[], envelope: Uint8Array | number[], system_time: number): string[];
+    /**
+     * Verifies what the root key says of the account's address.
+     */
+    verifyRecoveryConsent(account: Uint8Array | number[], envelope: Uint8Array | number[], newest: Uint8Array | number[] | null | undefined, system_time: number): RecoveryConsent;
     /**
      * Verifies the derivation of a video or a recording of a draft that the
      * members of an organisation share.
@@ -1678,6 +1765,7 @@ export interface InitOutput {
     readonly __wbg_imageversion_free: (a: number, b: number) => void;
     readonly __wbg_messengerkeys_free: (a: number, b: number) => void;
     readonly __wbg_newdevice_free: (a: number, b: number) => void;
+    readonly __wbg_newrecoveryconsent_free: (a: number, b: number) => void;
     readonly __wbg_objectcheck_free: (a: number, b: number) => void;
     readonly __wbg_offereddevice_free: (a: number, b: number) => void;
     readonly __wbg_openedaccount_free: (a: number, b: number) => void;
@@ -1689,6 +1777,8 @@ export interface InitOutput {
     readonly __wbg_phrasefault_free: (a: number, b: number) => void;
     readonly __wbg_postblock_free: (a: number, b: number) => void;
     readonly __wbg_postdraft_free: (a: number, b: number) => void;
+    readonly __wbg_recovery_free: (a: number, b: number) => void;
+    readonly __wbg_recoveryconsent_free: (a: number, b: number) => void;
     readonly __wbg_rootkey_free: (a: number, b: number) => void;
     readonly __wbg_scannedcode_free: (a: number, b: number) => void;
     readonly __wbg_sealedtoopener_free: (a: number, b: number) => void;
@@ -1780,6 +1870,8 @@ export interface InitOutput {
     readonly newdevice_openAnswer: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly newdevice_scan: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly newdevice_show: (a: number, b: number) => [number, number, number];
+    readonly newrecoveryconsent_envelope: (a: number) => [number, number];
+    readonly newrecoveryconsent_salt: (a: number) => any;
     readonly objectcheck_finish: (a: number) => [number, number];
     readonly objectcheck_new: (a: number, b: number, c: number) => [number, number, number];
     readonly objectcheck_received: (a: number) => number;
@@ -1835,6 +1927,13 @@ export interface InitOutput {
     readonly readApprovalCode: (a: number, b: number) => [number, number, number];
     readonly readCode: (a: number, b: number, c: number, d: number) => [number, number];
     readonly readTerms: (a: number, b: number) => [number, number, number];
+    readonly recovery_recoveredAt: (a: number) => [number, number, number];
+    readonly recovery_rootKey: (a: number) => [number, number];
+    readonly recoveryconsent_envelope: (a: number) => [number, number];
+    readonly recoveryconsent_hasAddress: (a: number) => number;
+    readonly recoveryconsent_isFor: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly recoveryconsent_none: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly recoveryconsent_wayBack: (a: number) => number;
     readonly rootkey_backupKey: (a: number) => [number, number, number, number];
     readonly rootkey_backupKeys: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly rootkey_certifyDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
@@ -1846,6 +1945,7 @@ export interface InitOutput {
     readonly rootkey_keyId: (a: number) => [number, number];
     readonly rootkey_openBackup: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly rootkey_phrase: (a: number) => any;
+    readonly rootkey_recover: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
     readonly rootkey_replaceLost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
     readonly rootkey_resealBackup: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
     readonly rootkey_reservationBody: (a: number) => [number, number];
@@ -1854,6 +1954,7 @@ export interface InitOutput {
     readonly rootkey_signBackupKey: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly rootkey_signOpeners: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly rootkey_signOpenersWith: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly rootkey_signRecoveryConsent: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly rootkey_verifyingKey: (a: number) => [number, number];
     readonly scannedcode_boxName: (a: number) => [number, number];
     readonly scannedcode_shownByNewDevice: (a: number) => number;
@@ -1988,12 +2089,15 @@ export interface InitOutput {
     readonly viewerstate_pinReplacedRootKey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly viewerstate_pinRootKey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly viewerstate_pinnedRootKey: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly viewerstate_recoveredAt: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly viewerstate_recovery: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly viewerstate_restore: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly viewerstate_rootKeyChanges: (a: number, b: number, c: number) => [number, number, number, number];
     readonly viewerstate_rootKeyChangesNaming: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_rootKeyReplacedAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly viewerstate_signIn: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
     readonly viewerstate_statedRootKey: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly viewerstate_takeRecovery: (a: number, b: number, c: number) => [number, number, number];
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly viewerstate_verifyDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number, number];
     readonly viewerstate_verifyDraft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => [number, number, number];
@@ -2005,6 +2109,7 @@ export interface InitOutput {
     readonly viewerstate_verifyOwnComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly viewerstate_verifyRecoveryConsent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly viewerstate_verifySharedDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
     readonly viewerstate_verifyStanding: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly viewerstate_verifyStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];

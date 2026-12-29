@@ -271,6 +271,7 @@ describe("once, in English and light", () => {
       { kind: "phrase", fault: { kind: "wrong_checksum" } },
       { kind: "sign_in", why: "no_account" },
       { kind: "phrase_replaced", at: Date.UTC(2026, 11, 22, 12) / 1000 },
+      { kind: "phrase_recovered", at: Date.UTC(2026, 11, 22, 12) / 1000 },
       { kind: "sign_in", why: "unverified" },
       { kind: "sign_in", why: "deleted" },
       { kind: "unreachable" },
@@ -293,7 +294,7 @@ describe("once, in English and light", () => {
       [1, true],
       [1, false],
     ];
-    expect(said).toEqual([atWords, atWords, atWords, atWords, atWords, below, below, below]);
+    expect(said).toEqual([...Array(6).fill(atWords), below, below, below]);
     // A failed try keeps what was typed.
     expect(phrase).toHaveProp("value", "words");
   });

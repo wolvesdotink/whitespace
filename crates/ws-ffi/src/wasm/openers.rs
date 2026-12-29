@@ -173,7 +173,7 @@ impl OpenedAccount {
 }
 
 /// The byte strings of a list from JavaScript.
-fn all(list: &[Uint8Array]) -> Vec<Vec<u8>> {
+pub(super) fn all(list: &[Uint8Array]) -> Vec<Vec<u8>> {
     list.iter().map(Uint8Array::to_vec).collect()
 }
 
