@@ -68,6 +68,7 @@ export type EnvironmentExtras = Partial<
     | "store"
     | "now"
     | "saveFile"
+    | "pickSmallFile"
     | "loadCore"
     | "pickPhotos"
     | "encodePhoto"

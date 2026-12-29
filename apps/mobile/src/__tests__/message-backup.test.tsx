@@ -4,7 +4,7 @@
 // What a backup holds is tested in packages/crypto.
 
 import { ApiNetworkError } from "@whitespace/api-client";
-import type { BackupHalt, KeyFrom, Restored } from "@whitespace/crypto";
+import type { BackupHalt, KeyFrom, OpenedKeyFile, Restored } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
@@ -17,7 +17,7 @@ import { BackupScreen } from "../messages/BackupScreen";
 import { ConversationScreen } from "../messages/ConversationScreen";
 import { ConversationsScreen } from "../messages/ConversationsScreen";
 import { MESSAGES_PATH } from "../messages/routes";
-import { signInWithPasskey } from "../onboarding/signInWithPasskey";
+import { signInWithKeyFile, signInWithPasskey } from "../onboarding/signInWithPasskey";
 import type { Passkey } from "../passkeys/passkeys";
 import type { AccountApi, SessionState } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -344,6 +344,11 @@ function other(answers: (Came | Promise<Came>)[], passkeys: readonly Passkey[] |
 /** Signs in with the words there, and shows the list of messages. */
 async function signIn(...answers: (Came | Promise<Came>)[]) {
   const { back, opened: typed, openMessages } = other(answers);
+  await typeIn(back);
+  return { api: back, typed, openMessages };
+}
+
+async function typeIn(back: AccountApi) {
   await renderScreens(back, {
     index: SignInScreen,
     "your-messages": () => <ConversationsScreen api={back} />,
@@ -352,7 +357,6 @@ async function signIn(...answers: (Came | Promise<Came>)[]) {
   await fireEvent.changeText(await screen.findByTestId("phrase"), WORDS);
   await press(en["signIn.submit"]);
   await act(() => router.push(MESSAGES_PATH));
-  return { api: back, typed, openMessages };
 }
 
 const type = async () => fireEvent.changeText(await screen.findByTestId("phrase"), WORDS);
@@ -379,6 +383,55 @@ it("brings the messages back after a sign-in with the words, and says up to when
   expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
   await press(en["devices.dismiss"]);
   expect(screen.queryByTestId("restore")).toBeNull();
+});
+
+const chosenFile = (): OpenedKeyFile => ({
+  ...{ opener: "f", name: "file", account: null },
+  secret: new Uint8Array(32),
+});
+
+/** The same for an account with a key file, whose first try leaves something out. */
+function otherWithFile() {
+  const file: Passkey = { ...passkey, id: "f", credentialId: null, name: "file" };
+  const { back, opened } = other([came("partly"), came("whole")], [passkey, file]);
+  const choose = async () => ({ ok: true, value: chosenFile() }) as const;
+  const api: AccountApi = {
+    ...back,
+    passkeys: { ...back.passkeys, keyFile: { save: jest.fn(), open: choose } },
+  };
+  mockSession.state = signedIn(api);
+  return { api, opened, choose };
+}
+
+it("takes the key file that the person chose instead of the words the app still has", async () => {
+  const { api, opened } = otherWithFile();
+  await typeIn(api);
+  expect(await screen.findByText(en["messages.restore.missing"])).toBeOnTheScreen();
+  await press(en["keyFile.instead"]);
+  await press(en["keyFile.choose"]);
+  await waitFor(() => expect(screen.queryByText(en["messages.restore.missing"])).toBeNull());
+  expect(opened).toMatchObject([WORDS, { opener: "f" }]);
+});
+
+it("brings the messages back with the key file of a sign-in, and what is missing with another choice", async () => {
+  const { api, opened, choose } = otherWithFile();
+  const actions: Parameters<typeof signInWithKeyFile>[0] = {
+    signInWithKeyFile: async (open, goOn) => {
+      const chosen = await open();
+      if (chosen.ok) await goOn?.(chosen.value);
+    },
+    getState: () => mockSession.state,
+  };
+  await signInWithKeyFile(actions, choose);
+  await renderScreens(api, { index: () => <ConversationsScreen api={api} /> });
+  expect(await screen.findByText(en["messages.restore.missing"])).toBeOnTheScreen();
+  await press(en["keyFile.instead"]);
+  expect(await screen.findByText(en["keyFile.atOnce"])).toBeOnTheScreen();
+  // Nobody asks for the words, which another press would still bring.
+  expect(screen.queryByText(en["messages.restore.wordsAgain"])).toBeNull();
+  await press(en["keyFile.choose"]);
+  await waitFor(() => expect(screen.queryByText(en["messages.restore.missing"])).toBeNull());
+  expect(opened).toMatchObject([{ opener: "f" }, { opener: "f" }]);
 });
 
 it("brings the messages back with the touch of a sign-in, and what is missing with another one", async () => {

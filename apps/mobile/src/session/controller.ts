@@ -36,6 +36,7 @@ import type {
   MediaStoryResumable,
   MemoryPendingStore,
   Messages,
+  OpenedKeyFile,
   OrganisationKeys,
   PartOfTerms,
   PasskeySignInResult,
@@ -73,7 +74,7 @@ import {
   recordingRead,
 } from "@whitespace/crypto/feed";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
-import type { OpenedPasskey, PasskeyQuestion } from "@whitespace/crypto/passkey";
+import type { PasskeyQuestion } from "@whitespace/crypto/passkey";
 import type { AddDeviceAsks, Codes, NewDeviceAsks } from "../approval/approval";
 import type { Area, Areas } from "../areas/areas";
 import {
@@ -104,7 +105,13 @@ import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import { type SharedDraftsApi, type SharedFiles, sharedDraftsApi } from "../organisations/drafts";
 import type { Payer } from "../page/advertising";
 import type { KnownPasskey } from "../passkeys/known";
-import { type MadePasskey, type PasskeyApi, passkeyOf, requestOf } from "../passkeys/passkeys";
+import {
+  type KeyFileApi,
+  type MadePasskey,
+  type PasskeyApi,
+  passkeyOf,
+  requestOf,
+} from "../passkeys/passkeys";
 import type { PasskeyWish } from "../passkeys/wish";
 import type { Camera } from "../photos/camera";
 import { PUBLISH_TYPE } from "../photos/plan";
@@ -161,6 +168,7 @@ import {
   problemOfPasskey,
   problemOfSignIn,
   problemOfThrown,
+  problemWith,
   searchProblemOf,
 } from "./problems";
 import type { Ended, GoneReason, OnboardingStep } from "./progress";
@@ -1554,6 +1562,11 @@ type Available = Omit<Extract<SessionEnvironment, { kind: "available" }>, "loadC
   readonly core: CryptoCore;
 };
 
+/** A passkey or a key file, as the person used it. */
+type Used = Exclude<KeyFrom, string>;
+/** What a sign-in does with it after that. */
+type GoOn = (used: Used) => Promise<unknown>;
+
 /**
  * The state machine of the session. One instance lives for the app's
  * lifetime, one per tab. `start` loads the client core and reads the stored
@@ -1935,10 +1948,37 @@ export class SessionController {
    * `goOn` then gets the passkey as it was used, so that one touch also brings
    * the messages back. What it holds is wiped once `goOn` is done.
    */
-  async signInWithPasskey(goOn?: (used: OpenedPasskey) => Promise<unknown>): Promise<void> {
-    const own: { used?: OpenedPasskey } = {};
+  signInWithPasskey(goOn?: GoOn): Promise<void> {
+    return this.#signInBy(async ({ passkeys }) => {
+      const used = await (passkeys?.open() ?? NO_PASSKEYS);
+      return used.ok ? { ok: true, value: used } : { ok: false, problem: problemOfPasskey(used) };
+    }, goOn);
+  }
+
+  /** Reads key files for a sign-in, or `undefined` where this device can choose none. */
+  keyFile(): KeyFileApi | undefined {
+    const [env, crypto] = [this.#ready, this.#crypto];
+    return env && crypto && keyFileOf(env, crypto);
+  }
+
+  /**
+   * `signInWithPasskey` with the key file that `choose` opens, straight from a
+   * press. It ends the question for a passkey. If no file is chosen, nothing
+   * happened.
+   */
+  async signInWithKeyFile(choose: KeyFileApi["open"], goOn?: GoOn): Promise<void> {
+    this.leavePasskey();
+    const chosen = await choose();
+    if (!chosen.ok && chosen.problem.kind === "key_file" && chosen.problem.why === "dismissed") {
+      return;
+    }
+    await spending(chosen.ok ? chosen.value : null, () => this.#signInBy(async () => chosen, goOn));
+  }
+
+  async #signInBy(take: (env: Available) => Promise<Outcome<Used>>, goOn?: GoOn): Promise<void> {
+    const own: { used?: Used } = {};
     try {
-      await this.#signInWithPasskey((used) => {
+      await this.#signInWith(take, (used) => {
         own.used = { ...used, secret: used.secret.slice() };
       });
       if (own.used !== undefined && this.#state.status === "signed_in") await goOn?.(own.used);
@@ -1947,7 +1987,10 @@ export class SessionController {
     }
   }
 
-  #signInWithPasskey(opened: (used: OpenedPasskey) => void): Promise<void> {
+  #signInWith(
+    take: (env: Available) => Promise<Outcome<Used>>,
+    opened: (used: Used) => void,
+  ): Promise<void> {
     return this.#action("none", async (env, crypto) => {
       const { ended } = this.#state.status === "none" ? this.#state : {};
       const show = (busy: boolean, problem: Problem | null) => {
@@ -1961,13 +2004,15 @@ export class SessionController {
       };
       show(true, null);
       let result: PasskeySignInResult;
+      let from: Used;
       try {
-        const used = await (env.passkeys?.open() ?? NO_PASSKEYS);
-        if (!used.ok) return show(false, problemOfPasskey(used));
-        opened(used);
+        const used = await take(env);
+        if (!used.ok) return show(false, used.problem);
+        from = used.value;
+        opened(from);
         result = await env.core.signInWithPasskey(crypto, {
           ...this.#options(env),
-          passkey: used,
+          passkey: from,
         });
       } catch (error: unknown) {
         const problem = raceOrProblem(error);
@@ -1976,7 +2021,9 @@ export class SessionController {
         return;
       }
       if (!result.ok && result.step === "deleted") return show(false, problemOfSignIn(result));
-      if (!result.ok && result.step !== "account") return show(false, problemOfOpening(result));
+      if (!result.ok && result.step !== "account") {
+        return show(false, problemWith(from, problemOfOpening(result)));
+      }
       // As in `create`: this call holds the record slot now.
       await forgetViewerState(env);
       await this.#afterCreation(env, crypto, result);
@@ -2501,7 +2548,7 @@ export class SessionController {
           const opened = await env.core.openRootKeyFrom(crypto, this.#options(env), from);
           if (opened.ok) rootKey = opened.rootKey;
           else if (opened.step !== "not_signed_in") {
-            stay(problemOfOwnKey(opened));
+            stay(problemWith(from, problemOfOwnKey(opened)));
             return;
           }
         }
@@ -3053,7 +3100,7 @@ export class SessionController {
       const opened = await env.core.openRootKeyFrom(crypto, this.#options(env), from);
       if (opened.ok) return { ok: true, value: opened };
       if (opened.step === "not_signed_in") throw new Error("no session");
-      return { ok: false, problem: problemOfOwnKey(opened) };
+      return { ok: false, problem: problemWith(from, problemOfOwnKey(opened)) };
     };
     /** `AccountApi.withRootKey`, and `use` learns which passkey `from` was. */
     const withRootKey = async <T>(
@@ -3072,11 +3119,15 @@ export class SessionController {
         rootKey?.dispose();
       }
     };
-    /** A passkey that was made here, as the client core puts it on a list. */
-    const toAdd = (passkey: MadePasskey) => ({
-      passkey: { ...passkey, account: env.core.fromHex(account) },
-      name: deviceName(),
-    });
+    /** A passkey or a key file that was made here, as the client core puts it on a list. */
+    const toAdd = (made: MadePasskey | OpenedKeyFile) => {
+      const isFile = "name" in made;
+      const passkey = { id: isFile ? null : made.id, secret: made.secret };
+      return {
+        passkey: { ...passkey, account: env.core.fromHex(account) },
+        name: isFile ? made.name : deviceName(),
+      };
+    };
     /** What the hub said to a change of the passkeys, or to a request for one. */
     const answered = async (
       run: () => ReturnType<typeof env.core.sendOpeners>,
@@ -4697,6 +4748,9 @@ export class SessionController {
               return answerOf(replaced);
             }),
           );
+          if (answer.kind === "problem") {
+            return { ...answer, problem: problemWith(from, answer.problem) };
+          }
           // A store that failed says nothing of the change.
           return answer.kind === "waiting" && fresh === null
             ? { ...answer, byPasskey: true }
@@ -4805,6 +4859,7 @@ export class SessionController {
       passkeys: {
         offered: env.passkeys !== undefined,
         question: env.passkeys?.question,
+        keyFile: keyFileOf(env, crypto),
         read: async () => {
           try {
             const read = await env.core.readOpeners(crypto, this.#options(env));
@@ -4849,7 +4904,7 @@ export class SessionController {
           const { value } = signed;
           return value.ok
             ? { ok: true, value: value.list }
-            : { ok: false, problem: problemOfOwnKey(value) };
+            : { ok: false, problem: problemWith(from, problemOfOwnKey(value)) };
         },
         send: (list) =>
           answered(() => env.core.sendOpeners(crypto, { ...this.#options(env), list })),
@@ -5846,6 +5901,42 @@ async function spending<T>(
   } finally {
     if (typeof used === "object") used?.secret.fill(0);
   }
+}
+
+/** Key files, where `env` can save and choose a file. */
+function keyFileOf(env: Available, crypto: WhitespaceCrypto): KeyFileApi | undefined {
+  const { saveFile, pickSmallFile } = env;
+  if (saveFile === undefined || pickSmallFile === undefined) return undefined;
+  const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
+  return {
+    save: async (notice) => {
+      const { opener, name, bytes } = env.core.newKeyFile(crypto, notice);
+      try {
+        const saved = await saveFile({ name, mediaType: "text/plain", bytes });
+        return { ok: true, value: saved === false ? null : { opener, name } };
+      } catch {
+        return unexpected;
+      } finally {
+        bytes.fill(0);
+      }
+    },
+    open: async () => {
+      try {
+        const bytes = await pickSmallFile(env.core.KEY_FILE_MAX_BYTES);
+        if (bytes === null) return { ok: false, problem: { kind: "key_file", why: "dismissed" } };
+        try {
+          const opened = env.core.openKeyFile(crypto, bytes);
+          return opened === null
+            ? { ok: false, problem: { kind: "key_file", why: "no_key" } }
+            : { ok: true, value: opened };
+        } finally {
+          bytes.fill(0);
+        }
+      } catch {
+        return unexpected;
+      }
+    },
+  };
 }
 
 /** Runs `run`, and fails with `TimedOut` if it takes longer than `limit` milliseconds. */

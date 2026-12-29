@@ -140,6 +140,7 @@ function meaningOf(
     case "not_chosen":
       return { kind: "problem", problem: { kind: "passkey", why: "not_chosen" } };
     case "opener_ends":
+      return { kind: "problem", problem: { kind: "passkey", why: "not_ticked" } };
     case "not_signed_in":
       return { kind: "problem", problem: { kind: "unexpected" } };
   }

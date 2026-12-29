@@ -114,6 +114,8 @@ export function RequestPanel({
             busy={busy}
             inScroll
             {...(!holdsKey && key.confirm)}
+            // A refusal is an act of its own, and waits for the end of this one.
+            {...(!isNew && { mayCancel: false })}
           />
           {problem !== null && !busy && !key.told && <ProblemNotice problem={problem} />}
           {isNew && <Text>{say("passkeys.refuseElsewhere")}</Text>}

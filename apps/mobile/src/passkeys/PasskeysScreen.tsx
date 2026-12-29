@@ -14,8 +14,9 @@ import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { DecisionsPage, type DecisionsWords } from "../statements/DecisionsPage";
 import { dateOf } from "../statements/sentences";
+import { AddKeyFile } from "./KeyFile";
 import { without } from "./known";
-import { dayOf, type NewPasskey, namedOr, type Passkey, wantsId } from "./passkeys";
+import { dayOf, MOST, type NewPasskey, namedOr, type Passkey, wantsId } from "./passkeys";
 import { RequestPanel, UseOnce, Waiting } from "./Requests";
 import { Unsent, useChange } from "./useChange";
 import { useOwnKey } from "./useOwnKey";
@@ -79,7 +80,13 @@ export function PasskeysScreen({ api }: { api: AccountApi }) {
                 />
               ),
           )}
-          {items.length === 1 && <Text>{intl.formatMessage({ id: "passkeys.single" })}</Text>}
+          {items.length === 1 && (
+            <Text>
+              {intl.formatMessage({
+                id: items[0]?.credentialId === null ? "keyFile.single" : "passkeys.single",
+              })}
+            </Text>
+          )}
           {isFirst ? (
             <PillButton
               label={intl.formatMessage({ id: "account.keep" })}
@@ -100,6 +107,7 @@ export function PasskeysScreen({ api }: { api: AccountApi }) {
               />
             )
           )}
+          {!isFirst && meta !== undefined && <AddKeyFile api={api} />}
         </View>
       }
     >
@@ -109,9 +117,6 @@ export function PasskeysScreen({ api }: { api: AccountApi }) {
     </DecisionsPage>
   );
 }
-
-/** How many passkeys a list holds (identity protocol section 14). */
-const MOST = 16;
 
 /**
  * Makes another passkey, and then puts it on the list with one that opens the
@@ -355,7 +360,7 @@ function PasskeyPanel({
       )}
       {!opened && <Text>{say("replace.passkeyUnused")}</Text>}
       {isUnsure ? null : newUntil === null ? (
-        <Remove id={passkey.id} api={api} onGone={onGone} />
+        <Remove id={passkey.id} isFile={credentialId === null} api={api} onGone={onGone} />
       ) : (
         <Text>{intl.formatMessage({ id: "passkeys.removeFrom" }, { date: dateOf(newUntil) })}</Text>
       )}
@@ -370,10 +375,12 @@ function PasskeyPanel({
  */
 function Remove({
   id,
+  isFile,
   api,
   onGone,
 }: {
   id: string;
+  isFile: boolean;
   api: AccountApi;
   /** The list is without it. */
   onGone: () => void;
@@ -385,7 +392,7 @@ function Remove({
   const [isGone, setGone] = useState(false);
   const { busy, problem, setProblem, unsent, make, again } = useChange(
     api,
-    "passkeys.removed",
+    isFile ? "keyFile.removed" : "passkeys.removed",
     (known) => known.filter((one) => one.id !== id),
   );
   const key = useOwnKey(api, { problem, busy, among: (one) => one.id !== id });
@@ -410,13 +417,19 @@ function Remove({
     );
   }
   if (!confirming) {
-    return <PillButton ref={trigger} label={say("passkeys.remove")} onPress={ask} />;
+    return (
+      <PillButton
+        ref={trigger}
+        label={say(isFile ? "keyFile.remove" : "passkeys.remove")}
+        onPress={ask}
+      />
+    );
   }
   if (!isGone) {
     return (
       <>
         <Confirm
-          question={say("passkeys.removeAsk")}
+          question={say(isFile ? "keyFile.removeAsk" : "passkeys.removeAsk")}
           confirmLabel={say("passkeys.nobodyElse")}
           cancelLabel={say("common.cancel")}
           onConfirm={() => setGone(true)}
@@ -431,9 +444,21 @@ function Remove({
     <>
       <Confirm
         key="remove"
-        question={say(isLast ? "passkeys.removeLast" : "passkeys.removeConfirm")}
+        question={say(
+          isLast
+            ? "passkeys.removeLast"
+            : isFile
+              ? "keyFile.removeConfirm"
+              : "passkeys.removeConfirm",
+        )}
         confirmLabel={say(
-          busy ? "passkeys.working" : key.byWords ? "passkeys.removeWords" : "passkeys.removeWith",
+          busy
+            ? "passkeys.working"
+            : key.byWords
+              ? "passkeys.removeWords"
+              : isFile
+                ? "keyFile.removeWith"
+                : "passkeys.removeWith",
         )}
         cancelLabel={say("common.cancel")}
         onConfirm={() => void once(() => make(key.take, () => ({ remove: id })).then(ended))}

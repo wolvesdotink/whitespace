@@ -90,8 +90,8 @@ export interface ReplaceRootKeyOptions extends CreateAccountOptions {
    * The phrase that takes over: of a new `RootKey`, once the person
    * confirmed that they wrote it down. While the record is `replacing`, the
    * same one again, typed from their paper. `null` for a root key that nobody
-   * sees: then `from` is a passkey, one of those that stay, and it shows that
-   * it opens the new root key before anything is stored or sent.
+   * sees: then `from` is a passkey or a key file, one of those that stay, and
+   * it shows that it opens the new root key before anything is stored or sent.
    */
   readonly newPhrase: string | null;
   /**

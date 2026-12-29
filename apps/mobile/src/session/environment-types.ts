@@ -34,6 +34,9 @@ export type CryptoCore = Pick<
   | "readOpeners"
   | "signOpeners"
   | "signPasskey"
+  | "KEY_FILE_MAX_BYTES"
+  | "newKeyFile"
+  | "openKeyFile"
   | "sendOpeners"
   | "requestPasskey"
   | "endPasskeyRequest"
@@ -215,6 +218,13 @@ export type SessionEnvironment =
        * export sends nothing and ends on the `unexpected` problem.
        */
       readonly saveFile?: (file: ExportFile) => Promise<unknown>;
+      /**
+       * Lets the person choose a small file, such as a key file, and resolves
+       * its bytes, `null` if they choose none, or no bytes at all for a file
+       * larger than `most`. No copy of the file and no right to read it again
+       * stays with the app. Call it straight from a press.
+       */
+      readonly pickSmallFile?: (most: number) => Promise<Uint8Array | null>;
       /**
        * Decodes verified image bytes for the screen. The web build's makes
        * an object address of a Blob; without one, a

@@ -1272,7 +1272,7 @@ The **root secret** is the 32-byte FIPS 204 seed of a person's root key. The hub
 An opener gives the same 32 secret bytes whenever its holder uses it:
 
 - A passkey: the output of the WebAuthn extension PRF for the input `whitespace/identity/v1/opener`, in ASCII.
-- A key file: 32 bytes from a secure random source.
+- A key file: 32 bytes from a secure random source, in the format of section 21.9.
 
 From this secret a device derives two things, each with BLAKE3 `derive_key`:
 
@@ -1439,6 +1439,34 @@ Decisions:
 - **It is in no export.** Nobody can open it without the root secret, which the export never has, and the person's backups are not in the export either.
 
 A thief who has the root secret can bring a copy with false seeds. The hub cannot see that. They could as well delete the backups.
+
+### 21.9 The key file
+
+A key file is text in UTF-8, at most 4096 bytes. One line in it is the key:
+
+```
+whitespace-key-1:<secret>:<check>
+```
+
+- `secret` is the 32 bytes of section 21.1 in 64 lowercase hex digits.
+- `check` is the first 8 bytes of the opener's id in 16 lowercase hex digits. The id is the hash of the public key by which section 21.5 finds the account.
+
+Everything else in the file is for people. A reader looks for the first line that begins with `whitespace-key-1:`, computes the opener of the secret and compares the check. The key is the whole line, which ends with a line feed, a carriage return or the file, and a byte order mark may stand before the first line. A reader MUST refuse a larger file, a line with anything else before or after the key, another digit and a check that differs, and it says the same of all of them. Another format gets another number after `whitespace-key-`.
+
+With the secret of 32 bytes `e2`, the line is:
+
+```
+whitespace-key-1:e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2:a5e7b2426eb23118
+```
+
+Above the line a device writes in plain words what the file is and what somebody can do with it. It MUST NOT write into the file or its name whose account it is, the handle and the account id included: whoever finds the file must not learn that from the file alone. With the hub they do, since the file opens the account.
+
+A device puts the opener on the list only after it read the file back from where the person saved it, and makes the entry from what it read.
+
+Decisions:
+
+- **Text, with the check from the opener itself.** A person who opens the file reads what it is, and nothing but the key derivation of section 21.1 is needed to check it. Rejected: bytes alone, which open as rubbish. Rejected: a checksum of its own, such as CRC-32, which would be one more algorithm and would say nothing about the opener.
+- **No password.** The app says so before it makes the file. Rejected: a key from a password. Whoever forgets it has lost this way in, on the day when it is the only one, and a short one falls to somebody who has the file and can try without end. A person who wants a lock puts the file on a stick or into a safe that has one.
 
 ## 22. Approval by a device that is signed in
 

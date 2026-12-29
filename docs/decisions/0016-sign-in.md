@@ -82,7 +82,7 @@ Blocking a device, deleting the account, a new root key, adding or removing a pa
 4. The device computes a **tag** with a second secret that it derives from the same 32 bytes: a keyed BLAKE3 hash of the hub's audience, the account id and the key id of the root key. The second secret never leaves the device.
 5. The root key signs the **list of openers**: a number, and for each opener the kind, the public key, the credential id, the day, a name such as "iCloud Keychain", the tag, and the key id of the root key in the tag. An entry never changes. The hub stores the list with one share for each entry, 16 at most.
 
-The key file holds 32 random bytes in place of those of the PRF. All of this section holds for it too.
+The key file holds 32 random bytes in place of those of the PRF. All of this section holds for it too. Its format is in [identity, section 21.9](../protocol/identity.md#219-the-key-file).
 
 ### How a device knows that the copy is genuine
 
@@ -378,12 +378,13 @@ Two authors: **C** for core and hub, **S** for the screens and native code. Each
 | 10 | C | Consent and recovery in protocol and directory | 600 | 1 |
 | 7 | C | Hub: mail sender, queue, address with codes, limits and the consent | 750 | 4, 10 |
 | 8 | S | Address: sign-up, settings, notices, texts. The consent goes into the root key change of step 6, and the address counts for the last way in | 450 | 6, 7 |
-| 9 | S | **The words go,** with core, screens, texts and flows. Identity 6 anew. Not before a passkey has opened an account on a real iPhone and a real Android phone | 200, minus 3,000 | 3, 6, 6a, 8 |
+| 9 | S | **The words go,** with core, screens, texts and flows. Identity 6 anew. Not before a passkey has opened an account on a real iPhone and a real Android phone | 200, minus 3,000 | 3, 6, 6a, 8, 15b |
 | 11 | C | Hub: the 14 days. 11a: beginning, stopping, the notices. 11b: finishing. It takes the certificate of the new device in the same transaction as the recovery, or an account could stand without a device and never come back again | 650 | 7 |
 | 12 | S | First the page behind the link of the mails. Then the way back, the mark on the profile, the question in conversations and on the page of an organisation's members, where a member who came back gets no key before a yes. What an old device of the account says after a way back | 700 | 9, 11 |
 | 13 | C | Approval: box at the hub, core, decoder for QR codes | 650 | 1 |
 | 14 | S | Approval: screens on both sides, the opener request and its question | 600 | 9, 13 |
-| 15 | S | Key file | 300 | 9 |
+| 15 | S | Key file, as identity section 21.9 defines it: settings, sign-in and each question that blocks, deletes, adds or removes | 300 | 6 |
+| 15b | S | The key file on the page for a new root key, beside the passkey. Without it somebody whose only way in is a key file could never replace a stolen key | 50 | 15 |
 | 16 | C | Plan, crypto review, 0009, texts for law, stores and operation | texts | 12, 14, 15 |
 | 17 | S | "Important changes need a second passkey", see below. May come after the opening | | 15 |
 

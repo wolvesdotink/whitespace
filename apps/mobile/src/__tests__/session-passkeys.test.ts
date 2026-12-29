@@ -11,7 +11,13 @@ import type { SessionController, SessionState } from "../session/controller";
 import type { OneTab } from "../session/environment-types";
 import type { PasskeySetup } from "../session/passkeySetup";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
-import { environmentFor, newDevice, startedController, type TestDevice } from "../testing/session";
+import {
+  type EnvironmentExtras,
+  environmentFor,
+  newDevice,
+  startedController,
+  type TestDevice,
+} from "../testing/session";
 
 let crypto: core.WhitespaceCrypto;
 let hubRootKey: Uint8Array;
@@ -34,6 +40,8 @@ type Place = {
   /** Its tabs, of which one at a time is at the passkey. */
   readonly oneTab: OneTab;
   proof: Exclude<Proof, { ok: true }> | null;
+  /** How it saves and chooses files. */
+  readonly files?: EnvironmentExtras;
 };
 
 const places: SessionController[] = [];
@@ -42,7 +50,7 @@ afterEach(() => {
 });
 
 async function start(place: Place, extras: Partial<typeof core> = {}): Promise<SessionController> {
-  const { device, hub, passkeys, oneTab } = place;
+  const { device, hub, passkeys, oneTab, files } = place;
   const provePasskey: typeof core.provePasskey = async (_, { store, passkey }) => {
     passkey.secret.fill(0);
     if (place.proof !== null) return place.proof;
@@ -54,7 +62,11 @@ async function start(place: Place, extras: Partial<typeof core> = {}): Promise<S
   };
   const loadCore = async () => ({ ...core, provePasskey, ...extras });
   const controller = await startedController(
-    environmentFor(device, { fetch: hub.fetch, hubRootKey }, { passkeys, oneTab, loadCore }),
+    environmentFor(
+      device,
+      { fetch: hub.fetch, hubRootKey },
+      { ...files, passkeys, oneTab, loadCore },
+    ),
   );
   places.push(controller);
   return controller;
@@ -514,11 +526,14 @@ it("makes another in place of a passkey that is gone before the hub heard of it"
 
 describe("an act that needs the key to the account", () => {
   /** A device that has no root key any more, with the passkey of its account. */
-  async function without(openRootKeyFrom: typeof core.openRootKeyFrom) {
+  async function without(
+    openRootKeyFrom: typeof core.openRootKeyFrom,
+    files: EnvironmentExtras = {},
+  ) {
     const one = await named();
     const root = await core.loadRootKey(crypto, one.place.device.store);
     await press(one.controller, one.setup, "save");
-    const controller = await start(one.place, { openRootKeyFrom });
+    const controller = await start({ ...one.place, files }, { openRootKeyFrom });
     await press(controller, (await opened(controller)).setup, "check");
     const { api } = signedIn(controller);
     const listed = await api.passkeys.read();
@@ -595,6 +610,51 @@ describe("an act that needs the key to the account", () => {
     expect((await list()).passkeys).toHaveLength(1);
   });
 
+  it("makes a key file, puts what the person saved on the list, and says of it what fails", async () => {
+    const root = { words: "", opens: true };
+    const { stick, files } = stickOf();
+    const { api, phrase } = await without(async () => {
+      const read = crypto.readPhrase(root.words);
+      if (!root.opens || !read.ok) return { ok: false, step: "closed" };
+      return { ok: true, rootKey: read.rootKey, opener: null };
+    }, files);
+    root.words = phrase;
+    const { keyFile } = api.passkeys;
+    if (keyFile === undefined) throw new Error("no key files here");
+    const saved = await keyFile.save("Keep it.");
+    expect(new TextDecoder().decode(stick.file ?? undefined).startsWith("Keep it.\n\n")).toBe(true);
+    // The person has it, and nothing else does.
+    expect(stick.handed.every((byte) => byte === 0)).toBe(true);
+    const chosen = await keyFile.open();
+    if (!saved.ok || saved.value === null || !chosen.ok) throw new Error("no file");
+    expect(chosen.value).toMatchObject(saved.value);
+
+    const before = await api.passkeys.read();
+    const list = before.ok ? before.value.list : null;
+    const signed = await api.passkeys.sign("", { add: chosen.value, before: list });
+    if (!signed.ok) throw new Error(signed.problem.kind);
+    expect(chosen.value.secret).toEqual(new Uint8Array(32));
+    expect(await api.passkeys.send(signed.value)).toEqual({ ok: true, value: null });
+    const after = await api.passkeys.read();
+    expect(
+      after.ok && after.value.passkeys.find(({ id }) => id === saved.value?.opener),
+    ).toMatchObject({ credentialId: null, name: saved.value.name });
+
+    root.opens = false;
+    const used = await keyFile.open();
+    if (!used.ok) throw new Error(used.problem.kind);
+    expect(await api.blockDevice("a".repeat(64), used.value)).toEqual({
+      ok: false,
+      problem: { kind: "key_file", why: "closed" },
+    });
+    expect(used.value.secret).toEqual(new Uint8Array(32));
+    stick.file = new TextEncoder().encode("Another file.");
+    expect(await keyFile.open()).toEqual({
+      ok: false,
+      problem: { kind: "key_file", why: "no_key" },
+    });
+  });
+
   it("deletes the account with the passkey", async () => {
     const root = { key: null as core.RootKey | null };
     const { controller, passkey } = await without(async () => {
@@ -636,6 +696,22 @@ it("wipes the secret also when the device fails under it", async () => {
   expect(secrets).toEqual([new Uint8Array(32), new Uint8Array(32)]);
 });
 
+/** What the person saves and chooses again. `handed` is what the app gave for it. */
+function stickOf() {
+  const stick: { file: Uint8Array | null; handed: Uint8Array } = {
+    file: null,
+    handed: new Uint8Array([1]),
+  };
+  const files: EnvironmentExtras = {
+    saveFile: async ({ bytes }) => {
+      stick.handed = bytes;
+      stick.file = bytes.slice();
+    },
+    pickSmallFile: async () => stick.file?.slice() ?? null,
+  };
+  return { stick, files };
+}
+
 function settings({ device, hub }: Place) {
   const { store } = device;
   return { baseUrl: "https://hub.example", hubRootKey, store, fetch: hub.fetch };
@@ -644,30 +720,40 @@ function settings({ device, hub }: Place) {
 describe("signing in", () => {
   const none = (state: SessionState) => (state.status === "none" ? state : null);
 
-  it("hands the passkey on once somebody is signed in, and wipes it after", async () => {
-    const place = newPlace();
-    await place.passkeys.create({ account: new Uint8Array(16), name: "quill", existing: [] });
-    const handed: Uint8Array[] = [];
-    const goOn = jest.fn(async ({ secret }: { readonly secret: Uint8Array }) => {
-      expect(controller.getState().status).toBe("signed_in");
-      handed.push(secret, secret.slice());
-    });
-    let isRefused = true;
-    // As the crypto package does, it wipes the passkey that it was given.
-    const signInWithPasskey: typeof core.signInWithPasskey = async (own, options) => {
-      options.passkey.secret.fill(0);
-      const made = isRefused ? null : await core.createAccount(own, options);
-      return made?.ok ? made : { ok: false, step: "closed" };
-    };
-    const controller = await start(place, { signInWithPasskey });
-    await controller.signInWithPasskey(goOn);
-    expect(goOn).not.toHaveBeenCalled();
-    isRefused = false;
-    await controller.signInWithPasskey(goOn);
-    const [secret, before] = handed;
-    expect(before?.some((byte) => byte !== 0)).toBe(true);
-    expect(secret).toEqual(new Uint8Array(32));
-  });
+  it.each(["passkey", "key file"])(
+    "hands the %s on once somebody is signed in, and wipes it after",
+    async (used) => {
+      const place = newPlace();
+      await place.passkeys.create({ account: new Uint8Array(16), name: "quill", existing: [] });
+      const handed: Uint8Array[] = [];
+      const goOn = jest.fn(async ({ secret }: { readonly secret: Uint8Array }) => {
+        expect(controller.getState().status).toBe("signed_in");
+        handed.push(secret, secret.slice());
+      });
+      let isRefused = true;
+      // As the crypto package does, it wipes the passkey that it was given.
+      const signInWithPasskey: typeof core.signInWithPasskey = async (own, options) => {
+        options.passkey.secret.fill(0);
+        const made = isRefused ? null : await core.createAccount(own, options);
+        return made?.ok ? made : { ok: false, step: "closed" };
+      };
+      const controller = await start(place, { signInWithPasskey });
+      const file = { opener: "f0", name: "f0.txt", account: null } as const;
+      const choose = async () =>
+        ({ ok: true, value: { ...file, secret: new Uint8Array(32).fill(7) } }) as const;
+      const signIn = () =>
+        used === "passkey"
+          ? controller.signInWithPasskey(goOn)
+          : controller.signInWithKeyFile(choose, goOn);
+      await signIn();
+      expect(goOn).not.toHaveBeenCalled();
+      isRefused = false;
+      await signIn();
+      const [secret, before] = handed;
+      expect(before?.some((byte) => byte !== 0)).toBe(true);
+      expect(secret).toEqual(new Uint8Array(32));
+    },
+  );
 
   it("tells nobody of a sheet that closed after they left the page", async () => {
     const place = newPlace();
@@ -678,6 +764,30 @@ describe("signing in", () => {
     });
     await controller.signInWithPasskey();
     expect(controller.getState()).toEqual({ status: "none", busy: false, problem: null });
+  });
+
+  it("says of a key file why it signs nobody in, and nothing if none was chosen", async () => {
+    const { files } = stickOf();
+    const secrets: Uint8Array[] = [];
+    const controller = await start(
+      { ...newPlace(), files },
+      {
+        signInWithPasskey: async (_, { passkey }) => {
+          secrets.push(passkey.secret);
+          return { ok: false, step: "no_account" };
+        },
+      },
+    );
+    const keyFile = controller.keyFile();
+    if (keyFile === undefined) throw new Error("no key files here");
+    await controller.signInWithKeyFile(keyFile.open);
+    expect(controller.getState()).toEqual({ status: "none", busy: false, problem: null });
+    await keyFile.save("");
+    await controller.signInWithKeyFile(keyFile.open);
+    expect(none(controller.getState())?.passkey).toEqual({
+      problem: { kind: "key_file", why: "no_account" },
+    });
+    expect(secrets).toEqual([new Uint8Array(32)]);
   });
 
   it.each([

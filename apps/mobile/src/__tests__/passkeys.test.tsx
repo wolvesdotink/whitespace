@@ -10,6 +10,7 @@ import { router } from "expo-router";
 import { act, fireEvent, screen } from "expo-router/testing-library";
 import { createAccount, fillProfile, keepWords, openAppAt, press } from "../testing/app";
 import { fakeHub } from "../testing/fakeHub";
+import { deferred } from "../testing/memoryApi";
 import { typePhrase } from "../testing/phrase";
 import { type EnvironmentExtras, environmentFor, newDevice } from "../testing/session";
 import { systemBack } from "../testing/systemBack";
@@ -283,6 +284,24 @@ describe("signing in", () => {
     await press("button", en["common.back"]);
     expect(await screen.findByRole("button", { name: en["passkey.signIn.use"] })).toBeEnabled();
     expect(screen.queryByText(en["passkey.error.dismissed"])).toBeNull();
+  });
+
+  it.each([
+    ["another press asked again", "button", en["keyFile.signIn"]],
+    ["the person took the passkey", "button", en["passkey.signIn.use"]],
+    ["the person took the words", "link", en["passkey.signIn.words"]],
+  ] as const)("drops a key file that comes after %s", async (_, role, name) => {
+    const dialogs = [deferred<Uint8Array | null>(), deferred<Uint8Array | null>()];
+    const [first] = dialogs;
+    const pickSmallFile = async () => (await dialogs.shift()?.promise) ?? null;
+    await open(newPlace(), "/", { saveFile: async () => {}, pickSmallFile });
+    await press("link", en["welcome.signIn"]);
+    await press("button", en["keyFile.signIn"]);
+    await press(role, name);
+    if (role === "link") await press("button", en["common.back"]);
+    await act(async () => first?.resolve(new TextEncoder().encode("no key")));
+    expect(await screen.findByRole("button", { name: en["keyFile.signIn"] })).toBeEnabled();
+    expect(screen.queryByText(en["keyFile.error.no_key"])).toBeNull();
   });
 
   it("waits for a press where a visitor's page led there, and says nothing of an earlier try", async () => {

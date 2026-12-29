@@ -20,6 +20,15 @@ export function webPickPhotos(multiple = true): Promise<readonly PickedPhoto[]> 
   return pickFiles(ACCEPT, multiple);
 }
 
+/** `SessionEnvironment.pickSmallFile` for a file of text. */
+export async function webPickSmallFile(most: number): Promise<Uint8Array | null> {
+  const [picked] = await pickFiles(".txt,text/plain", false);
+  if (picked === undefined) return null;
+  return picked.blob.size > most
+    ? new Uint8Array()
+    : new Uint8Array(await picked.blob.arrayBuffer());
+}
+
 /** A picked file, which the browser reads from the disk only as the page asks for its bytes. */
 type PickedFile = { readonly name: string; readonly blob: File };
 

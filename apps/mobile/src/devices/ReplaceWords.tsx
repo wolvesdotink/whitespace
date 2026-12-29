@@ -21,7 +21,7 @@ import { KeepPhrase } from "../onboarding/KeepPhrase";
 import { PhraseField } from "../onboarding/PhraseField";
 import { LockNote } from "../passkeys/LockNote";
 import { dayOf, namedOr, PASSKEYS_PATH, type Passkey } from "../passkeys/passkeys";
-import { useOneAtATime, useQuestion } from "../passkeys/useQuestion";
+import { useFileQuestion, useOneAtATime, useQuestion } from "../passkeys/useQuestion";
 import type { AccountApi } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -44,8 +44,9 @@ const EMPTY: Form = { step: "old", old: "", keep: [], fresh: "" };
 /**
  * Makes a new key for the account. The person sees every device and passkey
  * and ticks what stays, and then one of these passkeys makes the key, of which
- * nobody sees anything. Where the account has no passkey, this device cannot
- * use one or the person asks for it, the key comes with 24 words: what stays,
+ * nobody sees anything. A key file is one of them here, with a button of its
+ * own. Where the account has none that this device can use, or the person asks
+ * for it, the key comes with 24 words: what stays,
  * the new ones written down and typed back, and only then the change is sent.
  * That takes the old words or any passkey of today, also one that goes: who
  * has a single one, and no words, must be able to leave it behind. The words are in this component's memory alone, so
@@ -87,11 +88,15 @@ export function ReplaceWords({
   const say = (id: MessageId) => intl.formatMessage({ id });
   const passkeys = ready?.passkeys ?? [];
   const usable = passkeys.filter((one) => one.credentialId !== null);
-  const canTouch = api.passkeys.offered && usable.length > 0;
+  const files = passkeys.filter((one) => one.credentialId === null);
+  const { offered, keyFile } = api.passkeys;
+  const canTouch = offered && usable.length > 0;
+  const canChoose = keyFile !== undefined && files.length > 0;
+  const opens = canTouch || canChoose;
   // A refused change goes again with the key that it had.
-  const byPasskey = again ? said?.byPasskey === true : !asksWords && canTouch;
+  const byPasskey = again ? said?.byPasskey === true : !asksWords && opens;
   /** A passkey opens the old key for a new one with words. */
-  const touchesOld = !byPasskey && canTouch && !typesOld && ready?.held !== true;
+  const touchesOld = !byPasskey && opens && !typesOld && ready?.held !== true;
 
   // Once the person read what became of a change, the page is done.
   const told = useRef(false);
@@ -138,7 +143,10 @@ export function ReplaceWords({
   };
   const asking = useQuestion(api.passkeys.question);
   const locked = useQuestion(api.screenLock?.question);
-  const isOff = busy && !asking.isAsked;
+  const file = useFileQuestion(keyFile);
+  /** What the person took last, which another try takes again. */
+  const [way, setWay] = useState<"passkey" | "file">("passkey");
+  const isOff = busy && !asking.isAsked && !file.isAsked;
   /** The person went back while the sheet was open, which closes it. */
   const stopped = useRef(false);
   // A browser takes the focus from a button that is off, and a closed sheet leaves it there.
@@ -149,10 +157,11 @@ export function ReplaceWords({
     wasBusy.current = busy;
   }, [busy]);
   const once = useOneAtATime();
-  const send = (loseBackups = false) => once(() => sendNow(loseBackups));
-  const sendNow = async (loseBackups: boolean) => {
+  const send = (by = way, loseBackups = false) => once(() => sendNow(by, loseBackups));
+  const sendNow = async (by: typeof way, loseBackups: boolean) => {
     if (ready === null) return;
     setBusy(true);
+    setWay(by);
     stopped.current = false;
     const isKept = ({ id }: Device | Passkey) => keep.includes(id);
     const kept = {
@@ -164,7 +173,9 @@ export function ReplaceWords({
     if (byPasskey || touchesOld) {
       // The new key goes to one that stays. The old one opens with any.
       const among = byPasskey ? kept.keepPasskeys : usable;
-      const used = await asking.ask(() => api.passkeys.use(among));
+      const used = await (by === "file"
+        ? file.choose()
+        : asking.ask(() => api.passkeys.use(among)));
       // Everything stands as before the press, also the question whether to stop.
       if (!used.ok && stopped.current) return setBusy(false);
       answer = used.ok
@@ -204,6 +215,7 @@ export function ReplaceWords({
     // Its answer would still make the new key.
     stopped.current = true;
     asking.close();
+    file.close();
     (written ? ask : leave)();
   };
   // On a blocked device the steps are no page of their own.
@@ -236,8 +248,10 @@ export function ReplaceWords({
   const isTouch =
     (step === "devices" || step === "touch") &&
     notSent?.kind === "problem" &&
-    notSent.problem.kind === "passkey";
-  const sending = say(asking.isAsked ? "passkey.busy" : "replace.sending");
+    (notSent.problem.kind === "passkey" || notSent.problem.kind === "key_file");
+  const sending = say(
+    asking.isAsked ? "passkey.busy" : file.isAsked ? "keyFile.choose" : "replace.sending",
+  );
   if (notSent !== null && notSent.kind !== "words" && !isTouch) {
     const texts: Record<typeof notSent.kind, MessageId[]> = {
       too_new: ["replace.tooNewHelp"],
@@ -306,7 +320,7 @@ export function ReplaceWords({
         {notSent.kind === "backups_lost" && (
           <PillButton
             label={busy ? sending : say("replace.loseBackups")}
-            onPress={() => void send(true)}
+            onPress={() => void send(way, true)}
             disabled={busy}
           />
         )}
@@ -347,15 +361,25 @@ export function ReplaceWords({
       disabled={disabled}
     />
   );
-  const byTouch = (disabled = false) => (
-    <PillButton
-      ref={touch}
-      variant="primary"
-      label={busy ? sending : say("replace.withPasskey")}
-      onPress={() => void send()}
-      disabled={busy || disabled}
-    />
-  );
+  const waysOf = (among: readonly Passkey[]) =>
+    (
+      [
+        { by: "passkey", label: "replace.withPasskey", can: canTouch, some: usable },
+        { by: "file", label: "replace.withKeyFile", can: canChoose, some: files },
+      ] as const
+    ).map(
+      ({ by, label, can, some }) =>
+        can && (
+          <PillButton
+            key={by}
+            {...(way === by && { ref: touch })}
+            variant="primary"
+            label={busy && way === by ? sending : say(label)}
+            onPress={() => void send(by)}
+            disabled={busy || !some.some((one) => among.includes(one))}
+          />
+        ),
+    );
   const refusal = notSent !== null && "problem" in notSent && !busy && (
     <ProblemNotice problem={notSent.problem} />
   );
@@ -418,7 +442,7 @@ export function ReplaceWords({
           title={say(passkeys.length > 0 ? "replace.chooseTitle" : "replace.devicesTitle")}
           moved
           {...back}
-          actions={byPasskey ? byTouch(!usable.some(({ id }) => keep.includes(id))) : next(toNew)}
+          actions={byPasskey ? waysOf(passkeys.filter(({ id }) => keep.includes(id))) : next(toNew)}
         >
           {refusal}
           {passkeys.length > 0 && (
@@ -439,12 +463,16 @@ export function ReplaceWords({
                   {...tick(id)}
                 />
               ))}
-              {byPasskey && usable.length === 1 && (
-                <>
-                  <Text>{say("replace.single")}</Text>
-                  <PillButton label={say("passkeys.add")} {...linkTo(PASSKEYS_PATH)} />
-                </>
-              )}
+              {byPasskey &&
+                (canTouch ? usable.length : 0) + (canChoose ? files.length : 0) === 1 && (
+                  <>
+                    <Text>{say("replace.single")}</Text>
+                    <PillButton
+                      label={say(canTouch ? "passkeys.add" : "keyFile.make")}
+                      {...linkTo(PASSKEYS_PATH)}
+                    />
+                  </>
+                )}
               <Text variant="title" level={2}>
                 {say("replace.devicesTitle")}
               </Text>
@@ -500,7 +528,13 @@ export function ReplaceWords({
       );
     case "touch":
       return (
-        <Step key={step} title={say("replace.touchTitle")} moved {...back} actions={byTouch()}>
+        <Step
+          key={step}
+          title={say("replace.touchTitle")}
+          moved
+          {...back}
+          actions={waysOf(passkeys)}
+        >
           {refusal}
           <Text>{say("replace.touchBody")}</Text>
         </Step>

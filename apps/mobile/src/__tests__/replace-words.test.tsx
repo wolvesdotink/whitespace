@@ -7,7 +7,7 @@ import {
   createApiClient,
   type ApiError as HubError,
 } from "@whitespace/api-client";
-import type { KeyFrom, ReplaceRootKeyResult } from "@whitespace/crypto";
+import type { KeyFrom, OpenedKeyFile, ReplaceRootKeyResult } from "@whitespace/crypto";
 import type { OpenedPasskey } from "@whitespace/crypto/passkey";
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { router } from "expo-router";
@@ -17,7 +17,7 @@ import { AccountNotices } from "../devices/AccountNotices";
 import { type Device, noticesOf, replacedId } from "../devices/devices";
 import { ReplaceWords } from "../devices/ReplaceWords";
 import { answerOf, type ReplacementApi, type Resealed, type Settled } from "../devices/replacement";
-import type { Passkey } from "../passkeys/passkeys";
+import type { KeyFileApi, Passkey } from "../passkeys/passkeys";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { deferred, memoryApi, refused } from "../testing/memoryApi";
@@ -618,6 +618,77 @@ describe("by a passkey", () => {
     expect(make()).toBeEnabled();
   });
 
+  describe("with a key file", () => {
+    const listed = passkey("whitespace-key-f0f0.txt", { credentialId: null });
+    const chosen = (): OpenedKeyFile => ({
+      ...{ opener: listed.id, name: "whitespace-key-f0f0.txt", account: null },
+      secret: new Uint8Array(32).fill(7),
+    });
+    const withFile = (all: readonly Passkey[]) => {
+      const { api, changes } = account([], {}, all);
+      const choose = jest.fn<ReturnType<KeyFileApi["open"]>, []>();
+      const keyFile = { save: jest.fn(), open: choose };
+      return { api: { ...api, passkeys: { ...api.passkeys, keyFile } }, changes, choose };
+    };
+
+    it("makes the key with a file that stays, and not with one that goes", async () => {
+      const { api, changes, choose } = withFile([passkey("phone"), listed]);
+      await open(api);
+      await toChoice();
+      const byFile = () => screen.getByRole("button", { name: en["replace.withKeyFile"] });
+      await tick("keep-passkey", 0);
+      expect(make()).toBeEnabled();
+      expect(byFile()).toBeDisabled();
+      await fireEvent.press((await screen.findAllByTestId("keep-passkey"))[0] ?? make());
+      await tick("keep-passkey", 1);
+      expect(make()).toBeDisabled();
+      choose.mockResolvedValueOnce(refused({ kind: "key_file", why: "no_key" }));
+      await fireEvent.press(byFile());
+      expect(await outcome("keyFile.error.no_key")).toBeOnTheScreen();
+      expect(changes).toEqual([]);
+      const from = chosen();
+      choose.mockResolvedValueOnce({ ok: true, value: from });
+      await fireEvent.press(byFile());
+      expect(await outcome("replace.replacedPasskeyHelp")).toBeOnTheScreen();
+      expect(changes).toMatchObject([{ from, fresh: null, keepPasskeys: [listed] }]);
+    });
+
+    it("makes new words with a file that goes", async () => {
+      const { api, changes, choose } = withFile([listed]);
+      await open(api);
+      await press("replace.useWords");
+      await press("replace.next");
+      await screen.findAllByTestId("keep-passkey");
+      await press("replace.next");
+      await typePhrase(en);
+      await press("replace.check");
+      choose.mockResolvedValueOnce({ ok: true, value: chosen() });
+      await press("replace.withKeyFile");
+      expect(await outcome("replace.replacedHelp")).toBeOnTheScreen();
+      expect(changes).toMatchObject([
+        { from: { opener: listed.id }, fresh: words("newer"), keepPasskeys: [] },
+      ]);
+    });
+
+    it("needs no passkey, and makes no key with a file that comes after the person went back", async () => {
+      const { api, changes, choose } = withFile([listed]);
+      await open(api);
+      await toChoice();
+      expect(screen.queryByRole("button", { name: en["replace.withPasskey"] })).toBeNull();
+      expect(screen.getByText(en["replace.single"])).toBeOnTheScreen();
+      expect(screen.getByRole("link", { name: en["keyFile.make"] })).toBeOnTheScreen();
+      await tick("keep-passkey", 0);
+      const late = deferred<Outcome<OpenedKeyFile>>();
+      choose.mockReturnValueOnce(late.promise);
+      await press("replace.withKeyFile");
+      await press("common.back");
+      const value = chosen();
+      await act(async () => late.resolve({ ok: true, value }));
+      expect(changes).toEqual([]);
+      expect(value.secret).toEqual(new Uint8Array(32));
+    });
+  });
+
   const only = { ...no, only_openers: true } as const;
   it.each<Row>([
     [
@@ -657,6 +728,13 @@ describe("by a passkey", () => {
           expect(box).not.toBeChecked();
         }
       },
+    ],
+    [
+      "a passkey that is not ticked",
+      () => ({ ...no, step: "opener_ends" }),
+      ["passkey.error.not_ticked"],
+      "replace.withPasskey",
+      () => outcome("replace.replacedPasskey"),
     ],
     [
       "another passkey than at the first try",

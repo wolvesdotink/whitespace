@@ -7,7 +7,7 @@ import * as files from "expo-file-system";
 import * as picker from "expo-image-picker";
 import { Platform } from "react-native";
 import { photoCamera, systemCamera } from "../photos/nativePhotos";
-import { nativeRecordings } from "../recordings/nativeRecordings";
+import { clearPicked, nativePickSmallFile, nativeRecordings } from "../recordings/nativeRecordings";
 import type { PickedRecording } from "../recordings/prepare";
 import { flush } from "../testing/manualClock";
 import { memoryStorage } from "../testing/memoryStorage";
@@ -35,6 +35,7 @@ jest.mock("expo-file-system", () => {
     toString() {
       return this.uri;
     }
+    bytes = async () => new Uint8Array([1, 2]);
     delete = () => void mockDeleted.push(this.uri);
     list = () => mockLeft.map((left) => Object.assign(new Entry(left.uri), left));
     static pickFileAsync = jest.fn();
@@ -191,6 +192,32 @@ describe("on an iPhone", () => {
     copyVideo.mockRejectedValueOnce(new Error("no thread"));
     await expect(copy(await kit.pick("post"))).rejects.toThrow("no thread");
     expect(removePickerCopy).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a small file and deletes its copy, also one that an ended run left", async () => {
+    const left = "file:///app/Caches/../../tmp";
+    mockLeft = ["x-Inbox", "other"].map((name) => ({ uri: `${left}/${name}`, size: 0 }));
+    clearPicked();
+    expect(mockDeleted).toEqual([`${left}/x-Inbox`]);
+    // A folder that does not read keeps no app from starting.
+    jest.spyOn(mockLeft, "map").mockImplementationOnce(() => {
+      throw new Error("no folder");
+    });
+    clearPicked();
+    const picked = pickedFile("file:///app/tmp/x-Inbox/key.txt");
+    const reads = jest.spyOn((picked as { result: files.File }).result, "bytes");
+    jest.mocked(files.File.pickFileAsync).mockResolvedValue(picked);
+    for (const [most, bytes] of [
+      [5000, [1, 2]],
+      // The size of the file above is one byte more.
+      [4999, []],
+    ] as const) {
+      removePickerCopy.mockClear();
+      expect(await nativePickSmallFile(load, most)).toEqual(new Uint8Array(bytes));
+      expect(removePickerCopy).toHaveBeenCalledWith("/app/tmp/x-Inbox/key.txt", folders);
+    }
+    // The larger one was never read.
+    expect(reads).toHaveBeenCalledTimes(1);
   });
 
   it("takes a sound from Files", async () => {

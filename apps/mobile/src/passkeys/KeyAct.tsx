@@ -14,7 +14,8 @@ import { useQuestion } from "./useQuestion";
 /**
  * A button for an act that takes the key to the account and changes nothing
  * the person could regret, so no question comes before it. With a passkey one
- * press does it. With the 24 words the first press brings their field.
+ * press does it. With the 24 words the first press brings their field, and a
+ * key file is taken by a button of its own first, as in every other act.
  */
 export function KeyAct({
   api,
@@ -53,7 +54,7 @@ export function KeyAct({
   const locked = useQuestion(api.screenLock?.question);
   const press = () =>
     run(async () => {
-      const words = asks ? null : (held?.() ?? null);
+      const words = asks || key.byFile ? null : (held?.() ?? null);
       if (words !== null) return act(words);
       if (without !== undefined && !needed && !open) {
         const answer = await locked.ask(without);
@@ -80,8 +81,8 @@ export function KeyAct({
   return (
     <>
       {asks && <Text role="alert">{intl.formatMessage({ id: why })}</Text>}
-      {asks && gate?.field}
-      {needed && !key.byWords && !busy && problem === null && (
+      {(asks || key.byFile) && gate?.field}
+      {needed && !key.byWords && !key.byFile && !busy && problem === null && (
         <Text role="alert">{intl.formatMessage({ id: "passkey.onceMore" })}</Text>
       )}
       {problem !== null && !key.told && <ProblemNotice problem={problem} />}
@@ -91,16 +92,17 @@ export function KeyAct({
         onPress={() => void press()}
         disabled={busy || (asks && gate?.ready === false)}
       />
-      {further && (
+      {further?.map(({ label, onPress, whileBusy }) => (
         <PillButton
-          label={further.label}
+          key={label}
+          label={label}
           onPress={() => {
-            further.onPress();
+            onPress();
             setOpen(true);
           }}
-          disabled={busy && further.whileBusy !== true}
+          disabled={busy && whileBusy !== true}
         />
-      )}
+      ))}
     </>
   );
 }
