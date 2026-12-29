@@ -22,8 +22,8 @@ use crate::mail_texts::{Message, words};
 use crate::store::emails::{CODE_SECS, DAY, HOUR, Notice, row_id};
 use crate::store::{begin, peek_hub_clock, to_db};
 
-/// How many codes the hub sends on a day at most. The mails that say that no
-/// account has an address get a tenth of it for themselves. Notices have no
+/// How many codes the hub sends on a day at most. The mails that say that an
+/// address opens no way back get a tenth of it for themselves. Notices have no
 /// ceiling here, or a flood of codes would keep the one about a thief from its
 /// owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +46,9 @@ const LOOK: Duration = Duration::from_secs(5);
 /// How many days the hub remembers what it sent.
 const DAYS_KEPT: u64 = 30;
 const CODE: &str = "code";
-const NO_ACCOUNT: &str = "no_account";
+/// Of the mails that say that no account has an address, or that it opens no way
+/// back.
+const NO_WAY: &str = "no_way";
 
 /// Sends what waits until `shutdown`. Without the key or a provider there is
 /// nothing to do.
@@ -256,7 +258,7 @@ async fn count(
 }
 
 /// Writes the mail of `row`, or says that none goes out: its code is over, the
-/// address heard today that no account has it, or the ceiling is reached.
+/// address heard today that it opens no way back, or the ceiling is reached.
 async fn write(
     conn: &mut PgConnection,
     (id, kind, code, bound_to, sealed, happened_at, tries): Row,
@@ -276,11 +278,19 @@ async fn write(
         let Some(unsigned) = open_code(conn, &code).await? else {
             return Ok(None);
         };
+        let mut way_back = None;
         let (kind, purpose) = match unsigned {
             None => (CODE, Some(Purpose::Confirm)),
-            Some(search) if has_account(conn, &search).await? => (CODE, Some(Purpose::WayBack)),
-            Some(search) if tell_unknown(conn, &code, &search, clock).await? => (NO_ACCOUNT, None),
-            Some(_) => return Ok(None),
+            Some(search) => {
+                way_back = opens_way_back(conn, &search).await?;
+                if way_back == Some(true) {
+                    (CODE, Some(Purpose::WayBack))
+                } else if tell_no_way(conn, &code, &search, clock).await? {
+                    (NO_WAY, None)
+                } else {
+                    return Ok(None);
+                }
+            }
         };
         if tries == 1 && !begin_under_ceiling(conn, kind, per_day, clock).await? {
             count(conn, kind, Count::HeldBack, clock).await?;
@@ -296,6 +306,7 @@ async fn write(
         let until = at(happened_at.saturating_add(to_db(CODE_SECS)?))?;
         let row = row_id(&code)?;
         let text = match purpose {
+            None if way_back.is_some() => words(Message::NoWayBack, language),
             None => words(Message::NoAccount, language),
             Some(purpose) => {
                 let code = &key.code(purpose, &row);
@@ -316,6 +327,8 @@ async fn write(
             Notice::NewDevice => Message::NewDevice(when),
             Notice::NewRootKey => Message::NewRootKey(when),
             Notice::AddressChanged => Message::AddressChanged(when),
+            Notice::AddressRemoved => Message::AddressRemoved(when),
+            Notice::WayBackOff => Message::WayBackOff(when),
             Notice::AccountDeleted => Message::AccountDeleted(when),
         };
         (notice.kind(), words(message, language))
@@ -344,17 +357,21 @@ async fn open_code(conn: &mut PgConnection, id: &[u8]) -> Result<Option<Option<V
     Ok(row.map(|(signed, search)| (!signed).then_some(search)))
 }
 
-async fn has_account(conn: &mut PgConnection, search: &[u8]) -> Result<bool, Failure> {
-    let known = "SELECT EXISTS (SELECT 1 FROM identity.emails WHERE search = $1)";
+/// Whether the address opens the way back into an account. `None` if no account
+/// has it.
+async fn opens_way_back(conn: &mut PgConnection, search: &[u8]) -> Result<Option<bool>, Failure> {
+    let known = "SELECT bool_or(COALESCE(way_back, false))
+         FROM identity.emails LEFT JOIN identity.recovery_consents USING (account)
+         WHERE search = $1";
     Ok(sqlx::query_scalar(known)
         .bind(search)
         .fetch_one(conn)
         .await?)
 }
 
-/// Whether the mail of the row `id` may say that no account has the address:
+/// Whether the mail of the row `id` may say that the address opens no way back:
 /// once in a day.
-async fn tell_unknown(
+async fn tell_no_way(
     conn: &mut PgConnection,
     id: &[u8],
     search: &[u8],
@@ -380,7 +397,7 @@ async fn begin_under_ceiling(
     per_day: MailsPerDay,
     clock: UnixTime,
 ) -> Result<bool, Failure> {
-    let ceiling = if kind == NO_ACCOUNT {
+    let ceiling = if kind == NO_WAY {
         (per_day.0.get() / 10).max(1)
     } else {
         per_day.0.get()

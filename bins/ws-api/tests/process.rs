@@ -273,6 +273,7 @@ async fn serves_until_sigterm_then_exits_cleanly(pool: PgPool) {
     let settings = [
         ("WS_API_LEGAL_TEXTS_DIR", common::LEGAL_TEXTS.to_owned()),
         ("WS_API_STORAGE_NODES", "on".to_owned()),
+        ("WS_HUB_EMAIL_KEY", "e3".repeat(32)),
     ];
     let mut server = Server::start_with(&database_url(&pool), KeyFiles::valid(), &settings);
     let listening = server.wait_for_log("listening");
@@ -292,7 +293,10 @@ async fn serves_until_sigterm_then_exits_cleanly(pool: PgPool) {
     assert_eq!(http_get(addr, "/healthz").ok(), Some(200));
     assert_eq!(http_get(addr, "/legal/terms/en").ok(), Some(200));
     let sign_up = http_response(addr, "/identity/sign-up").unwrap_or_default();
-    assert!(sign_up.ends_with(r#"{"sign_up":"invited"}"#), "{sign_up}");
+    assert!(
+        sign_up.ends_with(r#"{"sign_up":"invited","email_addresses":true}"#),
+        "{sign_up}"
+    );
 
     // The process migrated the database before it started serving.
     let migrated: bool = sqlx::query_scalar("SELECT to_regclass('ws_core.events') IS NOT NULL")

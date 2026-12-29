@@ -143,7 +143,7 @@ A `~/whitespace-keys` made before `keys.sh new` made a key for web push gets one
 
 ### Emails
 
-**Leave it off for now.** The hub takes no email address yet, so it has nobody to write to. [Decision 0016](decisions/0016-sign-in.md#7-the-email-address) says which emails it will write, and [the identity module](../crates/modules/identity/README.md#the-email-address) what is missing.
+**Leave it off for now.** No app asks for an email address yet, so the hub has nobody to write to. [Decision 0016](decisions/0016-sign-in.md#7-the-email-address) says which emails it writes. With these settings the hub takes addresses from any program that signs as an account.
 
 The hub hands its emails to one mail provider, which delivers them. The provider reads each address and each text, so you need a contract with it on processing personal data, and the [privacy statement](legal-texts.md#privacy-statement) names it.
 
@@ -545,7 +545,7 @@ This works as long as the new release brought no migration. An older hub refuses
 
 Somebody without their 24 words and devices still has a right to a copy of their data and to its deletion, and an answer within a month. So may a parent or an heir. For an authority read the next section. Whoever has the 24 words does both in the app, on the account screen, after signing in with them if need be: send them there. A device that signed in with the words exports at once, and can delete the account 14 days later. The app names the day. Whoever is signed in without the words exports in the app, but the app asks for the words before it deletes: that deletion is yours to do.
 
-**Know who is asking.** This is the hard part, and the hub helps little: it knows no phone number and no legal name. An account can have a confirmed email address once the hub takes them, and no command and no screen shows it to you: never ask the person to prove it by a mail you write yourself.
+**Know who is asking.** This is the hard part, and the hub helps little: it knows no phone number and no legal name. An account can have a confirmed email address where [emails](#emails) are on, and no command and no screen shows it to you: never ask the person to prove it by a mail you write yourself.
 
 - *What proves nothing:* the handle, the name, the account id, what the account published and when. Anyone can read that. An identity card says who a person is, not that the account is theirs. A signed-in phone proves only who has the phone: that is why the app asks for the words before it deletes.
 - *What speaks for them:* the name and email address in a report of illegal content that the account sent, or that the payment provider confirms the person behind an account that takes payments. Both can be missing, and the first is only what somebody typed.
@@ -610,7 +610,7 @@ If somebody asks whether an authority asked about them, do not answer before you
 
 If an authority asks you to preserve data first, export at once with the order it sends, keep the file offline and encrypted, and delete it when the time it names is over and no order for it came.
 
-The hub holds no name, birthday or phone number of anyone, but for what somebody wrote in a report or a public legal notice, and no network address. It holds the confirmed email address of an account that has one, in the part `identity` of the export: give it out only if the order asks for it. No hub takes addresses yet. Nobody here can read private messages. The address through which Apple, Google or a browser maker wakes a device is in no export: ask a lawyer if an order names it.
+The hub holds no name, birthday or phone number of anyone, but for what somebody wrote in a report or a public legal notice, and no network address. It holds the confirmed email address of an account that has one, in the part `identity` of the export: give it out only if the order asks for it. Nobody here can read private messages. The address through which Apple, Google or a browser maker wakes a device is in no export: ask a lawyer if an order names it.
 
 ## When an authority asks for removed terrorist content
 

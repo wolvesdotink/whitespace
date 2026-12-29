@@ -1529,7 +1529,7 @@ The device that opened the answer empties the box.
 
 ## 23. The way back by mail
 
-For a person who lost every opener and every device ([decision 0016](../decisions/0016-sign-in.md), section 4). They have no signature of the old root key any more. So the root key says beforehand, while its holder has it, which address the account has and whether it opens such a way back. This section says what is signed. The 14 days, the codes and the mails are rules of the hub, which no signature shows. No route of the hub takes either yet.
+For a person who lost every opener and every device ([decision 0016](../decisions/0016-sign-in.md), section 4). They have no signature of the old root key any more. So the root key says beforehand, while its holder has it, which address the account has and whether it opens such a way back. This section says what is signed. The 14 days, the codes and the mails are rules of the hub, which no signature shows. The hub takes the consent and no recovery yet.
 
 ### 23.1 The consent
 
@@ -1554,7 +1554,9 @@ Parsing: version other than 1 gives `unknown_version`, number 0 and another stat
 
 Verifying, with the root key the verifier expects: storage section 6.2 as structure type 28, then parsing, then `wrong_audience`, `wrong_account`, `not_yet_valid`, and last `broken_chain` if the verifier holds a consent of the same root key with a higher number, or one with the same number and other contents. The number goes up over all three states, so an old way back never beats a later "no address".
 
-**When it counts.** Only the newest one, and only under the account's current root key. An account without one allows nothing. A new root key therefore signs a new consent in the request that brings it, with the same address and state.
+**When it counts.** Only the newest one, and only under the account's current root key. An account without one allows nothing. A new root key therefore signs a new consent in the request that brings it, with the same address and state. The hub refuses a change without one with `email_consent_missing` if the account has an address, and one with another address or state with `email_consent_wrong`. If the hub cannot open the address, it takes the change and keeps no consent. It does the same if a paused device sends the change without one, since that device may not read the address, and a thief's new device may have paused it. For an address without a consent only state 2, notices only, counts as the same state.
+
+**What the hub does.** `PUT /identity/email` brings the consent and the salt, in a request of a device key that is neither new nor paused. The hub holds the account's row, verifies the consent with the root key of that moment and the last one it took, and compares the hash with the address. A new address needs a code that the hub sent there. Then it stores the consent, the salt and the address in one step.
 
 Decisions:
 

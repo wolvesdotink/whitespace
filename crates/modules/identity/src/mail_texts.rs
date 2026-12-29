@@ -24,10 +24,14 @@ pub(crate) enum Message<'a> {
     },
     /// Somebody asked for the way back, and no account has the address.
     NoAccount,
+    /// Somebody asked for it, and the account with this address allows none.
+    NoWayBack,
     NewDevice(OffsetDateTime),
     NewRootKey(OffsetDateTime),
     /// To the address before.
     AddressChanged(OffsetDateTime),
+    AddressRemoved(OffsetDateTime),
+    WayBackOff(OffsetDateTime),
     AccountDeleted(OffsetDateTime),
 }
 
@@ -130,6 +134,14 @@ fn english(message: Message<'_>) -> (&'static str, String) {
              If this was not you, do nothing.\n"
                 .to_owned(),
         ),
+        Message::NoWayBack => (
+            "This address opens no way back",
+            "Somebody wants to get back into a Whitespace account with this address.\n\n\
+             An account has this address, but only for news about the account. Nobody gets into it \
+             by mail. To get in, use a passkey, a key file or a device that is signed in.\n\n\
+             If this was not you, do nothing.\n"
+                .to_owned(),
+        ),
         Message::NewDevice(when) => (
             "A new device signed in",
             format!(
@@ -156,6 +168,29 @@ fn english(message: Message<'_>) -> (&'static str, String) {
             format!(
                 "A Whitespace account had this address. It got another one on {}. This one gets \
                  no more mails about the account.\n\n\
+                 If this was you, do nothing.\n\n\
+                 If it was not you, open Whitespace on a device you used before and look at the \
+                 devices of your account.\n",
+                at(when)
+            ),
+        ),
+        Message::AddressRemoved(when) => (
+            "Your address was removed",
+            format!(
+                "A Whitespace account had this address. Somebody removed it on {}. It gets no more \
+                 mails about the account.\n\n\
+                 If this was you, do nothing.\n\n\
+                 If it was not you, open Whitespace on a device you used before and look at the \
+                 devices of your account.\n",
+                at(when)
+            ),
+        ),
+        Message::WayBackOff(when) => (
+            "The way back by mail is off",
+            format!(
+                "Somebody switched off the way back by mail for a Whitespace account with this \
+                 address on {}. Nobody gets into the account with this address any more. It still \
+                 gets mails when something happens to the account.\n\n\
                  If this was you, do nothing.\n\n\
                  If it was not you, open Whitespace on a device you used before and look at the \
                  devices of your account.\n",
@@ -208,6 +243,15 @@ fn german(message: Message<'_>) -> (&'static str, String) {
              Wenn du das nicht warst, musst du nichts tun.\n"
                 .to_owned(),
         ),
+        Message::NoWayBack => (
+            "Diese Adresse öffnet keinen Weg zurück",
+            "Jemand will wieder in ein Whitespace-Konto mit dieser Adresse kommen.\n\n\
+             Ein Konto hat diese Adresse, aber nur für Nachrichten zu dem Konto. Per Mail kommt \
+             niemand hinein. Dafür brauchst du einen Passkey, eine Schlüsseldatei oder ein \
+             angemeldetes Gerät.\n\n\
+             Wenn du das nicht warst, musst du nichts tun.\n"
+                .to_owned(),
+        ),
         Message::NewDevice(when) => (
             "Ein neues Gerät hat sich angemeldet",
             format!(
@@ -235,6 +279,29 @@ fn german(message: Message<'_>) -> (&'static str, String) {
             format!(
                 "Ein Whitespace-Konto hatte diese Adresse. Seit dem {} hat es eine andere. An \
                  diese hier kommen keine Mails mehr zu dem Konto.\n\n\
+                 Wenn du das warst, musst du nichts tun.\n\n\
+                 Wenn nicht, öffne Whitespace auf einem Gerät, das du schon länger nutzt, und \
+                 sieh dir die Geräte deines Kontos an.\n",
+                at(when)
+            ),
+        ),
+        Message::AddressRemoved(when) => (
+            "Deine Adresse wurde entfernt",
+            format!(
+                "Ein Whitespace-Konto hatte diese Adresse. Jemand hat sie am {} entfernt. An sie \
+                 kommen keine Mails mehr zu dem Konto.\n\n\
+                 Wenn du das warst, musst du nichts tun.\n\n\
+                 Wenn nicht, öffne Whitespace auf einem Gerät, das du schon länger nutzt, und \
+                 sieh dir die Geräte deines Kontos an.\n",
+                at(when)
+            ),
+        ),
+        Message::WayBackOff(when) => (
+            "Der Weg zurück per Mail ist aus",
+            format!(
+                "Jemand hat am {} für ein Whitespace-Konto mit dieser Adresse den Weg zurück per \
+                 Mail ausgeschaltet. Mit dieser Adresse kommt niemand mehr in das Konto. Mails zu \
+                 dem Konto kommen weiter an sie.\n\n\
                  Wenn du das warst, musst du nichts tun.\n\n\
                  Wenn nicht, öffne Whitespace auf einem Gerät, das du schon länger nutzt, und \
                  sieh dir die Geräte deines Kontos an.\n",
@@ -271,6 +338,8 @@ mod tests {
             Message::NewDevice(when),
             Message::NewRootKey(when),
             Message::AddressChanged(when),
+            Message::AddressRemoved(when),
+            Message::WayBackOff(when),
             Message::AccountDeleted(when),
         ];
         let mut subjects = HashSet::new();
@@ -301,6 +370,7 @@ mod tests {
                 texts.push((subject, text));
             }
             texts.push(words(Message::NoAccount, language));
+            texts.push(words(Message::NoWayBack, language));
             for (subject, text) in texts {
                 assert!(subjects.insert(subject), "{subject} twice");
                 for link in ["http", "www.", "://", "  "] {

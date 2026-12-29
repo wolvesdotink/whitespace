@@ -13,7 +13,8 @@ use ws_core::Problem;
 /// `export_busy`, `not_approved`, `voice_key_replaced`, `last_voice_key`,
 /// `organisation_not_found`, `not_a_recipient`, `approval_used`,
 /// `approval_not_found`, `email_unavailable`, `email_invalid`,
-/// `email_code_wrong` and `email_code_over`.
+/// `email_code_wrong`, `email_code_over`, `email_consent_missing` and
+/// `email_consent_wrong`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Code {
     /// `malformed`
@@ -136,6 +137,12 @@ pub enum Code {
     EmailInvalid,
     /// `email_code_wrong`: the code is not the last one that the hub sent.
     EmailCodeWrong,
+    /// `email_consent_missing`: the account has an address, and the change of its
+    /// root key brings no consent of the new one.
+    EmailConsentMissing,
+    /// `email_consent_wrong`: the consent is for another address or another
+    /// choice than the account has.
+    EmailConsentWrong,
     /// `email_code_over`: the account waits for no code. The last one was used,
     /// ended, or was wrong too often.
     EmailCodeOver,
@@ -143,7 +150,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 50] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -192,6 +199,8 @@ impl Code {
         Self::EmailInvalid,
         Self::EmailCodeWrong,
         Self::EmailCodeOver,
+        Self::EmailConsentMissing,
+        Self::EmailConsentWrong,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -245,6 +254,8 @@ impl Code {
             Self::EmailInvalid => "email_invalid",
             Self::EmailCodeWrong => "email_code_wrong",
             Self::EmailCodeOver => "email_code_over",
+            Self::EmailConsentMissing => "email_consent_missing",
+            Self::EmailConsentWrong => "email_consent_wrong",
         }
     }
 
@@ -268,6 +279,7 @@ impl Code {
             E::MissingSignature => Self::MissingSignature,
             E::Replayed => Self::Replayed,
             E::OpenerMismatch => Self::OpenerMismatch,
+            E::BrokenChain => Self::BrokenChain,
             _ => return None,
         })
     }
@@ -348,7 +360,9 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             | Code::OpenersMissing
             | Code::ApprovalUsed
             | Code::EarlierBackupsMissing
-            | Code::EmailCodeOver,
+            | Code::EmailCodeOver
+            | Code::EmailConsentMissing
+            | Code::EmailConsentWrong,
             _,
         ) => StatusCode::CONFLICT,
         (
@@ -491,6 +505,7 @@ mod tests {
             E::WrongAudience,
             E::MissingSignature,
             E::Replayed,
+            E::BrokenChain,
         ] {
             assert_eq!(
                 Code::from_protocol(error).map(Code::as_str),

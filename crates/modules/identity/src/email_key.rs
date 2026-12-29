@@ -10,6 +10,7 @@ use url::Host;
 use utoipa::ToSchema;
 use ws_crypto::{ContentHash, SymmetricKey, derive_key, keyed_hash};
 use ws_protocol::AccountId;
+use ws_protocol::identity::RECOVERY_SALT_LEN;
 
 /// The longest address, in bytes (RFC 5321, section 4.5.3.1.3).
 pub(crate) const MAX_ADDRESS: usize = 254;
@@ -176,6 +177,21 @@ impl EmailKey {
             _ => return None,
         };
         Address::read(typed, language)
+    }
+
+    /// `None` if the random source failed.
+    pub(crate) fn seal_salt(&self, salt: &[u8], bound_to: &[u8; 32]) -> Option<Vec<u8>> {
+        self.seal.seal(salt, bound_to).ok()
+    }
+
+    /// `None` if `sealed` belongs elsewhere or to another key.
+    pub(crate) fn open_salt(
+        &self,
+        sealed: &[u8],
+        bound_to: &[u8],
+    ) -> Option<[u8; RECOVERY_SALT_LEN]> {
+        let salt = self.seal.open(sealed, bound_to).ok()?;
+        salt.as_slice().try_into().ok()
     }
 
     /// The 8 digits that go out for the row `id`. The hub stores them nowhere:

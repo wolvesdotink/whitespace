@@ -447,7 +447,10 @@ fn export_account(
     on_account(named, confirm, &warning, async |pool, subject, order| {
         let audience = ws_api::config::hub_audience(&Vars::from_process())
             .map_err(|err| format!("invalid configuration: {err}"))?;
-        operator::export(pool, &audience, subject, order, authority, file.as_ref()).await?;
+        let email_key = ws_app::config::email_key(&Vars::from_process())
+            .map_err(|err| format!("invalid configuration: {err}"))?;
+        let hub = (&audience, email_key);
+        operator::export(pool, hub, subject, order, authority, file.as_ref()).await?;
         let first = match authority {
             Some(_) => "Take out what the order does not name, and send it encrypted. ",
             None => "",

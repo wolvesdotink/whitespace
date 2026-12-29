@@ -122,6 +122,8 @@
 //! Whoever takes several holds the account's row, and the end of a device takes
 //! its one alone. The row of `earlier_backups` is one for each account, and
 //! whoever takes it holds the account's row.
+//! The row of `recovery_consents` is one for each account too, and whoever
+//! takes it holds the account's row.
 //! Rows of `emails`, `mails`, `email_codes` and `mail_days` come last, in this
 //! order. The worker takes a mail with `SKIP LOCKED`, holds it for no longer than
 //! a claim takes, and asks for no row of the others before it.
@@ -204,6 +206,7 @@ use crate::hooks::hook;
 use crate::invitations;
 use crate::terms::Accepted;
 
+use crate::email_key::EmailKey;
 use emails::Notice;
 use sharing::BOTH;
 
@@ -1766,7 +1769,15 @@ pub(crate) struct TakenAlong {
     pub(crate) openers: Option<openers::NewList>,
     pub(crate) backup_key: Option<SignedBackupKey>,
     pub(crate) earlier_backups: Option<EarlierBackups>,
+    pub(crate) email: Option<emails::NewConsent>,
 }
+
+/// The checked parts of [`TakenAlong`].
+type Checked<'a> = (
+    Option<openers::NextOpeners<'a>>,
+    Option<VerifiedBackupKey>,
+    Option<emails::NextConsent>,
+);
 
 impl TakenAlong {
     async fn check(
@@ -1774,9 +1785,10 @@ impl TakenAlong {
         conn: &mut PgConnection,
         account: &AccountId,
         change: &RootKeyStep,
-        audience: &Audience,
+        (audience, email_key): (&Audience, Option<&EmailKey>),
+        signer: &KeyId,
         (number, clock): (i32, UnixTime),
-    ) -> Result<(Option<openers::NextOpeners<'_>>, Option<VerifiedBackupKey>), Failure> {
+    ) -> Result<Checked<'_>, Failure> {
         let root_keys = (change.old_root_key(), change.new_root_key());
         let openers = self.openers.as_ref();
         let openers =
@@ -1789,7 +1801,10 @@ impl TakenAlong {
         let earlier = self.earlier_backups.as_ref();
         let new = (change.new_root_key(), number);
         earlier_backups::check_change(conn, account, new, earlier).await?;
-        Ok((openers, backup_key))
+        let (old, new) = root_keys;
+        let (of, email) = ((account, old, audience), self.email.as_ref());
+        let email = emails::check_change(conn, of, signer, new, email, email_key, clock).await?;
+        Ok((openers, backup_key, email))
     }
 }
 
@@ -1849,8 +1864,9 @@ pub(crate) async fn record_root_key_change(
             return Err(refusal);
         }
     };
-    let (openers, backup_key) = match along
-        .check(&mut tx, account, change, audience, (number, clock))
+    let hub = (audience, env.email_key());
+    let (openers, backup_key, email) = match along
+        .check(&mut tx, account, change, hub, signer, (number, clock))
         .await
     {
         Ok(checked) => checked,
@@ -1884,6 +1900,7 @@ pub(crate) async fn record_root_key_change(
     ws_core::publish(&mut tx, &changed)
         .await
         .map_err(unpublished)?;
+    emails::write_change(&mut tx, account, email, env.email_key()).await?;
     emails::notify(&mut tx, account, Notice::NewRootKey, clock).await?;
     hook!(env, ChangeRecorded);
     tx.commit().await?;

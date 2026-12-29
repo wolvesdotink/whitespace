@@ -130,13 +130,16 @@ pack)
   else
     echo "off: the list of known pictures of child abuse. $dir/secrets/shield.password is missing or empty"
   fi
+  # The hub takes addresses only where it can write to them.
   mail=
+  email=
   if has mail.password; then
     : "${WS_MAIL_HOST:?is not in the site file}" "${WS_MAIL_USER:?is not in the site file}" \
       "${WS_MAIL_FROM:?is not in the site file}"
     # Never a new one here: it would lose the addresses under the one before.
     has email.key || stop "$dir/secrets/email.key is missing or empty. If the hub had one, bring it back. If not, make it with keys.sh email"
-    mail="WS_HUB_EMAIL_KEY=$(secret email.key)"$'\n'"$(settings ^WS_MAIL_)"$'\n'"WS_MAIL_PASSWORD=\"$(secret mail.password | sed 's/[\\"]/\\&/g')\""
+    email="WS_HUB_EMAIL_KEY=$(secret email.key)"
+    mail="$(settings ^WS_MAIL_)"$'\n'"WS_MAIL_PASSWORD=\"$(secret mail.password | sed 's/[\\"]/\\&/g')\""
   elif [ -n "$(settings ^WS_MAIL_)" ]; then
     stop "the site file has WS_MAIL settings, and $dir/secrets/mail.password is missing or empty"
   else
@@ -196,6 +199,7 @@ $(settings ^WS_ | grep -vE '^WS_(MAIL|OPS|REVIEWER|WEB_PUSH)_' || true)
 $push
 $pay
 $shield
+$email
 EOF
   printf '{"providers": [{"identity_key": "%s", "addresses": ["https://%s/hosted-storage"]}]}\n' \
     "$(basenc --base64url -w0 "$dir/provider.public" | tr -d =)" "$HUB_HOST" >"$dir/hub/providers.json"
@@ -205,6 +209,7 @@ WS_API_LEGAL_TEXTS_DIR=/etc/whitespace/legal-texts
 $(settings '^WS_(APPLE_PUSH|DATABASE|LOG|OPEN|PAYMENTS|REPORTER|STRIPE)_')
 $reviewer
 $mail
+$email
 $push
 $pay
 EOF
