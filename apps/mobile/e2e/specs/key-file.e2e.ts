@@ -161,6 +161,8 @@ test("a key file signs in a browser that knows nothing, until another one remove
   await choose(page, "replace.withKeyFile", path);
   await expect(page.getByText(text("replace.replacedPasskeyHelp"))).toBeVisible();
   await press(page, "replace.done");
+  // The way back is under way after the press, and would end the next one.
+  await page.waitForURL("**/passkeys");
 
   // It puts another file on the list, which takes it off.
   await openApp(page, "/passkeys");
