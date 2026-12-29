@@ -8938,7 +8938,7 @@
         "operationId": "get_email",
         "responses": {
           "200": {
-            "description": "The address and the consent, each of them or null.",
+            "description": "The address, the consent and the day on which the hub took it, each of them or null.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9000,7 +9000,7 @@
           "identity"
         ],
         "summary": "Set, change or remove the email address of your account.",
-        "description": "The account's root key signs which address it has and whether that address\nopens the way back (section 23.1 of the identity protocol). The hub takes\nnothing else, so it cannot give the account an address by itself.\n\nWith the code from the last mail the account gets the address to which it\nwent. Without a code it keeps its address, and the consent says anew what for,\nor that it has none. An address that goes or no longer opens the way back\ngets a notice. After a lost answer, send the same consent again: it succeeds\nand changes nothing.",
+        "description": "The account's root key signs which address it has and whether that address\nopens the way back (section 23.1 of the identity protocol). The hub takes\nnothing else, so it cannot give the account an address by itself.\n\nWith the code from the last mail the account gets the address to which it\nwent. Without a code it keeps its address, and the consent says anew what for,\nor that it has none. The address that the account had gets a notice if it goes,\nand if it opens the way back from now on or no longer. The other devices of the\naccount are woken. After a lost answer, send the same consent again: it\nsucceeds and changes nothing.",
         "operationId": "put_email",
         "requestBody": {
           "content": {
@@ -40322,6 +40322,13 @@
             },
             "description": "At most 1024 device keys, in the order the hub recorded them, then of\nkey id."
           },
+          "email_mark": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Another one with each consent for the email address of the account, in\nbase64url without padding. A device that knows it needs no `GET\n/identity/email` to see that nothing changed. Null without a consent of\nthe current root key, on a hub that keeps no addresses, and for a paused\ndevice."
+          },
           "next_cursor": {
             "type": [
               "string",
@@ -45267,6 +45274,15 @@
               "null"
             ],
             "description": "What the account's root key said last of the address and of the way back,\na signed envelope of structure type 28 in base64url without padding. Null\nif the current root key said nothing yet."
+          },
+          "consented_on": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The day the hub took that consent, in days since 1 January 1970, UTC. Null\nwithout one, and for one from before the hub kept the day.",
+            "minimum": 0
           },
           "email": {
             "oneOf": [

@@ -91,7 +91,7 @@ impl Post {
         (device, letters.remove(0))
     }
 
-    async fn wakes(&self) -> i64 {
+    pub(super) async fn wakes(&self) -> i64 {
         let topic =
             "SELECT count(*) FROM ws_core.events WHERE topic = 'identity.account_keys_changed'";
         sqlx::query_scalar(topic)

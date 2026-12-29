@@ -14,6 +14,7 @@ import {
   finishWayBack,
   forgetRootKey,
   forgetWayBack,
+  listDevices,
   loadCrypto,
   loadRootKey,
   loadSession,
@@ -104,6 +105,15 @@ const send = async (store: SecretStore, signed: SignedAddress, code: string | nu
     : sent.step;
 };
 
+/** What the list of the devices says of the last statement. */
+async function markOf(store: SecretStore) {
+  const session = await loadSession(crypto, store, hub.rootKey);
+  if (session === null) throw new Error("not signed in");
+  const listed = await listDevices(clientOf(hub, session), toHex(session.account));
+  if (!listed.ok) throw new Error("no list");
+  return listed.emailMark;
+}
+
 /** Has the hub write to `address`, and reads the code in the last mail to it. */
 async function codeFor(store: SecretStore, address: string): Promise<string> {
   const session = await loadSession(crypto, store, hub.rootKey);
@@ -151,7 +161,9 @@ async function replace(
 
 test("an account gets the address that its root key signed and whose code came back", async () => {
   const { store, phrase } = await newAccount();
-  expect(await read(store)).toEqual({ ok: true, address: null, fits: true, consent: null });
+  const nothing = { ok: true, address: null, fits: true, consent: null, consentedOn: null };
+  expect(await read(store)).toEqual(nothing);
+  expect(await markOf(store)).toBeNull();
   const signed = await sign(store, phrase, { text: ADDRESS, wayBack: false });
   const code = await codeFor(store, ADDRESS);
   const wrong = code === "00000000" ? "00000001" : "00000000";
@@ -159,12 +171,16 @@ test("an account gets the address that its root key signed and whose code came b
   // The same statement again, also after an answer that got lost.
   expect(await send(store, signed, code)).toBe("ok");
   expect(await send(store, signed, code)).toBe("ok");
-  const { address } = await read(store);
+  const { address, consentedOn } = await read(store);
   expect(address).toMatchObject({ text: ADDRESS, language: "en", use: "notices" });
+  expect(consentedOn).toBe(address?.confirmedOn);
+  const mark = await markOf(store);
+  expect(mark).toEqual(expect.any(String));
 
   const early = (await read(store)).consent;
   expect(await send(store, await sign(store, phrase, { text: ADDRESS, wayBack: true }))).toBe("ok");
   expect((await read(store)).address?.use).toBe("way-back");
+  expect(await markOf(store)).not.toBe(mark);
   // Another device was first.
   const late = await sign(store, phrase, { text: ADDRESS, wayBack: false }, early);
   expect(await send(store, late)).toBe("broken_chain");
@@ -220,6 +236,7 @@ test("an answer of another shape says nothing of the address", async () => {
     { email },
     { ...none, email: {} },
     { ...none, email: partial },
+    { ...none, email: null, consented_on: "today" },
   ]) {
     const state = await readAddress(
       crypto,

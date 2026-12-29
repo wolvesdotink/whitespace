@@ -38,6 +38,9 @@ pub struct EmailView {
     /// a signed envelope of structure type 28 in base64url without padding. Null
     /// if the current root key said nothing yet.
     pub consent: Option<String>,
+    /// The day the hub took that consent, in days since 1 January 1970, UTC. Null
+    /// without one, and for one from before the hub kept the day.
+    pub consented_on: Option<u64>,
 }
 
 /// An address that the account confirmed.
@@ -62,6 +65,7 @@ impl EmailView {
         key: Option<&EmailKey>,
     ) -> Result<Self, Failure> {
         let (held, consent) = emails::read(conn, account, key).await?;
+        let taken_at = consent.as_ref().and_then(|(_, taken_at)| *taken_at);
         Ok(Self {
             email: held.map(|held| EmailAddress {
                 address: held.address.typed().to_owned(),
@@ -69,7 +73,8 @@ impl EmailView {
                 confirmed_on: held.confirmed_at / DAY,
                 salt: text::base64(&held.salt),
             }),
-            consent: consent.map(|consent| text::base64(&consent)),
+            consent: consent.map(|(envelope, _)| text::base64(&envelope)),
+            consented_on: taken_at.map(|at| at / DAY),
         })
     }
 }
@@ -156,7 +161,7 @@ fn readable(typed: &str, language: Language) -> Result<Address, Failure> {
     get, path = "/email", tag = "identity",
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "The address and the consent, each of them or null.", body = EmailView),
+        (status = 200, description = "The address, the consent and the day on which the hub took it, each of them or null.", body = EmailView),
         (status = 401, description = REFUSED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`device_paused`: somebody blocked the device.", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = CLOSED, body = Problem, content_type = "application/problem+json"),
@@ -213,9 +218,10 @@ pub(crate) async fn ask_code(
 ///
 /// With the code from the last mail the account gets the address to which it
 /// went. Without a code it keeps its address, and the consent says anew what for,
-/// or that it has none. An address that goes or no longer opens the way back
-/// gets a notice. After a lost answer, send the same consent again: it succeeds
-/// and changes nothing.
+/// or that it has none. The address that the account had gets a notice if it goes,
+/// and if it opens the way back from now on or no longer. The other devices of the
+/// account are woken. After a lost answer, send the same consent again: it
+/// succeeds and changes nothing.
 #[utoipa::path(
     put, path = "/email", tag = "identity",
     request_body = NewEmail,

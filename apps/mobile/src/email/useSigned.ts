@@ -1,11 +1,10 @@
-import type { SignedAddress } from "@whitespace/crypto";
 import { usePathname } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { useStep } from "../passkeys/useChange";
 import { useOwnKey } from "../passkeys/useOwnKey";
 import type { AccountApi, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
-import type { EmailChange } from "./email";
+import type { EmailChange, SignedChange } from "./email";
 
 /** Another device changed the address since the page read it, or the key to the account. */
 export const isOvertaken = (problem: Problem): boolean =>
@@ -27,7 +26,7 @@ const LEFT = { ok: false, problem: { kind: "unexpected" } } as const;
 export function useSigned(api: AccountApi, device: "alone" | "always" = "alone") {
   const { busy, problem, setProblem, during } = useStep();
   const key = useOwnKey(api, { problem, busy, device });
-  const [signed, setSigned] = useState<SignedAddress | null>(null);
+  const [signed, setSigned] = useState<SignedChange | null>(null);
   /** How often the person left. What the key signs for an act from before that counts no more. */
   const left = useRef(0);
   const drop = () => {
@@ -42,7 +41,7 @@ export function useSigned(api: AccountApi, device: "alone" | "always" = "alone")
   // biome-ignore lint/correctness/useExhaustiveDependencies: the page is what ends it.
   useEffect(() => () => leave.current(), [page]);
   /** The sheet opens at once, so call it straight from a press. */
-  const sign = async (change: EmailChange): Promise<Outcome<SignedAddress>> => {
+  const sign = async (change: EmailChange): Promise<Outcome<SignedChange>> => {
     const before = left.current;
     const answer = await during(() =>
       key.take(async (from) => {

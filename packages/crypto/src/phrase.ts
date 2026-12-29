@@ -643,6 +643,8 @@ export async function listDevices(
       readonly ok: true;
       readonly devices: readonly ListedDevice[];
       readonly changedTerms: readonly string[];
+      /** Another one with each statement about the email address (`readAddress`), or `null`. */
+      readonly emailMark: string | null;
     }
   | { readonly ok: false; readonly error: ApiError | null }
 > {
@@ -656,7 +658,10 @@ export async function listDevices(
     if (!answer.ok) return answer;
     devices.push(...answer.data.devices);
     const cursor = answer.data.next_cursor ?? null;
-    if (cursor === null) return { ok: true, devices, changedTerms: answer.data.changed_terms };
+    if (cursor === null) {
+      const { changed_terms: changedTerms, email_mark: emailMark = null } = answer.data;
+      return { ok: true, devices, changedTerms, emailMark };
+    }
     query = { cursor };
   }
   return { ok: false, error: null };

@@ -19,10 +19,11 @@ const en = MESSAGES.en;
 const OLD = "mira@mail.example";
 const NEW = "mira.north@mail.example";
 
-const none: EmailState = { address: null, fits: true, consent: null };
+const none: EmailState = { address: null, fits: true, consent: null, consentedOn: null };
 const has = (use: "notices" | "way-back" | null = "notices"): EmailState => ({
   address: { text: OLD, language: "en", confirmedOn: 20_000, use },
   fits: true,
+  consentedOn: 20_000,
   consent: use && OLD,
 });
 const own: Device = {
@@ -182,7 +183,7 @@ it("takes a key file, also after the person cancelled while its dialog was open"
 });
 
 it("shows no address that the key did not sign", async () => {
-  await open({ address: null, fits: false, consent: "of another" });
+  await open({ address: null, fits: false, consent: "of another", consentedOn: 20_000 });
   expect(await screen.findByText(en["email.mismatch"])).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "Remove the address" })).toBeNull();
   expect(screen.getByTestId("email-address")).toBeOnTheScreen();
@@ -229,7 +230,9 @@ it("sends nothing that the key signed after the person left", async () => {
   await press("Remove the address");
   expect(sign).toHaveBeenCalled();
   await act(async () => router.push("/account"));
-  await act(async () => late.resolve({ ok: true, value: { consent: "none", salt: null } }));
+  await act(async () =>
+    late.resolve({ ok: true, value: { consent: "none", salt: null, address: null } }),
+  );
   expect(did()).toEqual([]);
 });
 
@@ -257,7 +260,7 @@ it("leads there from the page of the account, and shows nothing on a hub without
   expect(screen.queryByTestId("email-panel")).toBeNull();
   await panel(none);
   expect(await screen.findByText(en["email.what"])).toBeOnTheScreen();
-  await panel({ address: null, fits: false, consent: "of another" });
+  await panel({ address: null, fits: false, consent: "of another", consentedOn: 20_000 });
   expect(await screen.findByText(en["email.mismatch"])).toBeOnTheScreen();
   expect(screen.queryByText(en["email.none"])).toBeNull();
   await panel(has());

@@ -204,7 +204,7 @@ it("signs an address right after the passkey without a second touch, and after a
   const place = newPlace();
   const signAddress = jest.fn(core.signAddress);
   // The hub in memory keeps no addresses.
-  const none = { ok: true, address: null, fits: true, consent: null } as const;
+  const none = { ok: true, address: null, fits: true, consent: null, consentedOn: null } as const;
   const loadCore = async () => ({ ...core, readAddress: async () => none, signAddress });
   const add = async () => {
     expect(await heading(en["email.stepTitle"])).toBeOnTheScreen();

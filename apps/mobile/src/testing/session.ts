@@ -5,6 +5,7 @@ import type { FetchFunction } from "@whitespace/api-client";
 import * as core from "@whitespace/crypto";
 import { storedDismissed } from "../devices/devices";
 import { storedTakeover } from "../devices/takeover";
+import { storedAddress } from "../email/known";
 import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
@@ -34,6 +35,7 @@ export type TestDevice = Pick<
   | "nodes"
   | "dismissed"
   | "knownPasskeys"
+  | "knownAddress"
   | "passkeyWish"
   | "takeover"
   | "pushChoice"
@@ -53,6 +55,7 @@ export function newDevice(): TestDevice {
     nodes: storedNodes(memoryStorage()),
     dismissed: storedDismissed(memoryStorage()),
     knownPasskeys: storedKnown(memoryStorage()),
+    knownAddress: storedAddress(memoryStorage()),
     passkeyWish: storedWish(memoryStorage()),
     takeover: storedTakeover(memoryStorage()),
     pushChoice: storedPushChoice(memoryStorage()),

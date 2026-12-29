@@ -120,6 +120,50 @@ const retype = async () => {
   await press("replace.next");
 };
 
+it("says before the change which address goes along, and whether it opens a way back", async () => {
+  const { api, memory } = account();
+  const address = { text: "ada@mail.example", language: "en", confirmedOn: 20_000 } as const;
+  const state = { fits: true, consent: "signed", consentedOn: 20_000 };
+  const line = () => screen.queryByTestId("replace-address");
+  const said = [
+    [{ ...state, address: { ...address, use: "way-back" } }, /ada@mail\.example.* It opens a way/],
+    [{ ...state, address: { ...address, use: "notices" } }, /ada@mail\.example.* It opens no way/],
+    // Nothing goes along then, and nobody can say which one the account has.
+    [{ ...state, address: null, fits: false }, en["replace.addressUnread"]],
+    [{ ...state, address: null }, null],
+    [null, null],
+  ] as const;
+  for (const [email, sentence] of said) {
+    memory.world.email = email;
+    const { unmount } = await open(api);
+    await typeOld();
+    await screen.findAllByTestId("keep-device");
+    if (sentence === null) expect(line()).toBeNull();
+    else expect(line()).toHaveTextContent(sentence);
+    await unmount();
+  }
+  memory.queue("readEmail", refused({ kind: "unreachable" }));
+  await open(api);
+  await typeOld();
+  expect(line()).toHaveTextContent(en["replace.addressUnread"]);
+});
+
+it("names an address that came and whose notice nobody has read yet", async () => {
+  const { api, memory } = account();
+  const none = { address: null, fits: true, consent: null, consentedOn: null };
+  memory.world.email = none;
+  await renderScreens(api, routes(api));
+  expect(api.knownAddress().read()).toEqual({ address: null, mark: null });
+  const address = { text: "thief@mail.example", language: "en", confirmedOn: 20_000 } as const;
+  const email = { ...address, use: "way-back" } as const;
+  memory.world.email = { ...none, address: email, consent: "theirs" };
+  await act(() => storesFor(api).devices.refresh());
+  expect(await screen.findByText(en["email.news.help"])).toBeOnTheScreen();
+  await act(() => router.push("/new-recovery-words"));
+  await typeOld();
+  expect(await screen.findByTestId("replace-address")).toHaveTextContent(/thief@mail\.example/);
+});
+
 it("sends the change once the new words are typed back, and keeps only the devices the person ticked", async () => {
   const check = jest.fn<ReturnType<ReplacementApi["check"]>, [string]>(async () => null);
   check.mockResolvedValueOnce({ kind: "sign_in", why: "other_root_key" });

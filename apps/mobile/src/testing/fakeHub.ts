@@ -434,6 +434,7 @@ export function fakeHub(
           ],
           next_cursor: null,
           changed_terms: [],
+          email_mark: null,
         });
       case "GET /identity/accounts/{account}/recovery":
         return takeover === null

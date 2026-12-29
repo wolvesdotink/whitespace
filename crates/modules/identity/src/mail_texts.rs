@@ -39,6 +39,7 @@ pub(crate) enum Message<'a> {
     /// To the address before.
     AddressChanged(OffsetDateTime),
     AddressRemoved(OffsetDateTime),
+    WayBackOn(OffsetDateTime),
     WayBackOff(OffsetDateTime),
     AccountDeleted(OffsetDateTime),
     /// Somebody began the way back by mail, and `link` stops it.
@@ -136,6 +137,13 @@ pub(crate) fn words(message: Message<'_>, language: Language) -> (&'static str, 
 fn english(message: Message<'_>) -> (&'static str, String) {
     const NEVER: &str = "Enter it only in the Whitespace app. Nobody from Whitespace ever asks you \
                          for it, not in a mail, not on the phone and not in a message.";
+    /// Only the root key signs what these mails tell of, so nothing but a new one
+    /// ends it. A device that signed in less than 14 days ago cannot make one,
+    /// but for the one that created the account.
+    const NEW_KEY: &str = "If it was not you, somebody had the key to your account. Open Whitespace \
+                           on the device where you created the account, or on one where you signed \
+                           in more than 14 days ago. Under “Devices of your account”, make a new \
+                           key and choose only what you know.";
     let at = |at| moment(at, Language::English);
     match message {
         Message::Confirm { code, until } => (
@@ -213,8 +221,8 @@ fn english(message: Message<'_>) -> (&'static str, String) {
                 "A Whitespace account had this address. It got another one on {}. This one gets \
                  no more mails about the account.\n\n\
                  If this was you, do nothing.\n\n\
-                 If it was not you, open Whitespace on a device you used before and look at the \
-                 devices of your account.\n",
+                 {NEW_KEY} The new key keeps the other address, so enter yours again after that, \
+                 under “Email address”.\n",
                 at(when)
             ),
         ),
@@ -224,8 +232,19 @@ fn english(message: Message<'_>) -> (&'static str, String) {
                 "A Whitespace account had this address. Somebody removed it on {}. It gets no more \
                  mails about the account.\n\n\
                  If this was you, do nothing.\n\n\
-                 If it was not you, open Whitespace on a device you used before and look at the \
-                 devices of your account.\n",
+                 {NEW_KEY} After that, add your address again under “Email address”.\n",
+                at(when)
+            ),
+        ),
+        Message::WayBackOn(when) => (
+            "The way back by mail is on",
+            format!(
+                "Somebody switched on the way back by mail for a Whitespace account with this \
+                 address on {}. From now on, whoever reads this mailbox can ask for the account. If \
+                 nobody stops it, they have the account after 14 days.\n\n\
+                 If this was you, do nothing.\n\n\
+                 {NEW_KEY} The new key does not switch the way back off, so do that after it, under \
+                 “Email address”.\n",
                 at(when)
             ),
         ),
@@ -236,8 +255,7 @@ fn english(message: Message<'_>) -> (&'static str, String) {
                  address on {}. Nobody gets into the account with this address any more. It still \
                  gets mails when something happens to the account.\n\n\
                  If this was you, do nothing.\n\n\
-                 If it was not you, open Whitespace on a device you used before and look at the \
-                 devices of your account.\n",
+                 {NEW_KEY} After that, you can switch the way back on again under “Email address”.\n",
                 at(when)
             ),
         ),
@@ -353,6 +371,11 @@ fn english(message: Message<'_>) -> (&'static str, String) {
 fn german(message: Message<'_>) -> (&'static str, String) {
     const NEVER: &str = "Gib ihn nur in der Whitespace-App ein. Niemand von Whitespace fragt dich \
                          je danach, nicht per Mail, nicht am Telefon und nicht in einer Nachricht.";
+    /// As in [`english`].
+    const NEW_KEY: &str = "Wenn nicht, hatte jemand den Schlüssel zu deinem Konto. Öffne Whitespace \
+                           auf dem Gerät, auf dem du das Konto angelegt hast, oder auf einem, auf \
+                           dem du dich vor mehr als 14 Tagen angemeldet hast. Leg dort unter „Geräte deines Kontos“ einen neuen Schlüssel an und wähle \
+                           nur aus, was du kennst.";
     let at = |at| moment(at, Language::German);
     match message {
         Message::Confirm { code, until } => (
@@ -435,8 +458,8 @@ fn german(message: Message<'_>) -> (&'static str, String) {
                 "Ein Whitespace-Konto hatte diese Adresse. Seit dem {} hat es eine andere. An \
                  diese hier kommen keine Mails mehr zu dem Konto.\n\n\
                  Wenn du das warst, musst du nichts tun.\n\n\
-                 Wenn nicht, öffne Whitespace auf einem Gerät, das du schon länger nutzt, und \
-                 sieh dir die Geräte deines Kontos an.\n",
+                 {NEW_KEY} Der neue Schlüssel behält die andere Adresse. Trag deine deshalb danach \
+                 unter „E-Mail-Adresse“ wieder ein.\n",
                 at(when)
             ),
         ),
@@ -446,8 +469,19 @@ fn german(message: Message<'_>) -> (&'static str, String) {
                 "Ein Whitespace-Konto hatte diese Adresse. Jemand hat sie am {} entfernt. An sie \
                  kommen keine Mails mehr zu dem Konto.\n\n\
                  Wenn du das warst, musst du nichts tun.\n\n\
-                 Wenn nicht, öffne Whitespace auf einem Gerät, das du schon länger nutzt, und \
-                 sieh dir die Geräte deines Kontos an.\n",
+                 {NEW_KEY} Füge deine Adresse danach unter „E-Mail-Adresse“ wieder hinzu.\n",
+                at(when)
+            ),
+        ),
+        Message::WayBackOn(when) => (
+            "Der Weg zurück per Mail ist an",
+            format!(
+                "Jemand hat am {} für ein Whitespace-Konto mit dieser Adresse den Weg zurück per \
+                 Mail eingeschaltet. Wer dieses Postfach liest, kann ab jetzt nach dem Konto \
+                 fragen. Wenn das niemand stoppt, bekommt diese Person es nach 14 Tagen.\n\n\
+                 Wenn du das warst, musst du nichts tun.\n\n\
+                 {NEW_KEY} Der neue Schlüssel schaltet den Weg zurück nicht aus. Tu das deshalb \
+                 danach unter „E-Mail-Adresse“.\n",
                 at(when)
             ),
         ),
@@ -458,8 +492,8 @@ fn german(message: Message<'_>) -> (&'static str, String) {
                  Mail ausgeschaltet. Mit dieser Adresse kommt niemand mehr in das Konto. Mails zu \
                  dem Konto kommen weiter an sie.\n\n\
                  Wenn du das warst, musst du nichts tun.\n\n\
-                 Wenn nicht, öffne Whitespace auf einem Gerät, das du schon länger nutzt, und \
-                 sieh dir die Geräte deines Kontos an.\n",
+                 {NEW_KEY} Den Weg zurück kannst du danach unter „E-Mail-Adresse“ wieder \
+                 einschalten.\n",
                 at(when)
             ),
         ),
@@ -594,6 +628,7 @@ mod tests {
             Message::NewRootKey(when),
             Message::AddressChanged(when),
             Message::AddressRemoved(when),
+            Message::WayBackOn(when),
             Message::WayBackOff(when),
             Message::AccountDeleted(when),
             Message::WayBackStopped(when),
@@ -611,18 +646,20 @@ mod tests {
             },
         ];
         let mut subjects = HashSet::new();
-        for (language, time, day, never) in [
+        for (language, time, day, never, new_key) in [
             (
                 Language::English,
                 "09:06 UTC",
                 "7 March 2027 at",
                 "Nobody from Whitespace ever asks",
+                "make a new key",
             ),
             (
                 Language::German,
                 "09:06 Uhr UTC",
                 "7. März 2027 um",
                 "Niemand von Whitespace fragt",
+                "einen neuen Schlüssel an",
             ),
         ] {
             let mut texts = Vec::new();
@@ -635,6 +672,14 @@ mod tests {
             for message in notices {
                 let (subject, text) = words(message, language);
                 assert!(text.contains(&format!("{day} {time}")), "{text}");
+                let needs_root_key = matches!(
+                    message,
+                    Message::AddressChanged(_)
+                        | Message::AddressRemoved(_)
+                        | Message::WayBackOn(_)
+                        | Message::WayBackOff(_)
+                );
+                assert_eq!(text.contains(new_key), needs_root_key, "{text}");
                 texts.push((subject, text));
             }
             texts.push(words(Message::NoAccount, language));

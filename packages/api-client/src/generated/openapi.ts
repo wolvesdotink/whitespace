@@ -1838,9 +1838,10 @@ export interface paths {
          *
          *     With the code from the last mail the account gets the address to which it
          *     went. Without a code it keeps its address, and the consent says anew what for,
-         *     or that it has none. An address that goes or no longer opens the way back
-         *     gets a notice. After a lost answer, send the same consent again: it succeeds
-         *     and changes nothing.
+         *     or that it has none. The address that the account had gets a notice if it goes,
+         *     and if it opens the way back from now on or no longer. The other devices of the
+         *     account are woken. After a lost answer, send the same consent again: it
+         *     succeeds and changes nothing.
          */
         put: operations["put_email"];
         post?: never;
@@ -8275,6 +8276,14 @@ export interface components {
              */
             devices: components["schemas"]["ListedDevice"][];
             /**
+             * @description Another one with each consent for the email address of the account, in
+             *     base64url without padding. A device that knows it needs no `GET
+             *     /identity/email` to see that nothing changed. Null without a consent of
+             *     the current root key, on a hub that keeps no addresses, and for a paused
+             *     device.
+             */
+            email_mark?: string | null;
+            /**
              * @description The `cursor` of the next page, the last key id of this one, or null on
              *     the last page.
              */
@@ -11033,6 +11042,12 @@ export interface components {
              *     if the current root key said nothing yet.
              */
             consent?: string | null;
+            /**
+             * Format: int64
+             * @description The day the hub took that consent, in days since 1 January 1970, UTC. Null
+             *     without one, and for one from before the hub kept the day.
+             */
+            consented_on?: number | null;
             email?: components["schemas"]["EmailAddress"] | null;
         };
         /**
@@ -22166,7 +22181,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The address and the consent, each of them or null. */
+            /** @description The address, the consent and the day on which the hub took it, each of them or null. */
             200: {
                 content: {
                     "application/json": components["schemas"]["EmailView"];

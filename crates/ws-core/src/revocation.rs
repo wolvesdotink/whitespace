@@ -29,8 +29,9 @@ pub struct DeviceRevoked {
 /// account that its holder must be able to notice on every other device.
 ///
 /// The identity module publishes it when it adds a device to an account
-/// that exists, pauses one or records a root key change, in the same
-/// transaction, which holds a lock on the account that a deletion waits for.
+/// that exists, pauses one, records a root key change, or takes another email
+/// address of the account or another use of it, in the same transaction, which
+/// holds a lock on the account that a deletion waits for.
 /// The device that creates an account publishes nothing. It does not say what
 /// happened: a device asks the hub, as it does when its app opens. So a later
 /// change of the keys can publish it too.

@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { AppState, ScrollView, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { AddressNotice } from "../email/AddressNotice";
+import { EMAIL_PATH } from "../email/email";
 import { legalHref } from "../legal/routes";
 import { VOICES_OFFERED } from "../members/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -29,14 +31,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Above every screen: that somebody asked by mail to take over the account, for
- * as long as the hub says so, what happened to its keys and passkeys, until the
- * person dismisses it, that the terms changed, until the person dismisses that
- * version, what the end of the app cut off, and otherwise the offer of a push.
- * It sends a waiting replacement of the words again, reads the devices, the
- * passkeys, the replacements and a way back by mail, fetches what the device
- * needs to post as an organisation, and checks the push, when the app starts,
- * when it comes to the front, once a day and when the worker says so.
- * `onStopped` hears whether the hub still takes this device's requests.
+ * as long as the hub says so, what happened to its keys, passkeys and email
+ * address, until the person dismisses it, that the terms changed, until the
+ * person dismisses that version, what the end of the app cut off, and otherwise
+ * the offer of a push. It sends a waiting replacement of the words again, reads
+ * the devices, the passkeys, the replacements and a way back by mail, fetches
+ * what the device needs to post as an organisation, and checks the push, when
+ * the app starts, when it comes to the front, once a day and when the worker
+ * says so. `onStopped` hears whether the hub still takes this device's
+ * requests.
  */
 export function AccountNotices({
   api,
@@ -65,6 +68,7 @@ export function AccountNotices({
     push,
     replacement,
     takeover: takeoverStore,
+    address,
     kept,
     newNotifications,
   } = storesFor(api);
@@ -120,6 +124,9 @@ export function AccountNotices({
     (one) => !one.own && !dismissed.includes(wantsId(one)),
   );
   const hasNews = hasChanged(news);
+  const heard = useSnapshot(address);
+  // The page of the address says what holds now.
+  const addressNews = said === null && pathname !== EMAIL_PATH ? heard : null;
   const know = (now: readonly KnownPasskey[]) => {
     knownPasskeys.write(now);
     setKnownHere(now);
@@ -230,6 +237,7 @@ export function AccountNotices({
     (said !== null ||
       notices.length > 0 ||
       hasNews ||
+      addressNews !== null ||
       isAboutOwn ||
       wanting.length > 0 ||
       terms.length > 0 ||
@@ -321,6 +329,20 @@ export function AccountNotices({
                     />
                   ),
               )}
+              {addressNews !== null && (
+                <AddressNotice
+                  news={addressNews}
+                  dismiss={address.dismiss}
+                  wasSomeoneElse={() => {
+                    // As above: without the reminder the notice stays.
+                    if (someone !== null) {
+                      address.dismiss();
+                      dismiss([someone]);
+                    }
+                    router.navigate(REPLACE_PATH);
+                  }}
+                />
+              )}
               {wanting.map((request) => (
                 <WantsNotice
                   key={wantsId(request)}
@@ -340,6 +362,7 @@ export function AccountNotices({
                 !tellsTakeover &&
                 notices.length === 0 &&
                 !hasNews &&
+                addressNews === null &&
                 !isAboutOwn &&
                 wanting.length === 0 &&
                 terms.length === 0 &&

@@ -45,6 +45,12 @@ export interface AddressState {
   readonly fits: boolean;
   /** The signed statement itself, or `null` before the first one. `signAddress` takes it. */
   readonly consent: string | null;
+  /**
+   * The day the hub took that statement, in days since 1 January 1970, or
+   * `null` if it does not say. The day in the statement would be the word of
+   * whoever held the root key.
+   */
+  readonly consentedOn: number | null;
 }
 
 /** A statement of the root key, as the hub takes it. The salt is for the hub alone. */
@@ -78,14 +84,14 @@ async function read(
     const answer = await hub.get("/identity/email", { ...(signal && { signal }) });
     if (!answer.ok) return notRead(answer.error);
     if (!isAnswer(answer.data)) return notVerified("malformed");
-    const { email, consent } = answer.data;
+    const { email, consent, consented_on: consentedOn = null } = answer.data;
     const verified = await keep(crypto, options, own, consent, newest);
     // Another tab saw a statement meanwhile, which this answer may be older than.
     if (verified === null) continue;
     if ("ok" in verified) return verified;
     try {
       const says = verified.address;
-      const none = { ok: true, address: null, consent } as const;
+      const none = { ok: true, address: null, consent, consentedOn } as const;
       if (email === null) return { ...none, fits: says === "none" };
       if (consent !== null && !verified.isFor(email.address, fromBase64(email.salt))) {
         return { ...none, fits: false };
@@ -96,7 +102,7 @@ async function read(
         confirmedOn: email.confirmed_on,
         use: says === "none" ? null : says,
       };
-      return { ok: true, address, fits: true, consent };
+      return { ok: true, address, fits: true, consent, consentedOn };
     } catch (error: unknown) {
       return failed(error);
     } finally {
@@ -108,14 +114,17 @@ async function read(
 type Answer = {
   readonly email: components["schemas"]["EmailAddress"] | null;
   readonly consent: string | null;
+  readonly consented_on?: number | null;
 };
 
-/** The hub sends both, each of them or `null`. */
+/** The hub sends the first two, each of them or `null`. */
 function isAnswer(data: unknown): data is Answer {
   if (typeof data !== "object" || data === null) return false;
   if (!("email" in data && "consent" in data)) return false;
   const { email, consent } = data;
   if (consent !== null && typeof consent !== "string") return false;
+  const on = "consented_on" in data ? data.consented_on : null;
+  if (on !== null && !Number.isSafeInteger(on)) return false;
   if (email === null) return true;
   return (
     typeof email === "object" &&

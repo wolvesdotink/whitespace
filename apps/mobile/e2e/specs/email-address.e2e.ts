@@ -1,7 +1,7 @@
 // The email address of an account, against a real hub that writes its mails to
 // a file: a person leaves out the question after the sign-up, adds an address
-// from the account page with the code from the mail, and a new key for the
-// account takes it along.
+// from the account page with the code from the mail, another device hears of
+// each change, and a new key for the account takes the address along.
 
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -20,6 +20,7 @@ import {
   openAccount,
   openApp,
   openProfile,
+  secondBrowser,
   shownPhrase,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
@@ -53,6 +54,7 @@ async function codeIn(address: string, count = 1): Promise<string> {
 
 test("a person adds an email address with the code from the mail, and a new key keeps it", async ({
   page,
+  newContext,
   shoot,
 }) => {
   test.slow();
@@ -119,11 +121,35 @@ test("a person adds an email address with the code from the mail, and a new key 
     });
     await expect(page.getByText(means)).toBeVisible();
   };
+  // A device that signs in now takes what it finds as known.
+  const other = await secondBrowser(newContext, way);
+  const known = () => other.evaluate(() => localStorage.getItem("whitespace.knownAddress"));
+  await expect.poll(known).toContain('"use":"way-back"');
+  const notice = other.getByTestId("account-notice");
+  await expect(notice).toHaveCount(0);
+
   await change("off", text("email.notices"));
+  await other.reload();
+  const said = { address: isolated(ADDRESS), wayBack: "no" };
+  await expect(notice).toContainText(text("email.news.off", said));
+  await check(other, "the way back went off on another device");
+  await other.setViewportSize({ width: 195, height: 700 });
+  await check(other, "the same at 195 pixels");
+  await notice.getByRole("button", { name: text("devices.dismiss") }).click();
+  await expect(notice).toHaveCount(0);
+  // Neither device names the mailbox to somebody who has the disk.
+  for (const one of [page, other]) {
+    expect(JSON.stringify(await stored(one))).not.toContain(ADDRESS);
+  }
   await change("on", text("email.wayBack"));
 
   await openApp(page, "/new-recovery-words");
   await confirmWith(page, way, () => press(text("replace.next")));
+  await expect(page.getByTestId("replace-address")).toHaveText(
+    text("replace.address", { address: isolated(ADDRESS), wayBack: "yes" }),
+  );
+  await check(page, "what stays with a new key");
+  await press(text("replace.next"));
   await press(text("recovery.show"));
   const fresh = await shownPhrase(page);
   await press(text("recovery.written"));

@@ -43,6 +43,8 @@ export type DeviceList = {
   readonly devices: readonly Device[];
   /** The versions of the hub's terms, one for each language, if the account accepted none of them. */
   readonly changedTerms: readonly string[];
+  /** Another one with each statement about the account's email address, or `null` (`email/known.ts`). */
+  readonly emailMark: string | null;
 };
 
 /** What the replacements of the recovery words say of this device (`AccountApi.readReplacements`). */
@@ -76,7 +78,7 @@ export const SHOWN = 50;
  * so it also tells of a sign-in that the page does not show yet.
  */
 export function devicesList(api: Pick<AccountApi, "readDevices">): PagedList<Device, DeviceList> {
-  let all: DeviceList = { devices: [], changedTerms: [] };
+  let all: DeviceList = { devices: [], changedTerms: [], emailMark: null };
   return new PagedList(async (cursor) => {
     if (cursor === null) {
       const answer = await api.readDevices();

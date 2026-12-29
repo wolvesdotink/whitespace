@@ -32,8 +32,8 @@ use crate::invitations::{self, SignUp};
 use crate::openers::{self, NewOpeners, opener_id};
 use crate::readers;
 use crate::sharing;
-use crate::store::organisations;
 use crate::store::{self, Creation, Device, NewDevice, NewRevocationRecord, RevocationKind};
+use crate::store::{emails, organisations};
 use crate::terms::{self, TermsAcceptance};
 use crate::text;
 use crate::verifier::{IdentityVerifier, parse_signature};
@@ -493,6 +493,12 @@ pub struct AccountKeysView {
     /// The versions of the terms the hub serves now, one for each language,
     /// if the account accepted none of them, and else empty.
     pub changed_terms: Vec<String>,
+    /// Another one with each consent for the email address of the account, in
+    /// base64url without padding. A device that knows it needs no `GET
+    /// /identity/email` to see that nothing changed. Null without a consent of
+    /// the current root key, on a hub that keeps no addresses, and for a paused
+    /// device.
+    pub email_mark: Option<String>,
 }
 
 fn receipt(device: &Device) -> Result<RevocationReceipt, Failure> {
@@ -1090,6 +1096,9 @@ async fn account_keys(
         next_cursor: last.map(|last| last.key_id.clone()),
         devices,
         changed_terms: terms::changed(&state, &account).await?,
+        email_mark: emails::mark(state.pool(), &signed.caller(), &shared.env)
+            .await?
+            .map(|mark| text::base64(&mark)),
     }))
 }
 

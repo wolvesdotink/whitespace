@@ -6,6 +6,7 @@ import { webDecoder } from "@whitespace/crypto/web-decoder";
 import { download } from "@whitespace/ui";
 import { storedDismissed } from "../devices/devices";
 import { storedTakeover } from "../devices/takeover";
+import { storedAddress } from "../email/known";
 import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
@@ -53,6 +54,7 @@ export function defaultEnvironment(): SessionEnvironment {
     nodes: storedNodes(storage),
     dismissed: storedDismissed(storage),
     knownPasskeys: storedKnown(storage),
+    knownAddress: storedAddress(storage),
     passkeyWish: storedWish(storage),
     takeover: storedTakeover(storage),
     pushChoice: storedPushChoice(storage),
