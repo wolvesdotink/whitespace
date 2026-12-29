@@ -28,7 +28,8 @@ export function SignIn({
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const running = useRef(false);
   const why = problem?.kind === "sign_in" ? problem.why : problem?.kind;
-  const atWords = why === "phrase" || why === "phrase_replaced" || why === "no_account";
+  const isOld = why === "phrase_replaced" || why === "phrase_recovered";
+  const atWords = why === "phrase" || isOld || why === "no_account";
   useEffect(() => {
     if (problem !== null && atWords) focusField(field.current);
   }, [problem, atWords]);

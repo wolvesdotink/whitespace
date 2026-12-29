@@ -321,7 +321,10 @@ const ANY_STEP: [StructureType; 3] = [
 ];
 
 /// The hash of `envelope`, the change before, which is one of `kinds`.
-fn step_before(envelope: Option<&[u8]>, kinds: &[StructureType]) -> Result<Option<ContentHash>> {
+pub(crate) fn step_before(
+    envelope: Option<&[u8]>,
+    kinds: &[StructureType],
+) -> Result<Option<ContentHash>> {
     // The layout does not depend on the structure type.
     let Some(step) = envelope.map(SignedRootKeyChange::from_bytes).transpose()? else {
         return Ok(None);
@@ -333,8 +336,8 @@ fn step_before(envelope: Option<&[u8]>, kinds: &[StructureType]) -> Result<Optio
     Ok(Some(ContentHash::of(step.as_bytes())))
 }
 
-/// What a root key change and a replacement state alike.
-fn change_fields(
+/// What a root key change, a replacement and a recovery state alike.
+pub(crate) fn change_fields(
     account: &[u8],
     hub_root_key: &[u8],
     previous_change: Option<ContentHash>,

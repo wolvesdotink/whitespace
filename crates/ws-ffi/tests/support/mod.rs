@@ -137,6 +137,9 @@ pub struct Fixture {
     /// key changes, and the statement that names it.
     pub successor_root_key: Vec<u8>,
     pub successor_statement: Vec<u8>,
+    /// The same of the root key that takes over from that one.
+    pub last_root_key: Vec<u8>,
+    pub last_statement: Vec<u8>,
     /// The receiving key envelope of the device in good standing.
     pub receiving_key: Vec<u8>,
     /// The request of the same device for the key file of 32 bytes 2.
@@ -167,6 +170,7 @@ pub struct Fixture {
 /// The seed bytes of the account's root key and of its successor.
 pub const ACCOUNT_ROOT: u8 = 0xb1;
 const SUCCESSOR: u8 = 0xb4;
+const LAST_ROOT: u8 = 0xb5;
 
 /// The seeded keys every fixture signs with.
 struct Keys {
@@ -645,6 +649,7 @@ impl Fixture {
         );
 
         let successor = key(SignatureAlgorithm::MlDsa87, SUCCESSOR);
+        let last = key(SignatureAlgorithm::MlDsa87, LAST_ROOT);
         let standing = k.standing(NOW, &k.device, None);
         let image_story = k.publish_story(NOW, 86_400, standing.clone());
         let short_story = k.publish_story(NOW, 1_200, standing);
@@ -720,6 +725,8 @@ impl Fixture {
             root_key_statement: k.root_key_statement(NOW),
             successor_root_key: stored_root_key(SUCCESSOR),
             successor_statement: k.statement_naming(successor.verifying_key(), NOW),
+            last_root_key: stored_root_key(LAST_ROOT),
+            last_statement: k.statement_naming(last.verifying_key(), NOW),
             receiving_key: envelope(
                 StructureType::ReceivingKey,
                 &receiving_key.contents().to_payload_bytes().unwrap(),

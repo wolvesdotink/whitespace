@@ -15,6 +15,8 @@
 //! - [`Opener`]: what the holder of a passkey or a key file has in hand.
 //!   It opens the sealed copy of the root key.
 //! - [`OpenerList`]: the openers of an account, which the root key signs.
+//! - [`RecoveryConsent`]: what the root key says of the account's mail address,
+//!   and [`Recovery`]: the way back by mail of somebody else.
 //! - [`NewDevice`], and on the device that lets it in [`OfferedDevice`] and
 //!   [`ShownApproval`]: the approval of a new device, with [`draw_code`] and
 //!   [`read_code`] for the QR code between the two.
@@ -107,6 +109,7 @@ mod messenger_keys;
 mod opener;
 mod organisation;
 mod phrase;
+mod recovery;
 mod root;
 mod session;
 mod staff;
@@ -140,6 +143,7 @@ pub use opener::{
 };
 pub use organisation::OrganisationKey;
 pub use phrase::PhraseFault;
+pub use recovery::{NewRecoveryConsent, Recovery, RecoveryConsent};
 pub use root::RootKey;
 pub use session::{Session, StoryDraft, story_words_fault};
 pub use staff::StaffKey;

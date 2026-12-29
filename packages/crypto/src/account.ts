@@ -24,7 +24,7 @@ import {
   unixSeconds,
   type WhitespaceCrypto,
 } from "./core.ts";
-import { addCertificates, pinServedRootKey, shaped } from "./directory.ts";
+import { addCertificates, pinServedRootKey, servedRecovery, shaped } from "./directory.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
 import type { SecretStore } from "./store.ts";
 
@@ -240,6 +240,13 @@ export type SignInResult =
    */
   | { readonly ok: false; readonly step: "replaced"; readonly at: number }
   /**
+   * The phrase was the account's until somebody who reads the mail of its
+   * address opened the account again, with a new root key (identity protocol
+   * section 23). The holder of the phrase signed nothing of it. `at` is when
+   * the last one who did so says that it was.
+   */
+  | { readonly ok: false; readonly step: "recovered"; readonly at: number }
+  /**
    * The hub's signed statement does not confirm the account it named:
    * another hub answers at `baseUrl`, the device clock is wrong, or the
    * statement names another root key. `code` is what failed.
@@ -436,7 +443,10 @@ export async function notStated(
   account: Uint8Array,
   rootPublic: Uint8Array,
   ask: <T extends HubAnswer>(request: () => Promise<T>) => Promise<T> = (request) => request(),
-): Promise<Extract<SignInResult, { readonly step: "lookup" | "replaced" | "unverified" }> | null> {
+): Promise<Extract<
+  SignInResult,
+  { readonly step: "lookup" | "replaced" | "recovered" | "unverified" }
+> | null> {
   const client = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
   // A browser can keep an answer from before the words were replaced for 12 hours.
   const cache = "reload";
@@ -453,6 +463,14 @@ export async function notStated(
   try {
     shaped(() => addCertificates(viewer, keys.data.certificates));
     viewer.pinOwnRootKey(account, rootPublic);
+    const recovery = servedRecovery(viewer, account, statement.data);
+    if (recovery !== null) {
+      try {
+        return { ok: false, step: "recovered", at: recovery.recoveredAt };
+      } finally {
+        recovery.dispose();
+      }
+    }
     pinServedRootKey(viewer, account, statement.data);
     const at = viewer.rootKeyReplacedAt(account, rootPublic);
     return at === null ? null : { ok: false, step: "replaced", at };

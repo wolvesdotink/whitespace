@@ -594,6 +594,40 @@ impl RootKeyPins {
         self.take(account, statement, changes, keyring, now, told)
     }
 
+    /// The way back of a person that [`pin_recovered`](Self::pin_recovered)
+    /// would take: the root key it leads to, and when the newest recovery that
+    /// the pin does not have was signed. `None` if [`pin`](Self::pin) needs no
+    /// more. Changes no pin.
+    ///
+    /// Whoever made the recovery chose the time.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`pin_recovered`](Self::pin_recovered).
+    pub fn recovery(
+        &self,
+        account: &AccountId,
+        statement: &SignedRootKeyStatement,
+        changes: &[&[u8]],
+        keyring: &HubKeyring,
+        now: UnixTime,
+    ) -> Result<Option<(VerifyingKey, UnixTime)>, Error> {
+        let named = statement.verify(keyring, now)?;
+        let named = named.contents().root_key();
+        let told = Some((Agreed::ToRecovery, named));
+        let (_, chain) = self.follow(account, statement, changes, keyring, now, told)?;
+        let pinned = self.pins.get(account);
+        let new = chain.as_ref().and_then(|chain| match pinned {
+            None => Some(chain.changes()),
+            Some(pinned) => chain.since(pinned),
+        });
+        let last = new
+            .unwrap_or_default()
+            .iter()
+            .rfind(|step| step.is_recovery());
+        Ok(last.map(|step| (named.clone(), step.fields().signed_at)))
+    }
+
     fn take(
         &mut self,
         account: &AccountId,
@@ -603,6 +637,24 @@ impl RootKeyPins {
         now: UnixTime,
         agreed: Option<(Agreed, &VerifyingKey)>,
     ) -> Result<VerifiedRootKeyStatement, Error> {
+        let (verified, chain) = self.follow(account, statement, changes, keyring, now, agreed)?;
+        if let Some(chain) = chain {
+            self.pins.insert(*account, chain);
+        }
+        Ok(verified)
+    }
+
+    /// The statement, and the chain that takes the place of the pin, or `None`
+    /// if the pin stays.
+    fn follow(
+        &self,
+        account: &AccountId,
+        statement: &SignedRootKeyStatement,
+        changes: &[&[u8]],
+        keyring: &HubKeyring,
+        now: UnixTime,
+        agreed: Option<(Agreed, &VerifyingKey)>,
+    ) -> Result<(VerifiedRootKeyStatement, Option<RootKeyChain>), Error> {
         let verified = statement.verify(keyring, now)?;
         let s = verified.contents();
         if s.account != *account {
@@ -620,7 +672,7 @@ impl RootKeyPins {
             Some(pinned) if pinned.root_key == s.root_key => {
                 let taken = pinned.changes.is_empty().then(served);
                 let Some(Ok(chain)) = taken else {
-                    return Ok(verified);
+                    return Ok((verified, None));
                 };
                 chain
             }
@@ -644,8 +696,7 @@ impl RootKeyPins {
                 return Err(needed.error());
             }
         }
-        self.pins.insert(*account, chain);
-        Ok(verified)
+        Ok((verified, Some(chain)))
     }
 
     /// The pinned root key of `account`: the current one of its chain.

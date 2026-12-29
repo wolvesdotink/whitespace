@@ -1012,6 +1012,47 @@ export class NewDevice {
 if (Symbol.dispose) NewDevice.prototype[Symbol.dispose] = NewDevice.prototype.free;
 
 /**
+ * A new consent.
+ */
+export class NewRecoveryConsent {
+    static __wrap(ptr) {
+        const obj = Object.create(NewRecoveryConsent.prototype);
+        obj.__wbg_ptr = ptr;
+        NewRecoveryConsentFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        NewRecoveryConsentFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_newrecoveryconsent_free(ptr, 0);
+    }
+    /**
+     * The envelope.
+     * @returns {Uint8Array}
+     */
+    get envelope() {
+        const ret = wasm.newrecoveryconsent_envelope(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * The salt, for the hub.
+     * @returns {Uint8Array | undefined}
+     */
+    get salt() {
+        const ret = wasm.newrecoveryconsent_salt(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) NewRecoveryConsent.prototype[Symbol.dispose] = NewRecoveryConsent.prototype.free;
+
+/**
  * Checks downloaded bytes against a content id and size.
  */
 export class ObjectCheck {
@@ -1994,6 +2035,147 @@ export class PostDraft {
 if (Symbol.dispose) PostDraft.prototype[Symbol.dispose] = PostDraft.prototype.free;
 
 /**
+ * The way back of a person that this device has not taken yet.
+ */
+export class Recovery {
+    static __wrap(ptr) {
+        const obj = Object.create(Recovery.prototype);
+        obj.__wbg_ptr = ptr;
+        RecoveryFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        RecoveryFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_recovery_free(ptr, 0);
+    }
+    /**
+     * When it took over.
+     * @returns {number}
+     */
+    recoveredAt() {
+        const ret = wasm.recovery_recoveredAt(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0];
+    }
+    /**
+     * The root key that took over.
+     * @returns {Uint8Array}
+     */
+    rootKey() {
+        const ret = wasm.recovery_rootKey(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+}
+if (Symbol.dispose) Recovery.prototype[Symbol.dispose] = Recovery.prototype.free;
+
+/**
+ * What the root key of an account says of its mail address.
+ */
+export class RecoveryConsent {
+    static __wrap(ptr) {
+        const obj = Object.create(RecoveryConsent.prototype);
+        obj.__wbg_ptr = ptr;
+        RecoveryConsentFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        RecoveryConsentFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_recoveryconsent_free(ptr, 0);
+    }
+    /**
+     * The envelope.
+     * @returns {Uint8Array | undefined}
+     */
+    envelope() {
+        const ret = wasm.recoveryconsent_envelope(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * Whether the account has an address.
+     * @returns {boolean}
+     */
+    hasAddress() {
+        const ret = wasm.recoveryconsent_hasAddress(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * Whether it is about `address`.
+     * @param {string} address
+     * @param {Uint8Array | number[]} salt
+     * @returns {boolean}
+     */
+    isFor(address, salt) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(address, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(salt, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.recoveryconsent_isFor(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        return ret !== 0;
+    }
+    /**
+     * Of an account that never signed one.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} hub_root_key
+     * @returns {RecoveryConsent}
+     */
+    static none(account, hub_root_key) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(hub_root_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.recoveryconsent_none(ptr0, len0, ptr1, len1);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return RecoveryConsent.__wrap(ret[0]);
+    }
+    /**
+     * Whether the way back is open.
+     * @returns {boolean}
+     */
+    wayBack() {
+        const ret = wasm.recoveryconsent_wayBack(this.__wbg_ptr);
+        return ret !== 0;
+    }
+}
+if (Symbol.dispose) RecoveryConsent.prototype[Symbol.dispose] = RecoveryConsent.prototype.free;
+
+/**
  * An account root key.
  */
 export class RootKey {
@@ -2232,6 +2414,50 @@ export class RootKey {
         return ret;
     }
     /**
+     * Signs that this root key takes over with the consent of the lost one.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} hub_root_key
+     * @param {Uint8Array | number[]} old_root_key
+     * @param {Uint8Array | number[] | null | undefined} previous_change
+     * @param {Uint8Array[]} end
+     * @param {Uint8Array | number[]} consent
+     * @param {number} signed_at
+     * @returns {Uint8Array}
+     */
+    recover(account, hub_root_key, old_root_key, previous_change, end, consent, signed_at) {
+        const val7 = +signed_at;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(hub_root_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(old_root_key, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = isLikeNone(previous_change) ? 0 : passArray8ToWasm0(previous_change, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+            ptr4 = passArrayJsValueToWasm0(end, wasm.__wbindgen_malloc);
+            len4 = WASM_VECTOR_LEN;
+            ptr5 = passArray8ToWasm0(consent, wasm.__wbindgen_malloc);
+            len5 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr5) { wasm.__wbindgen_free(ptr5, len5 * 1, 1); }
+            if (ptr4) { wasm.__externref_drop_slice(ptr4, len4); wasm.__wbindgen_free(ptr4, len4 * 4, 4); }
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.rootkey_recover(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, val7);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v8 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v8;
+    }
+    /**
      * Signs that this root key takes the place of the lost `old_root_key`.
      * @param {Uint8Array | number[]} account
      * @param {Uint8Array | number[]} hub_root_key
@@ -2423,6 +2649,26 @@ export class RootKey {
             throw takeFromExternrefTable0(ret[1]);
         }
         return SignedOpenerList.__wrap(ret[0]);
+    }
+    /**
+     * Signs which address the account has, after `before`.
+     * @param {RecoveryConsent} before
+     * @param {string | null | undefined} address
+     * @param {boolean} way_back
+     * @param {number} signed_at
+     * @returns {NewRecoveryConsent}
+     */
+    signRecoveryConsent(before, address, way_back, signed_at) {
+        _assertClass(before, RecoveryConsent);
+        const val2 = +way_back;
+        const val3 = +signed_at;
+        var ptr0 = isLikeNone(address) ? 0 : passStringToWasm0(address, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.rootkey_signRecoveryConsent(this.__wbg_ptr, before.__wbg_ptr, ptr0, len0, val2, val3);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return NewRecoveryConsent.__wrap(ret[0]);
     }
     /**
      * The encoded verifying key.
@@ -4834,6 +5080,50 @@ export class ViewerState {
         return v2;
     }
     /**
+     * When the last way back in the pin was signed.
+     * @param {Uint8Array | number[]} account
+     * @returns {number | undefined}
+     */
+    recoveredAt(account) {
+        const ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.viewerstate_recoveredAt(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        return ret[0] === 0 ? undefined : ret[1];
+    }
+    /**
+     * The way back of `account` in what the hub served. Pins nothing.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} envelope
+     * @param {Uint8Array[]} changes
+     * @param {number} system_time
+     * @returns {Recovery | undefined}
+     */
+    recovery(account, envelope, changes, system_time) {
+        const val4 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(envelope, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArrayJsValueToWasm0(changes, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__externref_drop_slice(ptr2, len2); wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_recovery(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] === 0 ? undefined : Recovery.__wrap(ret[0]);
+    }
+    /**
      * Loads a stored state. A state that restores in the Rust core must
      * also have a floor at or below [`MAX_TIME`] to restore through this
      * adapter; a higher floor fails with
@@ -4993,6 +5283,20 @@ export class ViewerState {
         var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v4;
+    }
+    /**
+     * Pins the root key of `recovery`, after the person was told.
+     * @param {Recovery} recovery
+     * @param {number} system_time
+     * @returns {number}
+     */
+    takeRecovery(recovery, system_time) {
+        _assertClass(recovery, Recovery);
+        const ret = wasm.viewerstate_takeRecovery(this.__wbg_ptr, recovery.__wbg_ptr, system_time);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0];
     }
     /**
      * Verifies a published comment.
@@ -5407,6 +5711,36 @@ export class ViewerState {
         var v4 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v4;
+    }
+    /**
+     * Verifies what the root key says of the account's address.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} envelope
+     * @param {Uint8Array | number[] | null | undefined} newest
+     * @param {number} system_time
+     * @returns {RecoveryConsent}
+     */
+    verifyRecoveryConsent(account, envelope, newest, system_time) {
+        const val4 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(envelope, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = isLikeNone(newest) ? 0 : passArray8ToWasm0(newest, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyRecoveryConsent(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return RecoveryConsent.__wrap(ret[0]);
     }
     /**
      * Verifies the derivation of a video or a recording of a draft that the
@@ -6120,6 +6454,9 @@ const MessengerKeysFinalization = (typeof FinalizationRegistry === 'undefined')
 const NewDeviceFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_newdevice_free(ptr, 1));
+const NewRecoveryConsentFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_newrecoveryconsent_free(ptr, 1));
 const ObjectCheckFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_objectcheck_free(ptr, 1));
@@ -6153,6 +6490,12 @@ const PostBlockFinalization = (typeof FinalizationRegistry === 'undefined')
 const PostDraftFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_postdraft_free(ptr, 1));
+const RecoveryFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_recovery_free(ptr, 1));
+const RecoveryConsentFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_recoveryconsent_free(ptr, 1));
 const RootKeyFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_rootkey_free(ptr, 1));

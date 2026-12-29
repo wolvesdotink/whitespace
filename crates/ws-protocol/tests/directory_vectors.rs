@@ -257,6 +257,21 @@ fn root_outcome(
     let signed = SignedRootKeyStatement::from_bytes(envelope)?;
     let served = named_changes(changes, &case["changes"]);
     let named = |input: &str| case[input].as_str().map(dkey);
+    // Finds the way back exactly where a pin without a word of it fails.
+    let found = pins.recovery(&account, &signed, &served, keyring, t(now));
+    let found = found.map(|way_back| way_back.map(|(root_key, _)| root_key));
+    let plain = pins
+        .clone()
+        .pin(&account, &signed, &served, keyring, t(now));
+    let expected = match plain {
+        Ok(_) => Ok(None),
+        Err(Error::RootKeyRecovered) => {
+            let statement = signed.verify(keyring, t(now))?;
+            Ok(Some(statement.contents().root_key().clone()))
+        }
+        Err(error) => Err(error),
+    };
+    assert_eq!(found, expected);
     let pinned = if let Some(agreed) = named("agreed") {
         let agreed = agreed.verifying_key();
         pins.pin_replaced(&account, &signed, &served, keyring, t(now), agreed)
