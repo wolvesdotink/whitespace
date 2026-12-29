@@ -2,13 +2,14 @@
 //!
 //! The types and the shared settings live in [`ws_process::config`] and are
 //! re-exported here, so every binary reaches them through the same path.
-//! This module adds the settings of the comment reviewer and of the time a
-//! reporter's contact data stays, which only the worker reads, and those of
-//! the push senders, which both processes read.
+//! This module adds the settings of the comment reviewer, of the sender of
+//! emails and of the time a reporter's contact data stays, which only the
+//! worker reads, and those of the push senders, which both processes read.
 
 pub use ws_process::config::*;
 
 use ws_core::{AppState, MAX_REVIEWS_AT_ONCE};
+use ws_mail::Smtp;
 pub use ws_moderation::ContactRetention;
 use ws_phone_push::{ApplePush, GooglePush};
 use ws_reviewer_http::{HttpReviewer, InvalidSetting};
@@ -117,6 +118,20 @@ impl PushSenders {
         }
         state
     }
+}
+
+/// The sender of the hub's emails, which the worker alone uses, or `None`
+/// without any of its settings.
+///
+/// # Errors
+///
+/// If only a part of its settings is there, or one cannot be used. No error
+/// quotes a value.
+pub fn mail_sender(vars: &Vars<'_>) -> Result<Option<Smtp>, ConfigError> {
+    Smtp::from_vars(|var| vars.get(var)).map_err(|err| ConfigError {
+        var: err.var,
+        reason: err.reason.to_owned(),
+    })
 }
 
 /// The sender of web pushes with the key and the contact that
@@ -301,6 +316,8 @@ mod tests {
                     REVIEWER_URL => "http://127.0.0.1:8000",
                     REVIEWER_CONCURRENCY => "1",
                     REPORTER_CONTACT_DAYS => "365",
+                    "WS_MAIL_PORT" => "587",
+                    "WS_MAIL_FROM" => "hub@example.org",
                     _ => "x",
                 }
                 .to_owned(),
@@ -309,6 +326,7 @@ mod tests {
         let all = Vars::new(all);
         assert!(matches!(comment_reviewer(&all), Ok(Some(_))));
         assert!(contact_retention(&all).is_ok());
+        assert!(matches!(mail_sender(&all), Ok(Some(_))));
         drop(all);
         let mut asked = asked.into_inner();
         asked.sort_unstable();

@@ -132,6 +132,7 @@ ws-imaging = { path = "crates/ws-imaging" }
 ws-transcode-http = { path = "crates/ws-transcode-http" }
 ws-video = { path = "crates/ws-video" }
 ws-qr = { path = "crates/ws-qr" }
+ws-mail = { path = "crates/ws-mail" }
 ws-media = { path = "crates/modules/media" }
 ws-profiles = { path = "crates/modules/profiles" }
 ws-social = { path = "crates/modules/social" }

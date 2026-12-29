@@ -13,6 +13,7 @@ ignore = []
 [licenses]
 # Permissive licences that can be combined with AGPL-3.0, plus AGPL-3.0 itself.
 allow = [
+    "0BSD",
     "AGPL-3.0-only",
     "AGPL-3.0-or-later",
     "Apache-2.0",

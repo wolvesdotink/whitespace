@@ -129,6 +129,7 @@ The hub opens without these, and you can add each one later. What is no secret g
 | Pushes to Android phones | `google.json`, the key file as Google gives it out | Nothing | The same on an Android phone |
 | [List of known pictures of child abuse](#a-list-of-known-pictures-of-child-abuse) | `shield.password` | `WS_SHIELD_USER` | Nobody asks whether a picture is a known one. Moderators learn of it from a report alone |
 | [The servers in the admin app](#the-servers-in-the-admin-app) | `hetzner.token`, which may only read | `OPS_HOST` | The Infrastructure section says that it is not connected. The provider's console shows the same |
+| [Emails](#emails) | `mail.password` | `WS_MAIL_HOST`, `WS_MAIL_USER`, `WS_MAIL_FROM` | The hub writes no email to anybody |
 | Comment reviewer | `reviewer.token`, if the model server asks for one | `WS_REVIEWER_URL`, `WS_REVIEWER_MODEL` | **Every comment waits, and nobody but its writer sees it** |
 
 [`ws-phone-push`](../crates/ws-phone-push/README.md) says step by step where Apple and Google give out the files and the ids. Which model reviews comments, and on which server, is not decided yet, so on a new hub comments wait. The worker sends their text to `WS_REVIEWER_URL` unencrypted: the model server belongs on the private network.
@@ -139,6 +140,20 @@ A `~/whitespace-keys` made before `keys.sh new` made a key for web push gets one
 # offline machine
 ~/whitespace-tools/deploy/keys.sh web-push ~/whitespace-keys
 ```
+
+### Emails
+
+**Leave it off for now.** This version of the hub writes no email yet. [Decision 0016](decisions/0016-sign-in.md#7-the-email-address) says which ones it will write.
+
+The hub hands its emails to one mail provider, which delivers them. The provider reads each address and each text, so you need a contract with it on processing personal data, and the [privacy statement](legal-texts.md#privacy-statement) names it.
+
+1. Take a provider that lets a program sign in with a name and a password and takes `STARTTLS` on port 587 or 2525. Hetzner blocks ports 25 and 465 on new servers, and the hub refuses both.
+2. Choose the address the emails come from, such as `hub@example.org`, and set the records `SPF`, `DKIM` and `DMARC` of its domain as the provider says. Without them many mailboxes put the emails into spam or refuse them.
+3. Switch off everything with which the provider counts who opens a mail or follows a link. It would put a picture into the mail or change the text.
+4. Mails that cannot be delivered come back to that address, and each names a person's address. Let its mailbox delete what is older than a week. Ask the provider how long its own logs name addresses.
+5. Write the password into `~/whitespace-keys/secrets/mail.password` on the offline machine, on one line, and `WS_MAIL_HOST`, `WS_MAIL_USER` and `WS_MAIL_FROM` into the site file, with `WS_MAIL_PORT` if it is not 587. Then `pack` and copy as for a renewal, without `certify`.
+
+`journalctl -u ws@worker -o cat | grep emails` on the hub shows whether it is on. The worker does not start with a part of the settings.
 
 ### A list of known pictures of child abuse
 

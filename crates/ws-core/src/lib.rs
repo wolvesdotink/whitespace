@@ -67,6 +67,7 @@
 //!   the manner of a comment, which the binaries hand it.
 //! - [`PushProvider`]: how the notifications module wakes a device through
 //!   a push service.
+//! - [`MailSender`]: how a module writes an email to a person.
 //! - [`PaymentProvider`]: the payment provider behind which Stripe
 //!   Connect or another provider stands.
 //! - [`CommissionRate`]: the current commission rate in basis points, from
@@ -170,6 +171,7 @@ mod failure;
 mod hex;
 mod known_images;
 mod limit;
+mod mail;
 mod message_tagger;
 mod migrate;
 mod moderation;
@@ -248,6 +250,7 @@ pub use limit::{
     RATE_LIMITED, RateLimited, UnknownLimitClass, classify, limited, open_to_closed,
     open_to_paused, open_to_suspended, operation_class, operations,
 };
+pub use mail::{Mail, MailError, MailFuture, MailSender};
 pub use message_tagger::{MessageChecker, MessageTagger};
 #[cfg(any(test, feature = "testing"))]
 pub use migrate::core_migrations;
