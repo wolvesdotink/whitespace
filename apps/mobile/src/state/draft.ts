@@ -787,9 +787,9 @@ export class DraftStore {
     this.#edit({ refused: this.#missing(), leftOut: 0 });
     const refused = await this.#recording.make(picked, "post");
     if (refused === null) return;
-    const { name, blob } = picked;
-    const refusal = { kind: "recording" as const, why: refused.why, size: blob.size };
-    const all = [...this.#draft.refused, { key: refused.key, name, refusal }];
+    const { key, why, size } = refused;
+    const refusal = { kind: "recording" as const, why, size };
+    const all = [...this.#draft.refused, { key, name: picked.name, refusal }];
     this.#set({ ...this.#draft, recording: null, refused: all });
   }
 

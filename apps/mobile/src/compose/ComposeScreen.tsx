@@ -1059,7 +1059,7 @@ export function ComposeScreen({
             <Text variant="caption" tone="muted">
               {intl.formatMessage(
                 { id: "compose.recording.privacy" },
-                { minutes: MAX_SECONDS.post / 60 },
+                { minutes: MAX_SECONDS.post / 60, converts: recordingKit.converts ? "yes" : "no" },
               )}
             </Text>
           </View>

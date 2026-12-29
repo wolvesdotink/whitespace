@@ -26,6 +26,8 @@ export type DraftRecording = {
   readonly words: string;
   /** Whether the person ticked that they may publish the file. It leaves with the file, and no request carries it. */
   readonly rights: boolean;
+  /** Whether the phone converts the video for the post, or has. */
+  readonly converted: boolean;
   /** The picture beside a sound, with its description as typed; `null` without one, and for a video. */
   readonly cover: (Pick<PreparedPhoto, "uri" | "contentId"> & { readonly altText: string }) | null;
   /** The copy to publish, and the video's picture; `null` for sound. */
@@ -48,7 +50,7 @@ export type DraftRecording = {
 };
 
 /** What a picked file begins with. */
-const NEW = { words: "", rights: false, cover: null } as const;
+const NEW = { words: "", rights: false, converted: false, cover: null } as const;
 
 /** Whether this device has the file of the recording: not of one that the last draft of a part brought. */
 export function isHere({ copy }: DraftRecording): boolean {
@@ -120,12 +122,17 @@ export class RecordingFiles {
   /**
    * Makes the clean copy of `picked`, and for a video a picture from a tenth
    * of its length, past a fade from black. Resolves to the reason if there is
-   * none, and to `null` once it is ready or dropped. Nothing is sent.
+   * none, with the size of the file it is about, and to `null` once it is
+   * ready or dropped. Nothing is sent.
    */
   async make(
     { name, blob }: PickedRecording,
     use: RecordingUse,
-  ): Promise<{ readonly key: string; readonly why: RecordingRefusal } | null> {
+  ): Promise<{
+    readonly key: string;
+    readonly why: RecordingRefusal;
+    readonly size: number;
+  } | null> {
     const { kit, show, say } = this.#host;
     if (kit === undefined) return null;
     this.#keys += 1;
@@ -133,17 +140,24 @@ export class RecordingFiles {
     const stop = new AbortController();
     this.#copying = stop;
     const making = (percent: number) =>
-      show({ ...NEW, key, name, copy: { kind: "making", percent } });
-    making(0);
+      show({ ...NEW, key, name, converted, copy: { kind: "making", percent } });
+    let converted = false;
     let last = 0;
+    making(last);
     let made = await kit
-      .copy(blob, use, stop.signal, (share) => {
+      .copy(blob, use, stop.signal, (share, converts = false) => {
         const percent = Math.floor(share * 100);
-        if (stop.signal.aborted || percent === last) return;
+        if (stop.signal.aborted || (percent === last && converts === converted)) return;
         last = percent;
+        converted = converts;
         making(percent);
       })
       .catch((): RecordingRefusal => "damaged");
+    let { size: refusedSize } = blob;
+    if (made !== null && typeof made === "object" && "noRoomFor" in made) {
+      refusedSize = made.noRoomFor;
+      made = "no_room";
+    }
     let poster: Poster | null = null;
     if (made !== null && typeof made === "object" && made.picture !== null) {
       poster = await kit.poster(made, made.durationMillis / 10_000);
@@ -157,12 +171,12 @@ export class RecordingFiles {
       poster?.release();
       return null;
     }
-    if (typeof made === "string") return { key, why: made };
+    if (typeof made === "string") return { key, why: made, size: refusedSize };
     this.#files = { copy: made, poster, cover: null };
     const { contentId, size, durationMillis, hiddenStart, uri: open } = made;
     const facts = { contentId, size, durationMillis, hiddenStart, open, poster };
     const copy = { kind: "ready", ...facts, drawing: false } as const;
-    show({ ...NEW, key, name, copy });
+    show({ ...NEW, key, name, converted, copy });
     say("compose.recording.ready");
     return null;
   }

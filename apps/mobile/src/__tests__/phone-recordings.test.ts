@@ -14,9 +14,13 @@ import { memoryStorage } from "../testing/memoryStorage";
 
 const mockOpen = jest.fn();
 const mockMicrophone = jest.fn(() => false);
+const mockConverter = { look: jest.fn(), convert: jest.fn(), share: jest.fn(), stop: jest.fn() };
 jest.mock("expo", () => ({
   ...jest.requireActual("expo"),
-  requireNativeModule: () => ({ open: mockOpen, asksForMicrophone: mockMicrophone }),
+  requireNativeModule: () => ({
+    ...{ open: mockOpen, asksForMicrophone: mockMicrophone },
+    ...mockConverter,
+  }),
 }));
 /** The files in the folder of the pickers. */
 let mockLeft: { uri: string; size: number }[] = [];
@@ -119,6 +123,84 @@ describe("on Android", () => {
     expect(await copy(await picked(opened))).toBe(why);
     expect(copyVideo).not.toHaveBeenCalled();
     expect(closePicked).toHaveBeenCalledTimes("source" in opened ? 1 : 0);
+  });
+
+  describe("a video that the hub does not take", () => {
+    const sea = { name: "sea.mp4", size: 1e8, source: "picked:3" };
+    const facts = { width: 3840, height: 2160, durationMillis: 60_000, frames: 7200 };
+    const refused = { kind: "refused", code: "unsupported_codec" };
+    const converted = "file:///app/Caches/whitespace-recordings/";
+
+    beforeEach(() => {
+      copyVideo.mockReset().mockResolvedValueOnce(refused).mockResolvedValue(copied);
+      mockConverter.look.mockResolvedValue(facts);
+      mockConverter.convert.mockReset().mockResolvedValue(true);
+    });
+
+    it("is converted and copied, and only its clean copy stays", async () => {
+      const shares: unknown[] = [];
+      const { blob } = (await picked(sea)) ?? {};
+      if (blob === undefined) throw new Error("nothing was picked");
+      const signal = new AbortController().signal;
+      const made = await kit.copy(blob, "post", signal, (...told) => shares.push(told));
+      expect(made).toMatchObject({ contentId: "c1" });
+      const [from, target, ...asked] = mockConverter.convert.mock.calls[0] ?? [];
+      expect(from).toBe("content://media/video/7");
+      expect(asked).toEqual([1920, 1080, 8_000_000, 60]);
+      expect(copyVideo.mock.calls.map(([place]) => place.source)).toEqual(["picked:3", target]);
+      expect(mockDeleted).toEqual([`file://${target}`]);
+      expect(shares).toEqual([[0, true]]);
+    });
+
+    it("gets at most twice its own bits per second, is not enlarged, and keeps its pictures", async () => {
+      const small = { width: 607, height: 1080, durationMillis: 10_000, frames: 600 };
+      mockConverter.look.mockResolvedValue(small);
+      await copy(await picked({ ...sea, size: 1e6 }));
+      expect(mockConverter.convert.mock.calls[0]?.slice(2)).toEqual([608, 1080, 1_600_000, null]);
+    });
+
+    it.each([
+      ["too long", { durationMillis: 600_001 }, 1e12, "too_long"],
+      ["too wide", { width: 6000 }, 1e12, "shape"],
+      ["without a size", { width: 0, height: 0 }, 1e12, "codec"],
+      // 60 seconds of 8 Mbit/s and the sound, twice, and the reserve.
+      ["larger than the free space", {}, 3.2e8, { noRoomFor: 123_840_000 }],
+    ])("is refused before the work if it is %s", async (_, other, free, why) => {
+      mockConverter.look.mockResolvedValue({ ...facts, ...other });
+      space.availableDiskSpace = free;
+      expect(await copy(await picked(sea))).toEqual(why);
+      expect(mockConverter.convert).not.toHaveBeenCalled();
+    });
+
+    it("keeps the reason it was refused for if the phone cannot convert it, or not well enough", async () => {
+      mockConverter.convert.mockResolvedValueOnce(false);
+      expect(await copy(await picked(sea))).toBe("codec");
+      copyVideo.mockResolvedValueOnce(refused);
+      copyVideo.mockResolvedValueOnce({ kind: "refused", code: "over_bitrate" });
+      expect(await copy(await picked(sea))).toBe("codec");
+      expect(mockDeleted).toEqual([converted, converted].map((at) => expect.stringContaining(at)));
+    });
+
+    it("leaves nothing behind once the person stops it", async () => {
+      let end = (_: boolean) => {};
+      mockConverter.convert.mockReturnValue(new Promise((resolve) => (end = resolve)));
+      mockConverter.stop.mockImplementation(async () => end(false));
+      const { blob } = (await picked(sea)) ?? {};
+      if (blob === undefined) throw new Error("nothing was picked");
+      const stop = new AbortController();
+      const work = kit.copy(blob, "post", stop.signal, () => {});
+      await flush();
+      expect(mockDeleted).toEqual([]);
+      stop.abort();
+      expect(await work).toBeNull();
+      expect(mockDeleted).toEqual([expect.stringContaining(converted)]);
+    });
+
+    it("is refused as it is if a conversion cures nothing", async () => {
+      copyVideo.mockReset().mockResolvedValue({ kind: "refused", code: "malformed" });
+      expect(await copy(await picked(sea))).toBe("layout");
+      expect(mockConverter.convert).not.toHaveBeenCalled();
+    });
   });
 });
 

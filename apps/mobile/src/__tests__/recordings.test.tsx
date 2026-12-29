@@ -9,6 +9,7 @@ import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-lib
 import { ComposeScreen } from "../compose/ComposeScreen";
 import { placeOf } from "../compose/refusals";
 import type {
+  NoRoom,
   Poster,
   RecordingCopy,
   RecordingKit,
@@ -40,7 +41,8 @@ function setup(stories = false) {
   };
   const picture = { width: 320, height: 240 };
   const facts = { size: 4, durationMillis: 20_000, picture, hiddenStart: false };
-  let done = (_: RecordingCopy | RecordingRefusal) => {};
+  let done = (_: RecordingCopy | RecordingRefusal | NoRoom) => {};
+  let share = (_: number, _converted?: boolean) => {};
   const poster = jest.fn(
     async (_: RecordingCopy, seconds: number): Promise<Poster | null> => ({
       ...file(`picture at ${seconds}`),
@@ -50,9 +52,10 @@ function setup(stories = false) {
   const kit: RecordingKit = {
     stories,
     pick: async () => PICKED,
-    copy: () =>
+    copy: (_file, _use, _signal, onShare) =>
       new Promise((resolve) => {
         done = resolve;
+        share = onShare;
       }),
     poster,
   };
@@ -73,7 +76,8 @@ function setup(stories = false) {
       done({ ...facts, picture: shown, ...file("copy") });
       await flush();
     },
-    refuse: async (why: RecordingRefusal = "hdr") => {
+    share: (...told: Parameters<typeof share>) => share(...told),
+    refuse: async (why: RecordingRefusal | NoRoom = "hdr") => {
       done(why);
       await flush();
     },
@@ -642,7 +646,12 @@ it("offers a phone's two pickers, keeps its screen on while a video is copied an
   const kit = api.recordings;
   if (kit === undefined) throw new Error("no kit");
   let awake = 0;
-  const blob = { source: "picked:0", size: 50_000_000, release: async () => {} };
+  const blob = {
+    source: "picked:0",
+    uri: "content://0",
+    size: 50_000_000,
+    release: async () => {},
+  };
   const pickFile = jest.fn(async () => ({ name: "walk.mp4", blob }));
   const stayAwake = () => {
     awake += 1;
@@ -673,8 +682,29 @@ it("offers a phone's two pickers, keeps its screen on while a video is copied an
   expect(awake).toBe(0);
   // The post has a video by now, so nobody would close this one.
   const release = jest.fn(async () => {});
-  void draft.addRecording({ name: "b.mp4", blob: { source: "picked:1", size: 1, release } });
+  const other = { source: "picked:1", uri: "content://1", size: 1, release };
+  void draft.addRecording({ name: "b.mp4", blob: other });
   expect(release).toHaveBeenCalledTimes(1);
+  endStores(api);
+});
+
+it("says that a converted video can lose detail, also once it is ready, and how much room the work needs", async () => {
+  const { api, draft, share, finish, refuse } = setup();
+  await renderScreens(api, { index: () => <ComposeScreen api={api} /> }, "/");
+  const sentence = () => screen.queryByText(en["compose.recording.converted"]);
+  await act(async () => void draft.addRecording(PICKED));
+  expect(sentence()).toBeNull();
+  await act(() => share(0, true));
+  expect(screen.getByText("Making walk.mp4 ready to publish, 0%")).toBeOnTheScreen();
+  expect(sentence()).toBeOnTheScreen();
+  await act(() => finish());
+  expect(sentence()).toBeOnTheScreen();
+  await act(async () => {
+    draft.removeRecording();
+    void draft.addRecording(PICKED);
+  });
+  await act(() => refuse({ noRoomFor: 120_000_000 }));
+  expect(screen.getByText(/needs 320\.0 MB of free space/)).toBeOnTheScreen();
   endStores(api);
 });
 

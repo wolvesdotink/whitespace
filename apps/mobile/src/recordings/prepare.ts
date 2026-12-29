@@ -25,6 +25,8 @@ export const roomFor = (size: number): number => size + 200_000_000;
 export type PhoneFile = {
   /** How the native client core finds it, or `null` if it is not on the phone. */
   readonly source: string | null;
+  /** Its address, by which the system opens it. */
+  readonly uri: string;
   readonly size: number;
   /** Closes it, and deletes the copy that a picker made of it. */
   readonly release: () => Promise<void>;
@@ -75,7 +77,12 @@ export type RecordingRefusal =
   /** The provider lost it, and this device has none: it came with the last draft of a part. */
   | "gone";
 
+/** `no_room` for work that writes as many bytes, which are not those of the picked file. */
+export type NoRoom = { readonly noRoomFor: number };
+
 export type RecordingKit = {
+  /** Whether it converts a video that the hub does not take as it is. */
+  readonly converts?: boolean;
   /** Whether the build offers a video as a story too. */
   readonly stories: boolean;
   /** Lets the person pick one file, or `null`. */
@@ -86,13 +93,13 @@ export type RecordingKit = {
   readonly film?: Camera<PickedRecording>;
   /** Keeps the screen on until the answer is called: a phone that locks itself stops the work. */
   readonly stayAwake?: () => () => void;
-  /** Writes the clean copy, refuses a file that `use` cannot have, and tells the share of the work that is done. `null` once `signal` aborted. */
+  /** Writes the clean copy, refuses a file that `use` cannot have, and tells the share of the work that is done, and whether it converts the video. `null` once `signal` aborted. */
   readonly copy: (
     source: PickedRecording["blob"],
     use: RecordingUse,
     signal: AbortSignal,
-    onShare: (share: number) => void,
-  ) => Promise<RecordingCopy | RecordingRefusal | null>;
+    onShare: (share: number, converted?: boolean) => void,
+  ) => Promise<RecordingCopy | RecordingRefusal | NoRoom | null>;
   /** The picture of the video at `seconds`, or `null` if the platform makes none. */
   readonly poster: (copy: RecordingCopy, seconds: number) => Promise<Poster | null>;
 };
