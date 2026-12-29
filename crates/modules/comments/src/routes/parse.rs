@@ -3,7 +3,7 @@
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, RawQuery};
 use ws_protocol::identity::CanonicalQuery;
-use ws_protocol::{ContentId, UnixTime};
+use ws_protocol::{ContentId, KeyId, UnixTime};
 
 use crate::error::{Code, Failure};
 use crate::store::{Listed, MinePlace};
@@ -86,6 +86,14 @@ pub(super) fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
     } else {
         Err(refused())
     }
+}
+
+/// The key id of a device in the query.
+pub(super) fn device_key(value: &[u8]) -> Result<KeyId, Failure> {
+    let bytes = text::parse_hex(value);
+    bytes
+        .map(KeyId::from_bytes)
+        .ok_or_else(|| malformed("A device is named by 64 lowercase hex digits."))
 }
 
 /// Refuses a body on a signed route that takes none.

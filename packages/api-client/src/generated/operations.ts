@@ -2684,6 +2684,14 @@ export const operationTable = {
       }
     }
   },
+  "/stories/by-device/{device}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/stories/by-project/{project}": {
     "get": {
       "signed": true,

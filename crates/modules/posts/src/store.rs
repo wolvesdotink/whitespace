@@ -1980,6 +1980,10 @@ pub(crate) const PAGE_SQL: &str = page_sql!("CASE WHEN q.on_timeline THEN q.acco
 /// Every post of an account but the highlights, for itself.
 const OWN_SQL: &str = page_sql!("q.account = f.id AND NOT q.highlight");
 
+/// Every post of an account that the device key `$6` signed, for itself. No index
+/// has the key: at the worst a page reads all posts of the one account.
+const DEVICE_SQL: &str = page_sql!("q.account = f.id AND q.signer_key_id = $6");
+
 /// The highlights of an account.
 const HIGHLIGHTS_SQL: &str = page_sql!("q.account = f.id AND q.highlight");
 
@@ -2091,10 +2095,11 @@ async fn page(
     };
     let [accounts, organisations, projects] =
         [&sources.accounts, &sources.organisations, &sources.projects].map(|of| ids(of));
-    let sql = match (audience.own, sources.highlights) {
-        (true, _) => OWN_SQL,
-        (false, true) => HIGHLIGHTS_SQL,
-        (false, false) => PAGE_SQL,
+    let sql = match (audience.own, audience.device, sources.highlights) {
+        (true, Some(_), _) => DEVICE_SQL,
+        (true, None, _) => OWN_SQL,
+        (false, _, true) => HIGHLIGHTS_SQL,
+        (false, _, false) => PAGE_SQL,
     };
     let areas: Vec<&str> = match sources.about {
         Some(About::Area(area)) => area.with_all_inside().map(Area::id).collect(),
@@ -2113,6 +2118,9 @@ async fn page(
         let mut query = query.bind(text::seq_to_db(below)?).bind(batch);
         if sources.about.is_none() {
             query = query.bind(&organisations).bind(&projects);
+        }
+        if let Some(device) = audience.device.filter(|_| audience.own) {
+            query = query.bind(device.as_bytes().to_vec());
         }
         let selected = query.fetch_all(&mut *conn).await?;
         let ended = i64::try_from(selected.len()).unwrap_or(i64::MAX) < batch;
@@ -2179,7 +2187,8 @@ async fn page(
 /// the page, in this read's snapshot. A member finds their project alone. Fails with
 /// `sign_in_required` for an account that keeps its posts from the `audience`,
 /// whether it has any or not. For their [`own`](Audience::own), every post of
-/// `account` but its highlights, which are what the page has with `highlights`.
+/// `account` but its highlights, which are what the page has with `highlights`,
+/// or, with their `device`, every one that it signed.
 #[expect(
     clippy::too_many_arguments,
     reason = "one per collaborator: pool, records, page"
@@ -2980,7 +2989,7 @@ mod unit {
                 .collect();
             format!("ORDER BY {}\n", terms.join(", "))
         };
-        for list in [PAGE_SQL, OWN_SQL] {
+        for list in [PAGE_SQL, OWN_SQL, DEVICE_SQL] {
             let mut rest = list.to_owned();
             for table in ["q", "r", "p"] {
                 assert!(rest.contains(&order(table)), "{table}: {list}");

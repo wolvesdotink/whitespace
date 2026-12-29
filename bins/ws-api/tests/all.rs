@@ -14,6 +14,7 @@ mod collaborations;
 mod comments;
 mod cors;
 mod deletion;
+mod device_content;
 mod export;
 mod hosted;
 mod image_stories;

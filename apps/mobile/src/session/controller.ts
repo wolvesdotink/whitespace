@@ -84,6 +84,7 @@ import {
 } from "../collaborations/api";
 import { problemOfApproved, problemOfMediaStory, problemOfRetry } from "../compose/refusals";
 import { type Device, type DeviceList, deviceOf, type Replacements } from "../devices/devices";
+import { type DeviceEntries, type PublishedKind, readPublished } from "../devices/published";
 import { answerOf, type ReplacementApi } from "../devices/replacement";
 import {
   type DecodedImage,
@@ -1239,6 +1240,17 @@ export interface AccountApi extends BlocksApi {
    * ended, newest first. The same answer says whether the terms changed.
    */
   readDevices(): Promise<Outcome<DeviceList>>;
+  /**
+   * What the account's device with the key id `device` published for the
+   * account itself, newest first, without what is deleted or a moderator
+   * removed. The stories are those that are live, at most 50 on one page.
+   * What does not verify as signed by that device is left out, and `meta` says so.
+   */
+  readPublished(
+    device: string,
+    kind: PublishedKind,
+    cursor: string | null,
+  ): Promise<Outcome<DeviceEntries>>;
   /**
    * What the replacements of the recovery phrase say of this device,
    * verified. `kept`: when each one was signed that left it signed in.
@@ -4608,6 +4620,9 @@ export class SessionController {
         devices.sort((a, b) => group(a) - group(b) || b.signedInAt - a.signedInAt);
         return { ok: true, value: { devices, changedTerms: listed.changedTerms } };
       },
+      readPublished: readPublished({
+        ...{ hub, core: env.core, crypto, account, viewer: ownPins, verifyOwn },
+      }),
       readReplacements: async () => {
         if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
         const read = await env.core.readReplacements(crypto, this.#options(env));

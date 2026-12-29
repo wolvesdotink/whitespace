@@ -10,7 +10,7 @@ use ws_core::{
     PlaceToPublish, ProjectsOpen, Reader, SignedRequest, Standing, TakenOffPage, Topic,
     acting_account, acts_for_none, acts_in, hex, lock_projects_to_publish, publish, read_as_member,
 };
-use ws_protocol::{AccountId, ContentId};
+use ws_protocol::{AccountId, ContentId, KeyId};
 
 use super::{Row, account_deleted, begin, in_batches, lock_post};
 use crate::error::{Code, Failure};
@@ -245,6 +245,8 @@ pub(crate) struct Audience<'a> {
     /// nobody else reads. With a `member` it is for one of an organisation who is
     /// no admin, without what stands in a private project they are not in.
     pub(crate) own: bool,
+    /// With `own`, only what this device key signed, the highlights too.
+    pub(crate) device: Option<KeyId>,
 }
 
 impl Audience<'_> {

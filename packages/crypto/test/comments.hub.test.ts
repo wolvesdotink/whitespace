@@ -15,6 +15,7 @@ import {
   sendComment,
   systemClock,
   toBase64Url,
+  toHex,
   type WhitespaceCrypto,
 } from "../src/index.ts";
 import { type Account, newAccount, withSecondDevice } from "./accounts.ts";
@@ -264,6 +265,12 @@ test("a comment sent back shows with its reason on another device of its writer,
   expect(page.ok && page.comments.map((own) => [own.comment.text, own.replaces])).toEqual([
     ["I see it differently.", first.commentIdText],
   ]);
+  const signedBy = async (device: typeof writer) => {
+    const page = await readOwnComments({ ...mine, device: toHex(device.session.deviceKeyId) });
+    return page.ok && page.comments.map((own) => own.comment.text);
+  };
+  expect(await signedBy(writer)).toEqual(["I see it differently."]);
+  expect(await signedBy(phone)).toEqual([]);
 
   // The writer's list as the hub might change it: a comment that names the
   // account, by a key its root key never certified, and the id of another
@@ -287,19 +294,25 @@ test("a comment sent back shows with its reason on another device of its writer,
       },
     ],
   ];
-  const read = (edit: (list: Listed) => void) => {
+  const read = (edit: (list: Listed) => void, by?: typeof writer) => {
     const client = createApiClient({
       baseUrl: hub.url,
       signer: writer.session.signer(),
       allowCleartextSigning: true,
       fetch: editing("/comments/mine", edit),
     });
-    return readOwnComments({ ...mine, client });
+    const device = by && { device: toHex(by.session.deviceKeyId) };
+    return readOwnComments({ ...mine, client, ...device });
   };
   for (const [label, edit] of edits) {
     const page = await read((list) => list.comments.forEach(edit));
     expect([label, page]).toMatchObject([label, { ok: true, comments: [], failed: 1 }]);
   }
+  // What one device signed, listed as the work of another.
+  let signed: Listed | undefined;
+  expect(await read((list) => (signed = list), writer)).toMatchObject({ failed: 0 });
+  const passedOff = await read((list) => Object.assign(list, signed), phone);
+  expect(passedOff).toMatchObject({ ok: true, comments: [], failed: 1 });
   // A standing that does not decode leaves the comments of other keys readable.
   const beside = await read((list) => list.directory.key_standings.push("not base64!"));
   expect(beside).toMatchObject({ ok: true, failed: 0, comments: [{ state: expect.any(String) }] });

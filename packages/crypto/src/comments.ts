@@ -5,7 +5,7 @@
 // fails is left out and counted, so a page never fails as a whole.
 
 import type { ApiClient, ApiError, components } from "@whitespace/api-client";
-import { claimedAccount, fromBase64, fromHex } from "./bytes.ts";
+import { claimedAccount, fromBase64, fromHex, toHex } from "./bytes.ts";
 import { type SignedComment, unixSeconds, type VerifiedComment, type ViewerState } from "./core.ts";
 import { addCertificates, checkWithPins, pinAccounts, readableStandings } from "./directory.ts";
 
@@ -163,17 +163,19 @@ export async function deleteComment(options: {
  * Verifies `entries`, comments of the viewer's own `account` (hex) that the
  * hub serves without a record (`ViewerState.verifyOwnComment`). Asks the
  * hub for no root key: `viewer` must hold the account's (`pinOwnRootKey`).
- * An entry whose comment id is not the signed comment's fails.
+ * An entry whose comment id is not the signed comment's fails, and with
+ * `device`, a key id in hex, one that another key signed.
  */
 export function verifyOwnComments<
   E extends Pick<Schemas["OwnComment"], "comment_id" | "comment" | "received_at">,
 >(options: {
   readonly viewer: ViewerState;
   readonly account: string;
+  readonly device?: string;
   readonly directory: Schemas["CommentDirectory"];
   readonly entries: readonly E[];
 }) {
-  const { viewer, directory } = options;
+  const { viewer, device, directory } = options;
   addCertificates(viewer, directory.hub_key_certificates);
   const standings = readableStandings(directory.key_standings);
   const account = fromHex(options.account);
@@ -185,18 +187,32 @@ export function verifyOwnComments<
       receivedAt: unixSeconds(entry.received_at),
     });
     if (comment.commentIdText !== entry.comment_id) throw new Error("another comment id");
+    if (device !== undefined && toHex(comment.signerKeyId) !== device) {
+      throw new Error("another device");
+    }
     return { entry, comment };
   });
 }
 
 /**
  * Reads a page of the comments of the caller, `account` (hex), that are not
- * published, newest first, and verifies them (`verifyOwnComments`).
+ * published, newest first, and verifies them (`verifyOwnComments`). With
+ * `device`, a key id in hex, all that this device of the caller signed, the
+ * published ones too.
  */
 export async function readOwnComments(
-  options: PageOptions & { readonly viewer: ViewerState; readonly account: string },
+  options: PageOptions & {
+    readonly viewer: ViewerState;
+    readonly account: string;
+    readonly device?: string;
+  },
 ): Promise<CommentPage<OwnComment>> {
-  const answer = await options.client.get("/comments/mine", pageRequest(options));
+  const { query, ...request } = pageRequest(options);
+  const { device } = options;
+  const answer = await options.client.get("/comments/mine", {
+    ...request,
+    query: { ...query, ...(device !== undefined && { device }) },
+  });
   if (!answer.ok) return { ok: false, error: answer.error };
   const { comments, failedIds } = verifyOwnComments({
     ...options,

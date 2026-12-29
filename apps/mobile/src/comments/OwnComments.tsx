@@ -30,6 +30,10 @@ const STATES: Record<OwnComment["state"], MessageId> = {
   unknown: "comments.state.unknown",
 };
 
+/** What `state`, the hub's word for a comment that is not published, says to its writer. */
+export const commentState = (state: string): MessageId =>
+  new Map<string, MessageId>(Object.entries(STATES)).get(state) ?? STATES.unknown;
+
 /**
  * How long the app waits before each time it asks what became of a comment
  * that waits for review. A review takes seconds; the later waits are for a

@@ -5204,6 +5204,8 @@ const NO_READ_OF_ANOTHERS_STORY: &[&str] = &[
     // every story.
     "DELETE /social/story-likes/{story_id}",
     "DELETE /stories/{story_id}/mention",
+    // The caller's own stories, also those in a project.
+    "GET /stories/by-device/{device}",
     // Names a story that mentions the caller, and only while they read it.
     "GET /notifications/mine",
     // A draft that nobody published, for the two sides of its request.
@@ -5441,6 +5443,11 @@ async fn a_story_in_a_project_is_for_who_reads_the_project(pool: PgPool) {
             assert_eq!(found, expected, "{operation} {}: {body}", reply.status);
         }
     }
+
+    // Its author finds it by the device that signed it, wherever it stands.
+    let device = hex(key_id(&author).as_bytes());
+    let own = setup.signed(&author, "GET", &format!("/stories/by-device/{device}"), "");
+    assert_eq!(shown(own).await, ids(&[&early[0]]));
 
     // What was sent while it was private stays with the members.
     run(site.setup.state.pool(), PUBLIC).await;

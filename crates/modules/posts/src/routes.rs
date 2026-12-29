@@ -503,6 +503,14 @@ fn pick<'a, const N: usize>(
     Ok(values)
 }
 
+/// The key id of a device in the query.
+fn device_key(value: &[u8]) -> Result<KeyId, Failure> {
+    let bytes = text::parse_hex(value);
+    bytes
+        .map(KeyId::from_bytes)
+        .ok_or_else(|| malformed("A device is named by 64 lowercase hex digits."))
+}
+
 /// The query of an unsigned request, decoded as a signed request's query
 /// is (section 10.4 of docs/protocol/identity.md).
 fn unsigned_query(raw: &RawQuery) -> Result<CanonicalQuery, Failure> {
@@ -855,6 +863,7 @@ pub(crate) fn audience(state: &AppState, reader: Reader) -> Result<Audience<'_>,
         follower: None,
         member: None,
         own: false,
+        device: None,
     })
 }
 
@@ -1982,12 +1991,18 @@ async fn list_project_posts(
 /// what it published in a project that is not public, those below admin read
 /// only what the members of the project read, and nothing of what the
 /// organisation left behind in one that then went public.
+///
+/// With `device` only the caller's posts that this device key signed, the
+/// highlights among them, also after the key stopped acting for the account.
+/// What the device published for an organisation is signed with the voice key,
+/// so it is not there.
 #[utoipa::path(
     get,
     path = "/own",
     tag = "posts",
     params(
-        ("organisation" = Option<String>, Query, description = "The id of the organisation whose posts to read, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose posts to read, 32 lowercase hex digits. Not with `device`."),
+        ("device" = Option<String>, Query, description = "The key id of a device of the caller, 64 lowercase hex digits. A key of nobody or of another account signed nothing here."),
         ("cursor" = Option<String>, Query, description = "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many posts a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
     ),
@@ -1996,8 +2011,9 @@ async fn list_project_posts(
         (status = 200, description = "One page of the posts, newest first.", body = PostPage),
         (
             status = 400,
-            description = "`malformed`: the query has another parameter, or one twice, or the \
-                           request has a body. Or the signature header does not parse. \
+            description = "`malformed`: the query has another parameter, or one twice, or \
+                           `device` beside `organisation`, or a `device` that is no \
+                           key id, or the request has a body. Or the signature header does not parse. \
                            `invalid_cursor`, `invalid_limit`: as for \
                            `GET /posts/by-account/{account}`.",
             body = Problem,
@@ -2011,7 +2027,8 @@ async fn list_project_posts(
         ),
         (
             status = 404,
-            description = "`page_not_found`: this hub has no pages that take posts. \
+            description = "`page_not_found`: this hub has no pages that take posts, which \
+                           refuses no read with `device`. \
                            `organisation_not_found`: the caller is no member of an organisation \
                            with this id that has a voice key.",
             body = Problem,
@@ -2042,9 +2059,16 @@ async fn list_own_posts(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Json<PostPage>, Failure> {
-    store::require_open(&state)?;
-    let allowed: [&[u8]; 3] = [b"cursor", b"limit", b"organisation"];
-    let [cursor, limit, _] = pick(signed.query_pairs(), allowed)?;
+    let allowed: [&[u8]; 4] = [b"cursor", b"limit", b"device", b"organisation"];
+    let [cursor, limit, device, organisation] = pick(signed.query_pairs(), allowed)?;
+    if device.is_some() && organisation.is_some() {
+        return Err(malformed("The query names a device or an organisation."));
+    }
+    let device = device.map(device_key).transpose()?;
+    // What a device signed is there also on a hub without such pages.
+    if device.is_none() {
+        store::require_open(&state)?;
+    }
     no_body(signed.body())?;
     let before = decode(Kind::Own, cursor)?;
     let limit = page_limit(limit)?;
@@ -2052,6 +2076,7 @@ async fn list_own_posts(
     let audience = Audience {
         member,
         own: true,
+        device,
         ..audience(&state, Reader::signed_in())?
     };
     let place = (Listed::Page(&account), before, limit);

@@ -91,7 +91,7 @@ use crate::error::{Code, Failure};
 
 pub(crate) use publish::{Beside, Hub, Outcome, publish};
 pub use read::{MAX_FOLLOWED_WITH_STORIES, MAX_LIVE_STORIES};
-pub(crate) use read::{Served, following, live, may_serve};
+pub(crate) use read::{Served, following, live, live_by_device, may_serve};
 
 /// The first key of every advisory lock of this module, "stry" in ASCII.
 const STORY_LOCK_CLASS: i32 = 0x7374_7279;
