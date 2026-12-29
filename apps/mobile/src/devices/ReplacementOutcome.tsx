@@ -3,6 +3,7 @@ import { PillButton, Text } from "@whitespace/ui";
 import { useState } from "react";
 import { useIntl } from "react-intl";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { AddressUnread } from "../email/AddressUnread";
 import type { AccountApi } from "../session/controller";
 import { Reseal } from "./Reseal";
 import type { ReplacementStore, Settled } from "./replacement";
@@ -68,6 +69,7 @@ export function ReplacementOutcome({
       <Text>{intl.formatMessage({ id: help })}</Text>
       {behind && <Text>{intl.formatMessage({ id: "replace.behind" })}</Text>}
       {behind && <Reseal api={api} held={store.held} act={store.reseal} />}
+      {said.kind === "replaced" && said.addressUnread && <AddressUnread api={api} />}
       {said.kind === "waiting" && said.problem !== null && <ProblemNotice problem={said.problem} />}
       <PillButton
         label={intl.formatMessage({ id: busy ? "replace.asking" : next })}

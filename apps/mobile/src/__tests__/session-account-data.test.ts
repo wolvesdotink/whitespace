@@ -67,6 +67,7 @@ async function signedInDevice(extras: EnvironmentExtras = {}, fetch?: FetchFunct
   await controller.create();
   controller.finishOnboarding();
   controller.putPhraseOff();
+  controller.finishOnboarding();
   return { device, hub, controller, state: signedIn(controller.getState()) };
 }
 

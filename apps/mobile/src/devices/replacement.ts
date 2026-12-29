@@ -16,9 +16,10 @@ export const REPLACE_PATH = "/new-recovery-words";
 /**
  * What opens the account, after this device stored a change. `byPasskey`: the
  * new key came with no words, so there is no paper and the passkeys that the
- * person chose open it. The words below are then the passkeys.
+ * person chose open it. The words below are then the passkeys. `addressUnread`:
+ * the new key said nothing of the account's email address, if it has one.
  */
-export type Settled = { readonly byPasskey?: true } /**
+export type Settled = { readonly byPasskey?: true; readonly addressUnread?: true } /**
  * The new ones. `at` is when this device's change was signed, or `null` if
  * nobody here read it. `behind`: as far as the app knows, the old ones open
  * some backup of the messages too.
@@ -96,9 +97,12 @@ export function answerOf(
   result: Exclude<PreparationResult, { ok: true }> | ReplaceRootKeyResult,
 ): Settled | NotSent {
   const answer = meaningOf(result);
-  return isSettled(answer) && "only_openers" in result && result.only_openers
-    ? { ...answer, byPasskey: true }
-    : answer;
+  if (!isSettled(answer)) return answer;
+  return {
+    ...answer,
+    ...("only_openers" in result && result.only_openers && { byPasskey: true }),
+    ...("address_unread" in result && result.address_unread && { addressUnread: true }),
+  };
 }
 
 function meaningOf(
@@ -237,6 +241,14 @@ export class ReplacementStore {
   dismiss = (): void => {
     this.#words.drop();
     this.#set({ said: null });
+  };
+
+  /** The person saw the address since, and changed or confirmed it. */
+  addressRead = (): void => {
+    const { said } = this.#snapshot;
+    if (said === null) return;
+    const { addressUnread: _, ...rest } = said;
+    this.#set({ said: rest });
   };
 
   /** Lets go of the words, once the session is over. */

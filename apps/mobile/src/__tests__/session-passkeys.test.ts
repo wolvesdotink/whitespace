@@ -161,13 +161,17 @@ it("keeps the root key until the next start has seen the passkey open the accoun
   );
   expect(sheets(place)).toEqual([1, 0]);
   expect(list(one)).toBeDefined();
-  expect(signedIn(controller)).toMatchObject({ step: "done", phraseDue: true, passkeySaved: true });
+  expect(signedIn(controller)).toMatchObject({
+    ...{ step: "address", phraseDue: true, passkeySaved: true },
+  });
   expect(await holdsKey(place)).toBe(true);
   // So no notice tells the person of the passkey that they made here.
   expect(signedIn(controller).api.knownPasskeys().read()).toMatchObject([
     { id: expect.stringMatching(/^[0-9a-f]{64}$/) },
   ]);
 
+  // The question for an email address, which the person answers.
+  controller.finishOnboarding();
   const next = await start(place);
   expect(signedIn(next).step).toBe("recovery");
   const again = await opened(next);

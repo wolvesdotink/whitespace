@@ -1,5 +1,7 @@
 // The email address of an account, against a real hub that writes its mails to
-// a file: a person adds one from the account page with the code from the mail.
+// a file: a person leaves out the question after the sign-up, adds an address
+// from the account page with the code from the mail, and a new key for the
+// account takes it along.
 
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -9,7 +11,6 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import {
   chooseProfile,
-  confirmRecovery,
   createAccount,
   expectTabs,
   isolated,
@@ -17,6 +18,8 @@ import {
   openAccount,
   openApp,
   openProfile,
+  shownPhrase,
+  writeWordsDown,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
@@ -25,6 +28,7 @@ import { stored } from "../support/storage";
 
 const mails = join(tmpdir(), `ws-mails-${randomUUID()}`);
 const ADDRESS = "mira.north@mail.example";
+const EMAIL = "/email-address";
 test.use({ hubEnv: { WS_TEST_HUB_MAILS: mails } });
 
 /** The code of the newest mail to `address`, once there are `count` of them. */
@@ -46,7 +50,10 @@ async function codeIn(address: string, count = 1): Promise<string> {
   return codes.at(-1) ?? "";
 }
 
-test("a person adds an email address with the code from the mail", async ({ page, shoot }) => {
+test("a person adds an email address with the code from the mail, and a new key keeps it", async ({
+  page,
+  shoot,
+}) => {
   test.slow();
   const check = async (on: Page, name: string) => {
     await expectNoHorizontalOverflow(on, name);
@@ -58,7 +65,10 @@ test("a person adds an email address with the code from the mail", async ({ page
   await openApp(page);
   await createAccount(page);
   await chooseProfile(page, newProfile());
-  const words = await confirmRecovery(page);
+  const words = await writeWordsDown(page);
+  await expect(page.getByText(text("email.stepTitle"))).toBeVisible();
+  await check(page, "the question after the sign-up");
+  await press(text("recovery.later"));
   await expectTabs(page);
   await openProfile(page);
   await openAccount(page);
@@ -95,4 +105,18 @@ test("a person adds an email address with the code from the mail", async ({ page
   await check(page, "an email address at 195 pixels");
   await page.reload();
   await expect(page.getByTestId("email-now")).toContainText(ADDRESS);
+
+  await openApp(page, "/new-recovery-words");
+  await page.getByTestId("phrase").fill(words);
+  await press(text("replace.next"));
+  await press(text("recovery.show"));
+  const fresh = await shownPhrase(page);
+  await press(text("recovery.written"));
+  await page.getByTestId("phrase").fill(fresh);
+  await press(text("replace.finish"));
+  await expect(page.getByText(text("replace.replacedHelp"))).toBeVisible();
+  await press(text("replace.done"));
+  await openApp(page, EMAIL);
+  await expect(page.getByTestId("email-now")).toContainText(ADDRESS);
+  await expect(page.getByText(text("email.unconfirmed"))).toHaveCount(0);
 });

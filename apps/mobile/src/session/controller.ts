@@ -2334,13 +2334,15 @@ export class SessionController {
     this.#set({ ...state, step: this.#stepOf(state.account) });
   }
 
-  /** The profile exists, so onboarding is over. */
+  /** The step on the screen is over: the profile exists, or the person was asked for an address. */
   finishOnboarding(): void {
     const env = this.#ready;
     const state = this.#state;
-    if (env === undefined || state.status !== "signed_in" || state.step !== "profile") return;
-    env.progress.set(state.account, "done");
-    this.#set({ ...state, step: this.#stepAfter(state.record, state.phraseDue, "done") });
+    if (env === undefined || state.status !== "signed_in") return;
+    if (state.step !== "profile" && state.step !== "address") return;
+    const next = state.step === "profile" ? "address" : "done";
+    env.progress.set(state.account, next);
+    this.#set({ ...state, step: this.#stepAfter(state.record, state.phraseDue, next) });
   }
 
   /**
@@ -2682,7 +2684,7 @@ export class SessionController {
     phraseDue: boolean,
     step: OnboardingStep,
   ): OnboardingStep | "recovery" {
-    return step === "done" && phraseDue && this.#putOff !== record ? "recovery" : step;
+    return step !== "profile" && phraseDue && this.#putOff !== record ? "recovery" : step;
   }
 
   /**
