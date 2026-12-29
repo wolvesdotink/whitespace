@@ -20,7 +20,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { PhotoComputerPanel } from "../node/PhotoComputer";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
-import { PASSKEYS_PATH } from "../passkeys/passkeys";
+import { PASSKEYS_PATH, type WaySaved } from "../passkeys/passkeys";
 import { useLeave } from "../people/useLeave";
 import { PROJECTS_PATH } from "../projects/routes";
 import { PushControl } from "../push/PushControl";
@@ -234,7 +234,7 @@ function SignedInDevice({
         {state.phraseDue && (
           <PillButton
             label={intl.formatMessage({
-              id: state.passkeySaved ? "passkey.check.title" : "account.keep",
+              id: state.waySaved ? SAVED[state.waySaved].check : "account.keep",
             })}
             {...linkTo("/recovery-phrase")}
             disabled={busy}
@@ -354,11 +354,17 @@ function SignedInDevice({
   );
 }
 
+/** What the page says of a way back that the hub has and nobody saw work. */
+const SAVED = {
+  passkey: { body: "account.passkeySaved", check: "passkey.check.title" },
+  keyFile: { body: "account.keyFileSaved", check: "keyFile.check.title" },
+} as const satisfies Record<WaySaved, Record<"body" | "check", MessageId>>;
+
 /** What the page says of the way back into the account. */
 function wayBackOf(state: {
   readonly phraseDue: boolean;
-  readonly passkeySaved?: true;
+  readonly waySaved?: WaySaved;
 }): MessageId {
   if (!state.phraseDue) return "account.phraseKept";
-  return state.passkeySaved ? "account.passkeySaved" : "account.phraseDue";
+  return state.waySaved ? SAVED[state.waySaved].body : "account.phraseDue";
 }

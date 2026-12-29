@@ -11,14 +11,24 @@
 // the hub. Another device, or the page of the passkeys in another tab, can
 // still change that list. Then the hub refuses the next one with
 // `broken_chain`, and the page reads it again.
+//
+// The settings can put a key file on the list first (`AddKeyFile`). If the app
+// ended before the file opened the account, the next start asks for it here.
 
 import type { ApiError } from "@whitespace/api-client";
-import type { NewOpeners, OpenerInfo, WhitespaceCrypto } from "@whitespace/crypto";
+import type { NewOpeners, OpenedKeyFile, OpenerInfo, WhitespaceCrypto } from "@whitespace/crypto";
 import type { OpenedPasskey, PasskeyQuestion, Passkeys } from "@whitespace/crypto/passkey";
+import { toCheck, type WaySaved } from "../passkeys/passkeys";
 import type { Outcome } from "./controller";
 import { deviceName } from "./deviceName";
 import type { CryptoCore, OneTab } from "./environment-types";
-import { type Problem, problemOfOpeners, problemOfPasskey } from "./problems";
+import {
+  type Problem,
+  problemOfOpeners,
+  problemOfOwnKey,
+  problemOfPasskey,
+  problemWith,
+} from "./problems";
 
 /** What the next press does, or how it ended. */
 export type SetupStep =
@@ -30,9 +40,11 @@ export type SetupStep =
   | "send"
   /** Uses a passkey that the hub knows, to see that it opens the account. */
   | "check"
+  /** Chooses a key file that the hub knows, for the same: it knows no passkey that this device can use. */
+  | "file"
   /** The hub has the passkey. This device keeps the root key until it was used, at the next start. */
   | "saved"
-  /** This device holds no root key any more: the passkey opened the account, or another tab ended the setup. */
+  /** This device holds no root key any more: the passkey or the file opened the account, or another tab ended the setup. */
   | "kept";
 
 export interface SetupState {
@@ -45,18 +57,33 @@ export interface SetupState {
 
 type Settings = Parameters<CryptoCore["readOpeners"]>[1];
 
+/**
+ * Lets `file` open the hub's copy of the root key, and then takes the root key
+ * off this device. After anything else than a yes the device keeps it.
+ */
+export async function proveKeyFile(
+  { core, crypto, settings }: Pick<SetupParts, "core" | "crypto" | "settings">,
+  file: OpenedKeyFile,
+): Promise<Outcome<null>> {
+  const proven = await core.provePasskey(crypto, { ...settings, passkey: file });
+  // Without a root key here, another tab saw something open the account first.
+  if (proven.ok || proven.step === "no_root_key") return { ok: true, value: null };
+  return { ok: false, problem: problemWith(file, problemOfOwnKey(proven)) };
+}
+
 export interface SetupParts {
   readonly core: CryptoCore;
   readonly crypto: WhitespaceCrypto;
   readonly settings: Settings;
-  readonly passkeys: Passkeys;
+  /** None on a device that can use none, which has only a key file to check. */
+  readonly passkeys: Passkeys | undefined;
   readonly oneTab: OneTab;
   /** The account id. */
   readonly account: Uint8Array;
   /** The account's handle, or `null` before it has one. */
   readonly handle: () => Promise<Outcome<string | null>>;
-  /** Hears whether the hub has a passkey of the account that nobody saw fail. */
-  readonly onListed: (listed: boolean) => void;
+  /** Hears `wayIn` of the list that this setup goes by. */
+  readonly onListed: (way: WaySaved | null) => void;
   /** Hears what the list holds that the hub took from here. */
   readonly onStored: (openers: readonly OpenerInfo[]) => void;
 }
@@ -87,22 +114,24 @@ export class PasskeySetup {
   }
 
   /** The system's question that a press opens. */
-  get question(): PasskeyQuestion {
-    return this.#parts.passkeys.question;
+  get question(): PasskeyQuestion | undefined {
+    return this.#parts.passkeys?.question;
   }
 
   /**
-   * Reads where the person stands as the page opens, or `null` while the
-   * account has no handle to name a passkey by. Until `leave`, no other tab can.
+   * Reads where the person stands as the page opens, or `null` where only the
+   * words are left: the account has no handle yet to name a passkey by, or this
+   * device can use none and learned of no key file. Until `leave`, no other tab can.
    */
   async read(): Promise<Outcome<SetupState | null>> {
     const read = await this.#alone(() => this.#read());
+    if (!read?.ok && this.#parts.passkeys === undefined) return { ok: true, value: null };
     return read ?? { ok: false, problem: { kind: "passkey", why: "other_tab" } };
   }
 
   /** The page closed, and with it the question that is open. What runs still ends before another tab can begin. */
   leave(): void {
-    this.question.close();
+    this.question?.close();
     this.#isOpen = false;
     this.#free();
   }
@@ -138,14 +167,39 @@ export class PasskeySetup {
     if (!handle.ok) return handle;
     if (!read.ok) return { ok: false, problem: problemOfCheck(read) };
     if (!read.holdsRootKey) return done("kept");
+    const start = this.#start();
     if (handle.value === null) return { ok: true, value: null };
+    if (this.#parts.passkeys === undefined && start !== "file") return { ok: true, value: null };
     this.#handle = handle.value;
-    return done(this.#start());
+    return done(start);
   }
 
-  /** What somebody can do who holds no new passkey: the hub knows one, or it does not. */
-  #start(): "save" | "check" {
-    return this.#openers.length === 0 ? "save" : "check";
+  /** What somebody can do who holds no new passkey: the hub knows one, only a key file, or neither. */
+  #start(): "save" | "check" | "file" {
+    if (this.#openers.length === 0) return "save";
+    const way = toCheck(this.#openers, this.#parts.passkeys !== undefined);
+    return way === "keyFile" ? "file" : "check";
+  }
+
+  /** What of the hub's list `openers` this device can check, without those that it saw fail. */
+  wayIn(openers: readonly OpenerInfo[]): WaySaved | null {
+    const { core, passkeys } = this.#parts;
+    const left = openers.filter(({ id }) => !this.#dead.has(core.toHex(id)));
+    return toCheck(left, passkeys !== undefined);
+  }
+
+  /** Checks the key file that the person chose, and wipes it. Without one it says why there is none. */
+  async file(chosen: Outcome<OpenedKeyFile>): Promise<SetupState> {
+    if (!chosen.ok) return this.#at("file", chosen.problem);
+    try {
+      const next = await this.#alone(async () => {
+        const proven = await proveKeyFile(this.#parts, chosen.value);
+        return proven.ok ? this.#at("kept") : this.#at("file", proven.problem);
+      });
+      return next ?? this.#at("file", { kind: "passkey", why: "other_tab" });
+    } finally {
+      chosen.value.secret.fill(0);
+    }
   }
 
   /** Does what `step` says. After `read` the system's sheet opens before anything is asked of the hub. */
@@ -171,7 +225,9 @@ export class PasskeySetup {
     // Before the hub has a list of this run, nothing hangs on the passkey that
     // was made. After it, a new one would take the place of one that works.
     const free = step === "use" || (step === "check" && !this.#stored);
-    return { step, problem, another: free && helpsAnother(problem) };
+    // The hub has a file, so a passkey takes the place of nothing.
+    const beside = step === "file" && problem !== null && this.#parts.passkeys !== undefined;
+    return { step, problem, another: beside || (free && helpsAnother(problem)) };
   }
 
   /** Where `step` stands after `result`. */
@@ -220,8 +276,7 @@ export class PasskeySetup {
   }
 
   #tell(): void {
-    const { core, onListed } = this.#parts;
-    onListed(this.#openers.some(({ id }) => !this.#dead.has(core.toHex(id))));
+    this.#parts.onListed(this.wayIn(this.#openers));
   }
 
   async #save(): Promise<SetupState> {
@@ -230,13 +285,13 @@ export class PasskeySetup {
     if (this.#stored) return this.#at(step);
     const moved = await this.#moved(step);
     if (moved !== null) return moved;
-    const made = await passkeys.create({
+    const made = await (passkeys?.create({
       account,
       name: this.#handle,
       existing: this.#openers
         .filter(({ id }) => !this.#dead.has(core.toHex(id)))
         .flatMap(({ credentialId }) => credentialId ?? []),
-    });
+    }) ?? NO_PASSKEYS);
     if (!made.ok) {
       const before = made.reason === "already_there" ? "check" : this.#made === null ? step : "use";
       return this.#at(before, problemOfPasskey(made));
@@ -247,7 +302,7 @@ export class PasskeySetup {
 
   async #use(): Promise<SetupState> {
     if (this.#made === null) return this.#at(this.#start());
-    const used = await this.#parts.passkeys.open([this.#made]);
+    const used = await (this.#parts.passkeys?.open([this.#made]) ?? NO_PASSKEYS);
     if (used.ok) return this.#sign(used.id, used.secret.slice(), used);
     if (used.reason !== "no_secret" && used.reason !== "unsupported") {
       return this.#unopened("use", problemOfPasskey(used));
@@ -292,7 +347,7 @@ export class PasskeySetup {
     this.#stored = true;
     this.#isRead = true;
     this.#dead.clear();
-    this.#parts.onListed(true);
+    this.#parts.onListed("passkey");
     this.#parts.onStored(openers);
     return used === null ? this.#at("saved") : this.#prove(used);
   }
@@ -307,7 +362,7 @@ export class PasskeySetup {
 
   async #check(): Promise<SetupState> {
     const ids = this.#openers.flatMap(({ credentialId }) => credentialId ?? []);
-    const used = await this.#parts.passkeys.open(ids);
+    const used = await (this.#parts.passkeys?.open(ids) ?? NO_PASSKEYS);
     return used.ok ? this.#prove(used) : this.#unopened("check", problemOfPasskey(used));
   }
 
@@ -329,6 +384,8 @@ export class PasskeySetup {
     return this.#failed("check", proven);
   }
 }
+
+export const NO_PASSKEYS = { ok: false, reason: "unsupported" } as const;
 
 const done = (step: SetupStep) =>
   ({ ok: true, value: { step, problem: null, another: false } }) as const;

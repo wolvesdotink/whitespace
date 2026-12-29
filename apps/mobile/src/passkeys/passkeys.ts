@@ -136,16 +136,37 @@ export type PasskeyApi = {
   make(handle: string, known: readonly Passkey[]): Promise<Outcome<NewPasskey>>;
   /**
    * Signs the next list. `from` opens the key to the account, and stays on the
-   * list. It is `null` for the key that this device still holds.
+   * list. It is `null` for the key that this device still holds, which removes
+   * nothing and adds only while nothing on the list has opened the account.
    */
   sign(from: KeyFrom | null, change: PasskeyChange): Promise<Outcome<NewOpeners>>;
   /** Sends a signed list. After a lost answer send the same one again. */
   send(list: NewOpeners): Promise<Outcome<null>>;
+  /**
+   * Lets a key file on the list open the account, on a device that still holds
+   * the key to it. After a yes the device holds that key no more. Wipes the secret.
+   */
+  prove(file: OpenedKeyFile): Promise<Outcome<null>>;
   /** Asks the other devices to put this one on the list. After a lost answer ask again. */
   request(passkey: MadePasskey): Promise<Outcome<null>>;
   /** Ends what `device` asks: a no, or this device takes back its own. */
   endRequest(device: string): Promise<Outcome<null>>;
 };
+
+/** What a device can check of what the hub lists: that it opens the account. */
+export type WaySaved = "passkey" | "keyFile";
+
+/**
+ * What a device that holds the key to the account asks for, to see that it
+ * opens the account: a passkey where the device can use one, else a key file.
+ */
+export function toCheck(
+  listed: readonly Pick<Passkey, "credentialId">[],
+  hasPasskeys: boolean,
+): WaySaved | null {
+  if (hasPasskeys && listed.some(({ credentialId }) => credentialId !== null)) return "passkey";
+  return listed.some(({ credentialId }) => credentialId === null) ? "keyFile" : null;
+}
 
 /** The passkeys of the account, with the signed list. The hub answers all of them at once. */
 export const passkeyList = (api: { readonly passkeys: PasskeyApi }) =>

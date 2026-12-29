@@ -291,7 +291,8 @@ The app never reads again on a timer, except for the account's devices and the p
 | `GET /identity/email` | The account screen or "Email address" opens or comes back into view, after each change there, and before a new key, so that the address comes along. Once after a sign-up, and after a new key that could not take it along. In a build with `EXPO_PUBLIC_WAY_BACK=on` also when "Your passkeys" or "Keep your key off your phone" opens or comes back into view. Signed |
 | `POST /identity/email/codes` | The key to the account signed for an address that is new, and "Send a new code". Signed |
 | `PUT /identity/email` | The code, or the removal, or the way back switched on or off, or the same address with a new key. Signed |
-| `GET /identity/openers` | With each look for a sign-in, as "Your passkeys" or "Keep your key off your phone" opens and after each change of the list, and where an act asks for the key to the account. "Email address" opens with the way back on, for what still opens the account without it. Signed |
+| `GET /identity/openers` | With each look for a sign-in, as "Your passkeys" or "Keep your key off your phone" opens and after each change of the list, and where an act asks for the key to the account. "Email address" opens with the way back on, for what still opens the account without it. At each start while this device still holds that key. Signed |
+| `POST /identity/opener-lookups`, `PUT /identity/openers/opened` | A passkey or a key file opens the account for an act, or for the check before this device forgets its key. The second one says that it did. Only that one is signed |
 | `PUT /identity/openers` | The person added or removed a passkey, or agreed to the one that a device asks for. After a lost answer the same list goes again, on "Try again". Signed |
 | `GET /directory/hub-keys`, `GET /directory/key-standings/{key_id}` | Each time the passkeys are read while a device asks for one, for that device, and again when the person agrees. Past the browser's cache. Unsigned |
 | `PUT /identity/opener-request` | "Ask on another device". Signed |
@@ -477,11 +478,22 @@ While a change waits, a device that still holds the old words shows them no more
 
 ## A key file
 
-A small file that opens the account as a passkey does, for people who trust no password manager ([identity protocol](../../docs/protocol/identity.md), section 21.9). "Your passkeys" makes it, and so does "Keep your key off your phone". Nothing else offers it.
+A small file that opens the account as a passkey does, for people who trust no password manager ([identity protocol](../../docs/protocol/identity.md), section 21.9). "Your passkeys" makes it, and so does "Keep your key off your phone", also for an account that has no other way in yet. Nothing else offers it.
 
 1. The app makes the key and hands the file to the person. It keeps the id and the name of the file, and no key.
 2. The person chooses the file again from where they put it. Another file is refused.
 3. The file goes on the list with something that opens the account already. The key for that comes from step 2, so a file that was never saved can open nothing that somebody counts on.
+
+The first way into an account can be such a file, for somebody who has no passkey and put the 24 words off. The key that this device still holds then puts the file on the list, and on a phone the system asks first who holds it. The same press lets the file open its copy, and only after that the device forgets its key. The words stay on offer until then, and the sign-up offers no key file.
+
+| Where it ends | What opens the account | What the app offers |
+| --- | --- | --- |
+| The file is saved and not read back | The key on this device. The file opens nothing | Making a file, as before |
+| The file is read back, and the hub has no list with it | The same | The same |
+| The hub's answer to the list is lost | The key on this device, and the file if the list arrived | "Try again" with the same list, then "Check your key file", since nothing holds the key of the file any more |
+| The file is on the list and has not opened its copy | Both | "Check your key file" on the page, on the account screen and at the next start, also where the device has no passkeys |
+| The file is lost, or does not open its copy | The key on this device | Another key file with that key, a passkey where the device has them, the words, or "Not now" |
+| Another tab was first | What that tab put on the list | Adding the file with that |
 
 After that, "I have a key file" signs in with it, and every question that `useOwnKey` asks offers "Use a key file instead" once the list has one.
 
@@ -493,6 +505,9 @@ The page for a new key ("Make a new key for your account") takes a key file with
 |---|---|---|
 | The dialog for choosing | The person takes this way first, and the button of the act then opens the dialog and does the act, so the key is never held between two presses | One press on "Use a key file instead" for both: the button does not say which act follows |
 | A dialog that nobody closed | The page can end its question, and what is chosen afterwards is wiped. A file dialog has no such way of its own, and not each browser tells that somebody closed it | Waiting for the dialog: the page could stay busy for good |
+| The key of this device adds a file | Only while nothing on the list has opened the account yet, by a list that was read just before. It removes nothing. The controller refuses both, whatever a page asks | For as long as the device holds it: a way in that works then has to agree, as for every other change |
+| The proof of the first file | In the press that adds it, with the file that was just read back. It costs no touch, and the question before it says that the device deletes its key. A file that something else put on the list takes no key off the device: the check at the start does | At the next start, as for a passkey whose provider gives its secret at once: whoever closes the app would leave the key on the device |
+| The check at the start on a device without passkeys | Once the sign-up is over, since only the settings add a file. If the list cannot be read, the page of the words shows, and the device keeps its key | Reading the list in the sign-up too: it is always empty there, and the words would wait for an answer |
 | The name in the list | The name of the file, such as `whitespace-key-a5e7.txt`, from the id of its opener | The name of the device, as for a passkey: with two files nobody knows which one to delete |
 | The copy that an iPhone makes of a chosen file | It is deleted once it is read, and the next start deletes what an ended run left (`clearPicked`) | |
 

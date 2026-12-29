@@ -9,25 +9,40 @@ import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { Confirm } from "../onboarding/Confirm";
-import type { AccountApi } from "../session/controller";
+import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { without } from "./known";
+import { LockNote } from "./LockNote";
 import { MOST, type SavedKeyFile } from "./passkeys";
 import { Unsent, useChange } from "./useChange";
 import { useOwnKey } from "./useOwnKey";
-import { useFileQuestion, useOneAtATime } from "./useQuestion";
+import { useFileQuestion, useOneAtATime, useQuestion } from "./useQuestion";
+
+/** The key that this device holds itself. */
+const heldHere = async (): Promise<Outcome<null>> => ({ ok: true, value: null });
 
 /**
  * Makes a key file, reads it back from where the person put it, and then puts
  * it on the list with something that opens the account already. The key that
  * goes on the list comes from the file, so nobody relies on one that was never
  * saved. A file that never gets on the list opens nothing.
+ *
+ * While nothing has opened the account yet, the key that this device still
+ * holds puts the file on the list. The device forgets that key only once the
+ * file opened its copy. If the app ends before that, the check at the start
+ * asks for the file (`PasskeySetup`). It does so too for a file that something
+ * else put on the list, since that page said nothing of the key here.
  */
 export function AddKeyFile({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const say = (id: MessageId) => intl.formatMessage({ id });
   const { keyFile } = api.passkeys;
-  const { items } = useSnapshot(storesFor(api).passkeys);
+  const { passkeys } = storesFor(api);
+  const { items, meta } = useSnapshot(passkeys);
+  const isFirst = meta?.holdsRootKey === true && !items.some(({ opened }) => opened);
+  useEffect(() => {
+    void passkeys.load();
+  }, [passkeys]);
   const [saved, setSaved] = useState<SavedKeyFile | null>(null);
   const [read, setRead] = useState<OpenedKeyFile | null>(null);
   const { busy, problem, setProblem, unsent, during, make, again } = useChange(
@@ -40,6 +55,7 @@ export function AddKeyFile({ api }: { api: AccountApi }) {
   );
   const key = useOwnKey(api, { problem, busy });
   const { choose, isAsked, close } = useFileQuestion(keyFile);
+  const locked = useQuestion(api.screenLock?.question);
   const once = useOneAtATime();
 
   const secret = useRef<Uint8Array | null>(null);
@@ -68,7 +84,8 @@ export function AddKeyFile({ api }: { api: AccountApi }) {
     stood.current = step;
   }, [step, busy]);
 
-  if (keyFile === undefined) return null;
+  // Until the list is read, nobody knows which key can put a file on it.
+  if (keyFile === undefined || (meta === undefined && unsent === null)) return null;
   const drop = () => {
     close();
     keep(null);
@@ -91,11 +108,22 @@ export function AddKeyFile({ api }: { api: AccountApi }) {
   };
   const connect = async (file: OpenedKeyFile) => {
     // Its reader wipes what it gets, and a sheet that was closed leaves the rest to the next press.
-    const answer = await make(key.take, () => ({
-      add: { ...file, secret: file.secret.slice() },
-    }));
+    const copy = () => ({ ...file, secret: file.secret.slice() });
+    const prove = async () => {
+      const proven = await api.passkeys.prove(copy());
+      // The file is on the list, whatever came of this, and the page says what is left to do.
+      drop();
+      return proven;
+    };
+    const add = () => ({ add: copy() });
+    const answer = await (isFirst
+      ? locked.ask(() => make(heldHere, add, prove))
+      : make(key.take, add));
     if (answer.ok) drop();
+    // Another tab can have used up the key here, or put something else on the list.
+    else if (isFirst) await passkeys.refresh();
   };
+  const byWords = key.byWords && !isFirst;
   return (
     <Panel gap="md" testID="add-key-file">
       <View ref={heading} tabIndex={-1}>
@@ -103,7 +131,7 @@ export function AddKeyFile({ api }: { api: AccountApi }) {
           {say("keyFile.title")}
         </Text>
       </View>
-      {problem !== null && !busy && !(step === "connect" && key.told) && (
+      {problem !== null && !busy && !(step === "connect" && !isFirst && key.told) && (
         <ProblemNotice problem={problem} />
       )}
       {unsent !== null ? (
@@ -112,18 +140,31 @@ export function AddKeyFile({ api }: { api: AccountApi }) {
           onPress={() => void once(() => again(unsent).then((answer) => answer.ok && drop()))}
         />
       ) : read !== null ? (
-        <Confirm
-          question={say(key.byWords ? "keyFile.connectWordsBody" : "keyFile.connectBody")}
-          confirmLabel={say(
-            busy ? "passkeys.working" : key.byWords ? "keyFile.connect" : "passkeys.agreeWith",
-          )}
-          cancelLabel={say("common.cancel")}
-          onConfirm={() => void once(() => connect(read))}
-          onCancel={drop}
-          busy={busy}
-          inScroll
-          {...key.confirm}
-        />
+        <>
+          {isFirst && <LockNote lock={api.screenLock} />}
+          <Confirm
+            question={say(
+              isFirst
+                ? "keyFile.connectFirstBody"
+                : byWords
+                  ? "keyFile.connectWordsBody"
+                  : "keyFile.connectBody",
+            )}
+            confirmLabel={say(
+              busy
+                ? "passkeys.working"
+                : isFirst || byWords
+                  ? "keyFile.connect"
+                  : "passkeys.agreeWith",
+            )}
+            cancelLabel={say("common.cancel")}
+            onConfirm={() => void once(() => connect(read))}
+            onCancel={drop}
+            busy={busy}
+            inScroll
+            {...(!isFirst && key.confirm)}
+          />
+        </>
       ) : saved !== null ? (
         <>
           <Text>

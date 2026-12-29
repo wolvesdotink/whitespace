@@ -24,6 +24,7 @@ import {
   type NewPasskey,
   namedOr,
   type Passkey,
+  toCheck,
   wantsId,
 } from "./passkeys";
 import { RequestPanel, UseOnce, Waiting } from "./Requests";
@@ -72,7 +73,9 @@ export function PasskeysScreen({ api }: { api: AccountApi }) {
   const wish = useWish(api, items);
   const unused = wish.listed?.opened === false ? wish.listed : null;
   // A device that holds the key makes the first one alone.
-  const isFirst = meta?.holdsRootKey === true && items.length === 0;
+  const holdsKey = meta?.holdsRootKey === true;
+  const isFirst = holdsKey && items.length === 0;
+  const asksForFile = holdsKey && toCheck(items, api.passkeys.offered) === "keyFile";
   return (
     <DecisionsPage
       list={passkeys}
@@ -117,7 +120,16 @@ export function PasskeysScreen({ api }: { api: AccountApi }) {
               />
             )
           )}
-          {!isFirst && meta !== undefined && <AddKeyFile api={api} />}
+          {asksForFile && (
+            <>
+              <Text>{intl.formatMessage({ id: "keyFile.check.body" })}</Text>
+              <PillButton
+                label={intl.formatMessage({ id: "keyFile.check.title" })}
+                {...linkTo("/recovery-phrase")}
+              />
+            </>
+          )}
+          <AddKeyFile api={api} />
           <Text>{intl.formatMessage({ id: "passkeys.phoneCode" })}</Text>
           <PillButton label={intl.formatMessage({ id: "away.title" })} {...linkTo(KEY_AWAY_PATH)} />
         </View>

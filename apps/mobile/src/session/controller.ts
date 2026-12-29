@@ -113,6 +113,7 @@ import {
   type PasskeyApi,
   passkeyOf,
   requestOf,
+  type WaySaved,
 } from "../passkeys/passkeys";
 import type { PasskeyWish } from "../passkeys/wish";
 import type { Camera } from "../photos/camera";
@@ -154,7 +155,7 @@ import type { HubConfig } from "./config";
 import { deviceName } from "./deviceName";
 import type { AccountValue } from "./deviceValue";
 import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-types";
-import { PasskeySetup } from "./passkeySetup";
+import { NO_PASSKEYS, PasskeySetup, proveKeyFile } from "./passkeySetup";
 import {
   collaborationRefusal,
   isCommentTextCode,
@@ -217,8 +218,6 @@ export type PostPlaces = {
  * a project that went public meanwhile.
  */
 export type AskedPlaces = PostPlaces & { readonly membersOnly?: true };
-
-const NO_PASSKEYS = { ok: false, reason: "unsupported" } as const;
 
 const placesBody = ({ organisation, project, onTimeline, membersOnly }: AskedPlaces) => ({
   organisation,
@@ -1564,10 +1563,11 @@ export type SessionState =
       /** Whether this device still has the recovery phrase, which the person then has to write down. */
       readonly phraseDue: boolean;
       /**
-       * The hub has a passkey, as far as this start knows, and nobody saw it open
-       * the account: this device keeps the root key, and the next start asks for it.
+       * The hub has a passkey or a key file that this device can check, as far as
+       * this start knows, and nobody saw it open the account: this device keeps
+       * the root key, and the next start asks for it.
        */
-      readonly passkeySaved?: true;
+      readonly waySaved?: WaySaved;
       readonly api: AccountApi;
       /**
        * Whether the browser agreed to keep the site's storage: `null` until
@@ -2316,16 +2316,18 @@ export class SessionController {
   }
 
   /**
-   * The way to a passkey for the signed-in account, or `null` where this device
-   * has none to offer or holds no root key. One for the time the record is here,
-   * so what one press left is there for the next.
+   * The way to a passkey for the signed-in account, and the check of what the
+   * hub has of it. `null` where this device holds no root key, or can use no
+   * passkey and is still in its sign-up: only the settings add a key file. One
+   * for the time the record is here, so what one press left is there for the next.
    */
   passkeySetup(): PasskeySetup | null {
     const env = this.#ready;
     const crypto = this.#crypto;
     const state = this.#state;
     if (state.status !== "signed_in" || !state.phraseDue) return null;
-    if (env?.passkeys === undefined || crypto === undefined) return null;
+    if (env === undefined || crypto === undefined) return null;
+    if (env.passkeys === undefined && env.progress.get(state.account) !== "done") return null;
     if (this.#setup?.record !== state.record) {
       const { api } = state;
       const setup = new PasskeySetup({
@@ -2339,7 +2341,7 @@ export class SessionController {
           const read = await api.readProfile();
           return read.ok ? { ok: true, value: read.value?.handle ?? null } : read;
         },
-        onListed: (listed) => this.#passkeyIs(state.record, listed),
+        onListed: (way) => this.#wayIs(state.record, way),
         onStored: (openers) =>
           api
             .knownPasskeys()
@@ -2350,7 +2352,7 @@ export class SessionController {
     return this.#setup.setup;
   }
 
-  /** Follows `passkeySetup` once it says that the passkey is `saved` or `kept`. */
+  /** Follows `passkeySetup` once it says `saved` or `kept`. */
   passkeyDone(how: "saved" | "kept"): void {
     if (how === "saved") {
       this.putPhraseOff();
@@ -2936,16 +2938,16 @@ export class SessionController {
     const state = this.#state;
     if (state.status !== "signed_in" || state.phraseDue === phraseDue) return;
     const step = state.step === "recovery" ? this.#stepOf(state.account) : state.step;
-    const { passkeySaved: _, ...rest } = state;
+    const { waySaved: _, ...rest } = state;
     this.#set({ ...rest, step, phraseDue });
   }
 
-  /** Whether the hub has a passkey of the account of `record`, while this device holds the root key. */
-  #passkeyIs(record: string, listed: boolean): void {
+  /** What the hub has of the account of `record`, while this device holds the root key. */
+  #wayIs(record: string, way: WaySaved | null): void {
     const state = this.#state;
     if (state.status !== "signed_in" || state.record !== record || !state.phraseDue) return;
-    const { passkeySaved = false, ...rest } = state;
-    if (passkeySaved !== listed) this.#set({ ...rest, ...(listed && { passkeySaved: true }) });
+    const { waySaved = null, ...rest } = state;
+    if (waySaved !== way) this.#set({ ...rest, ...(way !== null && { waySaved: way }) });
   }
 
   /** Whether the state still describes `record`. */
@@ -4927,6 +4929,9 @@ export class SessionController {
             const own = session === undefined ? "" : env.core.toHex(session.deviceKeyId);
             const requests = read.requests.map(requestOf(env.core.toHex, own));
             const { list, holdsRootKey } = read;
+            if (record !== null) {
+              this.#wayIs(record.id, this.passkeySetup()?.wayIn(read.openers) ?? null);
+            }
             return { ok: true, value: { passkeys, requests, list, holdsRootKey } };
           } catch (error: unknown) {
             return { ok: false, problem: problemOfThrown(error) };
@@ -4948,24 +4953,50 @@ export class SessionController {
             : { ok: false, problem: problemOfPasskey(made) };
         },
         sign: async (from, { before, add, remove }) => {
-          const signed = await spending(add && "secret" in add ? add : null, () =>
-            withRootKey(from, async (rootKey, openedBy) => {
+          const signed = await spending(add && "secret" in add ? add : null, async () => {
+            // Taken off by it, the last way in could go while another tab forgets the key.
+            if (from === null && remove !== undefined) {
+              return { ok: false, problem: { kind: "unexpected" } } as const;
+            }
+            return withRootKey(from, async (rootKey, openedBy) => {
               if (rootKey === null) throw new Error("no root key");
+              const options = this.#options(env);
+              if (from === null) {
+                // The page can be older than what other tabs and devices did.
+                const read = await env.core.readOpeners(crypto, options);
+                if (!read.ok) return read;
+                if (read.list !== before || read.openers.some(({ opened }) => opened)) return null;
+              }
               return env.core.signOpeners(crypto, {
-                ...{ ...this.#options(env), rootKey, openedBy, before },
+                ...{ ...options, rootKey, openedBy, before },
                 add: add === undefined ? null : "sent" in add ? add.sent : toAdd(add),
                 remove: remove === undefined ? [] : [remove],
               });
-            }),
-          );
+            });
+          });
           if (!signed.ok) return signed;
           const { value } = signed;
+          if (value === null) {
+            return { ok: false, problem: { kind: "passkey", why: "list_changed" } };
+          }
           return value.ok
             ? { ok: true, value: value.list }
             : { ok: false, problem: problemWith(from, problemOfOwnKey(value)) };
         },
         send: (list) =>
           answered(() => env.core.sendOpeners(crypto, { ...this.#options(env), list })),
+        prove: async (file) => {
+          try {
+            const settings = this.#options(env);
+            const proven = await proveKeyFile({ core: env.core, crypto, settings }, file);
+            if (proven.ok) this.passkeyDone("kept");
+            return proven;
+          } catch (error: unknown) {
+            // Another tab can have changed the record meanwhile: the screen follows.
+            this.#heard();
+            return { ok: false, problem: problemOfThrown(error) };
+          }
+        },
         request: (made) =>
           spending(made, () =>
             answered(() =>

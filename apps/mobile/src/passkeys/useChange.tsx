@@ -42,8 +42,12 @@ export function useChange(api: AccountApi, says: MessageId, learned: Learned) {
   const before = useSnapshot(passkeys).meta?.list ?? null;
   const [unsent, setUnsent] = useState<NewOpeners | null>(null);
   const { busy, problem, setProblem, during } = useStep();
-  const deliver = async (list: NewOpeners): Promise<Outcome<null>> => {
+  const deliver = async (
+    list: NewOpeners,
+    then?: () => Promise<Outcome<null>>,
+  ): Promise<Outcome<null>> => {
     const sent = await api.passkeys.send(list);
+    const ended = sent.ok && then !== undefined ? await then() : sent;
     // What the hub refused stays refused. After anything else it may have the list.
     setUnsent(sent.ok || sent.problem.kind === "passkey" ? null : list);
     await passkeys.refresh();
@@ -52,9 +56,9 @@ export function useChange(api: AccountApi, says: MessageId, learned: Learned) {
       const storage = api.knownPasskeys();
       const known = storage.read();
       if (known !== null) storage.write(learned(known, passkeys.getSnapshot().items));
-      announcer.say(says);
+      if (ended.ok) announcer.say(says);
     }
-    return sent;
+    return ended;
   };
   return {
     busy,
@@ -62,16 +66,20 @@ export function useChange(api: AccountApi, says: MessageId, learned: Learned) {
     setProblem,
     unsent,
     during,
-    /** Whether the hub has the change. `take` opens the sheet, so call it straight from a press. */
+    /**
+     * Whether the hub has the change. `take` opens the sheet, so call it straight
+     * from a press. `then` runs once the hub took the list, before the page shows it.
+     */
     make: (
       take: () => Promise<Outcome<KeyFrom | null>>,
       change: () => Omit<PasskeyChange, "before">,
+      then?: () => Promise<Outcome<null>>,
     ) =>
       during(async () => {
         const from = await take();
         if (!from.ok) return from;
         const signed = await api.passkeys.sign(from.value, { ...change(), before });
-        return signed.ok ? deliver(signed.value) : signed;
+        return signed.ok ? deliver(signed.value, then) : signed;
       }),
     again: (list: NewOpeners) => during(() => deliver(list)),
   };

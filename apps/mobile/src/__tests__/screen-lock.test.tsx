@@ -5,12 +5,13 @@
 import * as core from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { router, Stack } from "expo-router";
-import { act, fireEvent, screen } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { type ReactElement, useEffect } from "react";
 import { Text } from "react-native";
 import { DeleteScreen } from "../account/DeleteScreen";
 import { ReplaceWords } from "../devices/ReplaceWords";
 import { KeepPhrase } from "../onboarding/KeepPhrase";
+import { AddKeyFile } from "../passkeys/KeyFile";
 import { RequestPanel } from "../passkeys/Requests";
 import { useQuestion } from "../passkeys/useQuestion";
 import type { AccountApi, SessionController } from "../session/controller";
@@ -106,6 +107,13 @@ describe("an act with the key on this phone", () => {
 
   const acts: [string, (one: Account) => Promise<unknown>][] = [
     ["showing the words", ({ controller }) => controller.readPhrase()],
+    [
+      "putting the first key file on the list",
+      ({ api }) => {
+        const add = { opener: "f0", name: "f0.txt", account: null, secret: new Uint8Array(32) };
+        return api.passkeys.sign(null, { before: null, add });
+      },
+    ],
     ["an act of the messages", ({ api }) => api.withRootKey(null, async (key) => key !== null)],
     [
       "a new key",
@@ -294,4 +302,32 @@ describe("the other pages of such an act", () => {
       await unmount();
     }
   });
+});
+
+it("sends no key file from a page that somebody left while the phone asked", async () => {
+  const asked = deferred<LockAnswer>();
+  const { module, lock: screenLock } = phone(() => asked.promise);
+  const saved = { opener: "f0", name: "f0.txt" };
+  const secret = new Uint8Array(32).fill(7);
+  const keyFile = {
+    save: async () => ({ ok: true, value: saved }) as const,
+    open: async () => ({ ok: true, value: { ...saved, account: null, secret } }) as const,
+  };
+  const memory = memoryApi({ passkeys: [], holdsRootKey: true }, { keyFile });
+  const { passkeys } = memory.api;
+  const sign: typeof passkeys.sign = async (from, change) =>
+    (await screenLock.ask()) === "no"
+      ? { ok: false, problem: { kind: "passkey", why: "not_confirmed" } }
+      : passkeys.sign(from, change);
+  const api = { ...memory.api, screenLock, passkeys: { ...passkeys, sign } };
+  await renderScreens(api, { index: () => <AddKeyFile api={api} />, account: () => null });
+  for (const id of ["keyFile.make", "keyFile.choose", "keyFile.connect"] as const) {
+    const button = await screen.findByRole("button", { name: en[id] });
+    await act(async () => fireEvent.press(button));
+  }
+  await waitFor(() => expect(module.ask).toHaveBeenCalledTimes(1));
+  await act(async () => router.push("/account"));
+  expect(module.closeQuestion).toHaveBeenCalledTimes(1);
+  await act(async () => asked.resolve("yes"));
+  expect(memory.requests.filter((one) => /^(sign|send|prove)/.test(one))).toEqual([]);
 });

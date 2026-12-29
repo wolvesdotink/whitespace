@@ -16,13 +16,13 @@ export default function ProfileScreen() {
       <OwnProfileScreen
         key={state.api.account}
         api={state.api}
-        {...(state.phraseDue && !state.passkeySaved && { reminder: <WayBackReminder /> })}
+        {...(state.phraseDue && !state.waySaved && { reminder: <WayBackReminder /> })}
       />
     );
   return <AccountNeeded icon="user" />;
 }
 
-/** Stays until the account has a passkey, or the person wrote down their recovery phrase. */
+/** Stays until the account has a passkey or a key file, or the person wrote down their recovery phrase. */
 function WayBackReminder() {
   const intl = useIntl();
   const linkTo = useLinkTo();
