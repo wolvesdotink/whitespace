@@ -1,8 +1,9 @@
 // Paid work from the request to the payout, in the people's app and the staff
 // app against one real hub. The payment provider is a double, as in
 // whole-payment.e2e.ts. An organisation pays for two posts. The first runs its
-// seven days, and its money reaches the bank of whoever wrote it. To the second
-// the organisation objects, and staff give the money back.
+// seven days, and its money reaches the bank of whoever wrote it a week later,
+// since a new bank account waits 14 days. To the second the organisation
+// objects, and staff give the money back.
 //
 // The project had a third member before it had a price, so it becomes public
 // seven days after the price and not with the first post. That day, the end of
@@ -55,7 +56,7 @@ async function inspect(page: Page, name: string): Promise<void> {
   await expectAccessible(page, name);
 }
 
-test("an organisation pays for two posts: one is paid out after seven days, with its figures and a public project, and the money for the other goes back after an objection", async ({
+test("an organisation pays for two posts: one is paid out after two weeks, with its figures and a public project, and the money for the other goes back after an objection", async ({
   page: vera,
   admin,
   newContext,
@@ -281,8 +282,14 @@ test("an organisation pays for two posts: one is paid out after seven days, with
     await openApp(ada, about);
     await expect(ada.getByText(text("project.isPublic"))).toBeVisible();
     // The worker looks at the money again within the hour. It is €300.00 less
-    // the commission of €30.00 and the fee of €4.75, and leaves for the bank at once.
-    expect(await later(HOUR)).toEqual({ balance: 0, faults: [] });
+    // the commission of €30.00 and the fee of €4.75, and waits: the bank account is new.
+    expect(await later(HOUR)).toEqual({ balance: 26_525, faults: [] });
+    await openApp(ada, "/receive-money");
+    await expect(ada.getByTestId("new-bank")).toBeVisible();
+  });
+
+  await test.step("seven more days later: the payout", async () => {
+    expect(await later(7 * DAY)).toEqual({ balance: 0, faults: [] });
     await openApp(ada, "/receive-money");
     const payouts = ada.getByTestId("payouts");
     await expect(payouts).toContainText("€265.25");
