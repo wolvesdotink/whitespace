@@ -7,6 +7,7 @@ use std::time::Duration;
 use ws_protocol::UnixTime;
 
 use crate::clock::Clock;
+use crate::email_key::EmailKey;
 
 /// How long an account deletion waits for a lock by default: five seconds.
 /// An export holds the account's standing lock for its whole run, every
@@ -62,6 +63,7 @@ pub(crate) struct Env {
     deletion_lock_timeout: Duration,
     /// The limits of an export.
     pub(crate) export: ExportLimits,
+    pub(crate) email_key: Option<Arc<EmailKey>>,
     #[cfg(test)]
     hooks: Option<Arc<dyn crate::hooks::Hooks>>,
 }
@@ -72,9 +74,20 @@ impl Env {
             clock,
             deletion_lock_timeout: DELETION_LOCK_TIMEOUT,
             export: ExportLimits::default(),
+            email_key: None,
             #[cfg(test)]
             hooks: None,
         }
+    }
+
+    pub(crate) fn with_email_key(mut self, key: Option<EmailKey>) -> Self {
+        self.email_key = key.map(Arc::new);
+        self
+    }
+
+    /// The key for email addresses, or `None` on a hub that keeps none.
+    pub(crate) fn email_key(&self) -> Option<&EmailKey> {
+        self.email_key.as_deref()
     }
 
     #[cfg(test)]

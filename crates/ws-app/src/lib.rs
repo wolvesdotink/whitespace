@@ -56,6 +56,23 @@ pub fn registry() -> Result<ModuleRegistry, ws_core::Error> {
     )
 }
 
+/// [`registry`] with `email_key` for the email addresses of accounts, or none
+/// on a hub that keeps no addresses. Only the worker has one: until the root key
+/// signs a change of the address, no route takes one.
+///
+/// # Errors
+///
+/// As [`registry`].
+pub fn registry_with_email(
+    email_key: Option<ws_identity::EmailKey>,
+) -> Result<ModuleRegistry, ws_core::Error> {
+    modules(
+        ws_identity::Identity::new().with_email_key(email_key),
+        ws_costs::Costs::new(),
+        ws_organisations::Organisations::new(),
+    )
+}
+
 /// [`registry`] with `costs` as the costs module, such as one on a test
 /// clock, and `organisations` as that of the organisations, such as one that
 /// contacts no website.
@@ -67,12 +84,20 @@ pub fn registry_with(
     costs: ws_costs::Costs,
     organisations: ws_organisations::Organisations,
 ) -> Result<ModuleRegistry, ws_core::Error> {
+    modules(ws_identity::Identity::new(), costs, organisations)
+}
+
+fn modules(
+    identity: ws_identity::Identity,
+    costs: ws_costs::Costs,
+    organisations: ws_organisations::Organisations,
+) -> Result<ModuleRegistry, ws_core::Error> {
     let mut registry = ModuleRegistry::new();
 
     // Register each feature module here, one `register` call per module.
     // Registration order is the order in which migrations run, so append
     // new modules at the end and never reorder existing ones.
-    registry.register(ws_identity::Identity::new())?;
+    registry.register(identity)?;
     registry.register(ws_profiles::Profiles::new())?;
     registry.register(social())?;
     registry.register(ws_posts::Posts::new())?;

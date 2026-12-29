@@ -17,8 +17,11 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
+subtle.workspace = true
+time.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
 tracing.workspace = true
+url.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 ws-core.workspace = true
@@ -26,6 +29,7 @@ ws-crypto = { path = "../../ws-crypto", default-features = false }
 ws-protocol.workspace = true
 
 [dev-dependencies]
+tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

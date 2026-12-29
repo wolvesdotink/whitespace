@@ -1725,6 +1725,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the email address of your account.
+         * @description Not for a paused device: whoever paused it may have lost it to somebody, and
+         *     the address names the mailbox to break into next.
+         */
+        get: operations["get_email"];
+        /**
+         * Give your account the address to which the last code went.
+         * @description The address before gets a notice. A repeat succeeds and changes nothing.
+         */
+        put: operations["put_email"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/email-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say that you cannot get into your account.
+         * @description The answer is the same whether or not an account has the address, and
+         *     whether or not a mail goes out. Only the mailbox learns more. An address
+         *     gets 3 mails in an hour and 10 in a day this way.
+         */
+        post: operations["ask_way_back"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/email/codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for a code to an address that your account shall have.
+         * @description The hub sends 8 digits that hold for 10 minutes and 5 tries. They end the
+         *     ones before.
+         */
+        post: operations["ask_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/identity/key-shares": {
         parameters: {
             query?: never;
@@ -2016,8 +2084,8 @@ export interface paths {
          *     invitation keeps its use until the account is created, so of two people
          *     who reserve with the last one, the first to create an account gets it.
          *
-         *     Nobody gives an email address: the device key and the recovery phrase are
-         *     all an account has.
+         *     It asks for no email address. An account can confirm one later, see
+         *     `POST /identity/email/codes`.
          */
         post: operations["reserve"];
         delete?: never;
@@ -10730,6 +10798,27 @@ export interface components {
             /** @description The title. */
             title: string;
         };
+        /** @description An address that the account confirmed. */
+        EmailAddress: {
+            /** @description As the person typed it. */
+            address: string;
+            /**
+             * Format: int64
+             * @description The day it was confirmed, in days since 1 January 1970, UTC.
+             */
+            confirmed_on: number;
+            /** @description The language of the mails. */
+            language: components["schemas"]["Language"];
+        };
+        /** @description The code from the last mail. */
+        EmailConfirmation: {
+            /** @description 8 digits. */
+            code: string;
+        };
+        /** @description The email address of the caller's account. */
+        EmailView: {
+            email?: components["schemas"]["EmailAddress"] | null;
+        };
         /**
          * @description Why a monthly support ended, as its giver reads it.
          * @enum {string}
@@ -11438,6 +11527,11 @@ export interface components {
             /** @description The name of the list. */
             list: string;
         };
+        /**
+         * @description The language of the mails to an address.
+         * @enum {string}
+         */
+        Language: "en" | "de";
         /** @description The body of `POST /messaging/groups/{group}/leave`. */
         LeaveInput: {
             /**
@@ -12210,6 +12304,13 @@ export interface components {
             unfounded?: {
                 [key: string]: components["schemas"]["UnfoundedMeasure"];
             };
+        };
+        /** @description Where a code goes. */
+        NewEmailCode: {
+            /** @description The address, at most 254 bytes. */
+            address: string;
+            /** @description The language of the mails. */
+            language: components["schemas"]["Language"];
         };
         /** @description The body of `POST /costs/entries`. */
         NewEntries: {
@@ -21364,6 +21465,188 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_email: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address, or null. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["EmailView"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `device_paused`: somebody blocked the device. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `email_unavailable`: this hub keeps no email addresses. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_email: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailConfirmation"];
+            };
+        };
+        responses: {
+            /** @description The account has the address. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `email_code_wrong`: this is not the code that went out last. `device_too_new`, `device_paused`: as for asking for one. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `email_code_over`: the account waits for no code. The last one was used, is older than 10 minutes, or was wrong 5 times. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `email_unavailable`: this hub keeps no email addresses. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ask_way_back: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewEmailCode"];
+            };
+        };
+        responses: {
+            /** @description If the address got no more than its share, a mail is on its way. */
+            202: {
+                content?: never;
+            };
+            /** @description `malformed`, or `email_invalid`: no mail can go to this address. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `email_unavailable`: this hub keeps no email addresses. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ask_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewEmailCode"];
+            };
+        };
+        responses: {
+            /** @description The mail is on its way. */
+            202: {
+                content?: never;
+            };
+            /** @description `malformed`, or `email_invalid`: no mail can go to this address. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `device_too_new`, `device_paused`: the device signed in less than 14 days ago, or somebody blocked it. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the account got 3 codes in this hour or 5 in this day. Or `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `email_unavailable`: this hub keeps no email addresses. */
+            503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

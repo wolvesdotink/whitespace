@@ -2,13 +2,16 @@
 //!
 //! The types and the shared settings live in [`ws_process::config`] and are
 //! re-exported here, so every binary reaches them through the same path.
-//! This module adds the settings of the comment reviewer, of the sender of
+//! This module adds the settings of the comment reviewer, of the hub's
 //! emails and of the time a reporter's contact data stays, which only the
 //! worker reads, and those of the push senders, which both processes read.
 
 pub use ws_process::config::*;
 
+use std::num::NonZeroU32;
+
 use ws_core::{AppState, MAX_REVIEWS_AT_ONCE};
+use ws_identity::{EmailKey, MailsPerDay};
 use ws_mail::Smtp;
 pub use ws_moderation::ContactRetention;
 use ws_phone_push::{ApplePush, GooglePush};
@@ -21,6 +24,8 @@ const REVIEWER_MODEL: &str = "WS_REVIEWER_MODEL";
 const REVIEWER_TOKEN: &str = "WS_REVIEWER_TOKEN";
 const REVIEWER_CONCURRENCY: &str = "WS_REVIEWER_CONCURRENCY";
 const REPORTER_CONTACT_DAYS: &str = "WS_REPORTER_CONTACT_DAYS";
+const EMAIL_KEY: &str = "WS_HUB_EMAIL_KEY";
+const MAIL_PER_DAY: &str = "WS_MAIL_PER_DAY";
 const WEB_PUSH_KEY: &str = "WS_WEB_PUSH_KEY";
 const WEB_PUSH_CONTACT: &str = "WS_WEB_PUSH_CONTACT";
 
@@ -120,19 +125,56 @@ impl PushSenders {
     }
 }
 
-/// The sender of the hub's emails, which the worker alone uses, or `None`
-/// without any of its settings.
+/// What the hub needs to write emails. Only the worker does.
+#[derive(Debug)]
+pub struct Emails {
+    /// Hands the mails to the provider.
+    pub sender: Smtp,
+    /// Opens the addresses.
+    pub key: EmailKey,
+    /// The most codes in a day.
+    pub per_day: MailsPerDay,
+}
+
+/// The settings of the hub's emails, or `None` without any setting of the
+/// provider.
 ///
 /// # Errors
 ///
-/// If only a part of its settings is there, or one cannot be used. No error
-/// quotes a value.
-pub fn mail_sender(vars: &Vars<'_>) -> Result<Option<Smtp>, ConfigError> {
-    Smtp::from_vars(|var| vars.get(var)).map_err(|err| ConfigError {
+/// If only a part of them is there, or one cannot be used. No error quotes a
+/// value.
+pub fn emails(vars: &Vars<'_>) -> Result<Option<Emails>, ConfigError> {
+    let sender = Smtp::from_vars(|var| vars.get(var)).map_err(|err| ConfigError {
         var: err.var,
         reason: err.reason.to_owned(),
-    })
+    })?;
+    let Some(sender) = sender else {
+        return match vars.get(MAIL_PER_DAY) {
+            None => Ok(None),
+            Some(_) => Err(ConfigError {
+                var: MAIL_PER_DAY,
+                reason: "is set, and the provider's settings are not".to_owned(),
+            }),
+        };
+    };
+    let refused = |reason: &str| ConfigError {
+        var: EMAIL_KEY,
+        reason: reason.to_owned(),
+    };
+    let key = vars.get(EMAIL_KEY).map(Zeroizing::new);
+    let key = key.ok_or_else(|| refused("is not set, and the WS_MAIL_ settings are"))?;
+    let key = ws_core::parse_hex(key.as_bytes())
+        .map(Zeroizing::new)
+        .ok_or_else(|| refused("is not 64 lowercase hex digits"))?;
+    let MailsPerDay(default) = MailsPerDay::default();
+    Ok(Some(Emails {
+        sender,
+        key: EmailKey::from_random_bytes(&key),
+        per_day: MailsPerDay(vars.integer(MAIL_PER_DAY, default, NonZeroU32::MIN..=A_MILLION)?),
+    }))
 }
+
+const A_MILLION: NonZeroU32 = NonZeroU32::MIN.saturating_add(999_999);
 
 /// The sender of web pushes with the key and the contact that
 /// `WS_WEB_PUSH_KEY` and `WS_WEB_PUSH_CONTACT` name, or `None` without
@@ -177,6 +219,9 @@ fn web_push(vars: &Vars<'_>) -> Result<Option<WebPush>, ConfigError> {
 mod tests {
     use super::*;
     use ws_core::CommentReviewer as _;
+
+    /// A made-up key for these tests only.
+    const EMAIL: &str = "e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3";
 
     fn vars(pairs: &[(&str, &str)]) -> Vars<'static> {
         let map: std::collections::HashMap<String, String> = pairs
@@ -294,6 +339,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn emails_need_the_key_of_the_addresses() {
+        let provider = [
+            ("WS_MAIL_HOST", "mail.example.org"),
+            ("WS_MAIL_USER", "hub"),
+            ("WS_MAIL_PASSWORD", "x"),
+            ("WS_MAIL_FROM", "hub@example.org"),
+        ];
+        let with = |more: &[(&str, &str)]| emails(&vars(&[&provider, more].concat()));
+        assert!(matches!(emails(&vars(&[(EMAIL_KEY, EMAIL)])), Ok(None)));
+        let alone = emails(&vars(&[(MAIL_PER_DAY, "10")])).unwrap_err();
+        assert_eq!(alone.var, MAIL_PER_DAY);
+        let read = with(&[(EMAIL_KEY, EMAIL)]).unwrap().unwrap();
+        assert_eq!(read.per_day.0.get(), 1000);
+        let short = &EMAIL[1..];
+        for (more, var) in [
+            (vec![], EMAIL_KEY),
+            (vec![(EMAIL_KEY, short)], EMAIL_KEY),
+            (vec![(EMAIL_KEY, EMAIL), (MAIL_PER_DAY, "0")], MAIL_PER_DAY),
+        ] {
+            let err = with(&more).unwrap_err();
+            assert_eq!(err.var, var);
+            assert!(!err.to_string().contains(short), "{err}");
+        }
+    }
+
     /// The root README lists the worker's own settings in the settings
     /// table, with `ws-worker` in the column "Used by".
     #[test]
@@ -317,6 +388,8 @@ mod tests {
                     REVIEWER_CONCURRENCY => "1",
                     REPORTER_CONTACT_DAYS => "365",
                     "WS_MAIL_PORT" => "587",
+                    MAIL_PER_DAY => "1",
+                    EMAIL_KEY => EMAIL,
                     "WS_MAIL_FROM" => "hub@example.org",
                     _ => "x",
                 }
@@ -326,7 +399,7 @@ mod tests {
         let all = Vars::new(all);
         assert!(matches!(comment_reviewer(&all), Ok(Some(_))));
         assert!(contact_retention(&all).is_ok());
-        assert!(matches!(mail_sender(&all), Ok(Some(_))));
+        assert!(matches!(emails(&all), Ok(Some(_))));
         drop(all);
         let mut asked = asked.into_inner();
         asked.sort_unstable();

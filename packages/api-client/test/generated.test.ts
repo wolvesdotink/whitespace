@@ -69,8 +69,9 @@ describe("generated files", () => {
     // photo that the hub relays from somebody's own computer. A
     // report without an account is sent by nobody the hub knows, and read by its
     // code. The payment provider signs its webhook itself. The hub does not
-    // learn who lets which device in. A new unsigned operation fails here on
-    // purpose, so that someone looks at it.
+    // learn who lets which device in, and somebody who lost every device asks for
+    // a mail without a key. A new unsigned operation fails here on purpose, so
+    // that someone looks at it.
     expect(
       Object.keys(actual)
         .filter((key) => !actual[key])
@@ -117,6 +118,7 @@ describe("generated files", () => {
       "get /stories/by-account/{account}",
       "post /identity/account-lookups",
       "post /identity/accounts/{account}/sign-outs",
+      "post /identity/email-requests",
       "post /identity/opener-lookups",
       "post /identity/reservations",
       "post /moderation/open-reports",

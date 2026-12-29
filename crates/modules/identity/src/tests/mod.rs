@@ -7,6 +7,7 @@ mod common;
 
 mod concurrency;
 mod deletion;
+mod emails;
 mod export;
 mod proxy;
 mod root_key;
@@ -31,6 +32,19 @@ pub(crate) struct Gate {
 }
 
 impl Gate {
+    pub(crate) fn new() -> Self {
+        Self {
+            reached: Notify::new(),
+            release: Notify::new(),
+        }
+    }
+
+    /// Says that an operation reached the point, and waits there.
+    pub(crate) async fn wait(&self) {
+        self.reached.notify_one();
+        self.release.notified().await;
+    }
+
     /// Waits until an operation reached the point and waits there.
     pub(crate) async fn reached(&self) {
         tokio::time::timeout(WAIT_LIMIT, self.reached.notified())
@@ -53,10 +67,7 @@ pub(crate) struct Gates {
 impl Gates {
     /// Arms `point`. The next operation that reaches it waits there.
     pub(crate) fn arm(&self, point: Point) -> Arc<Gate> {
-        let gate = Arc::new(Gate {
-            reached: Notify::new(),
-            release: Notify::new(),
-        });
+        let gate = Arc::new(Gate::new());
         self.armed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -74,8 +85,7 @@ impl Hooks for Gates {
             .remove(&point);
         Box::pin(async move {
             if let Some(gate) = gate {
-                gate.reached.notify_one();
-                gate.release.notified().await;
+                gate.wait().await;
             }
         })
     }

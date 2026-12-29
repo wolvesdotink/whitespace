@@ -616,6 +616,36 @@ export const operationTable = {
       }
     }
   },
+  "/identity/email": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/identity/email-requests": {
+    "post": {
+      "signed": false,
+      "success": {
+        "202": "none"
+      }
+    }
+  },
+  "/identity/email/codes": {
+    "post": {
+      "signed": true,
+      "success": {
+        "202": "none"
+      }
+    }
+  },
   "/identity/key-shares": {
     "get": {
       "signed": true,

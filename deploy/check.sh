@@ -47,6 +47,16 @@ if [ -d /etc/pgbackrest ]; then
   spoiled=$(cd / && runuser -u postgres -- psql -Atc "SELECT count(*) FILTER (WHERE state = 'stopped' AND tries > 2) > 0 AND count(*) FILTER (WHERE state = 'done') = 0 FROM media.renditions WHERE begun_at > now() - interval '1 day'" whitespace) || spoiled=
   [ "$spoiled" != t ] || late+=("no video of the last day got its smaller versions, and the hub gave up at least one")
   [ "$dead" = 0 ] || late+=("$dead background steps stopped for good and wait for you")
+  # The hub's emails since yesterday. A code nobody got can be asked for again.
+  while IFS='|' read -r count what; do
+    [ "$count" = 0 ] || late+=("$count emails of the hub $what")
+  done < <(cd / && runuser -u postgres -- psql -Atc "
+    SELECT COALESCE(sum(held_back), 0), 'were held back since yesterday: the ceiling WS_MAIL_PER_DAY is reached'
+      FROM identity.mail_days WHERE day >= $now / 86400 - 1
+    UNION ALL SELECT COALESCE(sum(dropped), 0), 'never went out since yesterday: look at the worker''s log'
+      FROM identity.mail_days WHERE day >= $now / 86400 - 1
+    UNION ALL SELECT count(*), 'wait for more than an hour: look at the worker''s log'
+      FROM identity.mails WHERE happened_at < $now - 3600" whitespace || echo "an unknown number of|wait")
 fi
 # The mail provider's filter can take an order for spam.
 if [ -s /etc/whitespace/orders.curl ] && [ -n "${ORDERS_SPAM:-}" ]; then

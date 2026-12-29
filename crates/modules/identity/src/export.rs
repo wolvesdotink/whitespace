@@ -1,22 +1,27 @@
 //! The identity section of the account export.
 
+use std::sync::Arc;
+
 use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{AccountExport, AccountStanding, BlockCheck, ExportError, ExportFuture, ExportSink};
 use ws_crypto::VerifyingKey;
 use ws_protocol::{AccountId, KeyId};
 
+use crate::email_key::EmailKey;
 use crate::error::Failure;
 use crate::sharing::SharedKeyKind;
-use crate::store::{self, Device, opener_requests, openers};
+use crate::store::{self, Device, emails, opener_requests, openers};
 use crate::text;
 
 /// Writes what the hub records about the account's keys: the account with
 /// its root key, its suspensions, its root key changes, those it made for an
-/// organisation, its backup key, its openers, the terms the person accepted, each device key with its certificate, its
+/// organisation, its backup key, its email address, its openers, the terms the person accepted, each device key with its certificate, its
 /// revocation, the one that waits, its receiving key and what was shared with
 /// it, and the replay records of its keys. The format is in the crate README.
-pub(crate) struct IdentityExport;
+pub(crate) struct IdentityExport {
+    pub(crate) email_key: Option<Arc<EmailKey>>,
+}
 
 fn export_error(failure: Failure) -> ExportError {
     match failure {
@@ -50,6 +55,7 @@ fn device_record(device: &Device) -> serde_json::Value {
 async fn write(
     conn: &mut PgConnection,
     account: &AccountId,
+    email_key: Option<&EmailKey>,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
     let Some(found) = store::exported_account(conn, account)
@@ -108,6 +114,16 @@ async fn write(
     {
         let record = json!({"statement": text::base64(&statement)});
         sink.record("backup_key", &record).await?;
+    }
+
+    let email = emails::address(conn, account, email_key).await;
+    if let Some((address, confirmed_at)) = email.map_err(export_error)? {
+        let record = json!({
+            "address": address.typed(),
+            "language": address.language(),
+            "confirmed_on": confirmed_at / emails::DAY,
+        });
+        sink.record("email", &record).await?;
     }
 
     if let Some(list) = openers::list(conn, account).await.map_err(export_error)? {
@@ -222,6 +238,6 @@ impl AccountExport for IdentityExport {
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {
-        Box::pin(write(conn, account, sink))
+        Box::pin(write(conn, account, self.email_key.as_deref(), sink))
     }
 }

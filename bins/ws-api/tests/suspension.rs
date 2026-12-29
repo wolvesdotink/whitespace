@@ -908,6 +908,8 @@ async fn a_closed_account_reaches_only_what_it_reads_contests_and_leaves_with(po
     let expected = [
         "GET /comments/withheld/{comment_id}",
         "GET /identity/accounts/{account}/keys",
+        // It hears of a new device and of its deletion by email, as others do.
+        "GET /identity/email",
         "GET /identity/openers",
         "GET /moderation/disclosures",
         "GET /moderation/held",
@@ -923,8 +925,10 @@ async fn a_closed_account_reaches_only_what_it_reads_contests_and_leaves_with(po
         "POST /identity/accounts/{account}/export",
         "POST /identity/accounts/{account}/revocations",
         "POST /identity/accounts/{account}/root-key-changes",
+        "POST /identity/email/codes",
         "POST /moderation/complaints",
         "POST /projects/{id}/leave",
+        "PUT /identity/email",
     ];
     assert_eq!(open, BTreeSet::from(expected.map(str::to_owned)));
     let (reply, bundle) = site.setup.export(&site.author).await;

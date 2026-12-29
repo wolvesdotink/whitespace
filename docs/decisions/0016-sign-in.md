@@ -300,18 +300,24 @@ Against the rows with a screen code, a shared account and a managed device, only
 | Question | Answer |
 |---|---|
 | Where | In the identity module, one row for each account, at most one address. Sealed under a key of the hub that lies beside its other keys, not in the database. For the search, a keyed hash beside it. So a stolen database or backup shows no address |
-| Who reads it | The hub, to send. The mail provider. The person. No screen for staff shows it |
+| Who reads it | The hub, to send. The mail provider. The person, also on a new device, but not on one that somebody blocked: the address names the mailbox to break into next. No screen for staff and no log shows it, nor the hash for the search |
 | Several accounts with one address | Allowed. So the hub never has to say "already in use" |
 | Change | Touch, on a device that is not new, then a code to the new address. The root key signs the change (type 28, section 8), and the hub checks that before it stores the address. The old one gets a notice, without a way to undo it |
 | Does the hub tell strangers who has an account | No. "I cannot get in" always answers "If an account has this address, a mail is on its way", after the same work. If there is none, for example because it was deleted, a mail goes out too: "No account has this address. If you had one, it was deleted or has another address." So only the mailbox learns it. It goes out once a day for an address at most, and the hub keeps the keyed hash of the address for that day. These mails have a ceiling of their own, so that nobody uses up the one for the real codes with invented addresses |
 | Mails | Code, no account with this address, new device, new root key, way back, way back switched off, address changed, account deleted. Plain text in the language the person had, no picture, no tracking. Only the page that stops the way back is linked, and it stops nothing without a press |
-| Limits | Codes have 8 digits, hold 10 minutes and 5 tries. 3 an hour and 10 a day for each address, 5 a day for each account. A ceiling for the whole hub, which `check.sh` reports |
+| Limits | Codes have 8 digits, hold 10 minutes and 5 tries. A code for one purpose never counts for another. Somebody who did not sign in gets 3 an hour and 10 a day for each address, an account 3 an hour and 5 a day, whatever the address. The two counts are apart, so nobody can use up the codes that a person asks for on their own device. A ceiling for the whole hub, which `check.sh` reports. Notices are not under it, or a flood of codes would keep the one about a thief from its owner. An account gets 20 of them a day at most |
+| What a stranger can still do | Ask 10 times a day for somebody's address. The person gets up to 10 mails, and cannot begin a way back before a day has passed since the first. An attempt that has begun gets a count of its own, for its device key |
 | Deletion | At once with the account. The last notice keeps it for up to an hour |
+| What the texts say | None names an account, because the provider and whoever holds the mailbox read them. A code says what it is for, and that nobody from Whitespace ever asks for it |
 | Export | In the person's own file, with the day it was confirmed |
 | An order of an authority | **Gets the address.** 0009 says "nothing" there today. § 22 [TDDDG](https://www.gesetze-im-internet.de/ttdsg/__22.html) governs it [R]. For the lawyer: whether anything else follows from holding it |
 | Texts to change | `0009` section 6, `deploy.md` ("The hub holds no ... email address"), `legal-texts.md`, `data-export-and-deletion.md`, and `app-stores.md`, where the email address becomes linked data |
 
-**The hub has no mail sender.** What it has is a mailbox it looks into for authorities [code]. New: a queue, sent by `ws-worker` over SMTP to one provider, on a port other than 25 and 465, which Hetzner blocks on new cloud servers ([FAQ](https://docs.hetzner.com/cloud/servers/faq/)) [R]. The crate would be `lettre` (0.11, MIT) [R]. The provider learns the addresses and needs a contract (article 28 GDPR). SMTP is classical: whoever breaks it live reads a code and can start 14 days. Without the setting for a provider, a hub offers no addresses, and passkeys work as before.
+**How the mails go out.** `ws-worker` hands them to one provider over SMTP, on a port other than 25 and 465, which Hetzner blocks on new cloud servers ([FAQ](https://docs.hetzner.com/cloud/servers/faq/)) [R], and never without TLS ([`ws-mail`](../../crates/ws-mail/README.md)). They wait in Postgres until the provider took them: a code for its 10 minutes, a notice for three days, the last one for an hour. The provider learns the addresses and needs a contract (article 28 GDPR). SMTP is classical: whoever breaks it live reads a code and can start 14 days. Without the setting for a provider, a hub offers no addresses, and passkeys work as before.
+
+**What the hub counts by.** It counts the requests of an account for that account, not for the address. Rejected: a count for the address that all accounts share. Somebody with an account of their own could use it up for a stranger's address, and that person would get no code. The price is that many accounts can send many mails to one address, up to the ceiling.
+
+**A code somebody else asked for ends none.** The next code that an account asks for ends its last one. The next one for an address that nobody signed for does not, because a stranger could otherwise end the code that a person is just typing.
 
 ## 8. What changes in the protocol
 
@@ -345,6 +351,7 @@ Nobody has an account. So there is no second path and no migration. 119 files na
 | `packages/crypto/src/phrase.ts`, `backupPhrase.ts` | `openers.ts`, `passkey.ts` |
 | `onboarding/KeepPhrase`, `PhraseField`, `SignIn`, `heldWords`, `devices/ReplaceWords` and their pages | The screens of sections 1 to 4 |
 | About 100 sentences about the words in each language | Fewer new ones. No "PRF", "WebAuthn" or "root key" in any of them |
+| The mail about a new root key in `mail_texts.rs` of the identity module, which names the recovery words | The same news without them |
 | Phone flows `sign-up`, `sign-in` and the steps that type words | The same with the double, and later sign-in by approval |
 | Part 4 and question 4 of `docs/crypto-review.md` | Openers and the way back. This is the part to review most carefully |
 

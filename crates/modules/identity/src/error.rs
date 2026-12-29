@@ -11,8 +11,9 @@ use ws_core::Problem;
 /// `sign_up_closed`, `invitation_unknown`, `invitation_over`,
 /// `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
 /// `export_busy`, `not_approved`, `voice_key_replaced`, `last_voice_key`,
-/// `organisation_not_found`, `not_a_recipient`, `approval_used` and
-/// `approval_not_found`.
+/// `organisation_not_found`, `not_a_recipient`, `approval_used`,
+/// `approval_not_found`, `email_unavailable`, `email_invalid`,
+/// `email_code_wrong` and `email_code_over`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Code {
     /// `malformed`
@@ -129,11 +130,20 @@ pub enum Code {
     /// `earlier_backups_missing`: the hub keeps the backup keys of earlier root
     /// keys, and the change of the root key brings none.
     EarlierBackupsMissing,
+    /// `email_unavailable`: this hub keeps no email addresses.
+    EmailUnavailable,
+    /// `email_invalid`: no mail can go to the address.
+    EmailInvalid,
+    /// `email_code_wrong`: the code is not the last one that the hub sent.
+    EmailCodeWrong,
+    /// `email_code_over`: the account waits for no code. The last one was used,
+    /// ended, or was wrong too often.
+    EmailCodeOver,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 48] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -178,6 +188,10 @@ impl Code {
         Self::ApprovalUsed,
         Self::ApprovalNotFound,
         Self::EarlierBackupsMissing,
+        Self::EmailUnavailable,
+        Self::EmailInvalid,
+        Self::EmailCodeWrong,
+        Self::EmailCodeOver,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -227,6 +241,10 @@ impl Code {
             Self::ApprovalUsed => "approval_used",
             Self::ApprovalNotFound => "approval_not_found",
             Self::EarlierBackupsMissing => "earlier_backups_missing",
+            Self::EmailUnavailable => "email_unavailable",
+            Self::EmailInvalid => "email_invalid",
+            Self::EmailCodeWrong => "email_code_wrong",
+            Self::EmailCodeOver => "email_code_over",
         }
     }
 
@@ -284,7 +302,8 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             | Code::UnknownVersion
             | Code::UnknownCriticalExtension
             | Code::UnsupportedAlgorithm
-            | Code::WrongStructureType,
+            | Code::WrongStructureType
+            | Code::EmailInvalid,
             _,
         ) => StatusCode::BAD_REQUEST,
         (
@@ -305,7 +324,11 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             StatusCode::FORBIDDEN
         }
         (
-            Code::SignUpClosed | Code::InvitationUnknown | Code::InvitationOver | Code::NotApproved,
+            Code::SignUpClosed
+            | Code::InvitationUnknown
+            | Code::InvitationOver
+            | Code::NotApproved
+            | Code::EmailCodeWrong,
             _,
         ) => StatusCode::FORBIDDEN,
         (Code::NotYetValid | Code::Expired, Place::Content) => StatusCode::UNPROCESSABLE_ENTITY,
@@ -324,7 +347,8 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             | Code::OpenerInUse
             | Code::OpenersMissing
             | Code::ApprovalUsed
-            | Code::EarlierBackupsMissing,
+            | Code::EarlierBackupsMissing
+            | Code::EmailCodeOver,
             _,
         ) => StatusCode::CONFLICT,
         (
@@ -337,7 +361,7 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
         ) => StatusCode::NOT_FOUND,
         (Code::AccountDeleted, _) => StatusCode::GONE,
         (Code::ExportBusy, _) => StatusCode::TOO_MANY_REQUESTS,
-        (Code::ExportUnavailable, _) => StatusCode::SERVICE_UNAVAILABLE,
+        (Code::ExportUnavailable | Code::EmailUnavailable, _) => StatusCode::SERVICE_UNAVAILABLE,
         // An account deletion names a hub, a request does not: a request
         // for another hub fails with `bad_signature`. Request-only codes
         // never occur in content. Should one appear, it is still a client
@@ -476,11 +500,11 @@ mod tests {
     }
 
     #[test]
-    fn every_status_but_export_unavailable_is_a_client_error() {
+    fn every_status_but_of_what_is_unavailable_is_a_client_error() {
         for code in Code::ALL {
             for place in [Place::Signature, Place::Content] {
                 let status = status(code, place);
-                if code == Code::ExportUnavailable {
+                if matches!(code, Code::ExportUnavailable | Code::EmailUnavailable) {
                     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
                 } else {
                     assert!(status.is_client_error(), "{code:?} {place:?}");

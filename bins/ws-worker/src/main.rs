@@ -5,7 +5,7 @@
 //! It reads the shared settings from `ws_app::config::CommonConfig`, the
 //! comment reviewer's and the push senders' from
 //! `ws_app::config::comment_reviewer` and `PushSenders`, who carries the
-//! hub's emails from `mail_sender`, how long a reporter's contact data
+//! hub's emails from `emails`, how long a reporter's contact data
 //! stays from `contact_retention`, the operator's legal texts from `ws_app::legal`, the payment provider from
 //! `ws_app::payments`, which closed parts of the product are open from
 //! `ws_app::open_parts`, and nothing else. At
@@ -51,12 +51,11 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use tracing::{error, info, warn};
-use ws_app::config::{CommonConfig, ConfigError, ContactRetention, PushSenders, Vars};
+use ws_app::config::{CommonConfig, ConfigError, ContactRetention, Emails, PushSenders, Vars};
 use ws_app::legal::LegalTexts;
 use ws_app::open_parts::OpenParts;
 use ws_app::payments::Payments;
 use ws_core::{Dispatcher, DispatcherConfig, Task, TaskExit, loggable_database_error};
-use ws_mail::Smtp;
 use ws_reviewer_http::HttpReviewer;
 
 /// How long the pool may take to close after the dispatcher stopped.
@@ -107,7 +106,7 @@ struct Settings {
     config: CommonConfig,
     reviewer: Option<HttpReviewer>,
     push: PushSenders,
-    mail: Option<Smtp>,
+    emails: Option<Emails>,
     contacts: ContactRetention,
     texts: Option<LegalTexts>,
     payments: Payments,
@@ -122,7 +121,7 @@ impl Settings {
             config: CommonConfig::from_vars(vars)?,
             reviewer: ws_app::config::comment_reviewer(vars)?,
             push: PushSenders::from_vars(vars)?,
-            mail: ws_app::config::mail_sender(vars)?,
+            emails: ws_app::config::emails(vars)?,
             contacts: ws_app::config::contact_retention(vars)?,
             parts: OpenParts::from_vars(vars, &payments)?,
             texts,
@@ -136,14 +135,17 @@ async fn run(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
         config,
         reviewer,
         push,
-        mail,
+        emails,
         contacts,
         texts,
         payments,
         parts,
     } = settings;
     let shutdown = ws_app::listen_for_shutdown()?;
-    let registry = ws_app::registry()?;
+    let (key, emails) = emails
+        .map(|with| (with.key, (with.sender, with.per_day)))
+        .unzip();
+    let registry = ws_app::registry_with_email(key)?;
     let connected = tokio::select! {
         () = shutdown.cancelled() => None,
         pool = ws_app::connect(&config, "ws-worker") => Some(pool?),
@@ -180,9 +182,9 @@ async fn run(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
         if let Some(reviewer) = reviewer {
             state = state.with_comment_reviewer(reviewer);
         }
-        info!(on = mail.is_some(), "whether this hub can send emails");
-        if let Some(mail) = mail {
-            state = state.with_mail_sender(mail);
+        info!(on = emails.is_some(), "whether this hub can send emails");
+        if let Some((sender, per_day)) = emails {
+            state = state.with_mail_sender(sender).with_extension(per_day);
         }
         state = parts.install(payments.install(push.install(state)));
         let dispatcher = Dispatcher::new(state.clone(), &registry, dispatcher_config)?;

@@ -122,6 +122,9 @@
 //! Whoever takes several holds the account's row, and the end of a device takes
 //! its one alone. The row of `earlier_backups` is one for each account, and
 //! whoever takes it holds the account's row.
+//! Rows of `emails`, `mails`, `email_codes` and `mail_days` come last, in this
+//! order. The worker takes a mail with `SKIP LOCKED`, holds it for no longer than
+//! a claim takes, and asks for no row of the others before it.
 //! The tasks that delete expired approvals and expired requests hold neither, so
 //! they skip a locked row and wait for none. A reversal, which lifts without
 //! it, waits for neither an account, a key nor the clock afterwards. After its account row, an
@@ -201,9 +204,11 @@ use crate::hooks::hook;
 use crate::invitations;
 use crate::terms::Accepted;
 
+use emails::Notice;
 use sharing::BOTH;
 
 pub(crate) mod earlier_backups;
+pub(crate) mod emails;
 pub(crate) mod opener_requests;
 pub(crate) mod openers;
 pub(crate) mod organisations;
@@ -1110,6 +1115,7 @@ pub(crate) async fn add_device(
         ws_core::publish(&mut tx, &changed)
             .await
             .map_err(unpublished)?;
+        emails::notify(&mut tx, account, Notice::NewDevice, clock).await?;
     }
     if let Err(refusal) = record_nonce(&mut tx, request, clock).await? {
         // Only a retry can get here: a new key has no records.
@@ -1877,6 +1883,7 @@ pub(crate) async fn record_root_key_change(
     ws_core::publish(&mut tx, &changed)
         .await
         .map_err(unpublished)?;
+    emails::notify(&mut tx, account, Notice::NewRootKey, clock).await?;
     hook!(env, ChangeRecorded);
     tx.commit().await?;
     Ok((clock.as_secs(), true))
@@ -2596,6 +2603,7 @@ async fn erase(
     sharing::delete_shares(tx, None, Some(keys), BOTH, Some(clock)).await?;
     sharing::delete_shares(tx, Some(account), None, BOTH, None).await?;
     sharing::forget_loss(tx, account).await?;
+    emails::erase(tx, account, clock).await?;
     for statement in [
         "DELETE FROM identity.replay_records WHERE key_id = ANY($1)",
         "DELETE FROM identity.revocations WHERE key_id = ANY($1)",
