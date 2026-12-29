@@ -1,7 +1,9 @@
 // Turns a video that the hub does not take into one that it does, with the
-// decoders and encoders of an Android phone (`ConvertVideoModule`).
+// decoders and encoders of the phone (`ConvertVideoModule`).
 
 import { requireNativeModule } from "expo";
+import { File } from "expo-file-system";
+import { readPart } from "../photos/nativePhotos";
 import {
   MAX_SECONDS,
   type NoRoom,
@@ -48,6 +50,38 @@ function fitted(width: number, height: number) {
   return { width: even(width), height: even(height) };
 }
 
+const [MOOV, HDLR, SOUN] = [0x6d6f6f76, 0x68646c72, 0x736f756e];
+/** As `MAX_MOOV_BYTES` of `ws-video`, which has the last word on the result. */
+const MOST_MOOV = 4 * 1024 * 1024;
+const MOST_BOXES = 1000;
+
+/**
+ * Whether the MP4 or MOV file at `uri`, of `length` bytes, has a track of sound, in whatever
+ * format. The phones leave out sound that they do not know, without a word,
+ * and an iPhone does not even list it. Throws for a file it cannot follow.
+ */
+async function hasSound(uri: string, length: number): Promise<boolean> {
+  const file = new File(uri);
+  let at = 0;
+  for (let boxes = 0; boxes < MOST_BOXES; boxes++) {
+    const head = new DataView((await readPart(file, at, at + 16)).buffer);
+    const short = head.getUint32(0);
+    // 0 stands for the rest of the file.
+    const size = short === 1 ? Number(head.getBigUint64(8)) : short || length - at;
+    if (size < (short === 1 ? 16 : 8) || at + size > length) throw new RangeError("a wrong length");
+    if (head.getUint32(4) === MOOV) {
+      if (size > MOST_MOOV) throw new RangeError("a moov of that size");
+      const moov = new DataView((await readPart(file, at, at + size)).buffer);
+      for (let i = 8; i + 16 <= moov.byteLength; i++) {
+        if (moov.getUint32(i) === HDLR && moov.getUint32(i + 12) === SOUN) return true;
+      }
+      return false;
+    }
+    at += size;
+  }
+  throw new RangeError("no moov");
+}
+
 /**
  * Writes the video of `picked`, which was refused for `why`, to the path
  * `target`, in H.264 with 8 bits and AAC. A file that `use` cannot have, or
@@ -90,7 +124,16 @@ export async function convertVideo(
   try {
     const isThere = await converter.convert(uri, target, width, height, bitrate, rate);
     if (signal.aborted) return null;
-    return isThere ? "converted" : why;
+    if (!isThere) return why;
+    const result = `file://${target}`;
+    const made = await converter.look(result);
+    const isWhole =
+      made.durationMillis > facts.durationMillis - 500 &&
+      Math.min(made.width, made.height) >= Math.min(width, height) - 2 &&
+      ((await hasSound(result, new File(result).size)) || !(await hasSound(uri, size)));
+    return isWhole ? "converted" : why;
+  } catch {
+    return why;
   } finally {
     runs = false;
     clearInterval(watch);

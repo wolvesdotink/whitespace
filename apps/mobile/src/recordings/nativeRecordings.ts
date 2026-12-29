@@ -226,7 +226,7 @@ export const nativeRecordings = (
   camera: ReturnType<typeof systemCamera>,
   account: string,
 ): RecordingKit => ({
-  converts: Platform.OS === "android",
+  converts: true,
   stories: VIDEO_STORIES_OFFERED,
   film: filmCamera(load, camera, account),
   stayAwake,
@@ -239,7 +239,7 @@ export const nativeRecordings = (
       if (picked.size > MAX_BYTES) return "too_large";
       if (Paths.availableDiskSpace < roomFor(picked.size)) return "no_room";
       const first = await cleanCopy(load, picked.source, use, signal, onProgress);
-      if (Platform.OS !== "android" || !isCured(first)) return first;
+      if (!isCured(first)) return first;
       const target = ownFile();
       const path = pathOf(target.uri);
       const free = Paths.availableDiskSpace;

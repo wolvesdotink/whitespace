@@ -1,6 +1,6 @@
 {
   "platforms": ["apple", "android"],
-  "apple": { "modules": ["VaultModule", "SaveFileModule", "SwitcherModule"] },
+  "apple": { "modules": ["VaultModule", "SaveFileModule", "SwitcherModule", "ConvertVideoModule"] },
   "android": {
     "modules": [
       "ink.wolves.whitespace.vault.VaultModule",
