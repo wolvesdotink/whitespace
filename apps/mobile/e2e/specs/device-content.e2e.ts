@@ -3,16 +3,7 @@
 // its list, and not their own, and deletes it.
 
 import { expect, test } from "../fixtures";
-import {
-  chooseProfile,
-  confirmRecovery,
-  createAccount,
-  expectTabs,
-  newProfile,
-  openApp,
-  openWords,
-  writePost,
-} from "../support/app";
+import { confirmWith, newProfile, openApp, secondBrowser, signUp, writePost } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { hubAccountOf, hubPostIds } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
@@ -27,33 +18,22 @@ test("the posts of a blocked device are found and deleted", async ({
 }) => {
   test.slow();
   const profile = newProfile();
-  await openApp(page);
-  await createAccount(page);
-  await chooseProfile(page, profile);
-  const phrase = await confirmRecovery(page);
+  const way = await signUp(page, profile);
   await writePost(page, "From the person.");
   const account = await hubAccountOf(stack.hubUrl, profile.handle);
   const [kept] = await hubPostIds(stack.hubUrl, account);
 
-  const other = await (await newContext()).newPage();
-  await openApp(other);
-  await openWords(other);
-  await other.getByTestId("phrase").fill(phrase);
-  await other.getByRole("button", { name: text("signIn.submit") }).click();
-  await expectTabs(other);
+  const other = await secondBrowser(newContext, way);
   await writePost(other, "From somebody else.");
 
   await openApp(page, "/signed-in-devices");
-  const way = page.getByRole("link", { name: text("devices.published.title") });
+  const published = page.getByRole("link", { name: text("devices.published.title") });
   await expect(page.getByTestId("device")).toHaveCount(2);
-  await expect(way).toHaveCount(0);
+  await expect(published).toHaveCount(0);
   await page.getByRole("button", { name: text("devices.block") }).click();
-  await page.getByTestId("phrase").fill(phrase);
-  await page
-    .getByTestId("confirm")
-    .getByRole("button", { name: text("devices.block") })
-    .click();
-  await way.click();
+  const block = page.getByTestId("confirm").getByRole("button", { name: text("devices.block") });
+  await confirmWith(page, way, () => block.click());
+  await published.click();
 
   const entry = page.getByTestId("published");
   await expect(entry).toHaveCount(1);

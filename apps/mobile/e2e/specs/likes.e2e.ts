@@ -5,10 +5,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import {
-  chooseProfile,
-  confirmRecovery,
-  createAccount,
-  expectWelcome,
   feedPost,
   follow,
   followLink,
@@ -18,9 +14,9 @@ import {
   openFeed,
   openProfile,
   openTab,
-  type Profile,
   secondAccount,
   signedInAccount,
+  signUp,
   writePost,
 } from "../support/app";
 import { expectAccessible, expectNoDigits, expectNoHorizontalOverflow } from "../support/checks";
@@ -205,14 +201,6 @@ test.describe("likes in German", () => {
   test.use({ locale: "de-DE" });
   const de = "de" as const;
 
-  async function germanAccount(page: Page, profile: Profile): Promise<void> {
-    await openApp(page);
-    await expectWelcome(page, de);
-    await createAccount(page, de);
-    await chooseProfile(page, profile, de);
-    await confirmRecovery(page, de);
-  }
-
   test("the like control and the author's list read in German and fit 360 wide", async ({
     page,
     newContext,
@@ -220,7 +208,7 @@ test.describe("likes in German", () => {
   }) => {
     const author = newProfile("Jördis Übermaß-Beispielname");
     const authorPage = await (await newContext()).newPage();
-    await germanAccount(authorPage, author);
+    await signUp(authorPage, author, de);
     const body = "Ein Beitrag, der gefallen soll: äöüß.";
     await openTab(authorPage, "tabs.create", de);
     await authorPage.getByTestId("compose-text").fill(body);
@@ -233,7 +221,7 @@ test.describe("likes in German", () => {
     });
 
     const reader = newProfile("Konstantin Leserin-Musterfrau");
-    await germanAccount(page, reader);
+    await signUp(page, reader, de);
     await openAccountPage(page, author.handle);
     const like = page
       .getByTestId("account-timeline")
@@ -265,6 +253,8 @@ test.describe("likes in German", () => {
     // stands alone under the title.
     await like.click();
     await expect(like).toHaveAttribute("aria-pressed", "false");
+    // The heart changes with the press, and the author's page reads what the hub took.
+    await expectAnnounced(page, "announcements", text("like.removed", undefined, de));
     await openApp(authorPage, new URL(authorPage.url()).pathname);
     await expect(
       list.getByText(text("likers.emptyTitle", undefined, de), { exact: true }),

@@ -19,9 +19,6 @@ import type { Locale } from "@whitespace/i18n";
 import { decodePng, encodeJpeg, jpegWithLocation } from "../../src/testing/nodePhotos";
 import { expect, test } from "../fixtures";
 import {
-  chooseProfile,
-  confirmRecovery,
-  createAccount,
   findByHandle,
   follow,
   newProfile,
@@ -33,6 +30,7 @@ import {
   postButton,
   secondAccount,
   signedInAccount,
+  signUp,
 } from "../support/app";
 import { expectAccessible, expectDrawn, expectNoHorizontalOverflow } from "../support/checks";
 import { holdPublications, loseAnswers } from "../support/hub";
@@ -784,10 +782,7 @@ test.describe("in German", () => {
     shoot,
   }) => {
     const de: Locale = "de";
-    await openApp(page);
-    await createAccount(page, de);
-    await chooseProfile(page, newProfile(), de);
-    await confirmRecovery(page, de);
+    await signUp(page, newProfile(), de);
     await openTab(page, "tabs.create", de);
     await pick(page, views(3));
     for (const place of [1, 2, 3]) {

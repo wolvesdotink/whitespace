@@ -4,9 +4,7 @@
 import type { Page } from "@playwright/test";
 import { expect as expectSoon, test } from "../fixtures";
 import {
-  chooseProfile,
-  confirmRecovery,
-  createAccount,
+  confirmWith,
   followLink,
   isolated,
   newProfile,
@@ -14,11 +12,12 @@ import {
   openAccountPage,
   openApp,
   openProfile,
-  openWords,
   type Profile,
   secondAccount,
   signedInAccount,
+  signInWith,
   signOut,
+  signUp,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { hubDown } from "../support/hub";
@@ -91,10 +90,7 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   shoot,
 }) => {
   const vera = newProfile("Vera Viewer");
-  await openApp(page);
-  await createAccount(page);
-  await chooseProfile(page, vera);
-  const phrase = await confirmRecovery(page);
+  const way = await signUp(page, vera);
   const other = await secondAccount(newContext, newProfile("عدا الكاتبة"));
   const ada = other.profile;
   const name = isolated(ada.name);
@@ -133,10 +129,11 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   await expect(page.getByTestId("message-text")).toBeFocused();
   await checkScreen(page, "conversation before the first message");
   await page.getByRole("button", { name: text("messages.backup.yes") }).click();
-  await page.getByTestId("phrase").fill(phrase);
-  await checkScreen(page, "words for the backup");
-  await shoot(page, "words for the backup");
-  await page.getByRole("button", { name: text("messages.backup.yes") }).click();
+  await confirmWith(page, way, async () => {
+    await checkScreen(page, "words for the backup");
+    await shoot(page, "words for the backup");
+    await page.getByRole("button", { name: text("messages.backup.yes") }).click();
+  });
   await expect(page.getByTestId("backup-said")).toBeFocused();
   const first = "Hello Ada,\nare you there? 👋🏽";
   await write(page, first);
@@ -208,9 +205,8 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
     .poll(async () => (await stored(tab)).keys.filter((key) => key.includes("messages/rows")))
     .toEqual([]);
 
-  await openWords(tab);
-  await tab.getByTestId("phrase").fill(phrase);
-  await tab.getByRole("button", { name: text("signIn.submit") }).click();
+  await tab.getByRole("link", { name: text("welcome.signIn") }).click();
+  await signInWith(tab, way);
   await openProfile(tab);
   await tab.getByRole("link", { name: text("messages.title"), exact: true }).click();
   await expect(tab.getByTestId("restore")).toContainText("are back from the backup.");

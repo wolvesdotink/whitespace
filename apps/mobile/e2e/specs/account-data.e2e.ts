@@ -9,10 +9,10 @@ import { expect, test } from "../fixtures";
 import {
   appReady,
   chooseProfile,
-  confirmRecovery,
   createAccount,
   expectTabs,
   isolated,
+  keepWayIn,
   newProfile,
   openAccount,
   openApp,
@@ -274,7 +274,8 @@ test.describe("in German", () => {
     await shoot(page, "account in German");
     await page.getByRole("button", { name: text("common.back", undefined, de) }).click();
     await chooseProfile(page, profile, de);
-    await confirmRecovery(page, de);
+    await keepWayIn(page, de);
+    await expectTabs(page, de);
     await openProfile(page, de);
     await page.getByRole("button", { name: text("ownProfile.account", undefined, de) }).click();
     await expect(page.getByText(text("account.phraseSeen", undefined, de))).toBeVisible();

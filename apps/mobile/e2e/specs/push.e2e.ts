@@ -6,15 +6,7 @@
 // test grants, so the worker's call is recorded instead.
 
 import { expect, test } from "../fixtures";
-import {
-  chooseProfile,
-  confirmRecovery,
-  createAccount,
-  expectTabs,
-  newProfile,
-  openApp,
-  openWords,
-} from "../support/app";
+import { newProfile, secondBrowser, signUp } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
@@ -53,11 +45,7 @@ test("a browser that turned pushes on shows one for a sign-in elsewhere, and it 
       },
     });
   });
-  const profile = newProfile();
-  await openApp(page);
-  await createAccount(page);
-  await chooseProfile(page, profile);
-  const phrase = await confirmRecovery(page);
+  const way = await signUp(page, newProfile());
   await expect(page.getByTestId("push-offer")).toBeVisible();
   await check("offer of a push");
 
@@ -74,12 +62,7 @@ test("a browser that turned pushes on shows one for a sign-in elsewhere, and it 
   const { origin } = new URL(page.url());
   expect(scopeURL).toBe(`${origin}/`);
 
-  const other = await (await newContext()).newPage();
-  await openApp(other);
-  await openWords(other);
-  await other.getByTestId("phrase").fill(phrase);
-  await other.getByRole("button", { name: text("signIn.submit") }).click();
-  await expectTabs(other);
+  await secondBrowser(newContext, way);
 
   const [worker] = context.serviceWorkers();
   if (worker === undefined) throw new Error("no worker runs");

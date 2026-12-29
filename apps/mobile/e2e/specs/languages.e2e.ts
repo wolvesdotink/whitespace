@@ -1,17 +1,16 @@
 import { expect, test } from "../fixtures";
 import {
   appReady,
-  chooseProfile,
-  confirmRecovery,
-  createAccount,
   expectProfileHeader,
+  expectTabs,
+  keepWayIn,
   newProfile,
-  openApp,
   openComposer,
   openProfile,
   openTab,
   postButton,
   signedInAccount,
+  signUp,
   uniqueHandle,
 } from "../support/app";
 import { expectNoHorizontalOverflow } from "../support/checks";
@@ -57,7 +56,8 @@ test.describe("in German", () => {
     await shoot(page, "recovery check");
     await page.getByRole("button", { name: text("recovery.again", undefined, de) }).click();
     await page.getByRole("button", { name: text("recovery.hide", undefined, de) }).click();
-    await confirmRecovery(page, de);
+    await keepWayIn(page, de);
+    await expectTabs(page, de);
     await openProfile(page, de);
     await expectProfileHeader(page, profile);
     await expectNoHorizontalOverflow(page, "profile");
@@ -76,7 +76,8 @@ test("a right-to-left name shows in full and fits 360 wide", async ({ page, shoo
   await expectNoHorizontalOverflow(page, "profile step");
   await shoot(page, "profile step");
   await page.getByRole("button", { name: text("profileSetup.save") }).click();
-  await confirmRecovery(page);
+  await keepWayIn(page);
+  await expectTabs(page);
   await openProfile(page);
   await expectProfileHeader(page, profile);
   await expectNoHorizontalOverflow(page, "profile");
@@ -91,10 +92,7 @@ test.describe("the feed screens in German", () => {
     shoot,
   }) => {
     const de = "de" as const;
-    await openApp(page);
-    await createAccount(page, de);
-    await chooseProfile(page, newProfile("Jördis Übermaß-Beispielname"), de);
-    await confirmRecovery(page, de);
+    await signUp(page, newProfile("Jördis Übermaß-Beispielname"), de);
     await expect(
       page.getByRole("heading", { name: text("feed.title", undefined, de) }),
     ).toBeVisible();
