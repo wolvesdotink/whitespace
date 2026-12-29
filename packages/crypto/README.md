@@ -303,7 +303,7 @@ Times that come out are checked against the same range before they get the brand
 
 ### Storage
 
-`SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account`, `viewer-state-2`, `openers`, `recovery-consent` and `organisation-keys`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`, and `forgetRootKey` where a store has it (see "Storage on a phone"). An implementation must guarantee:
+`SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account`, `viewer-state-2`, `openers`, `recovery-consent`, `way-back` and `organisation-keys`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`, and `forgetRootKey` where a store has it (see "Storage on a phone"). An implementation must guarantee:
 
 - Atomicity: each call acts on one name in one step, also across tabs or processes that share the storage. Each `replace` compares against the value present at its own atomic write point.
 - Durability: a persistent implementation must retain a completed change across restart and return it on a later read unless another operation has changed the value.
@@ -911,7 +911,13 @@ The client calls all of this for the address:
 
 In every other case the hub refuses a change without a statement (`email_consent_missing`). The new root key then reads the address once more, for up to 15 seconds, and signs without a second touch. If that fails too, the result is `waiting`, and the person starts the change again with the same new phrase, or with a passkey that stays. No other device can bring this about by asking a lot: the read counts for each device alone, as the change itself does. Rejected: to wait for the address before anything is signed. Then whoever keeps that one answer away also keeps the old root key in force.
 
-The hub's routes for the way back come with step 11 of [decision 0016](../../docs/decisions/0016-sign-in.md).
+Somebody who has nothing left begins a way back with this:
+
+- `beginWayBack` makes a device key for the account and stores it, then starts with the code from the mail. A repeat after a lost answer goes with the same key, which the hub takes as the same start. A refusal deletes the key again, unless another tab brought it to the hub meanwhile.
+- `waysBack` lists what this device began, and asks nobody. The store holds the key, the handle and the times, and neither the address nor the code.
+- `readWayBack` asks the hub. `times` is `null` if none runs. The key stays then, and goes with `forgetWayBack`. Rejected: deleting it at that answer, since a hub that is wrong once would then end the wait.
+
+The record belongs to no account of the device, so a sign-in to another account in the 14 days leaves it. The last step comes with step 12 of [decision 0016](../../docs/decisions/0016-sign-in.md).
 
 ### What a screen calls, in which order
 
@@ -929,6 +935,7 @@ The hub's routes for the way back come with step 11 of [decision 0016](../../doc
 | comes back to backups that were not sealed anew | Touch, `root.backupKeys(account, earlier)`. For each entry of `GET /media/backups` whose `recipient` is not the hash of `root.backupKey`: read it, `keys.reseal`, `PUT` it back. Once a new list names no other recipient, `DELETE /identity/earlier-backups/{key id of the root key}`. Wipes |
 | gives an address, changes it, or switches the way back on or off | `readAddress`, and shows what holds now. After the choice a touch or the 24 words, `signAddress` with the `consent` that was read as `before`, the address as the person typed it and `wayBack`. For a new address `POST /identity/email/codes`, and the person types the code. `sendAddress`. Switching off keeps the address for notices. Wipes |
 | removes the address | The same with `address: null`. There is no salt to send |
+| asks for the account by mail | `POST /identity/email-requests`, and the person types the code. `POST /identity/recovery-accounts`, and the person picks the account. `beginWayBack`. After each start of the app `readWayBack` |
 | comes back by mail | `crypto.generateRootKey()`, then on it `recover` with the consent and the devices that the hub gives out, and `signRecoveryConsent` with that consent as `before`. The hub says when, 14 days after the start. Wipes |
 | looks at somebody who came back | The reads of what they published with `cameBack: "shown"`, which carry `cameBackAt`, and `readCameBack` on their page. In a conversation `accountStandings` fails with `root_key_recovered`: a question with what `wayBackOf` says, and without a yes the new device reads nothing |
 

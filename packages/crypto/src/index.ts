@@ -353,3 +353,13 @@ export {
   type TermsSignatureState,
   type TermsVersion,
 } from "./terms.ts";
+export {
+  type BeginWayBackOptions,
+  beginWayBack,
+  forgetWayBack,
+  type OwnWayBack,
+  readWayBack,
+  type WayBackOptions,
+  type WayBackTimes,
+  waysBack,
+} from "./wayBack.ts";

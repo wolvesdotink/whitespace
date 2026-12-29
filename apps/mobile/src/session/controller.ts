@@ -142,6 +142,7 @@ import { eraseStoryArchive } from "../state/storyArchive";
 import type { OpenedStorage } from "../stories/opened";
 import { isTopic, type Topic } from "../topics/topics";
 import { type VoiceApi, voiceApi } from "../voice/api";
+import { type WayBackApi, wayBackOf } from "../wayBack/api";
 import {
   checkBundle,
   EXPORT_MEDIA_TYPE,
@@ -1634,6 +1635,7 @@ export class SessionController {
   #running = false;
   /** The approval that began last. */
   #approval: Promise<void> | undefined;
+  #wayBack: WayBackApi | null = null;
   /** Another tab wrote the record while an action ran here. */
   #stale = false;
   /** How the account left, as another tab said, until this tab acts, reads a record or shows it. */
@@ -1994,6 +1996,15 @@ export class SessionController {
   keyFile(): KeyFileApi | undefined {
     const [env, crypto] = [this.#ready, this.#crypto];
     return env && crypto && keyFileOf(env, crypto);
+  }
+
+  /** The way back by mail, or `null` while nothing is ready on this device. */
+  wayBack(): WayBackApi | null {
+    const [env, crypto] = [this.#ready, this.#crypto];
+    if (this.#wayBack === null && env && crypto) {
+      this.#wayBack = wayBackOf(env, crypto, this.#options(env));
+    }
+    return this.#wayBack;
   }
 
   /**

@@ -96,6 +96,7 @@ import SupportersScreen from "../app/supporters/[account]";
 import TopicRoute from "../app/topic/[topic]";
 import TransparencyScreen from "../app/transparency-report";
 import AccountPageScreen from "../app/u/[handle]";
+import WayBackRoute from "../app/way-back";
 import WelcomeScreen from "../app/welcome";
 import WhoCanSeeScreen from "../app/who-can-see";
 import RequestsScreen from "../app/working-together";
@@ -143,6 +144,7 @@ export const ROUTES = {
   "report/story/[story]": ReportStoryScreen,
   "report-content": OpenReportScreen,
   "stop/index": StopScreen,
+  "way-back": WayBackRoute,
   "account-stories/[account]": StoriesScreen,
   "your-organisations": OrganisationsScreen,
   "new-organisation": NewOrganisationScreen,

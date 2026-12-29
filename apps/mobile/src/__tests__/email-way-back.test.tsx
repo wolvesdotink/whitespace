@@ -1,5 +1,5 @@
 // What the app says and signs once an email address opens a way back into the
-// account. No build does that yet (`email/offered.ts`).
+// account. Only the build of the browser suite does (`email/offered.ts`).
 
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen } from "expo-router/testing-library";

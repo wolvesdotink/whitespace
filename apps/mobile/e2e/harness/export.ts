@@ -44,6 +44,8 @@ export interface BuildOptions {
   readonly pages?: boolean;
   /** Whether the app offers requests to work together (`EXPO_PUBLIC_COLLABORATIONS`). */
   readonly collaborations?: boolean;
+  /** Whether the app offers the way back by mail (`EXPO_PUBLIC_WAY_BACK`). */
+  readonly wayBack?: boolean;
 }
 
 /**
@@ -59,6 +61,7 @@ export async function buildExport({
   messages = false,
   pages = false,
   collaborations = false,
+  wayBack = false,
   dir: chosen,
 }: BuildOptions): Promise<WebBuild> {
   const offers = {
@@ -69,6 +72,7 @@ export async function buildExport({
     EXPO_PUBLIC_PROJECTS: pages ? "on" : "",
     EXPO_PUBLIC_VOICES: pages ? "on" : "",
     EXPO_PUBLIC_COLLABORATIONS: collaborations ? "on" : "",
+    EXPO_PUBLIC_WAY_BACK: wayBack ? "on" : "",
   };
   const id = createHash("sha256")
     .update(`${rootKey} ${hubUrl} ${Object.values(offers)}`)

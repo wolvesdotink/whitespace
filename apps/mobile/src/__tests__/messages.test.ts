@@ -106,6 +106,7 @@ describe("message files", () => {
       "camera.refusedBrowser",
       "scan.whyBrowser",
       "scan.refusedBrowser",
+      "wayBack.browser",
     );
     const allowed = [...web, "recovery.notKept", "timeline.unsupported"];
     allowed.push("stories.unsupported", "organisationPage.open", "openReport.addressIntro");

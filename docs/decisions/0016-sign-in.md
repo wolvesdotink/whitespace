@@ -230,6 +230,8 @@ For somebody who lost every passkey and every device.
 
 The hub takes the last step only with both: the code, and a request signed with the device key from the start. So whoever had the mailbox for one day has nothing on day 14. Whoever loses the device in between starts again. No secret of the account exists before day 14.
 
+**A browser can lose the device key in these 14 days.** Safari deletes what a site stored if nobody opens the site for 7 days, and a private window keeps nothing. The app says so before the start and during the wait: open Whitespace once a week, in the same browser. Whoever does not has to start again. The next step would be a passkey made at the start, whose secret seals the device key, with the sealed key beside the attempt at the hub. Then the attempt hangs on something that survives the browser. It is not built: it needs a column, a route and a screen of its own, and it does not help whoever can make no passkey.
+
 **One attempt at a time.** While one runs, a second start gets a mail that says so and links the page that stops it. A thief and an owner who both have the mailbox can stop each other for ever, and this record has no answer to that.
 
 **The page behind the link comes before the first address.** It works signed out and in any browser. On a phone the link opens the browser too, so neither Apple's file nor Android's filters name `/stop`. Rejected: opening it in the app, where the part behind the `#` passes through the system and the router, and where an app from before this page would show nothing. No hub may take addresses before its web app has this page.

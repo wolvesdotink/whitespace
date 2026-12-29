@@ -6,8 +6,10 @@ import { Platform } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { WAY_BACK_OFFERED } from "../email/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
 import type { Problem } from "../session/problems";
+import { WAY_BACK_PATH } from "../wayBack/api";
 
 /**
  * The ways into an account: a passkey, another device, the 24 words or a key file. Where
@@ -21,6 +23,7 @@ export function SignInPasskey({
   busy,
   isAsked,
   problem,
+  asked,
   onUse,
   onKeyFile,
   onBack,
@@ -29,6 +32,8 @@ export function SignInPasskey({
   /** Whether the system's sheet is open. Leaving the page closes it. */
   isAsked: boolean;
   problem: Problem | null;
+  /** Whether this device asked for an account by mail and waits. */
+  asked: boolean;
   /** Left out where this device cannot use a passkey. */
   onUse?: () => void;
   /** Lets the person choose a key file. Left out where this device can choose none. */
@@ -87,6 +92,13 @@ export function SignInPasskey({
           />
         )}
         {onUse && Platform.OS === "web" && <Text>{say("passkey.signIn.phone")}</Text>}
+        {WAY_BACK_OFFERED && (
+          <PillButton
+            label={say(asked ? "wayBack.show" : "wayBack.cannot")}
+            {...linkTo(WAY_BACK_PATH)}
+            disabled={isOff}
+          />
+        )}
       </Panel>
     </ActionScreen>
   );

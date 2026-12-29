@@ -43,6 +43,10 @@ pub struct EmailProof {
     pub address: String,
     /// 8 digits.
     pub code: String,
+    /// Whether the address gets the link once more that stops each way back
+    /// into one of its accounts. It begins none, and uses the code if one runs.
+    #[serde(default)]
+    pub send_links: bool,
 }
 
 /// An account that has the address.
@@ -157,7 +161,8 @@ pub struct RecoveryLinkView {
 /// Find the accounts of an address, for the code that went there.
 ///
 /// The code goes on to hold, because the person chooses one of them with it. A
-/// wrong one counts as everywhere else.
+/// wrong one counts as everywhere else. `send_links` sends the link once more
+/// that stops each way back that runs, and then the code is used.
 #[utoipa::path(
     post, path = "/recovery-accounts", tag = "identity",
     request_body = EmailProof,
@@ -177,8 +182,9 @@ pub(crate) async fn recovery_accounts(
     let key = key(&shared.env)?;
     let proof: EmailProof = json(&body)?;
     let address = address_of(&proof.address)?;
+    let (pool, sends) = (state.pool(), proof.send_links);
     let proof = (&address, &*proof.code);
-    let found = recoveries::accounts_of(state.pool(), proof, key, &shared.env).await?;
+    let found = recoveries::accounts_of(pool, proof, sends, key, &shared.env).await?;
     let ids: Vec<AccountId> = found.iter().map(|found| found.account).collect();
     let mut handles = handles_of(&state, &ids).await?;
     let accounts = found.into_iter().map(|found| RecoveryAccount {
