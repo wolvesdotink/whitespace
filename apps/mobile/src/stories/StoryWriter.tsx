@@ -424,7 +424,7 @@ export function StoryWriter({
             <Text nativeID={BLOCKED} testID={BLOCKED} variant="caption" tone="muted">
               {intl.formatMessage(
                 { id: blocked },
-                { adds: api.photos === undefined ? "no" : "yes" },
+                { adds: kit === undefined ? "none" : videos === undefined ? "photo" : "any" },
               )}
             </Text>
           )}

@@ -19,6 +19,7 @@ import { through } from "../theme/through";
 import { webElement } from "../web";
 import { PillButton } from "./PillButton";
 import {
+  holdsControls,
   PictureControls,
   PlayerControls,
   type PlayerControlsProps,
@@ -320,11 +321,15 @@ export function Player({
       },
     }),
   };
-  const onPicture = video && !full;
-  const { quiet, wake } = useQuiet(onPicture && !driven && now?.paused === false, () => {
-    const active = document.activeElement;
-    return active?.matches(":focus-visible") === true && box.current?.contains(active) === true;
-  });
+  const [width, setWidth] = useState(0);
+  const onPicture = video && !full && (driven || holdsControls(width, ratio, maxHeight));
+  const { quiet, wake } = useQuiet(
+    onPicture && !driven && now?.paused === false && !now.waiting,
+    () => {
+      const active = document.activeElement;
+      return active?.matches(":focus-visible") === true && box.current?.contains(active) === true;
+    },
+  );
   const tapped = ({ clientX }: { clientX: number }) => {
     const area = box.current?.getBoundingClientRect();
     if (area !== undefined) drive?.onTap((clientX - area.left) / area.width);
@@ -355,6 +360,9 @@ export function Player({
     >
       <SurfaceProvider surface={full || !video ? "ink" : "panel"}>
         <View
+          onLayout={({ nativeEvent }) => {
+            if (!full) setWidth(nativeEvent.layout.width);
+          }}
           style={{
             // Without a picture, sound shows its title and no empty box.
             ...((failure === "removed" || (!video && picture === null)) && { display: "none" }),
@@ -419,7 +427,8 @@ export function Player({
               style={[
                 {
                   ...lies,
-                  ...(!full && { maxWidth: maxHeight * ratio, bottom: pictureRoom(theme) }),
+                  ...(!full && { maxWidth: maxHeight * ratio }),
+                  ...(onPicture && { bottom: pictureRoom(theme) }),
                 },
                 through,
               ]}

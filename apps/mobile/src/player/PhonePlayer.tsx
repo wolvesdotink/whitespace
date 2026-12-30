@@ -6,6 +6,7 @@ import type { Size } from "@whitespace/crypto/phone-feed";
 import { SurfaceProvider, through, useAccessibilitySetting, useTheme } from "@whitespace/ui";
 import type { PlayerProps } from "@whitespace/ui/player";
 import {
+  holdsControls,
   PictureControls,
   PlayerControls,
   type PlayerControlsProps,
@@ -116,6 +117,8 @@ export function PhonePlayer({
   /** Runs out once it stood still for `STILL_MS`. What it does next, or is told, ends the wait. */
   const still = useRef<ReturnType<typeof setTimeout>>(undefined);
   const width = useRef(0);
+  /** The same, for where the controls stand. */
+  const [wide, setWide] = useState(0);
   const [now, setNow] = useState<PlayerNow | null>(null);
   /** Whether the video has a picture to show, in place of the poster. */
   const [drawn, setDrawn] = useState(false);
@@ -312,10 +315,18 @@ export function PhonePlayer({
   // After the view that showed it is gone.
   useEffect(() => () => player?.release(), [player]);
 
-  const onPicture = video && !full;
+  const onPicture = video && !full && (driven || holdsControls(wide, ratio, maxHeight));
   const speaks = useAccessibilitySetting("screenReader");
   // Until the system says, somebody may listen.
-  const { quiet } = useQuiet(onPicture && !driven && now?.paused === false, () => speaks !== false);
+  const touched = useRef(false);
+  const { quiet, wake } = useQuiet(
+    onPicture && !driven && drawn && now?.paused === false && !now.waiting,
+    () => speaks !== false || touched.current,
+  );
+  const touch = (on: boolean) => () => {
+    touched.current = on;
+    wake();
+  };
   const controls: PlayerControlsProps = {
     words,
     video,
@@ -361,7 +372,9 @@ export function PhonePlayer({
     <SurfaceProvider surface={full || !video ? "ink" : "panel"}>
       <View
         onLayout={({ nativeEvent }) => {
-          if (!full) width.current = nativeEvent.layout.width;
+          if (full) return;
+          width.current = nativeEvent.layout.width;
+          setWide(nativeEvent.layout.width);
         }}
         style={[
           // Without a picture, sound shows its title and no empty box.
@@ -376,7 +389,8 @@ export function PhonePlayer({
           focusable={false}
           disabled={!driven && !drawn}
           onPress={({ nativeEvent }) => {
-            if (drive === undefined) toggle();
+            if (quiet) wake();
+            else if (drive === undefined) toggle();
             else drive.onTap(nativeEvent.locationX / width.current);
           }}
           style={full && { flex: 1, justifyContent: "center" }}
@@ -429,7 +443,12 @@ export function PhonePlayer({
           </View>
         </Pressable>
         {onPicture && (
-          <View style={[{ ...lies, maxWidth: maxHeight * ratio }, through]}>
+          <View
+            onTouchStart={touch(true)}
+            onTouchEnd={touch(false)}
+            onTouchCancel={touch(false)}
+            style={[{ ...lies, maxWidth: maxHeight * ratio }, through]}
+          >
             <PictureControls {...controls} quiet={quiet} />
           </View>
         )}
@@ -438,7 +457,8 @@ export function PhonePlayer({
             style={[
               {
                 ...lies,
-                ...(!full && { maxWidth: maxHeight * ratio, bottom: pictureRoom(theme) }),
+                ...(!full && { maxWidth: maxHeight * ratio }),
+                ...(onPicture && { bottom: pictureRoom(theme) }),
               },
               through,
             ]}

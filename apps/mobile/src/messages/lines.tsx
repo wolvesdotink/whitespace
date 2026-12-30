@@ -212,6 +212,8 @@ export function placesOf(lines: readonly ThreadLine[], intl: IntlShape): LinePla
       one.account === next.account &&
       next.at - one.at < RUN &&
       days[index] === days[index + 1] &&
+      // A phone's screen reader finds the time of a photo only under it.
+      one.photo === undefined &&
       // What went wrong with a message stands under it.
       (one.state === "received" || one.state === "sent")
     );

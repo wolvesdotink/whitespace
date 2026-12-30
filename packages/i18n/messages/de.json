@@ -1902,7 +1902,7 @@
   "storyWriter.mention.hint": "Der Handle einer Person. Er steht auf ihrer Seite nach dem @. Freiwillig.",
   "storyWriter.mention.add": "Erwähnen",
   "storyWriter.mention.choose": "Jemanden zum Erwähnen wählen",
-  "storyWriter.empty": "Schreib etwas{adds, select, yes { oder füge ein Foto hinzu} other {}}, um zu veröffentlichen.",
+  "storyWriter.empty": "Schreib etwas{adds, select, photo { oder füge ein Foto hinzu} any { oder füge ein Foto oder ein Video hinzu} other {}}, um zu veröffentlichen.",
   "storyWriter.mention.own": "Eine Story kann nicht das Konto erwähnen, von dem sie ist.",
   "storyWriter.mention.chosen": "Erwähnt {name} ({handle})",
   "storyWriter.mention.means": "Alle, die die Story sehen, sehen den Namen. Die Person erfährt davon und kann ihren Namen entfernen.",

@@ -94,7 +94,7 @@ export function PostRecording({
         maxHeight={PHOTO_MAX_HEIGHT}
         label={t(shown ? "case.recording_picture" : "case.recording_picture_covered", at)}
         {...(frame?.kind === "shown" && { uri: frame.image.uri })}
-        {...(start !== undefined && { press: { label: "", icon: "play", onPress: start } })}
+        {...(start !== undefined && { press: { label: "", icon: null, onPress: start } })}
       />
     </Blurred>
   );

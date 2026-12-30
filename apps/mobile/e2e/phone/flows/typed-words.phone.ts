@@ -10,12 +10,12 @@ const WORDS = "What I wrote so far";
 test("a post begun stands after larger text and after Android ended the app", async ({ phone }) => {
   await signUp(phone);
   await phone.run("write-post", { WORDS });
-  const label = text("compose.label");
-  const small = await phone.heightOf(label);
+  const title = text("compose.title");
+  const small = await phone.heightOf(title);
 
   await phone.textSize(1.3);
   await phone.run("keyboard-again");
-  expect(await phone.heightOf(label), "the page has the larger text").toBeGreaterThan(small);
+  expect(await phone.heightOf(title), "the page has the larger text").toBeGreaterThan(small);
   await phone.run("post-stands", { WORDS });
 
   const before = await phone.process();

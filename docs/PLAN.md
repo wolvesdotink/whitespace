@@ -415,7 +415,7 @@ Rules that make it work with real uploads:
 - Light and dark themes from the same tokens.
 - Phone first. Layouts start at a 360 pt wide screen. Primary actions sit within thumb reach at the bottom. Gestures have a visible alternative, and touch targets are at least 44 pt.
 - Content first. In a post the photo or the words come first, and the date and the controls stand under them. The author stands on the photo when it is large enough and nothing has to be said about the post. A post with a mark, such as a paid partnership or a new key by email, keeps its author and the marks above the photo: a mark never lies over a picture, where it could be missed.
-- Controls over a picture stand in one dark capsule at its edge: the place of an image in its set with the way to the next, or the button, the slider and the length of a video. The rest of the picture stays free.
+- Controls over a picture stand in one dark capsule at its edge: the place of an image in its set with the way to the next, or the button, the slider and the length of a video. The rest of the picture stays free. A picture too low for them has them below it.
 - What a text says is short in sight and whole in speech. A post says "3 h" and a screen reader hears the date and the time.
 - One panel for things that belong together, such as the comments of a post or the notifications of a day, with room between them. Rejected: a panel for each, which gave every line the weight of a post.
 - A page to write on is the page: the words stand in the type that others will read, with no box round them. The settings are rows below.

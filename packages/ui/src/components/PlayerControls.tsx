@@ -173,6 +173,13 @@ function toldOf({ words, failure, instead, button, onRetry }: PlayerControlsProp
 const tellsOnPicture = ({ driven = false, failure }: PlayerControlsProps) =>
   driven && failure !== "removed";
 
+/** The lowest picture that holds its controls, in points: on a narrow page they take three lines. */
+const LEAST_PICTURE = 160;
+
+/** Whether a video of `width` holds its controls. Under a lower one they stand below. Until it is measured, it does. */
+export const holdsControls = (width: number, ratio: number, maxHeight: number) =>
+  width === 0 || Math.min(width / ratio, maxHeight) >= LEAST_PICTURE;
+
 /** How much of the foot of a picture its controls take, in points. */
 export const pictureRoom = ({ space, touch }: Theme) => touch.min + 2 * space.xs + space.sm;
 

@@ -120,6 +120,8 @@ it("loads a photo of somebody it never answered on a press only, and all once it
   const [asked] = await screen.findAllByRole("button", { name: en["node.show"] });
   if (asked === undefined) throw new Error("no question");
   expect(screen.getAllByText(en["messages.photo.asks"])).toHaveLength(2);
+  // Also of the first in a row, which has no words to say it.
+  expect(screen.getAllByLabelText(/^From .?Ada/)).toHaveLength(2);
   expect(screen.getByRole("img", { name: "A bridge." })).toBeOnTheScreen();
   expect(loads()).toEqual([]);
 

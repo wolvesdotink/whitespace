@@ -8,7 +8,7 @@ import { MESSAGES } from "@whitespace/i18n";
 import { File } from "expo-file-system";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { useState } from "react";
-import { View } from "react-native";
+import { AccessibilityInfo, View } from "react-native";
 import { attachKept } from "../player/kept";
 import { RecordingPlayer } from "../player/RecordingPlayer";
 import type { PostRecording } from "../player/read";
@@ -228,6 +228,47 @@ it("begins from the start after the end", async () => {
   await player.tells("playToEnd", { playing: false, currentTime: 100.5 });
   await press("recording.play");
   expect(player).toMatchObject({ playing: true, currentTime: 0.5 });
+});
+
+it("keeps the controls while it waits for bytes or a finger holds them, and brings them back at a tap", async () => {
+  jest.useFakeTimers();
+  try {
+    jest.spyOn(AccessibilityInfo, "isScreenReaderEnabled").mockResolvedValue(false);
+    await show(recording("video"));
+    await press("recording.play");
+    await act(() => jest.advanceTimersByTimeAsync(9000));
+    expect(button("recording.pause")).toBeVisible();
+    await act(async () => feeds[0]?.play("http://127.0.0.1:1/s/list", 0.5));
+    const [player] = mockPlayers;
+    await player?.tells("sourceLoad", { duration: 100.5 });
+    await player?.tells("playingChange", { status: "readyToPlay" });
+    for (const one of screen.getAllByLabelText(en["recording.videoWithoutAlt"])) {
+      await fireEvent(one, "firstFrameRender");
+    }
+    await fireEvent(slider(), "touchStart");
+    await act(() => jest.advanceTimersByTimeAsync(9000));
+    expect(button("recording.pause")).toBeVisible();
+    await fireEvent(slider(), "touchEnd");
+    await act(() => jest.advanceTimersByTimeAsync(9000));
+    expect(button("recording.pause")).not.toBeVisible();
+    await fireEvent.press(screen.getByTestId("r0-tap"));
+    expect(button("recording.pause")).toBeVisible();
+    expect(player?.playing).toBe(true);
+    await fireEvent.press(screen.getByTestId("r0-tap"));
+    expect(player?.playing).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("has its controls under a picture too low for them", async () => {
+  await show({ ...recording("video"), ratio: 1.8 });
+  const under = en["recording.video"].replace("{length}", "1:40");
+  expect(screen.queryByText(under)).toBeNull();
+  const frame = screen.getByTestId("r0-tap").parent;
+  if (frame === null) throw new Error("no frame");
+  await fireEvent(frame, "layout", { nativeEvent: { layout: { width: 180 } } });
+  expect(screen.getByText(under)).toBeOnTheScreen();
 });
 
 it("fills the screen with the same controls, and plays on", async () => {

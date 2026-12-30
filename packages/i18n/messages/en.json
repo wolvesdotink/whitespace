@@ -1902,7 +1902,7 @@
   "storyWriter.mention.hint": "The handle of one person. It stands on their page after the @. Optional.",
   "storyWriter.mention.add": "Mention",
   "storyWriter.mention.choose": "Choose somebody to mention",
-  "storyWriter.empty": "Write something{adds, select, yes { or add a photo} other {}} to publish.",
+  "storyWriter.empty": "Write something{adds, select, photo { or add a photo} any { or add a photo or a video} other {}} to publish.",
   "storyWriter.mention.own": "A story cannot mention the account it is by.",
   "storyWriter.mention.chosen": "Mentions {name} ({handle})",
   "storyWriter.mention.means": "Everyone who sees the story sees the name. The person is told and can take their name out.",

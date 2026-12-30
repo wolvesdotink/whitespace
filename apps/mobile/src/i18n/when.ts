@@ -27,7 +27,8 @@ export const fullDate = (seconds: number, intl: IntlShape): string =>
 export function dayOf(seconds: number, intl: IntlShape, now = Date.now()): string {
   const [date, today] = [new Date(seconds * 1000), new Date(now)];
   const days = daysBetween(date, today);
-  if (days === 0) return intl.formatMessage({ id: "when.today" });
+  // The hub's clock may be a little ahead, also over midnight.
+  if (days <= 0) return intl.formatMessage({ id: "when.today" });
   if (days === 1) return intl.formatMessage({ id: "when.yesterday" });
   if (days > 1 && days < 7) return intl.formatDate(date, { weekday: "long" });
   const year = date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" as const };
