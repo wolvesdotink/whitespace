@@ -70,7 +70,7 @@ export function SignInPasskey({
     >
       <Panel gap="lg">
         <Icon name="key" decorative />
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {say("signIn.title")}
         </Text>
         {/* First, since the rest can be longer than the screen. */}

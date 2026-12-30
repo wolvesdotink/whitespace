@@ -85,31 +85,33 @@ export async function expectDrawn(page: Page, scope: string, name: string): Prom
 
 /**
  * Fails if the page or any vertical scroller on it is wider than its box,
- * which would cut text off or scroll sideways on a phone.
+ * which would cut text off or scroll sideways on a phone. It asks again for a
+ * while: after a change of the window the app draws the new width one frame late.
  */
 export async function expectNoHorizontalOverflow(page: Page, screen: string): Promise<void> {
-  const overflowing = await page.evaluate(() => {
-    const found: string[] = [];
-    const candidates = [
-      document.documentElement,
-      document.body,
-      ...Array.from(document.querySelectorAll<HTMLElement>("#root *")).filter((element) => {
-        const style = getComputedStyle(element);
-        return ["auto", "scroll"].includes(style.overflowY) && style.display !== "none";
-      }),
-    ];
-    for (const element of candidates) {
-      if (element.clientWidth === 0) continue;
-      if (element.scrollWidth > element.clientWidth + 1) {
-        const id = element.getAttribute("data-testid") ?? element.tagName.toLowerCase();
-        found.push(
-          `${id}: scrollWidth ${element.scrollWidth} > clientWidth ${element.clientWidth}`,
-        );
+  const overflowing = () =>
+    page.evaluate(() => {
+      const found: string[] = [];
+      const candidates = [
+        document.documentElement,
+        document.body,
+        ...Array.from(document.querySelectorAll<HTMLElement>("#root *")).filter((element) => {
+          const style = getComputedStyle(element);
+          return ["auto", "scroll"].includes(style.overflowY) && style.display !== "none";
+        }),
+      ];
+      for (const element of candidates) {
+        if (element.clientWidth === 0) continue;
+        if (element.scrollWidth > element.clientWidth + 1) {
+          const id = element.getAttribute("data-testid") ?? element.tagName.toLowerCase();
+          found.push(
+            `${id}: scrollWidth ${element.scrollWidth} > clientWidth ${element.clientWidth}`,
+          );
+        }
       }
-    }
-    return found;
-  });
-  expect(overflowing, `horizontal overflow on ${screen}`).toEqual([]);
+      return found;
+    });
+  await expect.poll(overflowing, { message: `horizontal overflow on ${screen}` }).toEqual([]);
 }
 
 /** The attributes a browser takes an element's accessible name or description from. */

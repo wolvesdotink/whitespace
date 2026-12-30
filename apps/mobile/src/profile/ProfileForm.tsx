@@ -165,7 +165,7 @@ export function ProfileForm({
       }
     >
       <Panel gap="lg">
-        <Text variant="title" role="heading">
+        <Text variant="headline" role="heading">
           {title}
         </Text>
         {intro !== undefined && <Text tone="muted">{intro}</Text>}

@@ -1,4 +1,3 @@
-import { Text } from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import { Choice } from "../components/Choice";
 import type { FocusTarget } from "../components/focus";
@@ -33,6 +32,7 @@ export function LanguageChoice({
       : languageName(choice, intl.locale);
   return (
     <Choice
+      icon="globe"
       chosen={intl.formatMessage({ id: "compose.language" }, { language: nameOf(language) })}
       change={intl.formatMessage({ id: "compose.changeLanguage" })}
       choices={[...offered, null].map((key) => ({ key, label: nameOf(key) }))}
@@ -41,10 +41,7 @@ export function LanguageChoice({
       testID="compose-languages"
       {...(buttonRef !== undefined && { buttonRef })}
       {...(blockRef !== undefined && { blockRef })}
-    >
-      <Text variant="caption" tone="muted">
-        {why}
-      </Text>
-    </Choice>
+      why={why}
+    />
   );
 }

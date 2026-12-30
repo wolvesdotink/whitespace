@@ -1,5 +1,6 @@
 import {
   IconButton,
+  Panel,
   PillButton,
   StoryRow,
   type StoryRowItem,
@@ -15,6 +16,7 @@ import { isolate } from "../i18n/isolate";
 import { useLatest } from "../page/LikeControl";
 import { listMore, listStatus } from "../page/lists";
 import { usePictures } from "../page/PageAvatar";
+import { RuleLine } from "../page/RuleLine";
 import { Timeline } from "../page/Timeline";
 import { personName, pictureOfPerson } from "../people/PeopleList";
 import { projectStoriesHref, storiesHref } from "../people/routes";
@@ -124,12 +126,13 @@ export function FeedScreen({ api }: { api: AccountApi }) {
         <View style={{ gap: theme.space.md }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text variant="title" role="heading">
+              <Text variant="headline" role="heading">
                 {intl.formatMessage({ id: "feed.title" })}
               </Text>
             </View>
             <IconButton
               icon="refresh"
+              variant="soft"
               label={intl.formatMessage({ id: "feed.refresh" })}
               onPress={() => void feed.refresh()}
             />
@@ -175,15 +178,20 @@ export function FeedScreen({ api }: { api: AccountApi }) {
             })}
           />
           <OpenMainKeys api={api} after={focused ? snapshot.items : null} />
-          {row.shown.length > 0 && (
-            <Text variant="caption" tone="muted">
-              {intl.formatMessage({ id: "storyRow.rule" })}
-            </Text>
-          )}
+          {/* The line has the height of a target around its small print. */}
+          <View style={{ marginVertical: -theme.space.sm }}>
+            <RuleLine label={intl.formatMessage({ id: "feed.ruleOpen" })}>
+              <Panel gap="sm">
+                <Text>{intl.formatMessage({ id: "feed.rule" })}</Text>
+                {row.shown.length > 0 && <Text>{intl.formatMessage({ id: "storyRow.rule" })}</Text>}
+              </Panel>
+            </RuleLine>
+          </View>
         </View>
       }
       items={items}
-      rule={intl.formatMessage({ id: "feed.rule" })}
+      // The header states it, a press away.
+      rule=""
       label={intl.formatMessage({ id: "feed.label" })}
       readMore={intl.formatMessage({ id: "feed.readMore" })}
       showLess={intl.formatMessage({ id: "feed.showLess" })}

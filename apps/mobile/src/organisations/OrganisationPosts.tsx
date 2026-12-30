@@ -1,9 +1,10 @@
-import { IconButton, useTheme } from "@whitespace/ui";
+import { useTheme } from "@whitespace/ui";
 import { useFocusEffect, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { CommentsLink } from "../comments/CommentsLink";
+import { BackButton } from "../components/BackButton";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
 import { isolate } from "../i18n/isolate";
@@ -140,7 +141,7 @@ function Posts({ api, page, leave }: { api: AccountApi; page: Organisation; leav
         refresh={{ refreshing: snapshot.refreshing, onRefresh: () => void list.refresh() }}
       />
       <BottomBar testID="organisation-posts-actions">
-        <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+        <BackButton onPress={leave} />
       </BottomBar>
     </View>
   );

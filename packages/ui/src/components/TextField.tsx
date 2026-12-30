@@ -1,9 +1,10 @@
-import { type ComponentRef, type Ref, useId, useState } from "react";
-import { Platform, TextInput, type TextInputProps, View } from "react-native";
+import { type ComponentRef, type ReactNode, type Ref, useId, useState } from "react";
+import { Platform, TextInput, type TextInputProps, useWindowDimensions, View } from "react-native";
 import { Icon } from "../icons/Icon";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import { Text } from "./Text";
+import { textPostLayout } from "./TextCard";
 
 export type TextFieldProps = Pick<
   TextInputProps,
@@ -36,6 +37,23 @@ export type TextFieldProps = Pick<
   multiline?: boolean;
   /** Turns the field off while a change is being saved. */
   disabled?: boolean;
+  /** A control beside the end of the field, such as the button that searches. */
+  end?: ReactNode;
+  /**
+   * One filled capsule with `end` inside it, for the one field of a screen
+   * whose button says what it does, such as a message, a comment or a search.
+   * The label stands in the empty field, and is its name for screen readers
+   * throughout. A field of a form keeps its label above it.
+   */
+  capsule?: boolean;
+  /**
+   * The words as they will stand once published: no box, and the type a text
+   * post of this length gets. For the one text a screen is there to write, on
+   * a panel of its own. The label stands in the empty field, as in a capsule.
+   */
+  page?: boolean;
+  /** Hears that the person begins to write, for help that shows only then. */
+  onFocus?: () => void;
   testID?: string;
   /** The input, for a screen that moves focus to it. */
   ref?: Ref<ComponentRef<typeof TextInput>>;
@@ -72,13 +90,23 @@ export function autoCompleteFor(platform: string, hint: AutoComplete): AutoCompl
  */
 const MOST_LINES = 10;
 
+/** The least lines of a page, how much of the window it fills before it scrolls, and how far its line stands from the words. */
+const PAGE = { lines: 3, windowShare: 0.5, gap: 10 } as const;
+
+/** The same of a capsule, which stands over what the person answers. */
+const CAPSULE = { lines: 5, windowShare: 0.3 } as const;
+
 /**
- * A labelled text input. It draws an outline and no fill, so on a panel it
- * stays one surface. The outline uses the surface's muted colour, which
+ * A labelled text input. It draws an outline, and no fill on a panel, so
+ * there it stays one surface. On the frame it takes the fill of a control. The outline uses the surface's muted colour, which
  * meets 3:1 against the surface, and the foreground while the field has
  * focus or an error. The input grows with the system font size and, when
  * `multiline` is set, with its text up to `MOST_LINES`. The native inputs
  * grow by themselves; a browser's does with `field-sizing`.
+ *
+ * A `capsule` begins as one line, has an outline only while it has focus,
+ * and is known by its placeholder and by the button in it. A `page` has
+ * no outline: a line at its start shows the focus, and the warning an error.
  */
 export function TextField({
   label,
@@ -89,13 +117,18 @@ export function TextField({
   errorKey,
   multiline = false,
   disabled = false,
+  end,
+  capsule = false,
+  page = false,
+  onFocus,
   testID,
   autoComplete,
   ref,
-  ...input
+  ...native
 }: TextFieldProps) {
   const theme = useTheme();
   const surface = useSurface();
+  const window = useWindowDimensions();
   const [focused, setFocused] = useState(false);
   const strong = focused || error !== undefined;
   // The border grows by one point on focus and on an error. The margin shrinks
@@ -122,47 +155,130 @@ export function TextField({
       : described === ""
         ? {}
         : { accessibilityHint: described };
+  const grows = multiline && Platform.OS === "web" && { fieldSizing: "content" };
+  // A browser draws its own ring, whatever the width, until the outline has another style.
+  const bare = { outlineStyle: "solid", outlineWidth: 0 } as const;
+  const { lineHeight } = theme.typeScale.body;
+  const inCapsule = {
+    ...grows,
+    minHeight: theme.touch.control,
+    ...(multiline && {
+      maxHeight: Math.max(
+        theme.touch.control,
+        Math.min(
+          lineHeight * window.fontScale * CAPSULE.lines + theme.space.md * 2,
+          window.height * CAPSULE.windowShare,
+        ),
+      ),
+    }),
+    paddingStart: theme.space.lg,
+    paddingEnd: theme.space.sm,
+    paddingVertical: theme.space.md,
+    borderRadius: theme.radius.field,
+    // What is around the input shows the focus.
+    ...bare,
+    textAlignVertical: "center",
+  } as const;
+  const alone = {
+    ...grows,
+    minHeight: (multiline ? theme.touch.min * 2 : theme.touch.control) + grown,
+    ...(multiline && { maxHeight: lineHeight * MOST_LINES + theme.space.md * 2 + grown }),
+    paddingHorizontal: theme.space.lg,
+    paddingVertical: theme.space.md,
+    borderRadius: theme.radius.field,
+    borderWidth: theme.borderWidth.thin + grown / 2,
+    borderColor: strong ? surface.foreground : surface.muted,
+    textAlignVertical: multiline ? "top" : "center",
+    margin: theme.borderWidth.thin - grown / 2,
+    backgroundColor: surface.surface === "frame" ? surface.control : undefined,
+  } as const;
+  const type = theme.typeScale[page && textPostLayout(value) === "display" ? "display" : "body"];
+  const asPage = {
+    ...grows,
+    minHeight: theme.typeScale.display.lineHeight * PAGE.lines,
+    maxHeight: Math.max(theme.touch.control, window.height * PAGE.windowShare),
+    padding: 0,
+    ...bare,
+    textAlignVertical: "top",
+  } as const;
+  const labelled = !capsule && !page;
+  const input = (
+    <TextInput
+      {...native}
+      ref={ref}
+      {...(autoComplete !== undefined && {
+        autoComplete: autoCompleteFor(Platform.OS, autoComplete),
+      })}
+      testID={testID}
+      aria-label={label}
+      {...description}
+      aria-invalid={error !== undefined}
+      aria-disabled={disabled}
+      editable={!disabled}
+      value={value}
+      onChangeText={onChangeText}
+      onFocus={() => {
+        setFocused(true);
+        onFocus?.();
+      }}
+      onBlur={() => setFocused(false)}
+      multiline={multiline}
+      {...(!labelled && { placeholder: label })}
+      placeholderTextColor={surface.muted}
+      cursorColor={surface.foreground}
+      selectionColor={surface.muted}
+      style={{
+        ...type,
+        fontFamily: theme.fontFamily,
+        color: disabled ? surface.muted : surface.foreground,
+        ...(capsule ? inCapsule : page ? asPage : alone),
+      }}
+    />
+  );
   return (
     <View style={{ gap: theme.space.xs }}>
-      <Text variant="label">{label}</Text>
-      <TextInput
-        {...input}
-        ref={ref}
-        {...(autoComplete !== undefined && {
-          autoComplete: autoCompleteFor(Platform.OS, autoComplete),
-        })}
-        testID={testID}
-        aria-label={label}
-        {...description}
-        aria-invalid={error !== undefined}
-        aria-disabled={disabled}
-        editable={!disabled}
-        value={value}
-        onChangeText={onChangeText}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        multiline={multiline}
-        placeholderTextColor={surface.muted}
-        cursorColor={surface.foreground}
-        selectionColor={surface.muted}
-        style={{
-          ...theme.typeScale.body,
-          fontFamily: theme.fontFamily,
-          color: disabled ? surface.muted : surface.foreground,
-          minHeight: (multiline ? theme.touch.min * 2 : theme.touch.min) + grown,
-          ...(multiline && {
-            maxHeight: theme.typeScale.body.lineHeight * MOST_LINES + theme.space.md * 2 + grown,
-          }),
-          ...(multiline && Platform.OS === "web" && { fieldSizing: "content" }),
-          paddingHorizontal: theme.space.lg,
-          paddingVertical: theme.space.md,
-          borderRadius: theme.radius.thumbnail,
-          borderWidth: theme.borderWidth.thin + grown / 2,
-          borderColor: strong ? surface.foreground : surface.muted,
-          textAlignVertical: multiline ? "top" : "center",
-          margin: theme.borderWidth.thin - grown / 2,
-        }}
-      />
+      {labelled && <Text variant="label">{label}</Text>}
+      {capsule ? (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: multiline ? "flex-end" : "center",
+            padding: theme.space.xs - theme.borderWidth.thin,
+            borderRadius: theme.radius.card,
+            borderWidth: theme.borderWidth.thin,
+            borderColor: focused ? surface.foreground : "transparent",
+            backgroundColor: surface.control,
+          }}
+        >
+          <View style={{ flex: 1, minWidth: 0 }}>{input}</View>
+          {end}
+        </View>
+      ) : page ? (
+        <View
+          style={{
+            borderStartWidth: theme.borderWidth.thin * 2,
+            borderColor: focused ? surface.foreground : "transparent",
+            // The words stay in line with what is under them.
+            paddingStart: PAGE.gap,
+            marginStart: -PAGE.gap - theme.borderWidth.thin * 2,
+          }}
+        >
+          {input}
+        </View>
+      ) : end === undefined ? (
+        input
+      ) : (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: multiline ? "flex-end" : "center",
+            gap: theme.space.sm,
+          }}
+        >
+          <View style={{ flex: 1, minWidth: 0 }}>{input}</View>
+          {end}
+        </View>
+      )}
       {error !== undefined && (
         <View style={{ flexDirection: "row", gap: theme.space.xs, alignItems: "flex-start" }}>
           <Icon name="warning" size="small" decorative />

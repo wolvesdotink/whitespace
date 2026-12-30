@@ -195,7 +195,7 @@ On iOS and Android set `EXPO_PUBLIC_HUB_URL=http://localhost:8080` and leave `WS
 
 ## Design system
 
-Screens are built from `packages/ui` (`@whitespace/ui`): colour, spacing, radius and type tokens, light and dark themes, the coolicons icon set and a few primitives. The open ring logo appears only at startup. The home tab is the following feed. The tab bar floats over the content on one capsule, which is Liquid Glass on iOS 26 and later and a solid panel elsewhere. [packages/ui/README.md](packages/ui/README.md) lists its rules and explains how to add an icon or change the typeface.
+Screens are built from `packages/ui` (`@whitespace/ui`): colour, spacing, radius and type tokens, light and dark themes, the coolicons icon set and a few primitives. The open ring logo appears only at startup. The home tab is the following feed. The tab bar floats over the content on a dark capsule, with Create on a disc beside it. It is Liquid Glass on iOS 26 and later and solid elsewhere. [packages/ui/README.md](packages/ui/README.md) lists its rules and explains how to add an icon or change the typeface.
 
 ## Translations
 

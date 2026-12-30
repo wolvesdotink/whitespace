@@ -53,20 +53,32 @@ const labelOf = (content: Content): MessageId =>
  * shared once the button left the screen or stands for another address.
  * `onAsk` hears of each press.
  */
-export function ShareButton({ onAsk, ...content }: Content & { onAsk?: () => void }) {
+export function ShareButton({
+  onAsk,
+  variant = "plain",
+  ...content
+}: Content & { onAsk?: () => void; variant?: "plain" | "soft" }) {
   const address = webAddress(pageOf(content));
   return address === null ? null : (
-    <AddressButton key={address} address={address} content={content} onAsk={onAsk} />
+    <AddressButton
+      key={address}
+      address={address}
+      content={content}
+      variant={variant}
+      onAsk={onAsk}
+    />
   );
 }
 
 function AddressButton({
   address,
   content,
+  variant,
   onAsk,
 }: {
   address: string;
   content: Content;
+  variant: "plain" | "soft";
   onAsk: (() => void) | undefined;
 }) {
   const intl = useIntl();
@@ -102,6 +114,7 @@ function AddressButton({
       <IconButton
         testID="share"
         icon="share"
+        variant={variant}
         label={intl.formatMessage({ id: labelOf(content) })}
         onPress={() => void press()}
       />

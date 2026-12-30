@@ -89,7 +89,7 @@ export function PublishedScreen({ api, device }: { api: AccountApi; device: stri
   const say = (id: MessageId) => intl.formatMessage({ id });
   return (
     <ActionScreen testID="device-content" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {say("devices.published.title")}
       </Text>
       {signedInAt !== undefined && (

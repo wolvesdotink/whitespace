@@ -8,6 +8,7 @@ import {
   newProfile,
   openAccountPage,
   openApp,
+  openMore,
   type Profile,
   secondAccount,
   signedInAccount,
@@ -80,6 +81,14 @@ async function add(page: Page, profile: Profile): Promise<void> {
   await button(page, text("messages.group.addName", { name })).click();
 }
 
+/** Opens who is in the group, which stands behind "More about this conversation". */
+async function openMembers(page: Page): Promise<void> {
+  const manage = page.getByRole("link", { name: text("messages.group.manage"), exact: true });
+  await expect(button(page, text("messages.more"))).toBeVisible();
+  if (!(await manage.isVisible())) await button(page, text("messages.more")).click();
+  await manage.click();
+}
+
 test("three people write in a group, each reads who wrote, and a block hides what one of them writes", async ({
   page,
   newContext,
@@ -110,7 +119,7 @@ test("three people write in a group, each reads who wrote, and a block hides wha
   // The name comes in the group, and not from the hub.
   await ada.page.getByRole("link", { name: new RegExp(name) }).click();
   const by = { name: isolated(vera.name), group: isolated(name) };
-  await expect(ada.page.getByTestId("name")).toHaveText(text("messages.group.named", by));
+  await expect(ada.page.getByTestId("name")).toContainText(text("messages.group.named", by));
   await write(ada.page, "Yes.");
   await expect(message(page, "Yes.")).toContainText(`From ${isolated(ada.profile.name)}`);
   const heard = { name: isolated(ada.profile.name), text: isolated("Yes.") };
@@ -121,6 +130,7 @@ test("three people write in a group, each reads who wrote, and a block hides wha
   await checkScreen(ben.page, "conversations with a group");
   await shoot(ben.page, "conversations with a group");
   await openAccountPage(ben.page, ada.profile.handle);
+  await openMore(ben.page);
   await button(ben.page, text("block.block")).click();
   await ben.page.getByTestId("confirm").getByText(text("block.block"), { exact: true }).click();
   await expect(button(ben.page, text("block.unblock"))).toBeEnabled();
@@ -156,6 +166,7 @@ test("three people write in a group, each reads who wrote, and a block hides wha
 
   // Vera reports what Ada wrote. Ben's message cannot go with it. The form lists what is there as it opens.
   await expect(message(page, "I am late.")).toBeVisible();
+  await button(page, text("messages.more")).click();
   await page.getByRole("link", { name: text("report.messagesTitle"), exact: true }).click();
   const form = page.getByTestId("report");
   await expect(form.getByText(text("report.groupGuess"))).toBeVisible();
@@ -205,7 +216,7 @@ test("whoever started a group takes somebody out and brings them back, and nobod
   await expect(message(ben.page, "Before.")).toBeVisible();
 
   const members = page.getByTestId("member");
-  await page.getByRole("link", { name: text("messages.group.manage"), exact: true }).click();
+  await openMembers(page);
   await expect(members).toHaveCount(2);
   await checkScreen(page, "people in a group");
   await shoot(page, "people in a group");
@@ -227,7 +238,7 @@ test("whoever started a group takes somebody out and brings them back, and nobod
   await write(page, "Meanwhile.");
 
   // Back again, Ben reads from then on, and learns the name.
-  await page.getByRole("link", { name: text("messages.group.manage"), exact: true }).click();
+  await openMembers(page);
   await add(page, ben.profile);
   await expect(members).toHaveCount(2);
   await expect(ben.page.getByRole("heading", { name: "Without Ben" })).toBeVisible();
@@ -237,7 +248,7 @@ test("whoever started a group takes somebody out and brings them back, and nobod
 
   // The hub hands out a person's devices twice a day, and Ben's are used up: Ada leaves.
   await ada.page.getByTestId("chat").getByRole("link").click();
-  await ada.page.getByRole("link", { name: text("messages.group.manage"), exact: true }).click();
+  await openMembers(ada.page);
   await expect(button(ada.page, text("messages.group.leave"))).toBeVisible();
   await expect(ada.page.getByTestId("group-name")).toHaveCount(0);
   await button(ada.page, text("messages.group.leave")).click();

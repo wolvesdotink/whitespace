@@ -1,9 +1,16 @@
-import { PillButton, Text, useTheme } from "@whitespace/ui";
+import { Text, useTheme } from "@whitespace/ui";
 import { useCallback, useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
-import { commentList, followersOnly, LABELS, useCommentRows } from "../comments/CommentsScreen";
+import {
+  CommentsHeading,
+  commentList,
+  followersOnly,
+  LABELS,
+  useCommentRows,
+} from "../comments/CommentsScreen";
 import { PostAbove } from "../comments/PostAbove";
+import { BackButton } from "../components/BackButton";
 import { BottomBar } from "../components/BottomBar";
 import { listMore, listStatus } from "../page/lists";
 import { Timeline } from "../page/Timeline";
@@ -34,9 +41,9 @@ export function VisitorPost({ api, post }: { api: VisitorApi; post: string }) {
   const items = useCommentRows(
     snapshot.items,
     useCallback(
-      (comment: PostComment, writer: string) => (
-        <ReportLink postId={post} commentId={comment.id} author={writer} visitor />
-      ),
+      (comment: PostComment, writer: string) => ({
+        corner: <ReportLink postId={post} commentId={comment.id} author={writer} visitor />,
+      }),
       [post],
     ),
   );
@@ -51,9 +58,7 @@ export function VisitorPost({ api, post }: { api: VisitorApi; post: string }) {
           <View style={{ gap: theme.space.lg }}>
             {meta?.above !== undefined && <PostAbove above={meta.above} images={images} />}
             <VisitorLine {...(!gone && { page: commentsHref(post) })} />
-            <Text variant="title" role="heading">
-              {title}
-            </Text>
+            <CommentsHeading title={title} />
             {meta !== undefined && meta.from !== "everyone" && (
               <Text>
                 {intl.formatMessage({
@@ -64,7 +69,7 @@ export function VisitorPost({ api, post }: { api: VisitorApi; post: string }) {
           </View>
         }
         items={items}
-        rule={intl.formatMessage({ id: "comments.rule" })}
+        rule=""
         label={title}
         readMore={intl.formatMessage({ id: "feed.readMore" })}
         showLess={intl.formatMessage({ id: "feed.showLess" })}
@@ -73,7 +78,7 @@ export function VisitorPost({ api, post }: { api: VisitorApi; post: string }) {
         more={listMore(snapshot, list, intl, LABELS)}
       />
       <BottomBar>
-        <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+        <BackButton onPress={leave} />
       </BottomBar>
     </View>
   );

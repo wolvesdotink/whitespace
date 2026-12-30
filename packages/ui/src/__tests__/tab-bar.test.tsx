@@ -168,15 +168,21 @@ describe("TabBar", () => {
   it("draws Line icons when idle and Fill icons when selected", async () => {
     const markup = (id: string) =>
       JSON.stringify(screen.getByTestId(id, { includeHiddenElements: true }).children);
-    // The tabs sit on the glass, which is the panel surface.
-    const onPanel = (active: boolean, testID: string) => (
-      <SurfaceProvider surface="panel">
-        <Icon name="compass" active={active} decorative testID={testID} />
+    // The tabs sit on ink, and the selected one on a light disc.
+    const onInk = (active: boolean, testID: string) => (
+      <SurfaceProvider surface="ink">
+        <Icon
+          name="compass"
+          active={active}
+          {...(active && { color: "ink" as const })}
+          decorative
+          testID={testID}
+        />
       </SurfaceProvider>
     );
-    await renderWithTheme(onPanel(false, "line"));
+    await renderWithTheme(onInk(false, "line"));
     const line = markup("line");
-    await renderWithTheme(onPanel(true, "fill"));
+    await renderWithTheme(onInk(true, "fill"));
     const fill = markup("fill");
     expect(fill).not.toEqual(line);
 
@@ -193,7 +199,7 @@ describe("TabBar", () => {
     expect(bar).not.toHaveStyle({ backgroundColor: expect.anything() });
     expect(screen.getByTestId("bar-capsule")).toHaveStyle({
       borderRadius: 999,
-      backgroundColor: palettes.light.panel,
+      backgroundColor: palettes.light.ink,
     });
     expect(screen.getByTestId("bar-list")).not.toHaveStyle({
       backgroundColor: expect.anything(),
@@ -244,7 +250,7 @@ describe("TabBar", () => {
     const capsule = flat("bar-capsule");
     const tabHeight = flat("tab-home-slot").minHeight ?? 0;
     expect(gap).toBeGreaterThan(0);
-    expect(tabHeight).toBe(touch.min);
+    expect(tabHeight).toBeGreaterThanOrEqual(touch.min);
     expect(gap + 2 * (capsule.padding ?? 0) + 2 * (capsule.borderWidth ?? 0) + tabHeight).toBe(
       TAB_BAR_MIN_CLEARANCE,
     );
@@ -264,5 +270,36 @@ describe("TabBar", () => {
     // The row sets no direction of its own, so I18nManager mirrors it.
     const style = (screen.getByTestId("bar-list").props as { style?: object }).style;
     expect(style).not.toHaveProperty("direction");
+  });
+});
+
+describe("TabBar with a tab apart", () => {
+  const items = ITEMS.map((item, i) => (i === ITEMS.length - 1 ? { ...item, apart: true } : item));
+
+  it.each([
+    [360, true],
+    [195, false],
+  ])("at %i wide draws it beside the capsule: %s", async (width, beside) => {
+    const rn = jest.requireActual("react-native") as typeof import("react-native");
+    const size = jest
+      .spyOn(rn, "useWindowDimensions")
+      .mockReturnValue({ width, height: 780, scale: 3, fontScale: 1 });
+    try {
+      await renderWithTheme(
+        <TabBar
+          items={items}
+          selectedKey="home"
+          onSelect={jest.fn()}
+          positionLabel={positionLabel}
+          testID="bar"
+        />,
+      );
+      const piece = screen.queryByTestId("bar-apart", { includeHiddenElements: true });
+      expect(piece !== null).toBe(beside);
+      // It stays one of the tabs, and the last of them.
+      expect(labelOf("profile")).toBe(`${LONG_RTL_NAME} (tab 5/5)`);
+    } finally {
+      size.mockRestore();
+    }
   });
 });

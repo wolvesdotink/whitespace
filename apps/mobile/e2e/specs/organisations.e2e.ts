@@ -48,7 +48,7 @@ test("a person creates an organisation, invites another, changes their role, rem
 
   await openProfile(page);
   await openAccount(page);
-  await page.getByRole("link", { name: text("organisations.link"), exact: true }).click();
+  await page.getByRole("link", { name: text("organisations.link") }).click();
   await expect(page.getByTestId("organisations-empty")).toBeVisible();
   await inspect(page, "no organisation");
 

@@ -5,6 +5,7 @@ import {
   Platform,
   Pressable,
   type PressableProps,
+  useWindowDimensions,
   View,
   type ViewStyle,
 } from "react-native";
@@ -14,8 +15,10 @@ import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
+import { through } from "../theme/through";
+import { SURFACES } from "../tokens/colors";
 import { tabBarMotion } from "../tokens/motion";
-import { borderWidth, type SpaceName, space, tabBarCompact, touch } from "../tokens/scale";
+import { borderWidth, type SpaceName, space, tabBar, tabBarCompact } from "../tokens/scale";
 import { webElement } from "../web";
 import { Glass } from "./Glass";
 import { Mark } from "./Mark";
@@ -27,7 +30,7 @@ const GAP_BELOW: SpaceName = "sm";
 
 /**
  * The height the fallback tab bar covers above the bottom safe area: one
- * touch target, the capsule's padding and the fallback's edge above and
+ * tab, the capsule's padding and the fallback's edge above and
  * below, and the gap under it. It comes from the same tokens the bar lays
  * itself out with. Liquid Glass has no edge, so there the bar covers 2 pt
  * less, and the extra space is harmless. Screens reserve this, plus the
@@ -35,28 +38,57 @@ const GAP_BELOW: SpaceName = "sm";
  * over.
  */
 export const TAB_BAR_MIN_CLEARANCE =
-  touch.min + 2 * space[CAPSULE_PADDING] + 2 * borderWidth.thin + space[GAP_BELOW];
+  tabBar.slot + 2 * space[CAPSULE_PADDING] + 2 * borderWidth.thin + space[GAP_BELOW];
+
+/** The width and height of the round tab beside the capsule, its edge included. */
+const DISC = tabBar.slot + 2 * space[CAPSULE_PADDING];
 
 /**
  * How the tabs share the width of the bar, as flex values for each tab's
- * touch target. The targets sit in a layer above the capsule that the
+ * touch target. The targets sit in a layer above the bar that the
  * compact form does not scale, so they keep their size in both forms and
  * all the way between them.
  *
- * The icons do move: they sit in the capsule and scale with it towards its
+ * The icons do move: they sit in the bar and scale with it towards its
  * centre. So the border between two targets is not where the full bar's
  * slots meet, but between that point and where the compact slots meet. Each
  * icon then lies inside its own target in the full form, in the compact form
- * and at every step between. The inner targets are `(1 + scale) / 2` of a
- * slot wide, and the two outer ones take the rest, plus the capsule's
- * padding, so the targets cover the capsule from edge to edge.
+ * and at every step between. The inner targets are `inner`, `(1 + scale) / 2`,
+ * of a slot wide, and the two outer ones take the rest, plus the capsule's
+ * padding, so the targets cover the bar from edge to edge.
+ *
+ * With `apart` the last tab stands in a disc of its own beside the capsule.
+ * `flexGrow` counts slots of the capsule, and `flexBasis` holds what does not
+ * grow with the screen: the padding, the gap and the disc. The target of the
+ * disc and that of the tab before it meet in the middle of the gap.
  */
-export function tabHitFlex(index: number, count: number): { flexGrow: number; flexBasis: number } {
+export function tabHitFlex(
+  index: number,
+  count: number,
+  apart = false,
+): { flexGrow: number; flexBasis: number } {
   if (count <= 1) return { flexGrow: 1, flexBasis: 0 };
   const inner = (1 + tabBarCompact.scale) / 2;
-  const outer = index === 0 || index === count - 1;
-  if (!outer) return { flexGrow: inner, flexBasis: 0 };
-  return { flexGrow: (count / 2) * (1 - inner) + inner, flexBasis: space[CAPSULE_PADDING] };
+  const edge = (1 - inner) / 2;
+  const padding = space[CAPSULE_PADDING];
+  const isLast = index === count - 1;
+  if (!apart) {
+    if (index > 0 && !isLast) return { flexGrow: inner, flexBasis: 0 };
+    return { flexGrow: count * edge + inner, flexBasis: padding };
+  }
+  const slots = count - 1;
+  const fixed = 2 * padding + tabBar.apart + DISC;
+  if (isLast) {
+    return { flexGrow: slots * edge, flexBasis: fixed * edge + inner * (DISC + tabBar.apart / 2) };
+  }
+  const first = index === 0;
+  const beside = index === slots - 1;
+  return {
+    flexGrow: inner + (first ? slots * edge : 0),
+    flexBasis:
+      (first ? fixed * edge + inner * padding : 0) +
+      (beside ? inner * (padding + tabBar.apart / 2) : 0),
+  };
 }
 
 export type TabBarItem = {
@@ -77,6 +109,12 @@ export type TabBarItem = {
    * missing element. Native platforms ignore it.
    */
   panelId?: string;
+  /**
+   * Draws the last tab in a round piece of its own beside the capsule, for
+   * the one destination where a person makes something. On a screen narrower
+   * than `tabBar.narrow` it joins the others.
+   */
+  apart?: boolean;
 };
 
 export type TabBarProps = {
@@ -121,10 +159,11 @@ export type TabBarProps = {
 };
 
 /**
- * The app's tab bar: one row of icon tabs on a single `Glass` capsule that
- * floats over the content, above the home indicator. The selected tab shows
- * its icon filled and the others show the line icon, so selection shows in
- * the shape and not in colour alone. Nothing else marks it.
+ * The app's tab bar: one row of icon tabs on dark `Glass` that floats over the
+ * content, above the home indicator. The selected tab shows its icon filled,
+ * on a light disc, and the others show the line icon, so selection shows in
+ * the shape and not in colour alone. The last tab can stand `apart`, in a disc
+ * beside the capsule, and is a tab like the others in every other way.
  *
  * The bar shows icons only, so up to five destinations fit a 360 pt screen at any
  * text size and in any language. The names are on each tab for screen
@@ -185,6 +224,10 @@ export function TabBar({
   const insets = useSafeAreaInsets();
   const refs = useRef(new Map<string, Focusable>());
   const web = Platform.OS === "web";
+  const { width } = useWindowDimensions();
+  const last = items.at(-1);
+  const alone = last?.apart === true && items.length > 1 && width >= tabBar.narrow ? last : null;
+  const together = alone === null ? items : items.slice(0, -1);
   const inset = bottomInset ?? insets.bottom;
   const status = useCompactStatus(web);
   const stale = useStaleRequest(status, compact, onExpand);
@@ -260,38 +303,43 @@ export function TabBar({
     <View
       testID={testID}
       onLayout={(event) => onHeightChange?.(event.nativeEvent.layout.height)}
-      style={{
-        // Touches outside the tab layer, in the side padding and in the gap
-        // and safe area below, reach the content under the bar. The layer
-        // itself is a rectangle, so it takes touches beside the capsule's
-        // rounded ends and just under it too.
-        pointerEvents: "box-none",
-        position: "absolute",
-        start: 0,
-        end: 0,
-        bottom: 0,
-        // On the web the caller may place the bar before the content in the
-        // document, so the tab list comes first in the focus order. It still
-        // draws above that content.
-        ...(web && { zIndex: 1 }),
-        paddingHorizontal: theme.space.xl,
-        paddingBottom: inset + theme.space[GAP_BELOW],
-      }}
+      style={[
+        {
+          // Touches outside the tab layer, in the side padding and in the gap
+          // and safe area below, reach the content under the bar. The layer
+          // itself is a rectangle, so it takes touches beside the capsule's
+          // rounded ends and just under it too.
+          position: "absolute",
+          start: 0,
+          end: 0,
+          bottom: 0,
+          // On the web the caller may place the bar before the content in the
+          // document, so the tab list comes first in the focus order. It still
+          // draws above that content.
+          ...(web && { zIndex: 1 }),
+          paddingHorizontal: theme.space.xl,
+          paddingBottom: inset + theme.space[GAP_BELOW],
+        },
+        through,
+      ]}
     >
       <View
         {...(testID !== undefined && { testID: `${testID}-frame` })}
-        style={{
-          pointerEvents: "box-none",
-          width: "100%",
-          maxWidth: theme.layout.maxContentWidth,
-          // On a screen too narrow for the side padding, such as a phone
-          // zoomed to 200 percent, the bar grows into it on both sides
-          // rather than push its last tab out of the capsule.
-          minWidth:
-            items.length * theme.touch.min +
-            2 * (theme.space[CAPSULE_PADDING] + theme.borderWidth.thin),
-          alignSelf: "center",
-        }}
+        style={[
+          {
+            width: "100%",
+            maxWidth: theme.layout.maxContentWidth,
+            // On a screen too narrow for the side padding, such as a phone
+            // zoomed to 200 percent, the bar grows into it on both sides
+            // rather than push its last tab out of the capsule.
+            minWidth:
+              together.length * theme.touch.min +
+              2 * (theme.space[CAPSULE_PADDING] + theme.borderWidth.thin) +
+              (alone === null ? 0 : tabBar.apart + DISC),
+            alignSelf: "center",
+          },
+          through,
+        ]}
       >
         <Animated.View
           {...(testID !== undefined && { testID: `${testID}-motion` })}
@@ -307,49 +355,71 @@ export function TabBar({
             motion,
           ]}
         >
-          <Glass
-            padding={CAPSULE_PADDING}
-            {...(testID !== undefined && { testID: `${testID}-capsule` })}
-          >
-            <View
-              {...(testID !== undefined && { testID: `${testID}-icons` })}
-              aria-hidden
-              style={row}
-            >
-              {items.map((item) => (
-                <IconSlot
-                  key={item.key}
-                  item={item}
-                  selected={item.key === selectedKey}
-                  pressed={item.key === pressed}
-                />
-              ))}
+          <View style={{ ...row, gap: tabBar.apart }}>
+            <View style={{ flex: 1 }}>
+              <Glass
+                padding={CAPSULE_PADDING}
+                {...(testID !== undefined && { testID: `${testID}-capsule` })}
+              >
+                <View
+                  {...(testID !== undefined && { testID: `${testID}-icons` })}
+                  aria-hidden
+                  style={row}
+                >
+                  {together.map((item) => (
+                    <IconSlot
+                      key={item.key}
+                      item={item}
+                      selected={item.key === selectedKey}
+                      pressed={item.key === pressed}
+                    />
+                  ))}
+                </View>
+              </Glass>
             </View>
-          </Glass>
+            {alone !== null && (
+              <View style={{ width: DISC + 2 * theme.borderWidth.thin }}>
+                <Glass
+                  padding={CAPSULE_PADDING}
+                  {...(testID !== undefined && { testID: `${testID}-apart` })}
+                >
+                  <View aria-hidden style={row}>
+                    <IconSlot
+                      item={alone}
+                      selected={alone.key === selectedKey}
+                      pressed={alone.key === pressed}
+                    />
+                  </View>
+                </Glass>
+              </View>
+            )}
+          </View>
         </Animated.View>
         <View
           {...(testID !== undefined && { testID: `${testID}-list` })}
           ref={list}
           role="tablist"
           {...(web && { onFocus, onBlur })}
-          style={{
-            ...row,
-            pointerEvents: "box-none",
-            position: "absolute",
-            top: 0,
-            start: 0,
-            end: 0,
-            // The compact capsule lowers by this much, and the tabs still
-            // cover it.
-            bottom: -tabBarCompact.lower,
-          }}
+          style={[
+            {
+              ...row,
+              position: "absolute",
+              top: 0,
+              start: 0,
+              end: 0,
+              // The compact capsule lowers by this much, and the tabs still
+              // cover it.
+              bottom: -tabBarCompact.lower,
+            },
+            through,
+          ]}
         >
           {items.map((item, index) => (
             <Tab
               key={item.key}
               item={item}
               selected={item.key === selectedKey}
-              flex={tabHitFlex(index, items.length)}
+              flex={tabHitFlex(index, items.length, alone !== null)}
               onPress={() => activate(item.key)}
               onPressIn={() => setPressed(item.key)}
               onPressOut={() => setPressed((key) => (key === item.key ? null : key))}
@@ -497,8 +567,8 @@ type KeyEvent = Parameters<NonNullable<PressableProps["onKeyDown"]>>[0];
 type Focusable = { focus: () => void };
 
 /**
- * One icon in the capsule, with the shape a press shows behind it. It sits
- * on the capsule's panel surface, so it takes that surface's pressed colour.
+ * One icon in the bar, with the disc behind it: light while its tab is
+ * selected, and the surface's pressed colour while a finger is on another.
  */
 function IconSlot({
   item,
@@ -511,24 +581,42 @@ function IconSlot({
 }) {
   const theme = useTheme();
   const surface = useSurface();
+  const roles = SURFACES[surface.surface];
   return (
     <View
       testID={`tab-${item.key}-slot`}
       style={{
         flex: 1,
         minWidth: theme.touch.min,
-        minHeight: theme.touch.min,
+        minHeight: tabBar.slot,
         alignItems: "center",
         justifyContent: "center",
-        borderRadius: theme.radius.pill,
-        // Only a press shows a shape behind the icon, while the finger is
-        // down. Selection shows in the icon.
-        backgroundColor: pressed ? surface.pressed : undefined,
       }}
     >
-      <View>
-        <Icon name={item.icon} active={selected} decorative testID={`tab-${item.key}-icon`} />
-        {item.mark === true && <Mark testID={`tab-${item.key}-mark`} />}
+      <View
+        testID={`tab-${item.key}-disc`}
+        style={{
+          width: "100%",
+          maxWidth: tabBar.slot,
+          height: tabBar.slot,
+          alignItems: "center",
+          justifyContent: "center",
+          borderRadius: theme.radius.pill,
+          backgroundColor: selected ? surface.foreground : pressed ? surface.pressed : undefined,
+        }}
+      >
+        <View>
+          <Icon
+            name={item.icon}
+            active={selected}
+            {...(selected && { color: roles.background })}
+            decorative
+            testID={`tab-${item.key}-icon`}
+          />
+          {item.mark === true && (
+            <Mark testID={`tab-${item.key}-mark`} {...(selected && { color: roles.background })} />
+          )}
+        </View>
       </View>
     </View>
   );

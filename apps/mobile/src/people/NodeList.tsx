@@ -35,7 +35,7 @@ export function NodeList({ api }: { api: AccountApi }) {
   return (
     <ActionScreen testID="own-computers" back={leave}>
       <View ref={start} tabIndex={-1}>
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {intl.formatMessage({ id: "node.title" })}
         </Text>
       </View>

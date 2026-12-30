@@ -32,7 +32,7 @@ export function ScannerView(props: ScannerViewProps) {
         maxHeight: 360,
         overflow: "hidden",
         borderRadius: theme.radius.panel,
-        backgroundColor: theme.colors.frame,
+        backgroundColor: theme.colors.launch,
       }}
     />
   );

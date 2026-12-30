@@ -10,10 +10,12 @@ import {
   PHOTO_MAX_SCREEN_SHARE,
   Photo,
   type PhotoProps as PhotoFrameProps,
+  Stage,
   SurfaceProvider,
   Text,
   useTheme,
 } from "@whitespace/ui";
+import { StatusBar } from "expo-status-bar";
 import {
   type ReactNode,
   type RefObject,
@@ -223,7 +225,7 @@ export type PostImagesProps = {
  * the creator framed is cut off and the post does not change height as
  * the person moves through it. The image shown and the one either side are
  * fetched while the post is near; the others wait until the person turns
- * to them. A finger swipes, and the buttons below move back and on for a
+ * to them. A finger swipes, and the buttons on its corner move back and on for a
  * mouse and the keyboard, from the last image to the first and back. A tap
  * opens the image alone, where the same swipe and buttons turn, and the set
  * stays at the one last shown there.
@@ -299,6 +301,9 @@ export function Wanted({
   return children?.(file) ?? null;
 }
 
+/** A set whose frame is lower than this, in points, has its buttons under it. */
+const TURNS_MIN_HEIGHT = 200;
+
 function PhotoSet({
   store,
   images,
@@ -327,10 +332,14 @@ function PhotoSet({
   // The frame of the first image holds every image of the set. Its height
   // is known from its ratio and the window, so the set never jumps.
   const frame = images[0];
+  const [width, setWidth] = useState(0);
+  const most = frame === undefined ? 0 : maxHeight * frame.ratio;
   const shown = images[at] ?? null;
   const { question, ...asking } = useNodeQuestion(store, shown);
   const { panHandlers, swiped } = useSwipe({ onTurn: turn }, I18nManager.isRTL);
   if (frame === undefined || shown === null) return null;
+  // A low frame has no room for them beside its words, as when a photo is away.
+  const inPhoto = width === 0 || width / frame.ratio >= TURNS_MIN_HEIGHT;
   // They stand here and in the viewer, and one of the two says the place.
   const turns = (live: "polite" | "off") => (
     <View
@@ -338,7 +347,7 @@ function PhotoSet({
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "center",
-        gap: theme.space.sm,
+        gap: theme.space.xs,
       }}
     >
       <IconButton
@@ -347,8 +356,12 @@ function PhotoSet({
         onPress={() => turn(-1)}
         {...(testID !== undefined && { testID: `${testID}-previous` })}
       />
-      <Text variant="caption" tone="muted" aria-live={live}>
-        {intl.formatMessage({ id: "image.position" }, { position: at + 1, last: length })}
+      <Text
+        variant="label"
+        aria-live={live}
+        spoken={intl.formatMessage({ id: "image.position" }, { position: at + 1, last: length })}
+      >
+        {intl.formatMessage({ id: "image.positionShort" }, { position: at + 1, last: length })}
       </Text>
       <IconButton
         icon="forward"
@@ -358,8 +371,17 @@ function PhotoSet({
       />
     </View>
   );
+  const buttons = (
+    <View ref={place} tabIndex={-1}>
+      {turns(open ? "off" : "polite")}
+    </View>
+  );
   return (
-    <View style={{ gap: theme.space.xs }} {...(testID !== undefined && { testID })}>
+    <View
+      style={{ gap: theme.space.xs }}
+      onLayout={({ nativeEvent }) => setWidth(Math.min(nativeEvent.layout.width, most))}
+      {...(testID !== undefined && { testID })}
+    >
       {images.map((image, i) => {
         // The image shown and its neighbours, the first and the last next
         // to each other, as the buttons go round.
@@ -401,10 +423,21 @@ function PhotoSet({
           {...asking}
           {...(testID !== undefined && { testID: `${testID}-photo` })}
         />
+        {inPhoto && (
+          <View
+            style={{
+              position: "absolute",
+              bottom: theme.space.sm,
+              end: theme.space.sm,
+              borderRadius: theme.radius.pill,
+              backgroundColor: theme.colors.glassTint,
+            }}
+          >
+            <SurfaceProvider surface="ink">{buttons}</SurfaceProvider>
+          </View>
+        )}
       </View>
-      <View ref={place} tabIndex={-1}>
-        {turns(open ? "off" : "polite")}
-      </View>
+      {!inPhoto && buttons}
       <UnderPhoto>{question}</UnderPhoto>
     </View>
   );
@@ -540,55 +573,58 @@ function PhotoViewer({
   } as const;
   return (
     <Modal aria-label={label} onRequestClose={close} statusBarTranslucent navigationBarTranslucent>
-      <SurfaceProvider surface="frame">
-        <View
-          testID="photo-viewer"
-          style={{
-            flex: 1,
-            backgroundColor: theme.colors.frame,
-            paddingTop: top + theme.layout.gutter,
-          }}
-        >
+      <Stage>
+        <StatusBar style="light" />
+        <SurfaceProvider surface="frame">
           <View
-            {...panHandlers}
-            testID="photo-viewer-swipe"
-            onLayout={({ nativeEvent }) => setHeight(nativeEvent.layout.height)}
-            style={{ flex: 1, justifyContent: "center", marginHorizontal: theme.layout.gutter }}
+            testID="photo-viewer"
+            style={{
+              flex: 1,
+              backgroundColor: theme.colors.launch,
+              paddingTop: top + theme.layout.gutter,
+            }}
           >
-            <PostPhoto
-              store={store}
-              image={image}
-              meanwhile={meanwhile}
-              maxHeight={height}
-              {...asking}
-              testID="photo-viewer-photo"
-            />
-          </View>
-          {question !== null && (
-            <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={below}>
-              {question}
-            </ScrollView>
-          )}
-          {image.altText !== "" && (
-            // A long description scrolls, also by keyboard.
-            <ScrollView
-              tabIndex={0}
-              style={{ flexGrow: 0, maxHeight: "30%" }}
-              contentContainerStyle={below}
+            <View
+              {...panHandlers}
+              testID="photo-viewer-swipe"
+              onLayout={({ nativeEvent }) => setHeight(nativeEvent.layout.height)}
+              style={{ flex: 1, justifyContent: "center", marginHorizontal: theme.layout.gutter }}
             >
-              <Text>{image.altText}</Text>
-            </ScrollView>
-          )}
-          <BottomBar>
-            <IconButton
-              icon="close"
-              label={intl.formatMessage({ id: "image.close" })}
-              onPress={close}
-            />
-            <View style={{ marginStart: "auto" }}>{turns}</View>
-          </BottomBar>
-        </View>
-      </SurfaceProvider>
+              <PostPhoto
+                store={store}
+                image={image}
+                meanwhile={meanwhile}
+                maxHeight={height}
+                {...asking}
+                testID="photo-viewer-photo"
+              />
+            </View>
+            {question !== null && (
+              <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={below}>
+                {question}
+              </ScrollView>
+            )}
+            {image.altText !== "" && (
+              // A long description scrolls, also by keyboard.
+              <ScrollView
+                tabIndex={0}
+                style={{ flexGrow: 0, maxHeight: "30%" }}
+                contentContainerStyle={below}
+              >
+                <Text>{image.altText}</Text>
+              </ScrollView>
+            )}
+            <BottomBar>
+              <IconButton
+                icon="close"
+                label={intl.formatMessage({ id: "image.close" })}
+                onPress={close}
+              />
+              <View style={{ marginStart: "auto" }}>{turns}</View>
+            </BottomBar>
+          </View>
+        </SurfaceProvider>
+      </Stage>
     </Modal>
   );
 }

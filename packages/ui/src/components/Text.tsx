@@ -4,6 +4,7 @@ import { useSpokenAlert } from "../accessibility";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import type { TextVariant } from "../tokens/typography";
+import { Unseen } from "./Unseen";
 
 /**
  * `default` and `muted` follow the surface the text sits on. The scrim tones
@@ -31,6 +32,11 @@ export type TextProps = Omit<
    * font size still multiplies the result.
    */
   scale?: number;
+  /**
+   * What a screen reader reads in place of the text, for one that shows a
+   * short form of it, such as "5 h" for a date. Already translated.
+   */
+  spoken?: string;
 };
 
 /**
@@ -55,6 +61,7 @@ export function Text({
   align = "auto",
   level,
   scale = 1,
+  spoken,
   ...props
 }: TextProps) {
   const theme = useTheme();
@@ -82,6 +89,7 @@ export function Text({
     <NativeText
       {...props}
       {...heading}
+      {...(spoken !== undefined && Platform.OS !== "web" && { accessibilityLabel: spoken })}
       style={{
         ...type,
         fontSize: type.fontSize * scale,
@@ -91,6 +99,16 @@ export function Text({
         textAlign: align,
         ...(isOwn && HYPHENS),
       }}
-    />
+    >
+      {spoken === undefined || Platform.OS !== "web" ? (
+        children
+      ) : (
+        <>
+          {/* No `aria-label`: a browser reads none on plain text. */}
+          <NativeText aria-hidden>{children}</NativeText>
+          <Unseen>{spoken}</Unseen>
+        </>
+      )}
+    </NativeText>
   );
 }

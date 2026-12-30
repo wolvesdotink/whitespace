@@ -1,14 +1,17 @@
 import type { MessageLine } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
-import { Panel, Text } from "@whitespace/ui";
+import { SurfaceProvider, Text, Unseen, useTheme } from "@whitespace/ui";
 import { type IntlShape, useIntl } from "react-intl";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { isolate } from "../i18n/isolate";
+import { dayOf, timeOf } from "../i18n/when";
+import { PageAvatar } from "../page/PageAvatar";
+import { pictureOfByline, nameOf as shownNameOf } from "../people/PeopleList";
 import type { AccountApi, Story } from "../session/controller";
 import { dateOf } from "../statements/sentences";
 import { type NameOf, shownName } from "./group";
 import { LinePhoto, UploadState } from "./MessagePhoto";
-import type { ConversationStore, OverState, ThreadLine, Upload } from "./store";
+import type { ConversationStore, MessagesSnapshot, OverState, ThreadLine, Upload } from "./store";
 
 /** Whose lines they are, and what the people in them are called. */
 export type Among = {
@@ -183,12 +186,72 @@ function wordsOf(content: Story["content"], intl: IntlShape): string {
   return intl.formatMessage({ id }, { description: isolate(altText) });
 }
 
-/** One line of a conversation: a message with whose it is, when it came and what became of it, or an event. */
+/** How long one person may pause, in seconds, and still go on with the same run of messages. */
+const RUN = 10 * 60;
+
+/** Where a line stands among its neighbours. */
+export type LinePlace = {
+  /** The day, above the first line of it. */
+  readonly day: string | null;
+  /** Whether a message begins and ends what one person wrote in a row. */
+  readonly begins: boolean;
+  readonly ends: boolean;
+};
+
+/** Where each of `lines` stands. A line without a time belongs to the day of the one before it. */
+export function placesOf(lines: readonly ThreadLine[], intl: IntlShape): LinePlace[] {
+  const days: (string | null)[] = [];
+  for (const line of lines) {
+    days.push("at" in line ? dayOf(line.at, intl) : (days.at(-1) ?? null));
+  }
+  const goesOn = (index: number) => {
+    const [one, next] = [lines[index], lines[index + 1]];
+    return (
+      one?.kind === "message" &&
+      next?.kind === "message" &&
+      one.account === next.account &&
+      next.at - one.at < RUN &&
+      days[index] === days[index + 1] &&
+      // What went wrong with a message stands under it.
+      (one.state === "received" || one.state === "sent")
+    );
+  };
+  return lines.map((_, index) => ({
+    day: days[index] === (days[index - 1] ?? null) ? null : (days[index] ?? null),
+    begins: !goesOn(index - 1),
+    ends: !goesOn(index),
+  }));
+}
+
+/** What stands under the last message of a run: the time, and what became of an own one. */
+function shortState(line: Written, own: string, intl: IntlShape): string | null {
+  const time = timeOf(line.at, intl);
+  if (line.account !== own) return time;
+  switch (line.state) {
+    case "received":
+    case "sent":
+      return intl.formatMessage({ id: "messages.time.sent" }, { time });
+    case "waiting":
+      return intl.formatMessage({ id: "messages.time.waiting" }, { time });
+    case "refused":
+    case "late":
+      return null;
+  }
+}
+
+/**
+ * One line of a conversation: a message, or an event. What one person writes
+ * in a row stands as one run, with the time under its last message and, in a
+ * group, the name above its first. A screen reader hears of each message whose
+ * it is, when it came and what became of it. A photo has no bubble around it.
+ */
 export function LineView({
   api,
   store,
   line,
+  place: { day, begins, ends },
   among,
+  people,
   front,
   upload,
   stories,
@@ -196,32 +259,52 @@ export function LineView({
   api: AccountApi;
   store: ConversationStore;
   line: ThreadLine;
+  place: LinePlace;
   among: Among;
+  people: MessagesSnapshot["people"];
   /** Whether the page shows, so that its photos load. */
   front: boolean;
   upload: Upload | undefined;
   stories: readonly Story[];
 }) {
   const intl = useIntl();
+  const theme = useTheme();
   const { own, nameOf } = among;
+  const heading = day !== null && (
+    <View style={{ paddingTop: theme.space.lg, paddingBottom: theme.space.sm }}>
+      <Text variant="caption" tone="muted" align="center" testID="day">
+        {day}
+      </Text>
+    </View>
+  );
   if (line.kind === "message") {
     const { id, whose } = stateOf(line, among);
-    return (
+    const mine = line.account === own;
+    const inGroup = among.other === null && !mine;
+    const sentence = intl.formatMessage({ id }, { name: nameOf(whose), date: dateOf(line.at) });
+    const short = shortState(line, own, intl);
+    const { bubble, bubbleJoined } = theme.radius;
+    const [start, end] = mine ? ["End", "End"] : ["Start", "Start"];
+    const story = line.replyTo !== null && !("id" in line.replyTo);
+    const notHere = line.photo !== undefined && line.picture === undefined;
+    const text = line.text ?? intl.formatMessage({ id: "messages.unreadable" });
+    const says = line.text !== "" || story || notHere;
+    const words = says && (
       <View
-        role="listitem"
-        testID="message"
         style={{
-          alignSelf: line.account === own ? "flex-end" : "flex-start",
-          maxWidth: "85%",
-          ...(line.picture !== undefined && { width: "85%" }),
+          maxWidth: "100%",
+          gap: theme.space.xs,
+          paddingVertical: theme.space.md - 2 * theme.borderWidth.thin,
+          paddingHorizontal: theme.space.lg,
+          backgroundColor: theme.colors[mine ? "ink" : "panel"],
+          borderRadius: bubble,
+          ...(!begins && { [`borderTop${start}Radius`]: bubbleJoined }),
+          ...(!ends && { [`borderBottom${end}Radius`]: bubbleJoined }),
         }}
       >
-        <Panel gap="xs" padding="lg">
+        <SurfaceProvider surface={mine ? "ink" : "panel"}>
           <Answered line={line} among={among} stories={stories} />
-          {line.picture !== undefined && (
-            <LinePhoto api={api} picture={line.picture} front={front} />
-          )}
-          {line.photo !== undefined && line.picture === undefined && (
+          {notHere && (
             <Text variant="caption" tone="muted">
               {intl.formatMessage({ id: "messages.photo.notHere" })}
             </Text>
@@ -231,21 +314,93 @@ export function LineView({
             <Text
               tone={line.text === null ? "muted" : "default"}
               aria-hidden={line.picture !== undefined}
+              // In the middle of a run nothing under it says so.
+              {...(Platform.OS !== "web" &&
+                !ends &&
+                line.picture === undefined && { accessibilityLabel: `${text}\n${sentence}` })}
             >
-              {line.text ?? intl.formatMessage({ id: "messages.unreadable" })}
+              {text}
             </Text>
           )}
-          <Text variant="caption" tone="muted">
-            {intl.formatMessage({ id }, { name: nameOf(whose), date: dateOf(line.at) })}
-          </Text>
+        </SurfaceProvider>
+      </View>
+    );
+    const byline = inGroup && ends ? people.get(line.account) : undefined;
+    return (
+      <View role="listitem" testID="message" style={{ paddingTop: begins ? theme.space.md : 2 }}>
+        {heading}
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "flex-end",
+            justifyContent: mine ? "flex-end" : "flex-start",
+            gap: theme.space.sm,
+          }}
+        >
+          {inGroup && (
+            <View style={{ width: theme.avatarSize.tiny, minHeight: theme.avatarSize.tiny }}>
+              {byline !== undefined && (
+                <PageAvatar
+                  size="tiny"
+                  name={shownNameOf(byline, intl)}
+                  {...pictureOfByline(byline)}
+                />
+              )}
+            </View>
+          )}
+          <View
+            style={{
+              flexShrink: 1,
+              maxWidth: "82%",
+              ...(line.picture !== undefined && { width: "82%" }),
+              alignItems: mine ? "flex-end" : "flex-start",
+              gap: theme.space.xs,
+            }}
+          >
+            {inGroup && begins && (
+              <View style={{ paddingHorizontal: theme.space.lg }}>
+                {/* The sentence below names them for a screen reader. */}
+                <Text variant="caption" tone="muted" aria-hidden>
+                  {nameOf(line.account)}
+                </Text>
+              </View>
+            )}
+            {line.picture !== undefined && (
+              <View style={{ width: "100%" }}>
+                <LinePhoto api={api} picture={line.picture} front={front} />
+              </View>
+            )}
+            {words}
+          </View>
+        </View>
+        <View
+          style={{
+            alignItems: mine ? "flex-end" : "flex-start",
+            paddingHorizontal: theme.space.md,
+            paddingStart: inGroup ? theme.avatarSize.tiny + 3 * theme.space.sm : theme.space.md,
+            ...((ends || short === null) && { paddingTop: theme.space.xs }),
+          }}
+        >
+          {short === null ? (
+            <Text variant="caption" tone="muted">
+              {sentence}
+            </Text>
+          ) : ends ? (
+            <Text variant="caption" tone="muted" spoken={sentence}>
+              {short}
+            </Text>
+          ) : (
+            <Unseen>{sentence}</Unseen>
+          )}
           <UploadState line={line} upload={upload} store={store} />
-        </Panel>
+        </View>
       </View>
     );
   }
   const group = line.kind === "name" ? isolate(shownName(line.name)) : "";
   return (
-    <View role="listitem" testID={line.kind}>
+    <View role="listitem" testID={line.kind} style={{ paddingTop: theme.space.md }}>
+      {heading}
       {eventMessages(line, among).map(({ id, whose }) => (
         <Text key={`${id}-${whose}`} variant="caption" tone="muted" align="center">
           {intl.formatMessage({ id }, { name: nameOf(whose), group })}

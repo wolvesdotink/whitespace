@@ -102,11 +102,11 @@ async function show(
   await act(async () => root?.render(<ExpoRoot context={getMockContext(routes)} location="/" />));
 }
 
-/** The button whose text is `name`, once the screen shows it. */
+/** The button whose text or label is `name`, once the screen shows it. */
 async function findButton(name: string, within: ParentNode = document): Promise<HTMLElement> {
   for (let round = 0; round < 20; round += 1) {
     const found = [...within.querySelectorAll<HTMLElement>('[role="button"]')].find(
-      (element) => element.textContent === name,
+      (element) => element.textContent === name || element.ariaLabel === name,
     );
     if (found !== undefined) return found;
     await act(async () => {});
@@ -302,12 +302,16 @@ describe("the form's order", () => {
       if (index === -1) throw new Error(`not on the screen: ${part}`);
       return index;
     };
-    expect(at(en["compose.label"])).toBeLessThan(at("Photo 1 of 2"));
-    expect(at("Photo 2 of 2")).toBeLessThan(at(en["compose.languageWhy"]));
-    expect(at(en["compose.languageWhy"])).toBeLessThan(at(en["compose.wait.network"]));
+    const words = document.querySelector(`[aria-label="${en["compose.label"]}"]`);
+    const photo = document.querySelector('[aria-label^="Photo 1 of 2"]');
+    if (words === null || photo === null) throw new Error("no text or no photo");
+    expect(words.compareDocumentPosition(photo)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(at("Photo 2 of 2")).toBeLessThan(
+      at(en["topic.is"].replace("{topic}", en["topic.none"])),
+    );
     // The reason is the last thing before the buttons.
     const reason = at(en["compose.wait.network"]);
-    expect(reason).toBeGreaterThan(at("Up to 31 photos."));
+    expect(reason).toBeGreaterThan(at(en["topic.is"].replace("{topic}", en["topic.none"])));
     expect(reason).toBeLessThan(at(en["compose.stop"]));
     expect(at(en["compose.stop"])).toBeLessThan(at(en["compose.tryNow"]));
   });

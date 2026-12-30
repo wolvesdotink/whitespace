@@ -104,6 +104,8 @@ test("the owner of a project reads who wrote each story in it, and takes one off
   await page.setViewportSize({ width: 195, height: 422 });
   await inspect("a member's story in a project at 195 pixels");
 
+  await button(text("stories.more")).click();
+  await inspect("what else a member can do about a story");
   await button(text("stories.project.takeOff")).click();
   await expect(page.getByTestId("confirm-question")).toBeFocused();
   await inspect("asked to take a story off a project");
@@ -114,7 +116,7 @@ test("the owner of a project reads who wrote each story in it, and takes one off
   await expectAnnounced(page, "announcements", text("stories.project.tookOff"));
   await expect(author).toHaveText(by(profile.name));
   // The own one is deleted, not taken off.
-  await expect(button(text("stories.project.takeOff"))).toHaveCount(0);
+  await expect(button(text("stories.more"))).toHaveCount(0);
 
   const left = await answered(
     ben.client.get("/stories/by-project/{project}", { path: { project: id } }),

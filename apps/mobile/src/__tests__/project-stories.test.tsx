@@ -79,6 +79,7 @@ const press = async (name: string) => fireEvent.press(screen.getByRole("button",
 const by = (name: string) =>
   `Story by ${inSentence(name)}, in the project ${inSentence("Night Atlas")}.`;
 const takeOff = en["stories.project.takeOff"];
+const more = en["stories.more"];
 
 it("says whose each story is, and offers what goes with its author", async () => {
   const memory = hub("contributor");
@@ -91,8 +92,9 @@ it("says whose each story is, and offers what goes with its author", async () =>
   expect(screen.getByTestId("story-author")).toHaveTextContent(by("Mira"));
   // From before the project was public: only its members read it.
   expect(screen.queryByTestId("share")).toBeNull();
-  expect(button(takeOff)).toBeNull();
   expect(button(en["stories.delete"])).toBeNull();
+  await press(more);
+  expect(button(takeOff)).toBeNull();
   expect(button(`Report the story by ${inSentence("Mira")}`)).toBeOnTheScreen();
 
   await press(en["stories.next"]);
@@ -129,7 +131,7 @@ it("leaves out the stories of who the reader blocks, and the way to them if no o
   world.blocked = [MIRA, NOA];
   await view(memory);
   expect(screen.getByTestId("story-author")).toHaveTextContent(by("Quill"));
-  expect(button(en["stories.previous"])).toBeDisabled();
+  expect(button(en["stories.previous"])).toBeNull();
   expect(memory.count(`GET /profiles/by-account/${MIRA}`)).toBe(0);
 
   await screen.unmount();
@@ -156,6 +158,7 @@ it("takes the way to them away once the only author is blocked on another page",
 it("lets an admin take somebody's story off, after a question that names both", async () => {
   const memory = hub("admin", false);
   await view(memory);
+  await press(more);
   await press(takeOff);
   expect(screen.getByTestId("confirm-question")).toHaveTextContent(
     `Take the story by ${inSentence("Mira")} off the project ${inSentence("Night Atlas")}?`,
@@ -194,6 +197,7 @@ it("lets who acts for an organisation there read them and take one off in its na
     `/account-stories/${ID}?of=project&organisation=${NORTH}`,
   );
   expect(await screen.findByTestId("story-author")).toHaveTextContent(by("Mira"));
+  await press(more);
   await press(takeOff);
   await fireEvent.press(
     within(screen.getByTestId("confirm")).getByRole("button", { name: takeOff }),
@@ -203,6 +207,7 @@ it("lets who acts for an organisation there read them and take one off in its na
   // The organisation's own they delete, as from its page.
   await press(en["stories.next"]);
   await press(en["stories.next"]);
+  await press(more);
   expect(button(takeOff)).toBeNull();
   await press(en["stories.delete"]);
   await fireEvent.press(
@@ -232,9 +237,11 @@ it("offers a member whom the organisation only named to take off no story of its
   // Without the role the screen could not say what may be done.
   await fireEvent.press(await screen.findByRole("button", { name: en["common.tryAgain"] }));
   expect(await screen.findByTestId("story-author")).toHaveTextContent(by("Mira"));
+  await press(more);
   expect(button(takeOff)).toBeOnTheScreen();
   await press(en["stories.next"]);
   expect(screen.getByTestId("story-author")).not.toHaveTextContent(by("Mira"));
+  await press(more);
   expect(button(takeOff)).toBeNull();
 });
 

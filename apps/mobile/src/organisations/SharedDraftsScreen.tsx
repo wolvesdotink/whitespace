@@ -175,7 +175,7 @@ export function SharedDraftsScreen({
         ),
       })}
     >
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "sharedDrafts.title" })}
       </Text>
       {answer === null ? (
@@ -335,7 +335,7 @@ export function SharedDraftScreen({
         </>
       }
     >
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "sharedDrafts.one" })}
       </Text>
       {answer === null ? (

@@ -21,7 +21,7 @@ export function LegalScreen({ document, title }: { document: LegalDocument; titl
   return (
     <ActionScreen testID="legal-text" back={leave}>
       <Stack.Screen options={{ title: intl.formatMessage({ id: title }) }} />
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: title })}
       </Text>
       <Panel gap="lg">

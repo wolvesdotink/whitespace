@@ -33,7 +33,15 @@ async function openPage(memory: ReturnType<typeof memoryApi>, path: string) {
   await renderScreens(memory.api, {}, path);
 }
 
-const blockButton = () => screen.findByRole("button", { name: en["block.block"] });
+const blockControl = () => screen.findByRole("button", { name: en["block.block"] });
+/** The control to block on a page, behind "more" in its corner. */
+const blockButton = async () => {
+  const name = en["accountPage.more"];
+  await screen.findByRole("button", { name });
+  const closed = screen.queryByRole("button", { name, expanded: false });
+  if (closed !== null) await fireEvent.press(closed);
+  return blockControl();
+};
 const unblockButton = () => screen.findByRole("button", { name: en["block.unblock"] });
 const followControl = () => screen.queryByTestId("follow-control");
 
@@ -414,7 +422,7 @@ describe("the blocks of an organisation", () => {
     await fireEvent.press(await screen.findByRole("button", { name: en["block.voiceBlock"] }));
     await fireEvent.changeText(screen.getByTestId("block-handle"), "noa");
     memory.queue("setBlock", lost);
-    await fireEvent.press(await blockButton());
+    await fireEvent.press(await blockControl());
     expect(await screen.findByText(en["compose.error.voice.blocks"])).toBeOnTheScreen();
   });
 });

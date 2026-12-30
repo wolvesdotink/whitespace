@@ -73,7 +73,7 @@ export function KeyAway({ api, leave }: { api: AccountApi; leave: () => void }) 
     });
   return (
     <ActionScreen testID="key-away" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {say("away.title")}
       </Text>
       <Text>{say("away.intro")}</Text>

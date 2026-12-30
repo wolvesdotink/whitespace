@@ -225,7 +225,7 @@ export function DeleteScreen({
       }
     >
       <Panel gap="lg">
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {intl.formatMessage({ id: "deleteAccount.title" })}
         </Text>
         <Text>{intl.formatMessage({ id: "deleteAccount.body" })}</Text>

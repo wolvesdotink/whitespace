@@ -1,5 +1,5 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
+import { LinkRow, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -38,22 +38,18 @@ const VOICE_ABOUT = [
 ] as const;
 
 /** The account screen's way to `PhotoComputerScreen`, once it is open. */
-export function PhotoComputerPanel({ disabled }: { disabled: boolean }) {
+export function PhotoComputerRow({ disabled }: { disabled: boolean }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   if (!OWN_COMPUTER_OPEN) return null;
   return (
-    <Panel gap="lg">
-      <Text variant="title" level={2}>
-        {intl.formatMessage({ id: "computer.title" })}
-      </Text>
-      <Text>{intl.formatMessage({ id: "computer.about" })}</Text>
-      <PillButton
-        label={intl.formatMessage({ id: "computer.link" })}
-        {...linkTo("/photo-computer")}
-        disabled={disabled}
-      />
-    </Panel>
+    <LinkRow
+      icon="laptop"
+      title={intl.formatMessage({ id: "computer.title" })}
+      body={intl.formatMessage({ id: "computer.about" })}
+      {...linkTo("/photo-computer")}
+      disabled={disabled}
+    />
   );
 }
 
@@ -147,7 +143,7 @@ export function PhotoComputerScreen({
   return (
     <ActionScreen testID="photo-computer" back={leave}>
       <View ref={start} tabIndex={-1}>
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {intl.formatMessage({ id: voice ? "computer.voice.title" : "computer.title" })}
         </Text>
       </View>

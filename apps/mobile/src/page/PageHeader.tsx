@@ -28,6 +28,8 @@ export type PageHeaderProps = {
    * know.
    */
   ownerOnly?: ReactNode;
+  /** Round buttons beside the picture, such as sharing the page. */
+  corner?: ReactNode;
   /** Controls for the page, such as editing it. */
   actions?: ReactNode;
   testID?: string;
@@ -51,15 +53,21 @@ export function PageHeader({
   links = [],
   notice,
   ownerOnly,
+  corner,
   actions,
   testID,
 }: PageHeaderProps) {
   const theme = useTheme();
   return (
     <Panel {...(testID !== undefined && { testID })} gap="lg">
-      {avatar !== undefined && <PageAvatar name={name} {...avatar} size="page" />}
+      {(avatar !== undefined || corner !== undefined) && (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+          {avatar !== undefined && <PageAvatar name={name} {...avatar} size="page" />}
+          {corner !== undefined && <Corner>{corner}</Corner>}
+        </View>
+      )}
       <View style={{ gap: theme.space.xs }}>
-        <Text variant="title" role="heading">
+        <Text variant="headline" role="heading">
           {name}
         </Text>
         {identifier !== undefined && <Text tone="muted">{identifier}</Text>}
@@ -75,6 +83,31 @@ export function PageHeader({
         </View>
       )}
     </Panel>
+  );
+}
+
+/**
+ * Round buttons at the end of the picture's row, three in a line, or under it
+ * where they have no room beside it.
+ */
+export function Corner({ children, testID }: { children: ReactNode; testID?: string }) {
+  const theme = useTheme();
+  return (
+    <View
+      testID={testID}
+      style={{
+        flexGrow: 1,
+        flexShrink: 1,
+        flexBasis: 3 * theme.touch.control + 2 * theme.space.sm,
+        flexDirection: "row",
+        flexWrap: "wrap",
+        justifyContent: "flex-end",
+        alignItems: "flex-start",
+        gap: theme.space.sm,
+      }}
+    >
+      {children}
+    </View>
   );
 }
 

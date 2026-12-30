@@ -235,7 +235,7 @@ it.each([
   expect(words()).toMatchObject({ text, sent: null });
 });
 
-it("holds the comment field until the post stands above it, under its own heading", async () => {
+it("holds the comment field until the post stands above it, named as the post", async () => {
   const memory = memoryApi(world());
   const page = deferred<Outcome<CommentsPage>>();
   memory.queue("readComments", page.promise);
@@ -245,7 +245,7 @@ it("holds the comment field until the post stands above it, under its own headin
   await act(async () => page.resolve(refused({ kind: "unreachable" })));
   expect(await screen.findByTestId("comment-writer")).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
-  expect(await screen.findByRole("heading", { name: en["comments.post"] })).toBeOnTheScreen();
+  expect(await screen.findByLabelText(en["comments.post"])).toBeOnTheScreen();
 });
 
 it("stops the download of the post's photo while another screen is on top", async () => {

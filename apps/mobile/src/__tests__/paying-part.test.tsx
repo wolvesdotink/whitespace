@@ -21,7 +21,7 @@ import { PartDraftScreen } from "../collaborations/PartDraftScreen";
 import { PartsScreen } from "../collaborations/PartsScreen";
 import { moneyApi, type Receiving, storedPayment } from "../money/api";
 import { leaveFor } from "../money/leaveFor";
-import { MoneyPanel } from "../money/ReceiveScreen";
+import { MoneySection } from "../money/ReceiveScreen";
 import type { Role } from "../organisations/api";
 import type { PaymentRefusal } from "../session/problems";
 import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
@@ -906,7 +906,7 @@ it("comes back from the provider to the part, and after a support to the payment
   jest.spyOn(memory.api.money, "underWay").mockReturnValue("pay-1");
   memory.queue("readReceiving", answer({ state: "not_begun" }));
   const routes = {
-    index: () => <MoneyPanel api={memory.api} disabled={false} />,
+    index: () => <MoneySection api={memory.api} disabled={false} />,
     "from-provider/support": () => <FromProviderRoute />,
   };
   await renderScreens(memory.api, routes);

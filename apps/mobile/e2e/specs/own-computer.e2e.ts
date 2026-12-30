@@ -44,7 +44,7 @@ test("a person connects a computer for their photos, sees it on the footprint an
     page.getByRole("button", { name: text(id), exact: true });
   await signedInAccount(page);
   await openApp(page, "/account");
-  await page.getByRole("link", { name: text("computer.link") }).click();
+  await page.getByRole("link", { name: text("computer.title") }).click();
   const command = await page.getByText(/^ws-node --connect/).textContent();
   const [hub = "", account = ""] = command?.match(/\b[0-9a-f]{32,64}\b/g) ?? [];
   const code = codeFor(hub, account);

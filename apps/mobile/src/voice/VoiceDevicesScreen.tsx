@@ -120,7 +120,7 @@ export function VoiceDevicesScreen({ api, id }: { api: AccountApi; id: string })
   };
   return (
     <ActionScreen testID="voice-devices" back={leave} actions={<ChangeNotice change={change} />}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "voiceDevices.title" })}
       </Text>
       {body()}

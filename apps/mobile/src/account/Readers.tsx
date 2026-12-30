@@ -1,4 +1,4 @@
-import { Panel, PillButton, Text } from "@whitespace/ui";
+import { LinkRow, Panel, PillButton, Text } from "@whitespace/ui";
 import { useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
@@ -24,21 +24,17 @@ const LIMITS = [
 ] as const;
 
 /** The account screen's way to `ReadersScreen`. */
-export function ReadersPanel({ disabled }: { disabled: boolean }) {
+export function ReadersRow({ disabled }: { disabled: boolean }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   return (
-    <Panel gap="lg">
-      <Text variant="title" level={2}>
-        {intl.formatMessage({ id: "readers.title" })}
-      </Text>
-      <Text>{intl.formatMessage({ id: "readers.accountBody" })}</Text>
-      <PillButton
-        label={intl.formatMessage({ id: "readers.link" })}
-        {...linkTo("/who-can-see")}
-        disabled={disabled}
-      />
-    </Panel>
+    <LinkRow
+      icon="eye"
+      title={intl.formatMessage({ id: "readers.title" })}
+      body={intl.formatMessage({ id: "readers.accountBody" })}
+      {...linkTo("/who-can-see")}
+      disabled={disabled}
+    />
   );
 }
 
@@ -49,7 +45,7 @@ export function ReadersScreen({ api }: { api: AccountApi }) {
   const [limits, setLimits] = useState(false);
   return (
     <ActionScreen testID="who-can-see" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "readers.title" })}
       </Text>
       <Panel gap="lg">

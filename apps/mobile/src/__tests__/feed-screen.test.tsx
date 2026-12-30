@@ -643,6 +643,7 @@ it("puts unopened stories first once the row is read again, and shows no request
   expect(order()).toEqual(["b", "c", "d"]);
   await fireEvent.press(screen.getByRole("button", { name: en["feed.refresh"] }));
   await waitFor(() => expect(order()).toEqual(["c", "d", "b"]));
+  await fireEvent.press(screen.getByRole("button", { name: en["feed.ruleOpen"] }));
   expect(screen.getByText(en["storyRow.rule"])).toBeOnTheScreen();
   expect(profiles().slice(before.length)).toEqual(before);
 });

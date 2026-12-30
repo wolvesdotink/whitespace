@@ -1,4 +1,6 @@
-import { PillButton, useTheme } from "@whitespace/ui";
+import type { MessageId } from "@whitespace/i18n";
+import { type IconName, LinkRow, PillButton, useTheme } from "@whitespace/ui";
+import type { Href } from "expo-router";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -29,6 +31,23 @@ export function LegalLinks() {
         {...linkTo(FREE_SOFTWARE_PATH)}
       />
     </View>
+  );
+}
+
+/** The same as rows, for the account's settings. */
+export function LegalRows() {
+  const intl = useIntl();
+  const linkTo = useLinkTo();
+  const row = (icon: IconName, id: MessageId, href: Href) => (
+    <LinkRow key={id} icon={icon} title={intl.formatMessage({ id })} {...linkTo(href)} />
+  );
+  return (
+    <>
+      {LEGAL_DOCUMENTS.map(([document, title]) => row("text", title, legalHref(document)))}
+      {row("flag", "openReport.title", OPEN_REPORT_PATH)}
+      {row("chart", "transparency.title", TRANSPARENCY_PATH)}
+      {row("info", "freeSoftware.title", FREE_SOFTWARE_PATH)}
+    </>
   );
 }
 

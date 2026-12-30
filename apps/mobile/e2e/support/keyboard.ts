@@ -26,6 +26,8 @@ declare global {
   interface Window {
     /** Each element's look as it was last seen unfocused, kept by `focusedAfterMove`. */
     __wsUnfocused?: WeakMap<Element, Look>;
+    /** The edges drawn round each element while focus was not in it, kept the same way. */
+    __wsEdges?: WeakMap<Element, string>;
   }
 }
 
@@ -56,10 +58,29 @@ async function focusedAfterMove(page: Page): Promise<Focused | null> {
         shadow: s.boxShadow,
       };
     };
+    window.__wsEdges ??= new WeakMap();
+    const edges = window.__wsEdges;
+    const edge = (element: Element) => {
+      const s = getComputedStyle(element);
+      return (["Top", "Right", "Bottom", "Left"] as const)
+        .filter((side) => Number.parseFloat(s[`border${side}Width`]) > 0)
+        .map((side) => s[`border${side}Color`])
+        .filter((color) => !transparent(color))
+        .join(" ");
+    };
     const active = document.activeElement;
     for (const element of Array.from(document.querySelectorAll("body *"))) {
       if (element !== active) looks.set(element, look(element));
+      if (!element.contains(active)) edges.set(element, edge(element));
     }
+    // A text field can stand in a shape that is part of it, and that gets an edge for both.
+    const shapeShows = (element: Element) => {
+      if (element.tagName !== "INPUT" && element.tagName !== "TEXTAREA") return false;
+      const around = [element.parentElement, element.parentElement?.parentElement];
+      return around.some((shape) => {
+        return shape && edges.get(shape) === "" && edge(shape) !== "";
+      });
+    };
     if (active === null || active === document.body || active === document.documentElement) {
       return null;
     }
@@ -78,7 +99,8 @@ async function focusedAfterMove(page: Page): Promise<Focused | null> {
         "it was never seen unfocused: it appeared after the walk began, so wait for the screen first";
     } else if (
       !(now.drawn && now.outline !== before.outline) &&
-      !(now.shadow !== "none" && now.shadow !== before.shadow)
+      !(now.shadow !== "none" && now.shadow !== before.shadow) &&
+      !shapeShows(active)
     ) {
       hidden = "focused, it gains no drawn outline and no box shadow";
     }

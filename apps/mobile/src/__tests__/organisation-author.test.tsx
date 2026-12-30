@@ -376,7 +376,8 @@ it("tells an admin who published a post and a story in its voice", async () => {
   expect(screen.getByText(en["publishedBy.whom"])).toBeOnTheScreen();
   await act(async () => router.back());
   await fireEvent.press(await screen.findByRole("link", { name: en["stories.open"] }));
-  await fireEvent.press(await screen.findByRole("link", { name: en["publishedBy.title"] }));
+  await fireEvent.press(await screen.findByRole("button", { name: en["stories.more"] }));
+  await fireEvent.press(screen.getByRole("link", { name: en["publishedBy.title"] }));
   expect(await screen.findByText(en["publishedBy.deleted"])).toBeOnTheScreen();
   expect(requests.at(-1)).toBe(`GET /stories/${STORY}/publisher?organisation=${NORTH}`);
 });
@@ -386,6 +387,7 @@ it("offers an editor deletion, and not who published", async () => {
   expect(screen.queryByRole("link", { name: en["publishedBy.title"] })).toBeNull();
   await fireEvent.press(await screen.findByRole("link", { name: en["stories.open"] }));
   expect(await screen.findByRole("button", { name: en["stories.delete"] })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.more"] }));
   expect(screen.queryByRole("link", { name: en["publishedBy.title"] })).toBeNull();
 });
 

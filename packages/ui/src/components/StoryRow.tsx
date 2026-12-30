@@ -1,6 +1,7 @@
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { useTheme } from "../theme/ThemeProvider";
 import { PillButton } from "./PillButton";
+import { Rail } from "./Rail";
 import { StoryRing, type StoryState } from "./StoryRing";
 
 export type StoryRowItem = {
@@ -46,18 +47,7 @@ export function StoryRow({ items, onOpen, label, add, more, testID }: StoryRowPr
   const theme = useTheme();
   if (items.length === 0 && add === undefined) return null;
   return (
-    <ScrollView
-      testID={testID}
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      // The row clips what sticks out: room for a focus ring, which moves nothing.
-      style={{ margin: -theme.space.xs }}
-      contentContainerStyle={{
-        padding: theme.space.xs,
-        gap: theme.space.xs,
-        alignItems: "center",
-      }}
-    >
+    <Rail gap="xs" {...(testID !== undefined && { testID })}>
       {add !== undefined && (
         <StoryRing
           testID="story-add"
@@ -86,6 +76,6 @@ export function StoryRow({ items, onOpen, label, add, more, testID }: StoryRowPr
         </View>
       )}
       {more !== undefined && <PillButton {...more} />}
-    </ScrollView>
+    </Rail>
   );
 }

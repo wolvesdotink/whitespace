@@ -24,7 +24,12 @@ export type SpaceName = keyof typeof space;
  */
 export const radius = {
   thumbnail: 16,
+  /** A text field of one line, whose ends are almost round. */
+  field: 24,
   card: 28,
+  /** A message, and its corners toward another one by the same person. */
+  bubble: 22,
+  bubbleJoined: 6,
   panel: 36,
   pill: 999,
 } as const;
@@ -34,6 +39,8 @@ export type RadiusName = keyof typeof radius;
 /** Touch targets. Nothing a finger can press is smaller than `min` in either direction. */
 export const touch = {
   min: 44,
+  /** The height of a pill and of a round button that stands beside one. */
+  control: 48,
 } as const;
 
 /**
@@ -42,7 +49,7 @@ export const touch = {
  */
 export const layout = {
   baseWidth: 360,
-  gutter: space.sm,
+  gutter: space.md,
   maxContentWidth: 560,
 } as const;
 
@@ -57,11 +64,19 @@ export type IconSize = keyof typeof iconSize;
 /** The stroke width of icons at their drawn size. */
 export const strokeWidth = 2;
 
-/** Avatar sizes. `story` is the rounded square in the story row, `page` heads a page. */
+/** The tile behind the icon of a row that leads somewhere. */
+export const rowTile = {
+  size: 44,
+  radius: 14,
+} as const;
+
+/** Avatar sizes. `tiny` stands beside a message, `row` heads a chat, `story` stands in the story row, `page` heads a page. */
 export const avatarSize = {
-  small: 32,
-  story: 56,
-  page: 88,
+  tiny: 28,
+  small: 40,
+  row: 52,
+  story: 64,
+  page: 104,
 } as const;
 
 export type AvatarSize = keyof typeof avatarSize;
@@ -71,12 +86,12 @@ export type AvatarSize = keyof typeof avatarSize;
  * `gap` is the space between the ring and the avatar.
  */
 export const storyRing = {
-  width: 3,
-  gap: 2,
+  width: 2,
+  gap: 3,
   /** The round add badge on "your story" when it shows your photo. */
-  badge: 20,
+  badge: 24,
   /** The width of one preview with its name, which truncates to fit. */
-  itemWidth: 72,
+  itemWidth: 80,
 } as const;
 
 /** The height of avatar initials as a share of the avatar's diameter. */
@@ -95,6 +110,18 @@ export const logoSize = {
    * apps/mobile checks it.
    */
   opening: 144,
+} as const;
+
+/**
+ * The tab bar. `slot` is the height of a tab and the diameter of the disc
+ * behind the selected icon. `apart` is the gap between the capsule and the
+ * tab that stands beside it, and below `narrow` points nothing does: on a
+ * phone zoomed to 200 percent all tabs share one capsule.
+ */
+export const tabBar = {
+  slot: 52,
+  apart: space.sm,
+  narrow: 240,
 } as const;
 
 /**

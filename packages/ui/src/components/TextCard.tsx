@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { View } from "react-native";
 import { excerptOf, graphemes } from "../text";
+import { useTheme } from "../theme/ThemeProvider";
 import { TEXT_POST_LAYOUT } from "../tokens/media";
 import { Panel } from "./Panel";
 import { PillButton } from "./PillButton";
@@ -26,6 +27,8 @@ export type TextCardProps = {
   title?: string;
   /** Content above the text, such as the author. */
   header?: ReactNode;
+  /** Content under the text, such as the date and the controls of the post. */
+  footer?: ReactNode;
   /**
    * The control under an article's excerpt. The label is already translated.
    * With `href` it is a link that opens the full text there, as
@@ -44,7 +47,8 @@ export type TextCardProps = {
  * display type, longer text in body type, and long text or text with a title
  * becomes an article card with an excerpt.
  */
-export function TextCard({ text, title, header, readMore, testID }: TextCardProps) {
+export function TextCard({ text, title, header, footer, readMore, testID }: TextCardProps) {
+  const { space } = useTheme();
   const layout = textPostLayout(text, title);
   const full = readMore !== undefined && "expanded" in readMore && readMore.expanded;
   return (
@@ -73,6 +77,8 @@ export function TextCard({ text, title, header, readMore, testID }: TextCardProp
           )}
         </>
       )}
+      {/* The controls in it have room of their own. */}
+      {footer !== undefined && <View style={{ marginBottom: -space.md }}>{footer}</View>}
     </Panel>
   );
 }

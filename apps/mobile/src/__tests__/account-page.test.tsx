@@ -2,6 +2,7 @@
 // control with each of the hub's answers, and no numbers anywhere.
 
 import { MESSAGES } from "@whitespace/i18n";
+import { palettes } from "@whitespace/ui";
 import { router, Stack } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { Linking } from "react-native";
@@ -237,6 +238,7 @@ it("asks nothing about requests to work together in a build that does not offer 
 it("leads from another account's page to the form that reports its profile", async () => {
   await renderScreens(memoryApi(world()).api, { "report/profile/[account]": () => null }, "/u/noa");
   const name = `Report the profile of ${inSentence(RTL_NAME)}`;
+  await fireEvent.press(await screen.findByRole("button", { name: en["accountPage.more"] }));
   await fireEvent.press(await screen.findByRole("link", { name }));
   expect(screen).toHavePathname(`/report/profile/${C}`);
 });
@@ -277,7 +279,8 @@ describe("a page that is not there", () => {
     expect(screen.queryByText(/new handle|now uses/)).toBeNull();
     // The way to that account is there, but it is not the page's main action.
     const open = screen.getByRole("link", { name: `Open @${inSentence("noa")}` });
-    expect(open).toHaveStyle({ backgroundColor: undefined });
+    expect(open).not.toHaveStyle({ backgroundColor: palettes.light.onPanel });
+    expect(open).not.toHaveStyle({ backgroundColor: palettes.light.onFrame });
     await fireEvent.press(open);
     expect(await screen.findByRole("heading", { name: RTL_NAME })).toBeOnTheScreen();
   });

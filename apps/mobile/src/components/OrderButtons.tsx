@@ -28,7 +28,7 @@ export function OrderButtons<O extends string>({
       {orders.map(([order, label]) => (
         <PillButton
           key={order}
-          variant={chosen === order ? "primary" : "outline"}
+          variant={chosen === order ? "primary" : "soft"}
           active={chosen === order}
           label={intl.formatMessage({ id: label })}
           onPress={() => {

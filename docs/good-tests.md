@@ -238,4 +238,4 @@ A test that is not here is not useless. Most guard code that nobody broke in tho
 | `packages/crypto/test/publish.test.ts` | abandoning while a run sends the post: the hub took it first | 1 local change |
 | `packages/crypto/test/stories.hub.test.ts` | a video story is read back with what a player may load, and withheld without it | 1 local change |
 | `packages/ui/src/__tests__/feed-components.test.tsx` | sets nothing that would clip text when it grows | 1 local change |
-| `packages/ui/src/__tests__/icons.test.tsx` | mirrors back and forward, and nothing else | 1 local change |
+| `packages/ui/src/__tests__/icons.test.tsx` | mirrors what points along the reading direction, and nothing else | 1 local change |

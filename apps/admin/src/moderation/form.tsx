@@ -260,7 +260,7 @@ export function Choice<T extends string>({
             <PillButton
               label={option.label}
               name={name(option.label)}
-              variant={option.value === chosen ? "primary" : "outline"}
+              variant={option.value === chosen ? "primary" : "soft"}
               active={option.value === chosen}
               disabled={disabled}
               {...(option.hint != null && { describedBy: `${id}-${option.value}` })}

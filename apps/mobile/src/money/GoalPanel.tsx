@@ -241,7 +241,7 @@ function Raise({
                 <PillButton
                   key={`${shown}`}
                   label={intl.formatMessage({ id: shown ? "money.yes" : "money.no" })}
-                  variant={raising.total_public === shown ? "primary" : "outline"}
+                  variant={raising.total_public === shown ? "primary" : "soft"}
                   active={raising.total_public === shown}
                   disabled={asking}
                   onPress={() =>

@@ -9,6 +9,8 @@ import { OwnWords } from "../components/Text";
 import { PHONE_METRICS } from "../test-utils";
 import { ThemeProvider } from "../theme/ThemeProvider";
 
+jest.mock("../icons/Icon", () => ({ Icon: () => null }));
+
 // The package has no @types/react-dom, so this names the two calls it uses.
 type Root = { render: (node: ReactNode) => void; unmount: () => void };
 const { createRoot } = jest.requireActual("react-dom/client") as {

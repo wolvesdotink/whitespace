@@ -8,6 +8,7 @@ import {
   iconSize,
   layout,
   radius,
+  rowTile,
   space,
   storyRing,
   strokeWidth,
@@ -37,6 +38,7 @@ export type Theme = {
   avatarSize: typeof avatarSize;
   storyRing: typeof storyRing;
   borderWidth: typeof borderWidth;
+  rowTile: typeof rowTile;
 };
 
 function buildTheme(
@@ -59,10 +61,14 @@ function buildTheme(
     avatarSize,
     storyRing,
     borderWidth,
+    rowTile,
   };
 }
 
 const ThemeContext = createContext<Theme | null>(null);
+
+/** The app's own theme, below a `Stage`. */
+const HouseContext = createContext<Theme | null>(null);
 
 // Whether the typeface had loaded when the app first locked the face. Kept
 // for the runtime, so a root the router mounts again keeps the same face.
@@ -109,6 +115,33 @@ export function ThemeProvider({ children, scheme, direction, lockFont }: ThemePr
     [resolvedScheme, resolvedDirection, fontFamily],
   );
   return <ThemeContext.Provider value={theme}>{children}</ThemeContext.Provider>;
+}
+
+/**
+ * Draws what is below it in the dark theme, whatever the app shows: a dark
+ * room for one photo, story or camera at a time, where nothing light stands
+ * beside the picture.
+ */
+export function Stage({ children }: { children: ReactNode }) {
+  const house = useTheme();
+  const { direction, fontFamily } = house;
+  const dark = useMemo(() => buildTheme("dark", direction, fontFamily), [direction, fontFamily]);
+  return (
+    <HouseContext.Provider value={house}>
+      <ThemeContext.Provider value={dark}>{children}</ThemeContext.Provider>
+    </HouseContext.Provider>
+  );
+}
+
+/**
+ * Draws a card on a `Stage` in the app's own theme, light by day: a sheet of
+ * writing, which has no picture that the light would spoil. Anywhere else it
+ * changes nothing.
+ */
+export function OffStage({ children }: { children: ReactNode }) {
+  const here = useTheme();
+  const house = useContext(HouseContext) ?? here;
+  return <ThemeContext.Provider value={house}>{children}</ThemeContext.Provider>;
 }
 
 /** Returns the current theme. Throws outside a `ThemeProvider`, so a missing provider shows at once. */

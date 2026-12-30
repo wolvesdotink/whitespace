@@ -4,7 +4,7 @@
 
 import type { MessageLine } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
-import { Notice, Photo, PillButton, Text, useTheme } from "@whitespace/ui";
+import { IconButton, Notice, Photo, PillButton, Text, useTheme } from "@whitespace/ui";
 import { type RefObject, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -103,7 +103,9 @@ export function MessageWriter({
         }
         beside={(busy) =>
           kit !== undefined && (
-            <PillButton
+            <IconButton
+              variant="soft"
+              icon={photo === null ? "photo" : "close"}
               label={intl.formatMessage({
                 id: photo === null ? "storyWriter.addPhoto" : "storyWriter.removePhoto",
               })}

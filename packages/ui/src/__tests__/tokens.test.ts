@@ -43,11 +43,15 @@ describe("contrast", () => {
     expect(contrastRatio(colors[roles.pressed], background)).toBeGreaterThanOrEqual(PRESSED_MIN);
   });
 
-  // The signature look: a near-black frame in both themes, warm off-white
-  // panels in light and dark panels in dark.
-  it.each(schemes)("%s: frames the panels in near black", (scheme) => {
-    const colors = palettes[scheme];
-    expect(luminance(parseColor(colors.frame))).toBeLessThan(0.01);
+  // The look: a light frame in light and a near-black one in dark, so that no
+  // large light surface remains at night, and the same dark chrome in both.
+  it("frames light panels in light and dark panels in near black", () => {
+    expect(luminance(parseColor(palettes.light.frame))).toBeGreaterThan(0.75);
+    expect(luminance(parseColor(palettes.dark.frame))).toBeLessThan(0.01);
+  });
+
+  it.each(schemes)("%s: draws the chrome dark", (scheme) => {
+    expect(luminance(parseColor(palettes[scheme].ink))).toBeLessThan(0.03);
   });
 
   it("uses off-white panels in light and dark panels in dark", () => {
@@ -69,13 +73,13 @@ describe("contrast", () => {
   });
 
   // Liquid Glass blurs and lightens what lies under it, but how much depends
-  // on the system. The tint alone must keep the panel's text readable over a
+  // on the system. The tint alone must keep the text of ink readable over a
   // white or a black photo, so the check ignores the glass itself. Glass
   // holds controls in the foreground colour, never muted text.
-  it.each(schemes)("%s: panel text on the glass tint meets AA over any photo", (scheme) => {
+  it.each(schemes)("%s: text on the glass tint meets AA over any photo", (scheme) => {
     const c = palettes[scheme];
     for (const photo of ["#FFFFFF", "#000000"]) {
-      const ratio = contrastOnScrim(c.onPanel, c.glassTint, photo);
+      const ratio = contrastOnScrim(c.onInk, c.glassTint, photo);
       expect({ photo, ratio: ratio >= AA_TEXT }).toEqual({ photo, ratio: true });
     }
   });

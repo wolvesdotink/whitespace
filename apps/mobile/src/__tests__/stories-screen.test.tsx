@@ -137,18 +137,22 @@ it.each([
   expect(screen.queryByRole("link", { name: en["stories.open"] })).toBeNull();
 });
 
+/** Opens what else there is to do about the story on screen. */
+const openMore = async () =>
+  fireEvent.press(await screen.findByRole("button", { name: en["stories.more"] }));
+
 it("shows the stories oldest first, steps both ways by button and by tap, sends nothing more, and closes after the last", async () => {
   const memory = memoryApi(world());
   await renderStories(memory);
   expect(await screen.findByText(textOf(FIRST))).toBeOnTheScreen();
   expect(screen.getByRole("heading", { name: "Aurelia" })).toBeOnTheScreen();
-  expect(screen.getByText("Published 3 hours ago")).toBeOnTheScreen();
+  expect(screen.getByLabelText("Published 3 hours ago")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: en["stories.previous"] })).toBeDisabled();
   // Another account's stories cannot be deleted here.
   expect(screen.queryByRole("button", { name: en["stories.delete"] })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
   expect(screen.getByText(textOf(SECOND))).toBeOnTheScreen();
-  expect(screen.getByText("Published 10 minutes ago")).toBeOnTheScreen();
+  expect(screen.getByLabelText("Published 10 minutes ago")).toBeOnTheScreen();
   expect(screen.getByTestId("announcements")).toHaveTextContent("Story published 10 minutes ago.");
   // A tap on the start half goes back, on the end half on.
   const frame = screen.getByTestId("story");
@@ -360,15 +364,15 @@ it("reports the story on screen when asked, and stands still under the form", as
         jest.advanceTimersByTime(60_000);
       });
     const isOpened = () => memory.api.openedStorage().read().has(last.id);
-    await fireEvent.press(await screen.findByRole("button", { name: report }));
+    await openMore();
+    await fireEvent.press(button(report));
     await wait();
     expect(screen.getByText(textOf(FIRST))).toBeOnTheScreen();
     // The question is about one story: going on closes it.
     await fireEvent.press(button(en["stories.next"]));
     expect(screen.queryByTestId("confirm")).toBeNull();
+    await openMore();
     await fireEvent.press(button(report));
-    // "Play" beside the question does not run the viewer under the form.
-    await fireEvent.press(button(en["stories.play"]));
     await fireEvent.press(button(en["report.open"]));
     expect(screen).toHavePathname(`/report/story/${SECOND.id}`);
     await wait();
@@ -589,8 +593,9 @@ it("begins a report of a story that mentions the reader with words about it, and
   mockApi = memory.api;
   await renderStories(memory, B, { "report/story/[story]": ReportStoryRoute });
   const open = async () => {
+    await openMore();
     await fireEvent.press(
-      await screen.findByRole("button", { name: `Report the story by ${inSentence("Aurelia")}` }),
+      screen.getByRole("button", { name: `Report the story by ${inSentence("Aurelia")}` }),
     );
     await fireEvent.press(screen.getByRole("button", { name: en["report.open"] }));
     return screen.findByLabelText(en["report.explanation"]);
@@ -675,9 +680,14 @@ it("lays the words of a story over its picture until the person hides them", asy
   const drawn = JSON.stringify(screen.toJSON());
   expect(drawn.indexOf("A sunset over the city.")).toBeLessThan(drawn.indexOf(words.text));
   expect(within(over).queryByRole("link")).toBeNull();
+  await openMore();
+  // The story waits while the person looks at what else there is.
+  expect(screen.getByRole("button", { name: en["stories.play"] })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: en["stories.words.hide"] }));
+  expect(screen.getByRole("button", { name: en["stories.pause"] })).toBeOnTheScreen();
   expect(screen.queryByText(words.text)).toBeNull();
   expect(screen.getByTestId("story-image-bytes")).toBeOnTheScreen();
+  await openMore();
   await fireEvent.press(screen.getByRole("button", { name: en["stories.words.show"] }));
   expect(screen.getByText(words.text)).toBeOnTheScreen();
 });
@@ -712,7 +722,7 @@ it("shortens words too tall for half of the picture to whole lines, and pauses w
   expect(screen.getByText(words.text)).toBeOnTheScreen();
 });
 
-it("scrolls where the story does not fit above the bar, with the picture before its buttons", async () => {
+it("scrolls where the story does not fit above the bar, and then takes a swipe down as that", async () => {
   const memory = memoryApi(world());
   const words = { place: "bottom", text: "Up here." } as const;
   memory.world.stories.set(B, [imageStory("img-1", STORY_IMAGE, 600, words)]);
@@ -720,15 +730,8 @@ it("scrolls where the story does not fit above the bar, with the picture before 
   await screen.findByTestId("story-image-bytes");
   const page = screen.getByTestId("stories-page");
   const holds = (height: number) => fireEvent(page, "contentSizeChange", 179, height);
-  const pictureFirst = () => {
-    const drawn = JSON.stringify(screen.toJSON());
-    return drawn.indexOf("A sunset over the city.") < drawn.indexOf(en["stories.words.hide"]);
-  };
   await fireEvent(page, "layout", { nativeEvent: { layout: { width: 179, height: 300 } } });
-  await holds(300);
-  expect(pictureFirst()).toBe(false);
   await holds(700);
-  expect(pictureFirst()).toBe(true);
   // A finger that moves down scrolls and closes nothing.
   await swipe(screen.getByTestId("story-swipe"), 0, 60);
   expect(screen.getByText(words.text)).toBeOnTheScreen();
@@ -858,8 +861,8 @@ it("shows a failure sentence and Try again for a failed image, does not advance,
     memory.world.stories.set(B, [img]);
     await renderStories(memory);
     const sentence = await screen.findByText(en["image.failed.unreachable"]);
-    // Drawn for the panel it stands on, not for the dark frame around it.
-    expect(sentence).toHaveStyle({ color: palettes.light.onPanelMuted });
+    // The viewer is a dark room in both themes.
+    expect(sentence).toHaveStyle({ color: palettes.dark.onPanelMuted });
     // Does not advance by itself while failed.
     await act(async () => {
       jest.advanceTimersByTime(IMAGE_STORY_MS + 30_000);

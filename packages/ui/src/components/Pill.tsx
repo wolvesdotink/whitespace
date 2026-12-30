@@ -12,13 +12,16 @@ export type PillProps = {
   /**
    * The translucent layer behind the text. Pick `dark` over light content and
    * `light` over dark content. The caller decides, because only it knows what
-   * lies underneath, such as a photo.
+   * lies underneath, such as a photo. `ink` is solid and small, for a word on
+   * a panel that has to be seen first, such as "New".
    */
-  scrim: "light" | "dark";
+  scrim: "light" | "dark" | "ink";
   /** An icon before the text. It repeats the text, so screen readers skip it. */
   icon?: IconName;
   testID?: string;
 };
+
+const FILLS = { light: "scrimLight", dark: "scrimDark", ink: "ink" } as const;
 
 /**
  * A small translucent label, made to sit on photos. On the overlay of a
@@ -28,7 +31,9 @@ export type PillProps = {
 export function Pill({ children, scrim, icon, testID }: PillProps) {
   const theme = useTheme();
   const lines = useContext(OverlayLines);
-  const onScrim = scrim === "dark" ? "onScrimDark" : "onScrimLight";
+  const small = scrim === "ink";
+  // The scrims' foreground for dark is that of ink too.
+  const onScrim = scrim === "light" ? "onScrimLight" : "onScrimDark";
   return (
     <View
       testID={testID}
@@ -39,16 +44,16 @@ export function Pill({ children, scrim, icon, testID }: PillProps) {
         flexShrink: 1,
         maxWidth: "100%",
         gap: theme.space.xs,
-        paddingVertical: theme.space.xs,
-        paddingHorizontal: theme.space.md,
+        paddingVertical: small ? 0 : theme.space.xs,
+        paddingHorizontal: small ? theme.space.sm : theme.space.md,
         borderRadius: theme.radius.pill,
-        backgroundColor: scrim === "dark" ? theme.colors.scrimDark : theme.colors.scrimLight,
+        backgroundColor: theme.colors[FILLS[scrim]],
       }}
     >
       {icon !== undefined && <Icon name={icon} size="small" color={onScrim} decorative />}
       <View style={{ flexShrink: 1 }}>
         <Text
-          variant="label"
+          variant={small ? "caption" : "label"}
           tone={onScrim}
           {...(lines !== null && { numberOfLines: lines, "aria-label": children })}
         >

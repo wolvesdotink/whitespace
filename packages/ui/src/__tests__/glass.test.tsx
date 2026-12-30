@@ -85,18 +85,18 @@ describe("Glass", () => {
       expect(glass).toHaveProp("glassEffectStyle", "regular");
       expect(glass).toHaveProp("colorScheme", "dark");
       expect(glass).toHaveProp("tintColor", palettes.dark.glassTint);
-      expect(glass).not.toHaveStyle({ backgroundColor: palettes.dark.panel });
+      expect(glass).not.toHaveStyle({ backgroundColor: palettes.dark.ink });
     } finally {
       platform.restore();
     }
   });
 
-  it("is a solid panel on web", async () => {
+  it("is solid ink on web", async () => {
     const platform = onPlatform("web");
     try {
       await show("dark");
       expect(isGlass()).toBe(false);
-      expect(screen.getByTestId("glass")).toHaveStyle({ backgroundColor: palettes.dark.panel });
+      expect(screen.getByTestId("glass")).toHaveStyle({ backgroundColor: palettes.dark.ink });
     } finally {
       platform.restore();
     }
@@ -106,7 +106,7 @@ describe("Glass", () => {
     liquid.mockReturnValue(false);
     await show("dark");
     const glass = screen.getByTestId("glass");
-    expect(glass).toHaveStyle({ borderColor: palettes.dark.panelHairline, borderWidth: 1 });
+    expect(glass).toHaveStyle({ borderColor: palettes.dark.inkHairline, borderWidth: 1 });
     const { style } = glass.props as { style: { boxShadow?: string } };
     expect(style.boxShadow).toContain(palettes.dark.floatShadow);
   });

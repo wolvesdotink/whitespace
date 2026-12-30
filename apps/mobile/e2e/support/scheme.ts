@@ -16,8 +16,8 @@ function rgb(hex: string): string {
 /**
  * Switches the page's `prefers-color-scheme` to `scheme` (or back to the
  * browser profile's own with `null`) and waits until the app has drawn it:
- * no element keeps the other scheme's panel colour. The frame looks the same
- * in both schemes, so a screen without a panel is drawn at once.
+ * no element keeps the other scheme's panel colour. Stories are a dark room in
+ * both schemes, so what stands in there is left out.
  */
 export async function showScheme(page: Page, scheme: Scheme | null): Promise<void> {
   await page.emulateMedia({ colorScheme: scheme });
@@ -33,7 +33,9 @@ export async function showScheme(page: Page, scheme: Scheme | null): Promise<voi
         page.evaluate(
           (colour) =>
             Array.from(document.querySelectorAll("#root *")).filter(
-              (element) => getComputedStyle(element).backgroundColor === colour,
+              (element) =>
+                getComputedStyle(element).backgroundColor === colour &&
+                element.closest('[data-testid="stories"]') === null,
             ).length,
           stale,
         ),

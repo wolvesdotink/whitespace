@@ -65,22 +65,20 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     expect(screen.getByTestId("home")).toHaveStyle({ backgroundColor: colors.frame });
   });
 
-  it("floats the tab bar as one capsule, with Create as a tab like the others", async () => {
+  it("floats the tab bar over the content, with Create last in a piece of its own", async () => {
     await renderRouter(routes, { initialUrl: "/" });
     const bar = screen.getByTestId("tab-bar");
     expect(bar).toHaveStyle({ position: "absolute", bottom: 0 });
     // The tests run as iOS, where tabs are buttons named with their position.
-    const create = screen.getByRole("button", { name: "Create, tab, 3 of 4" });
+    const create = screen.getByRole("button", { name: "Create, tab, 4 of 4" });
     const tabs = screen.getAllByRole("button", { name: /, tab, \d of 4$/ });
-    expect(tabs.indexOf(create)).toBe(2);
-    // No tab draws a shape of its own: the capsule is the only surface.
-    for (const tab of tabs) {
-      expect(flatStyle((tab as unknown as HostNode).props.style).backgroundColor).toBeUndefined();
+    expect(tabs.indexOf(create)).toBe(3);
+    for (const piece of ["tab-bar-capsule", "tab-bar-apart"]) {
+      expect(screen.getByTestId(piece)).toHaveStyle({
+        backgroundColor: colors.ink,
+        borderRadius: radius.pill,
+      });
     }
-    expect(screen.getByTestId("tab-bar-capsule")).toHaveStyle({
-      backgroundColor: colors.panel,
-      borderRadius: radius.pill,
-    });
   });
 
   it("shows the not-found screen as a panel with a link on the frame", async () => {
@@ -101,18 +99,18 @@ it("lets the not-found link label shrink beside its arrow", async () => {
   expect(label.parent?.props.style).toMatchObject({ flexShrink: 1, minWidth: 0 });
 });
 
-it("gives the status bar light content for the near-black frame", async () => {
+it("gives the status bar dark content for the light frame", async () => {
   await renderRouter(routes, { initialUrl: "/" });
   expect(jest.mocked(StatusBar)).toHaveBeenCalledWith(
-    expect.objectContaining({ style: "light" }),
+    expect.objectContaining({ style: "dark" }),
     undefined,
   );
 });
 
-it("colours navigation from the frame tokens", () => {
-  const colors = palettes.light;
-  const theme = navigationTheme(colors);
-  expect(theme.dark).toBe(true);
+it.each(["light", "dark"] as const)("colours %s navigation from the frame tokens", (scheme) => {
+  const colors = palettes[scheme];
+  const theme = navigationTheme({ scheme, colors });
+  expect(theme.dark).toBe(scheme === "dark");
   expect(theme.colors).toMatchObject({
     background: colors.frame,
     card: colors.frame,

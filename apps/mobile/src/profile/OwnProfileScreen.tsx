@@ -1,4 +1,4 @@
-import { EmptyState, IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { EmptyState, IconButton, LinkRow, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -14,7 +14,7 @@ import { RECEIVE_PATH } from "../money/routes";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { ShownOrganisations } from "../organisations/FoundOrganisations";
 import { listMore, listStatus, postItem } from "../page/lists";
-import { PageHeader } from "../page/PageHeader";
+import { Corner, PageHeader } from "../page/PageHeader";
 import { Timeline } from "../page/Timeline";
 import { likersHref, postPagesHref } from "../people/routes";
 import { PlacesLine } from "../places/PlacesLine";
@@ -25,6 +25,7 @@ import { storesFor, useSnapshot } from "../state/accountStores";
 import { pictureOf } from "../state/pictures";
 import { HeldNotice } from "../statements/HeldNotice";
 import { StoriesLink } from "../stories/StoriesLink";
+import { NumberTile } from "./NumberTile";
 import { PostMenu } from "./PostMenu";
 import { type Loaded, useOwnProfile } from "./useOwnProfile";
 
@@ -130,67 +131,59 @@ export function OwnProfileScreen({
   // The row shows in every state of the header, so the notifications and the
   // account screen, and with it signing out, can always be reached: also when the hub no longer
   // accepts this device and every read fails.
-  const toolbar = (handle?: string) => (
-    <View
-      // It may shrink to the header's width, so its buttons wrap inside it.
-      style={{
-        flexGrow: 1,
-        flexShrink: 1,
-        minWidth: 0,
-        flexDirection: "row",
-        flexWrap: "wrap",
-        gap: theme.space.sm,
-      }}
-      testID="profile-actions"
-    >
-      <PillButton
-        label={intl.formatMessage({ id: fresh ? "notifications.linkNew" : "notifications.link" })}
-        {...linkTo("/inbox")}
+  const icons = (handle?: string) => (
+    <Corner testID="profile-icons">
+      <IconButton
+        icon="refresh"
+        variant="soft"
+        label={intl.formatMessage({ id: "ownProfile.refresh" })}
+        onPress={refresh}
       />
-      {MESSAGES_OFFERED && (
-        <PillButton
-          label={intl.formatMessage({ id: "messages.title" })}
-          {...linkTo(MESSAGES_PATH)}
-        />
-      )}
-      {handle !== undefined && (
-        <>
+      <IconButton
+        icon="settings"
+        variant="soft"
+        label={intl.formatMessage({ id: "ownProfile.account" })}
+        onPress={() => router.push("/account")}
+      />
+      {/* Last, so that what it says stands under them all. */}
+      {handle !== undefined && <ShareButton handle={handle} variant="soft" />}
+    </Corner>
+  );
+  const ways = (hasProfile: boolean) => (
+    // It takes the header's width, so its buttons wrap inside it.
+    <View style={{ width: "100%", gap: theme.space.md }} testID="profile-actions">
+      {hasProfile && (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
           <PillButton
+            variant="primary"
+            icon="edit"
             label={intl.formatMessage({ id: "ownProfile.edit" })}
             onPress={() => router.push("/edit-profile")}
           />
           {/* Before the link, which shows only while a story is live, so
               its coming and going moves nothing else. */}
           <PillButton
+            icon="add"
             label={intl.formatMessage({ id: "ownProfile.newStory" })}
             onPress={() => router.push("/new-story")}
           />
           <StoriesLink api={api} account={api.account} />
-        </>
+        </View>
       )}
-      {/* The icons stay together, also where the pills leave them no room.
-          Sharing comes last, so that what it says stands under them all. */}
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          justifyContent: "flex-end",
-          maxWidth: "100%",
-          marginStart: "auto",
-        }}
-        testID="profile-icons"
-      >
-        <IconButton
-          icon="refresh"
-          label={intl.formatMessage({ id: "ownProfile.refresh" })}
-          onPress={refresh}
+      <View style={{ marginHorizontal: -theme.space.sm, marginBottom: -theme.space.sm }}>
+        <LinkRow
+          icon="bell"
+          mark={fresh}
+          title={intl.formatMessage({ id: fresh ? "notifications.linkNew" : "notifications.link" })}
+          {...linkTo("/inbox")}
         />
-        <IconButton
-          icon="settings"
-          label={intl.formatMessage({ id: "ownProfile.account" })}
-          onPress={() => router.push("/account")}
-        />
-        {handle !== undefined && <ShareButton handle={handle} />}
+        {MESSAGES_OFFERED && (
+          <LinkRow
+            icon="message"
+            title={intl.formatMessage({ id: "messages.title" })}
+            {...linkTo(MESSAGES_PATH)}
+          />
+        )}
       </View>
     </View>
   );
@@ -202,7 +195,8 @@ export function OwnProfileScreen({
         <Text tone="muted" aria-live="polite">
           {intl.formatMessage({ id: "ownProfile.loading" })}
         </Text>
-        {toolbar()}
+        {icons()}
+        {ways(false)}
       </Panel>
     );
   } else if (own.profile.kind === "error") {
@@ -225,7 +219,8 @@ export function OwnProfileScreen({
                 }
           }
         />
-        {toolbar()}
+        {icons()}
+        {ways(false)}
       </Panel>
     );
   } else if (own.profile.value === null) {
@@ -240,7 +235,8 @@ export function OwnProfileScreen({
             onPress: () => router.push("/edit-profile"),
           }}
         />
-        {toolbar()}
+        {icons()}
+        {ways(false)}
       </Panel>
     );
   } else {
@@ -257,7 +253,7 @@ export function OwnProfileScreen({
         title={profile.title}
         notice={profile.legal_notice}
         ownerOnly={
-          <View style={{ gap: theme.space.xs }} testID="profile-own-numbers">
+          <View style={{ gap: theme.space.sm }} testID="profile-own-numbers">
             {profile.removed_fields.map(({ field }) => (
               <Text key={field}>{intl.formatMessage({ id: "ownProfile.removed" }, { field })}</Text>
             ))}
@@ -287,41 +283,28 @@ export function OwnProfileScreen({
                 />
               </View>
             )}
-            {numbers.kind === "ready" ? (
-              <>
-                <Text variant="label">
-                  {intl.formatMessage(
-                    { id: "ownProfile.numbers" },
-                    {
-                      followedBy: numbers.value.follower_count,
-                      follows: numbers.value.following_count,
-                    },
-                  )}
-                </Text>
-                <Text variant="caption" tone="muted">
-                  {intl.formatMessage({ id: "ownProfile.numbersPrivate" })}
-                </Text>
-              </>
-            ) : numbers.kind === "error" ? (
-              <ProblemNotice problem={numbers.problem} />
-            ) : null}
+            {numbers.kind === "error" && <ProblemNotice problem={numbers.problem} />}
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-              <PillButton
-                {...linkTo("/followers")}
+              <NumberTile
+                value={numbers.kind === "ready" ? numbers.value.follower_count : null}
                 label={intl.formatMessage({ id: "ownProfile.followersLink" })}
+                link={linkTo("/followers")}
               />
-              <PillButton
-                {...linkTo("/following")}
+              <NumberTile
+                value={numbers.kind === "ready" ? numbers.value.following_count : null}
                 label={intl.formatMessage({ id: "ownProfile.followingLink" })}
-              />
-              <PillButton
-                {...linkTo("/blocked-accounts")}
-                label={intl.formatMessage({ id: "block.listLink" })}
+                link={linkTo("/following")}
               />
             </View>
+            {numbers.kind === "ready" && (
+              <Text variant="caption" tone="muted">
+                {intl.formatMessage({ id: "ownProfile.numbersPrivate" })}
+              </Text>
+            )}
           </View>
         }
-        actions={toolbar(profile.handle)}
+        corner={icons(profile.handle)}
+        actions={ways(true)}
       />
     );
   }

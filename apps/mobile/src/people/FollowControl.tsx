@@ -89,9 +89,9 @@ export function FollowControl({
         announcer.say(on ? "follow.youUnfollowed" : "follow.youFollow", { name: isolate(name) });
       };
       return (
-        <View style={{ maxWidth: "100%" }} testID="follow-control">
+        <View style={{ flexGrow: 1, maxWidth: "100%" }} testID="follow-control">
           <PillButton
-            variant={on ? "outline" : "primary"}
+            variant={on ? "soft" : "primary"}
             label={intl.formatMessage({
               id: busy
                 ? on

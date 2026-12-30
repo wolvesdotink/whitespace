@@ -30,7 +30,7 @@ export function PaymentScreen({ api }: { api: AccountApi }) {
   const [id] = useState(api.money.underWay);
   return (
     <ActionScreen testID="payment-screen" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "money.payment.title" })}
       </Text>
       {id === null ? (

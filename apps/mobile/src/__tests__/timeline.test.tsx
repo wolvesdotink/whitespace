@@ -58,7 +58,7 @@ const post = (id: string, text = BODY): TextItem => ({
   id,
   kind: "text",
   text,
-  date: "10 Dec 2026",
+  date: { text: "10 Dec", spoken: "10 Dec 2026" },
   cameBack: null,
   byline: { name: RTL_NAME },
 });
@@ -230,7 +230,7 @@ describe("Timeline", () => {
       await render(wrap(timeline([post("long")])));
       expect(screen.queryByText(BODY)).toBeNull();
       const more = screen.getByRole("button", { name: "Read more", expanded: false });
-      expect(more).toHaveStyle({ minHeight: touch.min, minWidth: touch.min });
+      expect(more).toHaveStyle({ minHeight: touch.control, minWidth: touch.control });
       await fireEvent.press(more);
       expect(screen.getByText(BODY)).toBeOnTheScreen();
       await fireEvent.press(screen.getByRole("button", { name: "Show less", expanded: true }));

@@ -22,7 +22,7 @@ import { useUnloadGuard } from "../compose/UnloadGuard";
 import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
-import { BylineView } from "../page/Timeline";
+import { PageAvatar } from "../page/PageAvatar";
 import { useStateOf } from "../people/FollowControl";
 import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
@@ -35,11 +35,12 @@ import { BackupAsk } from "./BackupScreen";
 import { AskWhoItIs, askedOf, CameBackMark, useWhoAsked } from "./CameBack";
 import { AskToGoOn } from "./GoingOn";
 import { namesIn } from "./group";
-import { type Among, LineView, stateOf } from "./lines";
+import { type Among, type LinePlace, LineView, placesOf, stateOf } from "./lines";
 import { useAction } from "./MessageField";
 import { MessageWriter } from "./MessagePhoto";
 import { MESSAGES_PATH, reportMessagesHref } from "./routes";
 import type { ConversationStore, Thread, ThreadLine } from "./store";
+import { PersonOfThread, ThreadBar, useMore } from "./ThreadBar";
 import { OpeningState, useConversations } from "./useConversations";
 
 /** How many lines show at first, and how many more each time. */
@@ -101,7 +102,7 @@ export function useLines(
 
 type LinesProps = {
   api: AccountApi;
-  page: Pick<ReturnType<typeof useConversations>, "store" | "front" | "uploads">;
+  page: Pick<ReturnType<typeof useConversations>, "store" | "front" | "uploads" | "people">;
   thread: Thread;
   earlier: () => void;
   among: Among;
@@ -122,31 +123,35 @@ export function ThreadLines(props: LinesProps) {
   );
 }
 
+const ALONE: LinePlace = { day: null, begins: true, ends: true };
+
 /** The lines, with a button for older ones if there are any. */
 export function Lines({
   api,
-  page: { store, front, uploads },
+  page: { store, front, uploads, people },
   thread,
   earlier,
   among,
   stories,
 }: LinesProps) {
   const intl = useIntl();
-  const theme = useTheme();
+  const places = placesOf(thread.lines, intl);
   return (
     <>
       {thread.earlier && (
         <PillButton label={intl.formatMessage({ id: "messages.earlier" })} onPress={earlier} />
       )}
       {thread.lines.length > 0 && (
-        <View role="list" style={{ gap: theme.space.md }}>
-          {thread.lines.map((line) => (
+        <View role="list">
+          {thread.lines.map((line, index) => (
             <LineView
               key={line.key}
               api={api}
               store={store}
               line={line}
+              place={places[index] ?? ALONE}
               among={among}
+              people={people}
               front={front}
               upload={uploads.get(line.key)}
               stories={stories}
@@ -181,6 +186,7 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
   useHeard(api, thread, front, among);
   const stories = useStoriesOfBoth(api, account);
   const ending = useConfirmation(thread?.open);
+  const more = useMore();
   const top = useRef<FocusTarget>(null);
   useAsked(api, thread, front, top);
   const blocked = block.kind === "ready" && block.on;
@@ -202,10 +208,43 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
     (line) => line.kind === "message" && line.account === api.account,
   );
   const open = conversations.find((one) => one.id === thread.open);
+  const line = bylineOf(byline, intl, (handle) => linkTo(pageHref(handle, account)));
+  const ends = open?.state === "open";
+  const reports = thread.lines.some((line) => line.kind === "message" && line.account === account);
   return (
     <ActionScreen
       testID="conversation"
       back={leave}
+      bar={
+        <ThreadBar
+          more={
+            ends || reports
+              ? {
+                  state: more,
+                  actions: (
+                    <>
+                      {ends && (
+                        <PillButton
+                          ref={ending.trigger}
+                          label={intl.formatMessage({ id: "messages.end" })}
+                          onPress={ending.ask}
+                        />
+                      )}
+                      {reports && (
+                        <PillButton
+                          label={intl.formatMessage({ id: "report.messagesTitle" })}
+                          {...linkTo(reportMessagesHref(account))}
+                        />
+                      )}
+                    </>
+                  ),
+                }
+              : undefined
+          }
+        >
+          <PersonOfThread byline={line} />
+        </ThreadBar>
+      }
       scroll={scroll}
       actions={
         <Writer
@@ -220,35 +259,15 @@ export function ConversationScreen({ api, account }: { api: AccountApi; account:
         />
       }
     >
-      <View ref={top} tabIndex={-1}>
-        <Text variant="title" level={1}>
+      <View
+        ref={top}
+        tabIndex={-1}
+        style={{ alignItems: "center", gap: theme.space.md, paddingTop: theme.space.md }}
+      >
+        <PageAvatar name={line.name} picture={line.picture} size="page" />
+        <Text variant="title" level={1} align="center">
           {intl.formatMessage({ id: "messages.with" }, { name })}
         </Text>
-      </View>
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          alignItems: "center",
-          gap: theme.space.sm,
-        }}
-      >
-        <BylineView
-          byline={bylineOf(byline, intl, (handle) => linkTo(pageHref(handle, account)))}
-        />
-        {open?.state === "open" && (
-          <PillButton
-            ref={ending.trigger}
-            label={intl.formatMessage({ id: "messages.end" })}
-            onPress={ending.ask}
-          />
-        )}
-        {thread.lines.some((line) => line.kind === "message" && line.account === account) && (
-          <PillButton
-            label={intl.formatMessage({ id: "report.messagesTitle" })}
-            {...linkTo(reportMessagesHref(account))}
-          />
-        )}
       </View>
       {back !== null && who === null && (
         <CameBackMark account={account} at={back.at} people={people} nameOf={nameOf} />

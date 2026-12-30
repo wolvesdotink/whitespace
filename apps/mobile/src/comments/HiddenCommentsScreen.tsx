@@ -1,8 +1,9 @@
-import { PillButton, Text } from "@whitespace/ui";
+import { Text } from "@whitespace/ui";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { BackButton } from "../components/BackButton";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
 import { isolate } from "../i18n/isolate";
@@ -51,20 +52,22 @@ export function HiddenCommentsScreen({
   const items = useCommentRows(
     snapshot.items,
     useCallback(
-      (comment: PostComment, writer: string) => (
-        <CommentAction
-          labels={NAMED_LABELS.showComment}
-          values={{ name: isolate(writer) }}
-          run={async () => {
-            const answer = await api.setCommentHidden(comment.id, false, organisation);
-            if (!answer.ok) return answer;
-            list.filter((entry) => entry.id !== comment.id);
-            focus(start.current);
-            announcer.say(answer.value === "gone" ? "comments.notFound" : "comments.shownAgain");
-            return { ok: true };
-          }}
-        />
-      ),
+      (comment: PostComment, writer: string) => ({
+        below: (
+          <CommentAction
+            labels={NAMED_LABELS.showComment}
+            values={{ name: isolate(writer) }}
+            run={async () => {
+              const answer = await api.setCommentHidden(comment.id, false, organisation);
+              if (!answer.ok) return answer;
+              list.filter((entry) => entry.id !== comment.id);
+              focus(start.current);
+              announcer.say(answer.value === "gone" ? "comments.notFound" : "comments.shownAgain");
+              return { ok: true };
+            }}
+          />
+        ),
+      }),
       [api, organisation, list, announcer],
     ),
   );
@@ -79,7 +82,7 @@ export function HiddenCommentsScreen({
       <Timeline
         testID="hidden-comments-timeline"
         header={
-          <Text variant="title" role="heading">
+          <Text variant="headline" role="heading">
             {title}
           </Text>
         }
@@ -98,7 +101,7 @@ export function HiddenCommentsScreen({
         more={listMore(snapshot, list, intl, LABELS)}
       />
       <BottomBar>
-        <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+        <BackButton onPress={leave} />
       </BottomBar>
     </View>
   );

@@ -66,7 +66,7 @@ function Heading({ children }: { children: string }) {
   useEffect(() => focus(view.current), []);
   return (
     <View ref={view} tabIndex={-1}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {children}
       </Text>
     </View>
@@ -164,7 +164,7 @@ function KeptThread({
       ) : (
         <Lines
           api={api}
-          page={{ store, front: false, uploads: held.uploads }}
+          page={{ store, front: false, uploads: held.uploads, people }}
           thread={thread}
           earlier={earlier}
           among={among}

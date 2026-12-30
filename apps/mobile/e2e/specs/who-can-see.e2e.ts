@@ -36,7 +36,7 @@ test("a person shows what they publish only to people who are signed in: somebod
   const open = async () => {
     await openProfile(page);
     await openAccount(page);
-    await page.getByRole("link", { name: text("readers.link") }).click();
+    await page.getByRole("link", { name: text("readers.title") }).click();
   };
   await open();
   await expect(now).toHaveText(text("readers.nowEverybody"));

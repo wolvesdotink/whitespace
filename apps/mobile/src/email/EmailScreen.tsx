@@ -1,11 +1,12 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { LinkRow, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { RowSection } from "../components/RowSection";
 import { isolate } from "../i18n/isolate";
 import { useNewUntil } from "../money/NewDevice";
 import { useRead, useReadOnReturn } from "../money/useRead";
@@ -23,8 +24,9 @@ import { NewAddress } from "./NewAddress";
 import { isOvertaken, useSigned } from "./useSigned";
 
 /** The way to the page from the account page, where the hub keeps addresses. */
-export function EmailPanel({ api, disabled }: { api: AccountApi; disabled: boolean }) {
+export function EmailSection({ api, disabled }: { api: AccountApi; disabled: boolean }) {
   const intl = useIntl();
+  const theme = useTheme();
   const linkTo = useLinkTo();
   const [answer, again] = useRead(api.email.read);
   useReadOnReturn(again);
@@ -32,22 +34,28 @@ export function EmailPanel({ api, disabled }: { api: AccountApi; disabled: boole
   const { address, fits } = answer.value;
   const isNone = address === null && fits;
   return (
-    <Panel gap="lg" testID="email-panel">
-      <Text variant="title" level={2}>
-        {intl.formatMessage({ id: "email.title" })}
-      </Text>
-      {address === null ? (
-        <None fits={fits} />
-      ) : (
-        <Text>{intl.formatMessage({ id: "email.panel" }, { address: isolate(address.text) })}</Text>
+    <View testID="email-panel" style={{ gap: theme.space.sm }}>
+      {address === null && !fits && (
+        <Panel>
+          <None fits={fits} />
+        </Panel>
       )}
-      {isNone && <Text>{intl.formatMessage({ id: "email.what" })}</Text>}
-      <PillButton
-        label={intl.formatMessage({ id: isNone ? "email.add" : "email.look" })}
-        {...linkTo(EMAIL_PATH)}
-        disabled={disabled}
-      />
-    </Panel>
+      <RowSection title={intl.formatMessage({ id: "email.title" })}>
+        <LinkRow
+          icon="mail"
+          title={intl.formatMessage({ id: isNone ? "email.add" : "email.look" })}
+          {...(address !== null
+            ? {
+                body: intl.formatMessage({ id: "email.panel" }, { address: isolate(address.text) }),
+              }
+            : isNone && {
+                body: `${intl.formatMessage({ id: "email.none" })} ${intl.formatMessage({ id: "email.what" })}`,
+              })}
+          {...linkTo(EMAIL_PATH)}
+          disabled={disabled}
+        />
+      </RowSection>
+    </View>
   );
 }
 
@@ -93,7 +101,7 @@ export function EmailScreen({ api }: { api: AccountApi }) {
   return (
     <ActionScreen testID="email" back={leave}>
       <View ref={top} tabIndex={-1}>
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {say("email.title")}
         </Text>
       </View>

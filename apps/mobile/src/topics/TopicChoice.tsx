@@ -1,4 +1,3 @@
-import { Text } from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import { Choice } from "../components/Choice";
 import type { FocusTarget } from "../components/focus";
@@ -22,6 +21,7 @@ export function TopicChoice({
   const intl = useIntl();
   return (
     <Choice
+      icon="tag"
       testID="topics"
       chosen={chosen}
       change={intl.formatMessage({ id: "topic.change" })}
@@ -33,10 +33,7 @@ export function TopicChoice({
       onChoose={onChoose}
       {...(buttonRef !== undefined && { buttonRef })}
       {...(blockRef !== undefined && { blockRef })}
-    >
-      <Text variant="caption" tone="muted">
-        {intl.formatMessage({ id: "topic.why" })}
-      </Text>
-    </Choice>
+      why={intl.formatMessage({ id: "topic.why" })}
+    />
   );
 }

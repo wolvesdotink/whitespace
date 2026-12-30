@@ -58,7 +58,7 @@ it("mounts the app under the opening, lets the first touch through and never pla
   await fireEvent.press(action);
   expect(screen).toHavePathname("/explore");
   // The tab layer over the bar takes a press as well.
-  await fireEvent.press(screen.getByRole("button", { name: "Profile, tab, 4 of 4" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Profile, tab, 3 of 4" }));
   expect(screen).toHavePathname("/profile");
 
   await screen.unmount();

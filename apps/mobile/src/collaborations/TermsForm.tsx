@@ -324,7 +324,7 @@ function Choice({
   return (
     <PillButton
       label={label}
-      variant={selected ? "primary" : "outline"}
+      variant={selected ? "primary" : "soft"}
       active={selected}
       onPress={choose}
       disabled={disabled}

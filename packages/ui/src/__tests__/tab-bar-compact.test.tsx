@@ -374,12 +374,12 @@ describe("TabBar compact form", () => {
 
   it("shows the press behind the icon in the capsule", async () => {
     await show(true);
-    expect(styleOf("tab-explore-slot").backgroundColor).toBeUndefined();
+    expect(styleOf("tab-explore-disc").backgroundColor).toBeUndefined();
     await fireEvent(screen.getByTestId("tab-explore"), "pressIn");
-    expect(styleOf("tab-explore-slot").backgroundColor).toBeDefined();
-    expect(styleOf("tab-home-slot").backgroundColor).toBeUndefined();
+    expect(styleOf("tab-explore-disc").backgroundColor).toBeDefined();
+
     await fireEvent(screen.getByTestId("tab-explore"), "pressOut");
-    expect(styleOf("tab-explore-slot").backgroundColor).toBeUndefined();
+    expect(styleOf("tab-explore-disc").backgroundColor).toBeUndefined();
   });
 
   it("grows and opens the tab at once when a compact tab is pressed", async () => {

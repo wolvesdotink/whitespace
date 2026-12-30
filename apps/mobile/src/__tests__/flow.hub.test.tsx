@@ -165,10 +165,11 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
   await fireEvent.press(screen.getByRole("button", { name: en["recovery.finish"] }));
 
   // Onboarding ends on the home tab.
-  await fireEvent.press(await button("Profile, tab, 4 of 4"));
+  await fireEvent.press(await button("Profile, tab, 3 of 4"));
   expect(await heading("Flow Test")).toBeOnTheScreen();
   expect(screen.getByText("@flow.test")).toBeOnTheScreen();
-  expect(await screen.findByText("0 people follow you · You follow 0", {}, WAIT)).toBeOnTheScreen();
+  const followers = { name: `0 ${en["ownProfile.followersLink"]}` };
+  expect(await screen.findByRole("link", followers, WAIT)).toBeOnTheScreen();
   expect(await screen.findByText(en["timeline.emptyTitle"], {}, WAIT)).toBeOnTheScreen();
 
   // A post published by another copy of the session shows after a refresh,
@@ -237,7 +238,7 @@ it("signs in with the words alone, without a profile and after a lost answer, an
   await fireEvent.changeText(handle, "walk.in");
   await fireEvent.changeText(screen.getByLabelText(en["profileForm.name"]), "Walk In");
   await fireEvent.press(await button(en["profileSetup.save"]));
-  await fireEvent.press(await button("Profile, tab, 4 of 4"));
+  await fireEvent.press(await button("Profile, tab, 3 of 4"));
   expect(await heading("Walk In")).toBeOnTheScreen();
   const store = new IndexedDbSecretStore(browser.indexedDB);
   expect(await readAccountRecord(store)).toMatchObject({ rootKey: "phrase_only" });

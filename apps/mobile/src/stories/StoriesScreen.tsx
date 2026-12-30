@@ -2,6 +2,7 @@ import {
   IconButton,
   Notice,
   PillButton,
+  Stage,
   Text,
   useAccessibilitySetting,
   useTheme,
@@ -26,6 +27,7 @@ import type { Role } from "../organisations/api";
 import { edits } from "../organisations/voiceMenu";
 import { marksOf } from "../page/cameBack";
 import { LikeControl, useLatest, useShown } from "../page/LikeControl";
+import { PageAvatar } from "../page/PageAvatar";
 import { bylineOf, nameOf } from "../people/PeopleList";
 import { pageHref, publishedByHref, reportStoryHref, storyLikersHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
@@ -35,6 +37,7 @@ import { ShareButton } from "../share/ShareButton";
 import { type Byline, bylinesOf, readByline, storesFor, useSnapshot } from "../state/accountStores";
 import { highlightOf } from "../state/highlights";
 import { KEPT_VIDEO_MAX_BYTES } from "../state/storyArchive";
+import { useStageEdge } from "../theme/navigation";
 import { OwnViews } from "../views/OwnViews";
 import { useSeen } from "../views/useSeen";
 import { AskedStep } from "./AskedStep";
@@ -42,6 +45,7 @@ import { type AdvanceStory, IMAGE_STORY_MS, readingTimeMs, useAdvance } from "./
 import { StoryAnswer } from "./StoryAnswer";
 import { StoryFrame } from "./StoryFrame";
 import { StoryMention } from "./StoryMention";
+import { StoryProgress } from "./StoryProgress";
 import { readStoriesInProject, useShownStories } from "./useStories";
 
 type Read =
@@ -129,8 +133,8 @@ const web = Platform.OS === "web";
 /**
  * An account's live stories, full screen, one at a time, oldest first:
  * only those the client core verified, and each only until it stops by
- * the protocol's rule, also while it is on screen. Next, previous and
- * close are buttons; a tap on the end half of the story goes on, on the
+ * the protocol's rule, also while it is on screen. Next, previous,
+ * pause and close are buttons; a tap on the end half of the story goes on, on the
  * start half back, and swipes on the frame do the same (`StoryFrame`). Each story also moves on by itself after its time,
  * unless paused. An image story's time starts when its picture shows
  * and stands still while it loads or after it failed. A video story
@@ -153,6 +157,10 @@ const web = Platform.OS === "web";
  * it is open the viewer stands still, and a story that ends gives way to a
  * sentence and not to the next one.
  *
+ * "More", beside the close button, holds what is needed less often: hiding the
+ * words, "Report", and what an organisation or a project's owner can do. The
+ * story waits while it is open.
+ *
  * On another account's stories, "Report" asks about the one on screen and
  * then opens the form over the viewer. While a screen covers it, the viewer
  * stands still: no story moves on, none counts as opened, and what ended
@@ -172,14 +180,17 @@ const web = Platform.OS === "web";
  * own; under an own one a button leads to who likes it, and one keeps it on
  * the profile as a highlight.
  */
-export function StoriesScreen({
-  api,
-  account,
-  role = null,
-  inProject = false,
-  organisation = null,
-  first,
-}: {
+export function StoriesScreen(props: StoriesProps) {
+  const focused = useIsFocused();
+  useStageEdge(focused);
+  return (
+    <Stage>
+      <StoriesViewer {...props} />
+    </Stage>
+  );
+}
+
+type StoriesProps = {
   api: AccountApi;
   /** An account's id, or with `inProject` a project's. */
   account: string;
@@ -189,7 +200,16 @@ export function StoriesScreen({
   organisation?: string | null;
   /** The story to begin with, by id, instead of the oldest. */
   first?: string;
-}) {
+};
+
+export function StoriesViewer({
+  api,
+  account,
+  role = null,
+  inProject = false,
+  organisation = null,
+  first,
+}: StoriesProps) {
   const intl = useIntl();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -197,7 +217,6 @@ export function StoriesScreen({
   const leave = useLeave(account === api.account ? "/profile" : "/");
   const focused = useIsFocused();
   const inView = useLatest(focused);
-  const router = useRouter();
   const { announcer, opened, images, storyLikes, archive, highlights, keeper, ownStories } =
     storesFor(api);
   const kept = useSnapshot(archive);
@@ -268,6 +287,9 @@ export function StoriesScreen({
   const answering = answer.confirming;
   // The person still answers a story that is no longer on screen.
   const over = answering && story?.id !== chosen;
+  // What else there is to do about the story on screen. The story waits meanwhile.
+  const more = useConfirmation(story?.id);
+  const [wordless, setWordless] = useState<string | null>(null);
   // Whose story it is: the one on screen, or the one that the person still answers.
   const author = (inProject ? (over ? all[at] : story)?.account : undefined) ?? account;
   const own = author === api.account;
@@ -278,8 +300,8 @@ export function StoriesScreen({
   const authorNameOf = (by: string) =>
     nameOf((read.kind === "ready" ? read.authors.get(by) : undefined) ?? { kind: "unknown" }, intl);
   const authorName = authorNameOf(author);
-  const authorPage =
-    byline && bylineOf(byline, intl, (handle) => linkTo(pageHref(handle, author))).open;
+  const authorLine = byline && bylineOf(byline, intl, (handle) => linkTo(pageHref(handle, author)));
+  const authorPage = authorLine?.open;
   // Not one for the members of the project alone, or taken off: the hub counts
   // no view of it, and shows it to nobody else.
   const forEveryone =
@@ -387,7 +409,7 @@ export function StoriesScreen({
               : Math.max(IMAGE_STORY_MS, readingTimeMs(story.content.words?.text ?? "")),
           ready,
         };
-  useAdvance(advanceStory, paused || answering || !focused, () => go(1));
+  useAdvance(advanceStory, paused || answering || more.confirming || !focused, () => go(1));
   useSeen(api, "stories", ready && !over && !own && forEveryone ? shownId : undefined);
 
   const deleteStory = async (id: string) => {
@@ -457,8 +479,17 @@ export function StoriesScreen({
     !read.unsupported.includes(first) &&
     all.every(({ id }) => id !== first);
 
+  const words = story !== undefined && story.content.kind !== "text" ? story.content.words : null;
+  const hidden = wordless !== null && wordless === story?.id;
+  const waits = () => setPlaying(false);
+  const takesOff = !own && author !== organisation && project?.manages === true;
+  const offered = story !== undefined && !answering;
+  const stands = paused || more.confirming;
+
+  const canAnswer = MESSAGES_OFFERED && !own && read.kind === "ready" && byline?.kind === "profile";
+
   const share = story !== undefined && forEveryone && (
-    <ShareButton story={story.id} {...{ account, inProject }} onAsk={() => setPlaying(false)} />
+    <ShareButton story={story.id} {...{ account, inProject }} onAsk={waits} />
   );
 
   const name = read.kind === "ready" ? read.name : null;
@@ -514,7 +545,7 @@ export function StoriesScreen({
             authorPage={authorPage}
             {...(!answering && { onStep: go })}
             drive={{
-              playing: !paused && !answering,
+              playing: !paused && !answering && !more.confirming,
               onPlaying: play,
               onEnd: () => {
                 if (!answering) go(1);
@@ -522,10 +553,7 @@ export function StoriesScreen({
             }}
             store={images}
             wanted={focused}
-            caption={intl.formatMessage(
-              { id: "stories.published" },
-              { ago: agoOf(api, story, intl) },
-            )}
+            wordless={hidden}
             label={intl.formatMessage({ id: "stories.story" }, { name: isolate(authorName) })}
             onClose={leave}
             scrolled={scrolled}
@@ -538,7 +566,7 @@ export function StoriesScreen({
     <View
       style={{
         flex: 1,
-        backgroundColor: theme.colors.frame,
+        backgroundColor: theme.colors.launch,
         paddingTop: insets.top + theme.space.md,
       }}
       testID="stories"
@@ -559,10 +587,127 @@ export function StoriesScreen({
           alignSelf: "center",
         }}
       >
-        <View ref={start} tabIndex={-1} testID="stories-start">
-          <Text variant="title" role="heading" numberOfLines={1}>
-            {name ?? intl.formatMessage({ id: "stories.title" })}
-          </Text>
+        <View style={{ gap: theme.space.sm }}>
+          <StoryProgress index={index} pieces={shown.length} />
+          <View
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "flex-end",
+              columnGap: theme.space.sm,
+              minHeight: theme.touch.control,
+            }}
+          >
+            <View
+              ref={start}
+              tabIndex={-1}
+              testID="stories-start"
+              style={{
+                flexGrow: 1,
+                flexShrink: 1,
+                flexBasis: 3 * theme.touch.control,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: theme.space.sm,
+              }}
+            >
+              {!inProject && name !== null && (
+                <PageAvatar name={name} picture={authorLine?.picture} />
+              )}
+              <View style={{ flexShrink: 1, minWidth: 0 }}>
+                <Text variant="label" role="heading" numberOfLines={1}>
+                  {name ?? intl.formatMessage({ id: "stories.title" })}
+                </Text>
+                {story !== undefined && !over && (
+                  <Text
+                    variant="caption"
+                    tone="muted"
+                    testID="story-time"
+                    spoken={intl.formatMessage(
+                      { id: "stories.published" },
+                      { ago: agoOf(api, story, intl) },
+                    )}
+                  >
+                    {agoOf(api, story, intl)}
+                  </Text>
+                )}
+              </View>
+            </View>
+            {offered && (
+              <IconButton
+                icon={stands ? "play" : "pause"}
+                label={intl.formatMessage({ id: stands ? "stories.play" : "stories.pause" })}
+                onPress={() => {
+                  more.close();
+                  play(stands);
+                }}
+              />
+            )}
+            {offered && (words !== null || !own || speaks) && (
+              <IconButton
+                ref={more.trigger}
+                icon="more"
+                label={intl.formatMessage({ id: "stories.more" })}
+                expanded={more.confirming}
+                onPress={more.confirming ? more.close : more.ask}
+              />
+            )}
+            <IconButton
+              ref={close}
+              icon="close"
+              label={intl.formatMessage({ id: "stories.close" })}
+              onPress={leave}
+            />
+          </View>
+          {offered && more.confirming && (
+            <View
+              testID="story-more"
+              style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}
+            >
+              {words !== null && (
+                <PillButton
+                  label={intl.formatMessage({
+                    id: hidden ? "stories.words.show" : "stories.words.hide",
+                  })}
+                  onPress={() => {
+                    setWordless(hidden ? null : story.id);
+                    more.cancel();
+                  }}
+                />
+              )}
+              {!own && speaks && (acts === "admin" || acts === "owner") && (
+                <PillButton
+                  {...linkTo(publishedByHref("story", story.id, author))}
+                  label={intl.formatMessage({ id: "publishedBy.title" })}
+                />
+              )}
+              {!own && (
+                <ReportStory
+                  id={story.id}
+                  author={authorName}
+                  mention={story.mentioned === api.account}
+                  onAsk={waits}
+                  onGone={more.close}
+                />
+              )}
+              {/* The question is no wider than the screen. */}
+              {takesOff && name !== null && (
+                <View style={{ maxWidth: "100%" }}>
+                  <AskedStep
+                    key={`off-${story.id}`}
+                    label={intl.formatMessage({ id: "stories.project.takeOff" })}
+                    question={intl.formatMessage(
+                      { id: "stories.project.takeOffConfirm" },
+                      { name: isolate(authorName), project: isolate(name) },
+                    )}
+                    onAsk={waits}
+                    onGo={() => takeOff(story.id)}
+                  />
+                </View>
+              )}
+            </View>
+          )}
         </View>
         {read.kind === "ready" && read.failed && (
           <Notice testID="stories-failed" text={intl.formatMessage({ id: "stories.failed" })} />
@@ -622,122 +767,79 @@ export function StoriesScreen({
             onEnd={() => endMention(story.id)}
           />
         )}
-        {(own || speaks) && !answering && story !== undefined && (
+        {(own || speaks) && offered && (
           <View style={{ gap: theme.space.sm }}>
             {own && forEveryone && (
               <OwnViews key={`views-${story.id}`} api={api} kind="stories" id={story.id} />
             )}
-            {own && (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-                <PillButton
-                  label={intl.formatMessage({ id: "storyLikers.open" })}
-                  onPress={() => router.push(storyLikersHref(story.id))}
-                />
-                {share}
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+              {own && (
                 <View style={{ maxWidth: "100%", justifyContent: "center" }}>
                   <KeepStep
                     key={`keep-${story.id}`}
                     api={api}
                     is={isHighlight}
                     video={story.content.kind === "video"}
-                    words={story.content.kind !== "text" && story.content.words !== null}
+                    words={words !== null}
                     mention={story.mentioned !== null}
-                    onAsk={() => setPlaying(false)}
+                    onAsk={waits}
                     keep={() => keeper.keepLive(story)}
                   />
                 </View>
-              </View>
-            )}
-            <AskedStep
-              key={`delete-${story.id}`}
-              label={intl.formatMessage({ id: "stories.delete" })}
-              question={[
-                intl.formatMessage({ id: "stories.deleteConfirm" }),
-                ...(held ? [intl.formatMessage({ id: "stories.deleteKept" })] : []),
-                ...(isHighlight ? [intl.formatMessage({ id: "highlights.staysAfterStory" })] : []),
-              ].join(" ")}
-              onAsk={() => setPlaying(false)}
-              onGo={() => deleteStory(story.id)}
-            />
-          </View>
-        )}
-        {!own && speaks && !answering && story !== undefined && (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-            <PillButton
-              {...linkTo(storyLikersHref(story.id, author))}
-              label={intl.formatMessage({ id: "storyLikers.voiceTitle" })}
-            />
-            {(acts === "admin" || acts === "owner") && (
-              <PillButton
-                {...linkTo(publishedByHref("story", story.id, author))}
-                label={intl.formatMessage({ id: "publishedBy.title" })}
-              />
-            )}
-          </View>
-        )}
-        {!own &&
-          author !== organisation &&
-          project?.manages &&
-          !answering &&
-          name !== null &&
-          story !== undefined && (
-            <AskedStep
-              key={`off-${story.id}`}
-              label={intl.formatMessage({ id: "stories.project.takeOff" })}
-              question={intl.formatMessage(
-                { id: "stories.project.takeOffConfirm" },
-                { name: isolate(authorName), project: isolate(name) },
               )}
-              onAsk={() => setPlaying(false)}
-              onGo={() => takeOff(story.id)}
-            />
-          )}
-        {!own && !answering && read.kind === "ready" && story !== undefined && (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-            {MESSAGES_OFFERED && byline?.kind === "profile" && (
-              <PillButton
-                ref={answer.trigger}
-                label={intl.formatMessage({ id: NAMED_LABELS.answerStory.label })}
-                name={intl.formatMessage(
-                  { id: NAMED_LABELS.answerStory.name },
-                  { name: isolate(authorName) },
-                )}
-                onPress={answer.ask}
-              />
-            )}
-            <ReportStory
-              id={story.id}
-              author={authorName}
-              mention={story.mentioned === api.account}
-              onAsk={() => setPlaying(false)}
-            />
-            {share}
+              <View style={{ maxWidth: "100%" }}>
+                <AskedStep
+                  key={`delete-${story.id}`}
+                  label={intl.formatMessage({ id: "stories.delete" })}
+                  question={[
+                    intl.formatMessage({ id: "stories.deleteConfirm" }),
+                    ...(held ? [intl.formatMessage({ id: "stories.deleteKept" })] : []),
+                    ...(isHighlight
+                      ? [intl.formatMessage({ id: "highlights.staysAfterStory" })]
+                      : []),
+                  ].join(" ")}
+                  onAsk={waits}
+                  onGo={() => deleteStory(story.id)}
+                />
+              </View>
+            </View>
           </View>
         )}
       </FieldScroll>
-      <BottomBar testID="stories-actions">
-        <IconButton
-          ref={close}
-          icon="close"
-          label={intl.formatMessage({ id: "stories.close" })}
-          onPress={leave}
-        />
-        {!answering && likeable !== null && <LikeControl store={storyLikes} id={likeable} />}
-        {!answering && story !== undefined && (
+      {offered ? (
+        <BottomBar testID="stories-actions">
+          {/* Without a button of words the icons keep to the end. */}
           <View
             style={{
-              flexDirection: "row",
-              flexWrap: "wrap",
+              flexGrow: 1,
               flexShrink: 1,
-              marginStart: "auto",
-              gap: theme.space.sm,
+              flexBasis: own || speaks || canAnswer ? 2 * theme.touch.control : 0,
             }}
           >
-            <PillButton
-              label={intl.formatMessage({ id: paused ? "stories.play" : "stories.pause" })}
-              onPress={() => play(paused)}
-            />
-            <View style={{ flexDirection: "row", gap: theme.space.xs }}>
+            {(own || speaks || canAnswer) &&
+              (canAnswer ? (
+                <PillButton
+                  ref={answer.trigger}
+                  icon="message"
+                  label={intl.formatMessage({ id: NAMED_LABELS.answerStory.label })}
+                  name={intl.formatMessage(
+                    { id: NAMED_LABELS.answerStory.name },
+                    { name: isolate(authorName) },
+                  )}
+                  onPress={answer.ask}
+                />
+              ) : (
+                <PillButton
+                  {...linkTo(storyLikersHref(story.id, own ? undefined : author))}
+                  icon="heart"
+                  label={intl.formatMessage({
+                    id: own ? "storyLikers.open" : "storyLikers.voiceTitle",
+                  })}
+                />
+              ))}
+          </View>
+          {shown.length > 1 && (
+            <>
               <IconButton
                 icon="back"
                 label={intl.formatMessage({ id: "stories.previous" })}
@@ -750,10 +852,15 @@ export function StoriesScreen({
                 label={intl.formatMessage({ id: "stories.next" })}
                 onPress={() => go(1)}
               />
-            </View>
-          </View>
-        )}
-      </BottomBar>
+            </>
+          )}
+          {likeable !== null && <LikeControl store={storyLikes} id={likeable} />}
+          {/* Last, since what it says takes a line of its own after it. */}
+          {share}
+        </BottomBar>
+      ) : (
+        <View style={{ height: insets.bottom + theme.space.lg }} />
+      )}
     </View>
   );
 }
@@ -769,19 +876,22 @@ function ReportStory({
   author,
   mention,
   onAsk,
+  onGone,
 }: {
   id: string;
   author: string;
   /** Whether it mentions the reader, so that the form begins with words about that. */
   mention: boolean;
   onAsk: () => void;
+  /** Hears that the form opens. */
+  onGone: () => void;
 }) {
   const intl = useIntl();
   const router = useRouter();
   const { confirming, ask, cancel, close, trigger } = useConfirmation(id);
   const label = intl.formatMessage({ id: NAMED_LABELS.reportStory.label });
   return confirming ? (
-    // In the row beside "Answer" the question would be as wide as its longest line.
+    // In the row beside other buttons the question would be as wide as its longest line.
     <View style={{ width: "100%" }}>
       <Confirm
         question={intl.formatMessage({ id: "report.storyConfirm" })}
@@ -790,6 +900,7 @@ function ReportStory({
         onConfirm={() => {
           // Closed first, so a second press opens no second form.
           close();
+          onGone();
           router.push(reportStoryHref(id, mention));
         }}
         onCancel={cancel}

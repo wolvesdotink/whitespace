@@ -68,6 +68,7 @@ test("every screen from onboarding to signing out works with the keyboard alone,
   // The tab bar is one stop; the arrow keys and End move within it.
   await tabTo(page, /^tab "/);
   await page.keyboard.press("End");
+  await page.keyboard.press("ArrowLeft");
   await expect(
     page.getByRole("tab", { name: new RegExp(`^${text("tabs.profile")}`) }),
   ).toBeFocused();

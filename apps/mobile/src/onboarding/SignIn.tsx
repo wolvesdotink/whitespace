@@ -62,7 +62,7 @@ export function SignIn({
       }
     >
       <Panel gap="lg">
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {intl.formatMessage({ id: "signIn.title" })}
         </Text>
         <Text>{intl.formatMessage({ id: "signIn.body" })}</Text>

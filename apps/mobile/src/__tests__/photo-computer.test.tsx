@@ -5,7 +5,7 @@ import vectors from "../../../../crates/ws-protocol/tests/vectors/connection-v1.
 import OrganisationComputerRoute from "../app/organisation-computer/[organisation]";
 import PhotoComputerRoute from "../app/photo-computer";
 import { readConnectCode } from "../node/connectCode";
-import { PhotoComputerPanel, PhotoComputerScreen } from "../node/PhotoComputer";
+import { PhotoComputerRow, PhotoComputerScreen } from "../node/PhotoComputer";
 import type { Role } from "../organisations/api";
 import type { OwnNode } from "../session/controller";
 import { problemOf } from "../session/problems";
@@ -226,7 +226,7 @@ describe("the computer of an organisation", () => {
 it("hides every way in until the hub sends photos there", async () => {
   mockOpen = jest.requireActual("../node/open").OWN_COMPUTER_OPEN;
   const { api, requests } = memoryApi();
-  const index = () => <PhotoComputerPanel disabled={false} />;
+  const index = () => <PhotoComputerRow disabled={false} />;
   const routes = {
     index,
     "photo-computer": PhotoComputerRoute,

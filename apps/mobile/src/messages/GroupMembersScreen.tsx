@@ -154,7 +154,7 @@ export function GroupMembersScreen({ api, id: asked }: { api: AccountApi; id: st
       }
     >
       <View ref={top} tabIndex={-1}>
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {title}
         </Text>
       </View>

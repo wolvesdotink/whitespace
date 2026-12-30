@@ -1,23 +1,24 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Panel, PillButton, Text } from "@whitespace/ui";
+import { LinkRow, Panel, PillButton, Text } from "@whitespace/ui";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { useIntl } from "react-intl";
-import { ReadersPanel } from "../account/Readers";
+import { ReadersRow } from "../account/Readers";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { REQUESTS_PATH } from "../collaborations/routes";
-import { CollectionsPanel } from "../collections/OwnCollections";
+import { CollectionsRow } from "../collections/OwnCollections";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { RowSection } from "../components/RowSection";
 import { COSTS_PATH } from "../costs/routes";
 import { DEVICES_PATH } from "../devices/devices";
-import { EmailPanel } from "../email/EmailScreen";
-import { LegalLinks } from "../legal/LegalLinks";
+import { EmailSection } from "../email/EmailScreen";
+import { LegalRows } from "../legal/LegalLinks";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { MESSAGE_BACKUP_PATH } from "../messages/routes";
-import { MoneyPanel } from "../money/ReceiveScreen";
+import { MoneySection } from "../money/ReceiveScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
-import { PhotoComputerPanel } from "../node/PhotoComputer";
+import { PhotoComputerRow } from "../node/PhotoComputer";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
 import { PASSKEYS_PATH, type WaySaved } from "../passkeys/passkeys";
@@ -28,29 +29,24 @@ import type { SessionState } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { needsOnboarding, useSession } from "../session/SessionProvider";
 import { storesFor, useSnapshot } from "../state/accountStores";
-import { KeptStoriesPanel, useHoldsKept } from "../stories/KeptStories";
+import { KeptStoriesRow, useHoldsKept } from "../stories/KeptStories";
 import { ifDecides } from "../voice/decides";
 
 /** What a person does with others, each with the way there. */
 const WITH_OTHERS = [
   {
-    title: "organisations.title",
+    icon: "building",
+    title: "organisations.link",
     what: "organisations.what",
-    link: "organisations.link",
     path: ORGANISATIONS_PATH,
   },
-  {
-    title: "projects.title",
-    what: "projects.what",
-    link: "projects.link",
-    path: PROJECTS_PATH,
-  },
+  { icon: "folder", title: "projects.link", what: "projects.what", path: PROJECTS_PATH },
   ...(COLLABORATIONS_OFFERED
     ? ([
         {
-          title: "collaborations.title",
+          icon: "briefcase",
+          title: "collaborations.link",
           what: "collaborations.intro",
-          link: "collaborations.link",
           path: REQUESTS_PATH,
         },
       ] as const)
@@ -107,6 +103,7 @@ function SignedInDevice({
   signOut: (without: readonly Kept[]) => void;
 }) {
   const intl = useIntl();
+  const say = (id: MessageId) => intl.formatMessage({ id });
   const router = useRouter();
   const linkTo = useLinkTo();
   const leave = useLeave(needsOnboarding(state) ? "/welcome" : "/profile");
@@ -152,7 +149,6 @@ function SignedInDevice({
         ) : (
           <PillButton
             ref={trigger}
-            variant="primary"
             label={intl.formatMessage({
               id:
                 running === "delete"
@@ -167,52 +163,165 @@ function SignedInDevice({
         )
       }
     >
-      <Text variant="title" level={1}>
-        {intl.formatMessage({ id: "account.title" })}
+      <Text variant="headline" level={1}>
+        {say("account.title")}
       </Text>
-      <Panel gap="lg">
-        <Text variant="title" level={2}>
-          {intl.formatMessage({ id: "notifications.title" })}
-        </Text>
-        <Text>{intl.formatMessage({ id: "notifications.accountBody" })}</Text>
-        <PillButton
-          label={intl.formatMessage({ id: fresh ? "notifications.linkNew" : "notifications.link" })}
+      <RowSection title={say("notifications.title")}>
+        <LinkRow
+          icon="bell"
+          title={say(fresh ? "notifications.linkNew" : "notifications.link")}
           {...linkTo("/inbox")}
           disabled={busy}
+          mark={fresh}
         />
-        <PillButton
-          label={intl.formatMessage({ id: MESSAGES_OFFERED ? "messagePush.link" : "news.link" })}
+        <LinkRow
+          icon="megaphone"
+          title={say(MESSAGES_OFFERED ? "messagePush.link" : "news.link")}
           {...linkTo("/news")}
           disabled={busy}
         />
-      </Panel>
+      </RowSection>
       {!needsOnboarding(state) && (
-        <Panel gap="lg">
-          <Text variant="title" level={2}>
-            {intl.formatMessage({ id: "account.devicesTitle" })}
-          </Text>
-          <PushControl push={storesFor(state.api).push} />
-          <PillButton
-            label={intl.formatMessage({ id: "devices.title" })}
-            {...linkTo(DEVICES_PATH)}
+        <>
+          <RowSection title={say("account.devicesTitle")}>
+            <LinkRow
+              icon="devices"
+              title={say("devices.title")}
+              {...linkTo(DEVICES_PATH)}
+              disabled={busy}
+            />
+          </RowSection>
+          <Panel>
+            <PushControl push={storesFor(state.api).push} />
+          </Panel>
+        </>
+      )}
+      <RowSection title={say("account.keepTitle")}>
+        {state.phraseDue && (
+          <LinkRow
+            icon="key"
+            title={say(state.waySaved ? SAVED[state.waySaved].check : "account.keep")}
+            {...linkTo("/recovery-phrase")}
             disabled={busy}
           />
-        </Panel>
+        )}
+        {!needsOnboarding(state) && (
+          <LinkRow
+            icon="key"
+            title={say("passkeys.title")}
+            body={say("passkeys.accountBody")}
+            {...linkTo(PASSKEYS_PATH)}
+            disabled={busy}
+          />
+        )}
+        {MESSAGES_OFFERED && !needsOnboarding(state) && (
+          <LinkRow
+            icon="message"
+            title={say("messages.backup.title")}
+            body={say("messages.backup.accountBody")}
+            {...linkTo(MESSAGE_BACKUP_PATH)}
+            disabled={busy}
+          />
+        )}
+      </RowSection>
+      <Panel gap="sm">
+        <Text>{say(wayBackOf(state))}</Text>
+        {!state.phraseDue && !needsOnboarding(state) && <Text>{say("account.phraseSeen")}</Text>}
+      </Panel>
+      <RowSection title={say("account.privacyTitle")}>
+        <ReadersRow disabled={busy} />
+        <LinkRow
+          icon="shield"
+          title={say("block.listLink")}
+          {...linkTo("/blocked-accounts")}
+          disabled={busy}
+        />
+        <CollectionsRow disabled={busy} />
+        <KeptStoriesRow disabled={busy} />
+        <PhotoComputerRow disabled={busy} />
+        {nodeAccounts.length > 0 && (
+          <LinkRow
+            icon="storage"
+            title={say("node.title")}
+            body={say("node.accountBody")}
+            {...linkTo("/own-computers")}
+            disabled={busy}
+          />
+        )}
+      </RowSection>
+      {!needsOnboarding(state) && (
+        <RowSection title={say("account.withOthersTitle")}>
+          {WITH_OTHERS.map(({ icon, what, title, path }) => (
+            <LinkRow
+              key={path}
+              icon={icon}
+              title={say(title)}
+              body={say(what)}
+              {...linkTo(path)}
+              disabled={busy}
+            />
+          ))}
+        </RowSection>
       )}
+      <RowSection title={say("statements.accountTitle")}>
+        <LinkRow
+          icon="megaphone"
+          title={say("statements.link")}
+          body={say("statements.accountBody")}
+          onPress={() => router.push("/decisions")}
+          disabled={busy}
+        />
+        <LinkRow
+          icon="flag"
+          title={say("reports.link")}
+          body={say("reports.accountBody")}
+          onPress={() => router.push("/reports")}
+          disabled={busy}
+        />
+      </RowSection>
+      <RowSection title={say("account.dataTitle")}>
+        <LinkRow
+          icon="download"
+          title={say("account.export")}
+          onPress={() => router.push("/export-data")}
+          disabled={busy}
+        />
+        <LinkRow
+          icon="chart"
+          title={say("footprint.link")}
+          onPress={() => router.push("/footprint")}
+          disabled={busy}
+        />
+        <LinkRow
+          icon="trash"
+          title={say("account.delete")}
+          onPress={() => router.push("/delete-account")}
+          disabled={busy}
+        />
+      </RowSection>
+      <RowSection title={say("legal.accountTitle")}>
+        <LinkRow
+          icon="wallet"
+          title={say("costs.link")}
+          body={say("costs.accountBody")}
+          {...linkTo(COSTS_PATH)}
+        />
+        <LegalRows />
+      </RowSection>
       <Panel gap="lg">
         <Text variant="title" level={2}>
-          {intl.formatMessage({ id: "account.deviceTitle" })}
+          {say("account.deviceTitle")}
         </Text>
-        <Text>{intl.formatMessage({ id: "account.body" })}</Text>
+        <Text>{say("account.body")}</Text>
         {state.problem !== null && <ProblemNotice problem={state.problem} />}
         {anyway && (
           // The sign-out stopped: the messages are in no backup, or a copy of
           // the pending post may still arrive. Waiting is the default; a person
           // is never kept signed in against their will (app README, "Decisions").
           <>
-            {anyway[1] !== null && <Text>{intl.formatMessage({ id: anyway[1] })}</Text>}
+            {anyway[1] !== null && <Text>{say(anyway[1])}</Text>}
             <PillButton
-              label={intl.formatMessage({ id: "account.signOutAnyway" })}
+              label={say("account.signOutAnyway")}
               onPress={() => {
                 const next = [...without, anyway[0]];
                 setWithout(next);
@@ -223,133 +332,9 @@ function SignedInDevice({
           </>
         )}
       </Panel>
-      <Panel gap="lg">
-        <Text variant="title" level={2}>
-          {intl.formatMessage({ id: "account.keepTitle" })}
-        </Text>
-        <Text>{intl.formatMessage({ id: wayBackOf(state) })}</Text>
-        {!state.phraseDue && !needsOnboarding(state) && (
-          <Text>{intl.formatMessage({ id: "account.phraseSeen" })}</Text>
-        )}
-        {state.phraseDue && (
-          <PillButton
-            label={intl.formatMessage({
-              id: state.waySaved ? SAVED[state.waySaved].check : "account.keep",
-            })}
-            {...linkTo("/recovery-phrase")}
-            disabled={busy}
-          />
-        )}
-        {!needsOnboarding(state) && (
-          <>
-            <Text>{intl.formatMessage({ id: "passkeys.accountBody" })}</Text>
-            <PillButton
-              label={intl.formatMessage({ id: "passkeys.title" })}
-              {...linkTo(PASSKEYS_PATH)}
-              disabled={busy}
-            />
-          </>
-        )}
-      </Panel>
-      {MESSAGES_OFFERED && !needsOnboarding(state) && (
-        <Panel gap="lg">
-          <Text variant="title" level={2}>
-            {intl.formatMessage({ id: "messages.backup.title" })}
-          </Text>
-          <Text>{intl.formatMessage({ id: "messages.backup.accountBody" })}</Text>
-          <PillButton
-            label={intl.formatMessage({ id: "messages.backup.link" })}
-            {...linkTo(MESSAGE_BACKUP_PATH)}
-            disabled={busy}
-          />
-        </Panel>
-      )}
-      <ReadersPanel disabled={busy} />
-      <CollectionsPanel disabled={busy} />
-      <KeptStoriesPanel disabled={busy} />
-      <PhotoComputerPanel disabled={busy} />
-      {nodeAccounts.length > 0 && (
-        <Panel gap="lg">
-          <Text variant="title" level={2}>
-            {intl.formatMessage({ id: "node.title" })}
-          </Text>
-          <Text>{intl.formatMessage({ id: "node.accountBody" })}</Text>
-          <PillButton
-            label={intl.formatMessage({ id: "node.link" })}
-            {...linkTo("/own-computers")}
-            disabled={busy}
-          />
-        </Panel>
-      )}
-      {!needsOnboarding(state) &&
-        WITH_OTHERS.map(({ title, what, link, path }) => (
-          <Panel key={path} gap="lg">
-            <Text variant="title" level={2}>
-              {intl.formatMessage({ id: title })}
-            </Text>
-            <Text>{intl.formatMessage({ id: what })}</Text>
-            <PillButton
-              label={intl.formatMessage({ id: link })}
-              {...linkTo(path)}
-              disabled={busy}
-            />
-          </Panel>
-        ))}
-      <Panel gap="lg">
-        <Text variant="title" level={2}>
-          {intl.formatMessage({ id: "statements.accountTitle" })}
-        </Text>
-        <Text>{intl.formatMessage({ id: "statements.accountBody" })}</Text>
-        <PillButton
-          label={intl.formatMessage({ id: "statements.link" })}
-          onPress={() => router.push("/decisions")}
-          disabled={busy}
-        />
-        <Text>{intl.formatMessage({ id: "reports.accountBody" })}</Text>
-        <PillButton
-          label={intl.formatMessage({ id: "reports.link" })}
-          onPress={() => router.push("/reports")}
-          disabled={busy}
-        />
-      </Panel>
-      <Panel gap="lg">
-        <Text variant="title" level={2}>
-          {intl.formatMessage({ id: "account.dataTitle" })}
-        </Text>
-        <Text>{intl.formatMessage({ id: "account.dataBody" })}</Text>
-        <PillButton
-          label={intl.formatMessage({ id: "account.export" })}
-          onPress={() => router.push("/export-data")}
-          disabled={busy}
-        />
-        <PillButton
-          label={intl.formatMessage({ id: "account.delete" })}
-          onPress={() => router.push("/delete-account")}
-          disabled={busy}
-        />
-        <PillButton
-          label={intl.formatMessage({ id: "footprint.link" })}
-          onPress={() => router.push("/footprint")}
-          disabled={busy}
-        />
-      </Panel>
-      <Panel gap="lg">
-        <Text variant="title" level={2}>
-          {intl.formatMessage({ id: "costs.accountTitle" })}
-        </Text>
-        <Text>{intl.formatMessage({ id: "costs.accountBody" })}</Text>
-        <PillButton label={intl.formatMessage({ id: "costs.link" })} {...linkTo(COSTS_PATH)} />
-      </Panel>
-      <Panel gap="lg">
-        <Text variant="title" level={2}>
-          {intl.formatMessage({ id: "legal.accountTitle" })}
-        </Text>
-        <Text>{intl.formatMessage({ id: "legal.accountBody" })}</Text>
-        <LegalLinks />
-      </Panel>
-      {/* Last, since it shows once the hub has answered: it moves nothing a person reads. */}
-      {!needsOnboarding(state) && <MoneyPanel api={state.api} disabled={busy} />}
-      {!needsOnboarding(state) && <EmailPanel api={state.api} disabled={busy} />}
+      {/* Last, since they show once the hub has answered: they move nothing a person reads. */}
+      {!needsOnboarding(state) && <MoneySection api={state.api} disabled={busy} />}
+      {!needsOnboarding(state) && <EmailSection api={state.api} disabled={busy} />}
     </ActionScreen>
   );
 }

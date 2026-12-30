@@ -167,6 +167,7 @@ export function CameraStep<
           else if (buttonRef !== null) buttonRef.current = view;
         }}
         testID={`take-${takes}`}
+        icon="camera"
         label={intl.formatMessage({ id: words.take })}
         disabled={disabled}
         onPress={() => void press()}
@@ -199,7 +200,7 @@ export function CameraStep<
                   maxHeight,
                   overflow: "hidden",
                   borderRadius: theme.radius.panel,
-                  backgroundColor: theme.colors.frame,
+                  backgroundColor: theme.colors.launch,
                 }}
               />
               <View style={row}>

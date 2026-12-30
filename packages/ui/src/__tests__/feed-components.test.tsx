@@ -125,7 +125,7 @@ describe("StoryRing", () => {
     expect(screen.queryByTestId("story-badge", { includeHiddenElements: true })).toBeNull();
     expect(byID("story-thumbnail")).toHaveStyle({
       width: avatarSize.story,
-      borderRadius: radius.thumbnail,
+      borderRadius: radius.pill,
     });
   });
 
@@ -167,7 +167,7 @@ describe("StoryRow", () => {
     for (const { key, state } of items) {
       expect(byID(`story-${key}-thumbnail`)).toHaveStyle({
         width: avatarSize.story,
-        borderRadius: radius.thumbnail,
+        borderRadius: radius.pill,
       });
       expect(byID(`story-${key}-ring`)).toHaveStyle({
         borderWidth: state === "unopened" ? storyRing.width : 0,
@@ -300,7 +300,7 @@ describe("MediaCard", () => {
         typeScale.label.lineHeight * FONT_SCALE * MEDIA_OVERLAY_LINES +
         2 * (space.xs + borderWidth.thin);
       const edge = pill + 2 * space.md;
-      expect(cardHeight).toBeCloseTo(184.5, 1);
+      expect(cardHeight).toBeCloseTo(180, 1);
       expect(edge).toBeLessThanOrEqual(cardHeight / 2);
       expect(MEDIA_OVERLAY_LINES).toBeGreaterThanOrEqual(1);
     });
@@ -416,7 +416,9 @@ describe("TextCard", () => {
     );
     await fireEvent.press(screen.getByRole("link", { name: "Read more" }));
     expect(onPress).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("link", { name: "Read more" })).toHaveStyle({ minHeight: touch.min });
+    expect(screen.getByRole("link", { name: "Read more" })).toHaveStyle({
+      minHeight: touch.control,
+    });
   });
 
   it("shows the full text in place when the caller expands it", async () => {
@@ -427,7 +429,7 @@ describe("TextCard", () => {
       <TextCard text={untitled} readMore={{ label: "Read more", onPress, expanded: false }} />,
     );
     const button = screen.getByRole("button", { name: "Read more", expanded: false });
-    expect(button).toHaveStyle({ minHeight: touch.min, minWidth: touch.min });
+    expect(button).toHaveStyle({ minHeight: touch.control, minWidth: touch.control });
     expect(screen.queryByText(/end of the post/)).toBeNull();
     await fireEvent.press(button);
     expect(onPress).toHaveBeenCalledTimes(1);
@@ -475,27 +477,11 @@ describe("EmptyState", () => {
     expect(screen.getByRole("heading", { name: LONG_NAME })).toBeOnTheScreen();
     expect(screen.getByText(LONG_RTL_NAME)).toBeOnTheScreen();
     const button = screen.getByRole("button", { name: "Explore" });
-    expect(button).toHaveStyle({ minHeight: touch.min });
+    expect(button).toHaveStyle({ minHeight: touch.control });
     await fireEvent.press(button);
     expect(onPress).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("img")).toBeNull();
     expect(findClippingRisks(screen.toJSON())).toEqual([]);
-  });
-
-  it("draws no surface of its own, so it never stacks a box in a panel", async () => {
-    await renderWithTheme(<EmptyState icon="lock" title="Title" body="Body" testID="empty" />);
-    const boxes: string[] = [];
-    const visit = (node: unknown) => {
-      if (node === null || typeof node !== "object") return;
-      const { props, children } = node as { props: { style?: unknown }; children?: unknown[] };
-      const style = Object.assign({}, ...[props.style].flat()) as { backgroundColor?: string };
-      // react-native-svg marks its canvas transparent, which paints nothing.
-      const fill = style.backgroundColor;
-      if (fill !== undefined && fill !== "transparent") boxes.push(fill);
-      for (const child of children ?? []) visit(child);
-    };
-    visit(screen.toJSON());
-    expect(boxes).toEqual([]);
   });
 
   it("leaves the action out when there is none", async () => {

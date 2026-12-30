@@ -68,7 +68,7 @@ const UNSENT = `${QUESTION} ${en["account.confirmUnsent"]}`;
 
 /** Onboarding ends on the home tab; this opens the profile tab. */
 async function openProfile() {
-  await fireEvent.press(await button("Profile, tab, 4 of 4"));
+  await fireEvent.press(await button("Profile, tab, 3 of 4"));
 }
 
 it("creates an account, sets up the profile, shows it and signs out", async () => {
@@ -88,7 +88,12 @@ it("creates an account, sets up the profile, shows it and signs out", async () =
   await openProfile();
   expect(await heading("Quill Fern")).toBeOnTheScreen();
   expect(screen.getByText("@quill.fern")).toBeOnTheScreen();
-  expect(await screen.findByText("3 people follow you · You follow 1")).toBeOnTheScreen();
+  expect(
+    await screen.findByRole("link", { name: `3 ${en["ownProfile.followersLink"]}` }),
+  ).toBeOnTheScreen();
+  expect(
+    screen.getByRole("link", { name: `1 ${en["ownProfile.followingLink"]}` }),
+  ).toBeOnTheScreen();
   expect(screen.getByText(en["ownProfile.numbersPrivate"])).toBeOnTheScreen();
   expect(await screen.findByText(en["timeline.emptyTitle"])).toBeOnTheScreen();
 

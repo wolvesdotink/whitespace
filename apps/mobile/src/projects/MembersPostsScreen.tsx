@@ -1,8 +1,9 @@
-import { IconButton, useTheme } from "@whitespace/ui";
+import { useTheme } from "@whitespace/ui";
 import { Redirect, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { BackButton } from "../components/BackButton";
 import { BottomBar } from "../components/BottomBar";
 import type { FocusTarget } from "../components/focus";
 import { useEntryItems } from "../feed/useEntryItems";
@@ -124,7 +125,7 @@ function Posts({
         refresh={{ refreshing: snapshot.refreshing, onRefresh: () => void list.refresh() }}
       />
       <BottomBar testID="members-posts-actions">
-        <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+        <BackButton onPress={leave} />
       </BottomBar>
     </View>
   );

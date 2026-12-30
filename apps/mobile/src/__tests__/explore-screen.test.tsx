@@ -43,7 +43,7 @@ describe("explore sample", () => {
     expect(screen.getByText(en["search.title"])).toBeOnTheScreen();
     expect(screen.getByText(en["explore.ruleShort"])).toBeOnTheScreen();
     expect(screen.queryByText(en["explore.rule"])).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: en["explore.ruleOpen"] }));
+    await fireEvent.press(screen.getByRole("button", { name: en["explore.ruleShort"] }));
     expect(screen.getByText(en["explore.rule"])).toBeOnTheScreen();
   });
 

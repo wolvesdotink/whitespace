@@ -597,7 +597,7 @@ function Step({
   return (
     <ActionScreen testID="replace-words" {...back} {...(bar !== undefined && { actions: bar })}>
       <View ref={heading} tabIndex={-1}>
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {title}
         </Text>
       </View>

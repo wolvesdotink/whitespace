@@ -89,7 +89,7 @@ export function HeldChoice<T extends string>({
             key={value}
             {...(index === 0 && { ref: first })}
             label={intl.formatMessage({ id: label })}
-            variant={held === value ? "primary" : "outline"}
+            variant={held === value ? "primary" : "soft"}
             active={held === value}
             onPress={() => {
               if (held !== value) void run(value);

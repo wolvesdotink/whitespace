@@ -151,7 +151,7 @@ describe("when the sheet gave no passkey", () => {
     expect(await screen.findByText(en["explore.empty"])).toBeOnTheScreen();
 
     place.passkeys.refuses = null;
-    await press("button", "Profile, tab, 4 of 4");
+    await press("button", "Profile, tab, 3 of 4");
     expect(await screen.findByText(en["account.phraseDue"])).toBeOnTheScreen();
     await press("link", en["account.keep"]);
     // Nobody pressed a button that said so, so no sheet opens.
@@ -266,7 +266,7 @@ it("asks for the key file at the next start where there are no passkeys, and hol
   expect(screen.queryByRole("button", { name: en["passkey.save.press"] })).toBeNull();
   await press("button", en["recovery.later"]);
   expect(await screen.findByRole("button", { name: HOME })).toBeOnTheScreen();
-  await press("button", "Profile, tab, 4 of 4");
+  await press("button", "Profile, tab, 3 of 4");
   await press("button", en["ownProfile.account"]);
   expect(await screen.findByText(en["account.keyFileSaved"])).toBeOnTheScreen();
   await press("link", en["keyFile.check.title"]);

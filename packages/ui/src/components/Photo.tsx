@@ -196,7 +196,12 @@ export function Photo({
             overflow: "hidden",
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: showPlaceholder ? fill : surface.hairline,
+            // Muted words read on the fill of a control, and not everywhere on a hairline.
+            backgroundColor: showPlaceholder
+              ? fill
+              : showMessage
+                ? surface.control
+                : surface.hairline,
           },
         ]}
       >
@@ -256,10 +261,10 @@ export function Photo({
               style={{
                 padding: theme.space.lg,
                 borderRadius: theme.radius.pill,
-                backgroundColor: theme.colors.frame,
+                backgroundColor: theme.colors.ink,
               }}
             >
-              <Icon name={press.icon} active color="onFrame" decorative />
+              <Icon name={press.icon} active color="onInk" decorative />
             </View>
           )}
         </Pressable>

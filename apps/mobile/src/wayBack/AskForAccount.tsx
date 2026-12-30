@@ -123,7 +123,7 @@ export function AskForAccount({
   const page = (back: () => void, title: string, children: ReactNode, actions?: ReactNode) => (
     <ActionScreen testID="way-back" back={back} backDisabled={busy} actions={actions}>
       <View ref={head} tabIndex={-1}>
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {title}
         </Text>
       </View>

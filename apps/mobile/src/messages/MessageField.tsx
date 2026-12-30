@@ -1,4 +1,4 @@
-import { PillButton, TextField, useTheme } from "@whitespace/ui";
+import { IconButton, TextField, useTheme } from "@whitespace/ui";
 import {
   type ReactNode,
   type RefObject,
@@ -16,6 +16,9 @@ import { useUnloadGuard } from "../compose/UnloadGuard";
 import { useOneAtATime } from "../passkeys/useQuestion";
 import { messageOf, type Problem } from "../session/problems";
 import type { ConversationStore } from "./store";
+
+/** With less room than this beside another button, in points, the field takes a line of its own. */
+const LEAST_WIDTH = 200;
 
 /** One action at a time, and why the last one did not do it. */
 export function useAction() {
@@ -58,7 +61,7 @@ export function MessageField({
   ready?: boolean;
   /** Whether something else goes with the text, which can stand alone. */
   mayBeEmpty?: boolean;
-  /** Another button, before the one that sends. `busy`: the text is on its way. */
+  /** Another button, before the field. `busy`: the text is on its way. */
   beside?: (busy: boolean) => ReactNode;
   /** What to say of `not_reachable`. */
   refused?: ReactNode;
@@ -96,33 +99,46 @@ export function MessageField({
         : undefined;
   return (
     <>
-      <TextField
-        ref={hold}
-        testID="message-text"
-        label={label}
-        value={text}
-        onChangeText={(next) => {
-          store.write(draft, next);
-          setFailed(null);
-        }}
-        multiline
-        {...(room.kind === "left" && {
-          hint: intl.formatMessage({ id: "compose.left" }, { left: room.left }),
-        })}
-        {...(error !== undefined && { error })}
-      />
       {failed === "not_reachable" && refused}
       {problem !== null && problem.kind !== "message_text" && <ProblemNotice problem={problem} />}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "flex-end",
+          gap: theme.space.sm,
+        }}
+      >
         {beside?.(busy)}
-        <PillButton
-          variant="primary"
-          label={intl.formatMessage({ id: busy ? "messages.sending" : "messages.send" })}
-          disabled={
-            busy || !ready || (room.kind === "empty" && !mayBeEmpty) || room.kind === "over"
-          }
-          onPress={() => void press()}
-        />
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: LEAST_WIDTH, minWidth: 0 }}>
+          <TextField
+            ref={hold}
+            testID="message-text"
+            label={label}
+            value={text}
+            onChangeText={(next) => {
+              store.write(draft, next);
+              setFailed(null);
+            }}
+            multiline
+            capsule
+            {...(room.kind === "left" && {
+              hint: intl.formatMessage({ id: "compose.left" }, { left: room.left }),
+            })}
+            {...(error !== undefined && { error })}
+            end={
+              <IconButton
+                variant="primary"
+                icon="send"
+                label={intl.formatMessage({ id: busy ? "messages.sending" : "messages.send" })}
+                disabled={
+                  busy || !ready || (room.kind === "empty" && !mayBeEmpty) || room.kind === "over"
+                }
+                onPress={() => void press()}
+              />
+            }
+          />
+        </View>
       </View>
     </>
   );

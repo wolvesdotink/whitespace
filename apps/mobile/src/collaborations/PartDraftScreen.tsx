@@ -113,7 +113,7 @@ export function PartDraftScreen({ api, request, at, organisation }: Props) {
     return <Writer {...{ api, request, at, organisation, leave }} read={answer.value} />;
   return (
     <ActionScreen testID="part-draft" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "collaborations.draft.title" })}
       </Text>
       {problem === null ? (

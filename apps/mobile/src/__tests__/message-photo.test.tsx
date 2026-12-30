@@ -185,7 +185,7 @@ it("shows an own photo from before its upload, and loads it no second time after
   expect(await screen.findByRole("button", { name: en["image.enlarge"] })).toBeOnTheScreen();
   change(undefined);
   await press(en["common.tryAgain"]);
-  expect(await own().findByText(/ Sent\.$/)).toBeOnTheScreen();
+  expect(await own().findByLabelText(/ Sent\.$/)).toBeOnTheScreen();
   expect(loads()).toHaveLength(1);
 });
 
@@ -203,7 +203,7 @@ it("says why a photo is not on its way, tries it again, and says when it never w
   await choose(kit);
   await press(en["messages.send"]);
   expect(await screen.findByText(en["compose.wait.network"])).toBeOnTheScreen();
-  expect(own().getByText(/Not sent yet\.$/)).toBeOnTheScreen();
+  expect(own().getByLabelText(/Not sent yet\.$/)).toBeOnTheScreen();
 
   change({ reason: "storage_full", final: true });
   await act(() => press(en["common.tryAgain"]));

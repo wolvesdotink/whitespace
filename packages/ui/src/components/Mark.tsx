@@ -1,13 +1,14 @@
 import { View } from "react-native";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
+import type { ColorName } from "../tokens/colors";
 
 /**
  * A dot at the top end of the icon it follows: there is something new. The
  * control around it says so in its name, since screen readers find no dot.
  * It lies over the icon and moves nothing.
  */
-export function Mark({ testID }: { testID?: string }) {
+export function Mark({ testID, color }: { testID?: string; color?: ColorName }) {
   const theme = useTheme();
   const { foreground } = useSurface();
   return (
@@ -21,7 +22,7 @@ export function Mark({ testID }: { testID?: string }) {
         width: theme.space.sm,
         height: theme.space.sm,
         borderRadius: theme.radius.pill,
-        backgroundColor: foreground,
+        backgroundColor: color === undefined ? foreground : theme.colors[color],
       }}
     />
   );

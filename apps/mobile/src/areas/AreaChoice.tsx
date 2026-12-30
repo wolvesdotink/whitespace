@@ -33,6 +33,7 @@ export function AreaChoice({
   const intl = useIntl();
   return (
     <Fold
+      icon="place"
       chosen={chosen}
       change={intl.formatMessage({ id: "area.change" })}
       editable={editable}
@@ -47,11 +48,8 @@ export function AreaChoice({
       )}
       buttonRef={buttonRef}
       blockRef={blockRef}
-    >
-      <Text variant="caption" tone="muted">
-        {intl.formatMessage({ id: "area.why" })}
-      </Text>
-    </Fold>
+      why={intl.formatMessage({ id: "area.why" })}
+    />
   );
 }
 

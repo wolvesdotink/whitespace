@@ -3,6 +3,7 @@ import { useFocusEffect, useNavigation } from "expo-router";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
+import { BackButton } from "../components/BackButton";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
@@ -221,7 +222,7 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
         startRef={start}
         header={
           <View style={{ gap: theme.space.xs }}>
-            <Text variant="title" role="heading">
+            <Text variant="headline" role="heading">
               {intl.formatMessage({ id: title })}
             </Text>
             {source.list === "likers" ? (
@@ -274,7 +275,7 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
         }}
       />
       <BottomBar>
-        <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+        <BackButton onPress={leave} />
       </BottomBar>
     </View>
   );

@@ -130,7 +130,7 @@ function EntryForm({
           <PillButton
             key={key}
             label={label}
-            variant={on ? "primary" : "outline"}
+            variant={on ? "primary" : "soft"}
             active={on}
             onPress={() => set(toggled(chosen, key))}
             disabled={busy || (!on && chosen.length >= most)}
@@ -168,7 +168,7 @@ function EntryForm({
         </>
       }
     >
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "collaborations.directory.own" })}
       </Text>
       <Text testID="entry-now">
@@ -208,7 +208,7 @@ function EntryForm({
             <PillButton
               key={key}
               label={intl.formatMessage({ id: `collaborations.directory.work.${key}` })}
-              variant={work === key ? "primary" : "outline"}
+              variant={work === key ? "primary" : "soft"}
               active={work === key}
               onPress={() => enter((now) => ({ ...now, work: key }))}
               disabled={busy}

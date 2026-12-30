@@ -55,7 +55,7 @@ export function EditProfile({ api }: { api: AccountApi }) {
     return (
       <ActionScreen testID="edit-profile" actions={<PillButton {...cancel} />}>
         <Panel gap="lg">
-          <Text variant="title" role="heading">
+          <Text variant="headline" role="heading">
             {intl.formatMessage({ id: "editProfile.title" })}
           </Text>
           {loaded.kind === "loading" ? (

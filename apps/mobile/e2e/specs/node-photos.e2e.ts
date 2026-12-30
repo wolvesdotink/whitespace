@@ -34,19 +34,21 @@ import { text } from "../support/messages";
 test.use({ hubOrigin: "named", collaborations: true, recordings: true });
 
 /** Answers no on a phone at 200 % zoom. A click alone would also scroll what a person cannot. */
-async function answersInLowWindow(page: Page, below: string) {
+/** Answers no in a window as low as a small phone at 200 percent, where the bar with the button `below`, if any, may not cover the answer. */
+async function answersInLowWindow(page: Page, below?: string) {
   const size = page.viewportSize();
   await page.setViewportSize({ width: 195, height: 390 });
   const no = page.getByRole("button", { name: text("node.notNow") });
-  const bar = page.getByRole("button", { name: below });
-  await expect(bar).toBeInViewport({ ratio: 1 });
+  const bar = below === undefined ? null : page.getByRole("button", { name: below });
+  if (bar !== null) await expect(bar).toBeInViewport({ ratio: 1 });
   await page.getByTestId("confirm-question").hover();
   await page.mouse.wheel(0, 2000);
   const bottom = async () => {
     const box = await no.boundingBox();
     return box === null ? Number.NaN : box.y + box.height;
   };
-  await expect.poll(bottom).toBeLessThan((await bar.boundingBox())?.y ?? 0);
+  const end = bar === null ? 390 : ((await bar.boundingBox())?.y ?? 0);
+  await expect.poll(bottom).toBeLessThanOrEqual(end);
   await no.click();
   await expect(no).toHaveCount(0);
   if (size !== null) await page.setViewportSize(size);
@@ -126,7 +128,7 @@ test("the app asks before the first request to a person's own computer", async (
   await openApp(page, `/u/${profile.handle}`);
   await expectDrawn(page, "account-timeline", "Hills.");
   await openApp(page, "/account");
-  await page.getByRole("link", { name: text("node.link") }).click();
+  await page.getByRole("link", { name: text("node.title") }).click();
   const name = isolated(profile.name);
   const again = page.getByRole("button", { name: text("node.askAgainName", { name }) });
   await expect(again).toBeVisible();
@@ -169,7 +171,7 @@ test("the question of a story can be answered in a low window", async ({ page, n
   await openAccountPage(page, profile.handle);
   await page.getByRole("link", { name: text("stories.open") }).click();
   await page.getByRole("button", { name: text("node.show") }).click();
-  await answersInLowWindow(page, text("stories.close"));
+  await answersInLowWindow(page);
 });
 
 test("a no to the question of a video story stops the story until play is pressed again", async ({

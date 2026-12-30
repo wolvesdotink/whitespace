@@ -134,7 +134,7 @@ async function plays(place = 0) {
 it("loads nothing before a press, waits for bytes, and says where it is", async () => {
   await show(recording("video"));
   expect(feeds).toEqual([]);
-  expect(screen.getByText("Video, 1:40")).toBeOnTheScreen();
+  expect(screen.getByText("1:40")).toBeOnTheScreen();
   await press("recording.play");
   expect(screen.getByText(en["recording.loading"])).toBeOnTheScreen();
   expect(mockPlayers).toEqual([]);
@@ -144,7 +144,7 @@ it("loads nothing before a press, waits for bytes, and says where it is", async 
   expect(player?.sources).toEqual([{ uri: "http://127.0.0.1:1/s/list", contentType: "hls" }]);
   await player?.tells("sourceLoad", { duration: 100.5 });
   await player?.tells("timeUpdate", { currentTime: 61.5 });
-  expect(screen.getByText("1:01 of 1:40")).toBeOnTheScreen();
+  expect(screen.getByLabelText("1:01 of 1:40")).toBeOnTheScreen();
   await press("recording.pause");
   expect(player?.playing).toBe(false);
   expect(button("recording.play")).toBeOnTheScreen();
