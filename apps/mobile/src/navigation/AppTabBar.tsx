@@ -44,6 +44,7 @@ export function AppTabBar({
         label: intl.formatMessage({ id: mark ? "tabs.profileNew" : tab.label }),
         icon: tab.icon,
         mark,
+        apart: "apart" in tab,
         tabId: tabIdOf(route.name),
         // The navigator mounts a screen, and with it its panel, the first
         // time its tab opens. Until then the tab names no panel.

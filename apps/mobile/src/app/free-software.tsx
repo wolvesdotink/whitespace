@@ -8,7 +8,7 @@ export default function FreeSoftwareScreen() {
   const intl = useIntl();
   return (
     <ActionScreen testID="free-software" back={useLeave()}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "freeSoftware.title" })}
       </Text>
       <FreeSoftware

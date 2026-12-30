@@ -3,70 +3,126 @@
 // coolicons is MIT licensed. See LICENSE in this folder.
 
 import { AddFill, AddLine } from "./add";
+import { ArchiveFill, ArchiveLine } from "./archive";
+import { ArrowFill, ArrowLine } from "./arrow";
 import { BackFill, BackLine } from "./back";
+import { BellFill, BellLine } from "./bell";
 import { BookmarkFill, BookmarkLine } from "./bookmark";
+import { BriefcaseFill, BriefcaseLine } from "./briefcase";
+import { BuildingFill, BuildingLine } from "./building";
 import { CameraFill, CameraLine } from "./camera";
+import { ChartFill, ChartLine } from "./chart";
 import { CheckboxFill, CheckboxLine } from "./checkbox";
 import { CheckedFill, CheckedLine } from "./checked";
 import { CloseFill, CloseLine } from "./close";
 import { CommentsFill, CommentsLine } from "./comments";
 import { CompassFill, CompassLine } from "./compass";
 import { CreateFill, CreateLine } from "./create";
+import { DevicesFill, DevicesLine } from "./devices";
+import { DownloadFill, DownloadLine } from "./download";
 import { EditFill, EditLine } from "./edit";
+import { EyeFill, EyeLine } from "./eye";
+import { FlagFill, FlagLine } from "./flag";
+import { FolderFill, FolderLine } from "./folder";
 import { ForwardFill, ForwardLine } from "./forward";
 import { FullScreenFill, FullScreenLine } from "./fullScreen";
 import { FullScreenExitFill, FullScreenExitLine } from "./fullScreenExit";
+import { GlobeFill, GlobeLine } from "./globe";
 import { HeartFill, HeartLine } from "./heart";
 import { HomeFill, HomeLine } from "./home";
+import { InfoFill, InfoLine } from "./info";
 import { KeyFill, KeyLine } from "./key";
+import { LaptopFill, LaptopLine } from "./laptop";
 import { LockFill, LockLine } from "./lock";
+import { MailFill, MailLine } from "./mail";
+import { MegaphoneFill, MegaphoneLine } from "./megaphone";
 import { MessageFill, MessageLine } from "./message";
 import { MoreFill, MoreLine } from "./more";
+import { OpenFill, OpenLine } from "./open";
 import { PauseFill, PauseLine } from "./pause";
+import { PhotoFill, PhotoLine } from "./photo";
+import { PlaceFill, PlaceLine } from "./place";
 import { PlayFill, PlayLine } from "./play";
 import { RefreshFill, RefreshLine } from "./refresh";
 import { SearchFill, SearchLine } from "./search";
+import { SendFill, SendLine } from "./send";
 import { SettingsFill, SettingsLine } from "./settings";
 import { ShareFill, ShareLine } from "./share";
+import { ShieldFill, ShieldLine } from "./shield";
 import { SignOutFill, SignOutLine } from "./signOut";
+import { SoundFill, SoundLine } from "./sound";
 import { SoundOffFill, SoundOffLine } from "./soundOff";
 import { SoundOnFill, SoundOnLine } from "./soundOn";
+import { StorageFill, StorageLine } from "./storage";
+import { TagFill, TagLine } from "./tag";
+import { TextFill, TextLine } from "./text";
+import { TrashFill, TrashLine } from "./trash";
 import { UserFill, UserLine } from "./user";
 import { UsersFill, UsersLine } from "./users";
+import { VideoFill, VideoLine } from "./video";
+import { WalletFill, WalletLine } from "./wallet";
 import { WarningFill, WarningLine } from "./warning";
 
 /** Every generated icon by name, in Line and Fill style. */
 export const GLYPHS = {
   add: { line: AddLine, fill: AddFill },
+  archive: { line: ArchiveLine, fill: ArchiveFill },
+  arrow: { line: ArrowLine, fill: ArrowFill },
   back: { line: BackLine, fill: BackFill },
+  bell: { line: BellLine, fill: BellFill },
   bookmark: { line: BookmarkLine, fill: BookmarkFill },
+  briefcase: { line: BriefcaseLine, fill: BriefcaseFill },
+  building: { line: BuildingLine, fill: BuildingFill },
   camera: { line: CameraLine, fill: CameraFill },
+  chart: { line: ChartLine, fill: ChartFill },
   checkbox: { line: CheckboxLine, fill: CheckboxFill },
   checked: { line: CheckedLine, fill: CheckedFill },
   close: { line: CloseLine, fill: CloseFill },
   comments: { line: CommentsLine, fill: CommentsFill },
   compass: { line: CompassLine, fill: CompassFill },
   create: { line: CreateLine, fill: CreateFill },
+  devices: { line: DevicesLine, fill: DevicesFill },
+  download: { line: DownloadLine, fill: DownloadFill },
   edit: { line: EditLine, fill: EditFill },
+  eye: { line: EyeLine, fill: EyeFill },
+  flag: { line: FlagLine, fill: FlagFill },
+  folder: { line: FolderLine, fill: FolderFill },
   forward: { line: ForwardLine, fill: ForwardFill },
   fullScreen: { line: FullScreenLine, fill: FullScreenFill },
   fullScreenExit: { line: FullScreenExitLine, fill: FullScreenExitFill },
+  globe: { line: GlobeLine, fill: GlobeFill },
   heart: { line: HeartLine, fill: HeartFill },
   home: { line: HomeLine, fill: HomeFill },
+  info: { line: InfoLine, fill: InfoFill },
   key: { line: KeyLine, fill: KeyFill },
+  laptop: { line: LaptopLine, fill: LaptopFill },
   lock: { line: LockLine, fill: LockFill },
+  mail: { line: MailLine, fill: MailFill },
+  megaphone: { line: MegaphoneLine, fill: MegaphoneFill },
   message: { line: MessageLine, fill: MessageFill },
   more: { line: MoreLine, fill: MoreFill },
+  open: { line: OpenLine, fill: OpenFill },
   pause: { line: PauseLine, fill: PauseFill },
+  photo: { line: PhotoLine, fill: PhotoFill },
+  place: { line: PlaceLine, fill: PlaceFill },
   play: { line: PlayLine, fill: PlayFill },
   refresh: { line: RefreshLine, fill: RefreshFill },
   search: { line: SearchLine, fill: SearchFill },
+  send: { line: SendLine, fill: SendFill },
   settings: { line: SettingsLine, fill: SettingsFill },
   share: { line: ShareLine, fill: ShareFill },
+  shield: { line: ShieldLine, fill: ShieldFill },
   signOut: { line: SignOutLine, fill: SignOutFill },
+  sound: { line: SoundLine, fill: SoundFill },
   soundOff: { line: SoundOffLine, fill: SoundOffFill },
   soundOn: { line: SoundOnLine, fill: SoundOnFill },
+  storage: { line: StorageLine, fill: StorageFill },
+  tag: { line: TagLine, fill: TagFill },
+  text: { line: TextLine, fill: TextFill },
+  trash: { line: TrashLine, fill: TrashFill },
   user: { line: UserLine, fill: UserFill },
   users: { line: UsersLine, fill: UsersFill },
+  video: { line: VideoLine, fill: VideoFill },
+  wallet: { line: WalletLine, fill: WalletFill },
   warning: { line: WarningLine, fill: WarningFill },
 } as const;

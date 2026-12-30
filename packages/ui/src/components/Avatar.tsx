@@ -33,8 +33,7 @@ export type AvatarProps = {
 };
 
 /**
- * An account photo: round, or a rounded square at the `story` size, as in the
- * story row. Without a photo, or when it fails to load, it shows the initials
+ * An account photo, always round. Without a photo, or when it fails to load, it shows the initials
  * of the name on a quiet fill, or a person icon when the name has no visible
  * characters.
  *
@@ -65,7 +64,7 @@ export function Avatar({ name, uri, size = "small", label, testID }: AvatarProps
       style={{
         width: diameter,
         height: diameter,
-        borderRadius: size === "story" ? theme.radius.thumbnail : theme.radius.pill,
+        borderRadius: theme.radius.pill,
         backgroundColor: surface.hairline,
         alignItems: "center",
         justifyContent: "center",
@@ -101,7 +100,11 @@ export function Avatar({ name, uri, size = "small", label, testID }: AvatarProps
           </SvgText>
         </Svg>
       ) : (
-        <Icon name="user" size={size === "small" ? "small" : "medium"} decorative />
+        <Icon
+          name="user"
+          size={size === "tiny" || size === "small" ? "small" : "medium"}
+          decorative
+        />
       )}
     </View>
   );

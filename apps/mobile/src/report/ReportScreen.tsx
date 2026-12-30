@@ -158,7 +158,7 @@ export function ReportScreen({
     return (
       <ActionScreen testID="report" actions={done}>
         <Panel gap="lg">
-          <Text variant="title" role="heading">
+          <Text variant="headline" role="heading">
             {intl.formatMessage({ id: words.title })}
           </Text>
           {form.kind === "gone" ? (
@@ -256,7 +256,7 @@ export function ReportScreen({
     >
       <Panel gap="lg">
         <View ref={keep("start")} tabIndex={-1}>
-          <Text variant="title" role="heading">
+          <Text variant="headline" role="heading">
             {intl.formatMessage({ id: words.title })}
           </Text>
         </View>
@@ -277,7 +277,7 @@ export function ReportScreen({
           {categoriesFor(subject).map((category) => (
             <PillButton
               key={category}
-              variant={draft.category === category ? "primary" : "outline"}
+              variant={draft.category === category ? "primary" : "soft"}
               active={draft.category === category}
               label={intl.formatMessage({ id: CATEGORIES[category] })}
               disabled={sending}
@@ -298,7 +298,7 @@ export function ReportScreen({
           {GROUNDS.map((ground) => (
             <PillButton
               key={ground}
-              variant={draft.ground === ground ? "primary" : "outline"}
+              variant={draft.ground === ground ? "primary" : "soft"}
               active={draft.ground === ground}
               label={intl.formatMessage({ id: `report.ground.${ground}` })}
               disabled={sending}

@@ -32,3 +32,16 @@ test("the walk passes a page whose focus shows as an outline or a box shadow", a
   );
   expect(await walkScreen(page, "a built page")).toEqual(['button "Ring"', 'button "Shadow"']);
 });
+
+test("the walk passes a text field whose shape gets an edge, and none whose edge was there before", async ({
+  page,
+}) => {
+  const field = (edge: string) =>
+    `<style>input { outline: none } div { border: 2px solid ${edge} }` +
+    " div:focus-within { border-color: black }</style>" +
+    '<button>First</button><div><input aria-label="Words"></div>';
+  await page.setContent(field("transparent"));
+  await walkScreen(page, "a field in a shape");
+  await page.setContent(field("dimgray"));
+  await expect(walkScreen(page, "a field in a box")).rejects.toThrow(/focus does not show/);
+});

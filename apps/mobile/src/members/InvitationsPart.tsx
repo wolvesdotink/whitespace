@@ -205,7 +205,7 @@ function InviteForm<R extends string>({
             <PillButton
               key={option}
               ref={at === 0 ? first : null}
-              variant={option === kind ? "primary" : "outline"}
+              variant={option === kind ? "primary" : "soft"}
               active={option === kind}
               label={intl.formatMessage({ id: label })}
               onPress={() => {
@@ -248,7 +248,7 @@ function InviteForm<R extends string>({
         {offered.map((option) => (
           <PillButton
             key={option}
-            variant={option === role ? "primary" : "outline"}
+            variant={option === role ? "primary" : "soft"}
             active={option === role}
             label={words.name(option, intl)}
             onPress={() => setChosen(option)}

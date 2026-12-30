@@ -37,17 +37,19 @@ test("the lists of followers and of followed accounts lead to each page, remove 
   await openApp(page);
   await openProfile(page);
   // The owner sees the numbers, and only the owner.
-  await expect(
-    page.getByText(text("ownProfile.numbers", { followedBy: 2, follows: 1 }), { exact: true }),
-  ).toBeVisible();
+  const followers = `2 ${text("ownProfile.followersLink")}`;
+  const follows = `1 ${text("ownProfile.followingLink")}`;
+  for (const name of [followers, follows]) {
+    await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
+  }
 
   // A keyboard opens the list: Tab reaches the link, and Enter follows it
   // inside the app.
   await followLink(
     page,
-    page.getByRole("link", { name: text("ownProfile.followersLink") }),
+    page.getByRole("link", { name: followers }),
     async () => {
-      await tabTo(page, new RegExp(`^link "${text("ownProfile.followersLink")}"$`));
+      await tabTo(page, new RegExp(`^link "${followers}"$`));
       await page.keyboard.press("Enter");
     },
     () => expect(page.getByRole("heading", { name: text("people.followersTitle") })).toBeVisible(),

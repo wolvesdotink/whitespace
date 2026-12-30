@@ -33,7 +33,7 @@ export function WayBackScreen({ api, onBack }: { api: WayBackApi; onBack: () => 
     const again = { label: intl.formatMessage({ id: "common.tryAgain" }), onPress: read };
     return (
       <ActionScreen testID="way-back" back={onBack}>
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {intl.formatMessage({ id: "wayBack.title" })}
         </Text>
         <ProblemNotice problem={own.problem} action={again} />

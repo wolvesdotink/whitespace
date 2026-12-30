@@ -44,7 +44,7 @@ export function TransparencyScreen() {
   const shown = years.find(({ year }) => year === chosen) ?? years[0];
   return (
     <ActionScreen testID="transparency" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "transparency.title" })}
       </Text>
       <Text>{intl.formatMessage({ id: "transparency.intro" })}</Text>
@@ -70,7 +70,7 @@ export function TransparencyScreen() {
               key={year}
               label={String(year)}
               active={year === shown?.year}
-              variant={year === shown?.year ? "primary" : "outline"}
+              variant={year === shown?.year ? "primary" : "soft"}
               onPress={() => setChosen(year)}
             />
           ))}

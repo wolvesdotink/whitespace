@@ -104,7 +104,8 @@ test("the text field grows with its text up to a limit, and a post over 5000 fit
   await field.fill("line\n".repeat(6));
   expect(await height()).toBeGreaterThan(empty);
   await field.fill("x".repeat(4500));
-  expect(await height()).toBeLessThan(300);
+  const window = await page.evaluate(() => innerHeight);
+  expect(await height()).toBeLessThanOrEqual(window / 2);
 
   await field.fill("x".repeat(5003));
   const over = page.getByText(text("compose.over", { over: 3 }), { exact: true });

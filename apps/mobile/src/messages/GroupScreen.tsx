@@ -18,6 +18,7 @@ import { groupTitle, listed, namesIn, titleNamesAll } from "./group";
 import { MessageWriter } from "./MessagePhoto";
 import { groupHref, groupMembersHref, MESSAGES_PATH, reportMessagesHref } from "./routes";
 import { isLive, isLost, overOf } from "./store";
+import { GroupOfThread, ThreadBar, useMore } from "./ThreadBar";
 import { OpeningState, useOver } from "./useConversations";
 
 /**
@@ -43,6 +44,7 @@ export function GroupScreen({ api, id: asked }: { api: AccountApi; id: string })
   const among = { own: api.account, nameOf, other: null, founder };
   useHeard(api, thread, front, among);
   const top = useRef<FocusTarget>(null);
+  const more = useMore();
   // The field goes with the thread, which is read after the conversation changed.
   const read = thread !== null && one !== undefined;
   useOver(api, read ? (thread.open === null ? overOf(one) : null) : undefined, front, top);
@@ -68,6 +70,8 @@ export function GroupScreen({ api, id: asked }: { api: AccountApi; id: string })
       </ActionScreen>
     );
   }
+  const title = groupTitle(group, members, nameOf, intl);
+  const pictured = members.flatMap((account) => people.get(account) ?? []);
   const wrote = thread.lines.some(
     (line) => line.kind === "message" && line.account === api.account,
   );
@@ -97,6 +101,35 @@ export function GroupScreen({ api, id: asked }: { api: AccountApi; id: string })
     <ActionScreen
       testID="group"
       back={leave}
+      bar={
+        <ThreadBar
+          more={
+            isLive(one) || (others && !out)
+              ? {
+                  state: more,
+                  actions: (
+                    <>
+                      {isLive(one) && (
+                        <PillButton
+                          label={intl.formatMessage({ id: "messages.group.manage" })}
+                          {...linkTo(groupMembersHref(id))}
+                        />
+                      )}
+                      {others && !out && (
+                        <PillButton
+                          label={intl.formatMessage({ id: "report.messagesTitle" })}
+                          {...linkTo(reportMessagesHref(id))}
+                        />
+                      )}
+                    </>
+                  ),
+                }
+              : undefined
+          }
+        >
+          <GroupOfThread title={title} people={pictured} />
+        </ThreadBar>
+      }
       scroll={scroll}
       actions={
         thread.open !== null ? (
@@ -106,9 +139,9 @@ export function GroupScreen({ api, id: asked }: { api: AccountApi; id: string })
         )
       }
     >
-      <View ref={top} tabIndex={-1}>
-        <Text variant="title" level={1}>
-          {groupTitle(group, members, nameOf, intl)}
+      <View ref={top} tabIndex={-1} style={{ paddingTop: theme.space.md }}>
+        <Text variant="title" level={1} align="center">
+          {title}
         </Text>
       </View>
       {one.state === "new" ? (
@@ -123,7 +156,7 @@ export function GroupScreen({ api, id: asked }: { api: AccountApi; id: string })
       ) : (
         members.length > 0 &&
         !titleNamesAll(group, members) && (
-          <Text variant="caption" tone="muted" testID="group-members">
+          <Text variant="caption" tone="muted" testID="group-members" align="center">
             {intl.formatMessage(
               { id: "messages.group.members" },
               { names: listed(members, nameOf) },
@@ -145,20 +178,6 @@ export function GroupScreen({ api, id: asked }: { api: AccountApi; id: string })
       {told.map(({ account, at }) => (
         <CameBackMark key={account} account={account} at={at} people={people} nameOf={nameOf} />
       ))}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-        {isLive(one) && (
-          <PillButton
-            label={intl.formatMessage({ id: "messages.group.manage" })}
-            {...linkTo(groupMembersHref(id))}
-          />
-        )}
-        {others && !out && (
-          <PillButton
-            label={intl.formatMessage({ id: "report.messagesTitle" })}
-            {...linkTo(reportMessagesHref(id))}
-          />
-        )}
-      </View>
       {!wrote && !thread.earlier && thread.open !== null && (
         <View testID="messages-about">
           <List

@@ -40,8 +40,10 @@ type TextStyleToken = {
 export const typeScale = {
   /** Short text posts and other text that carries a screen on its own. */
   display: { fontSize: 34, lineHeight: 40, letterSpacing: -0.9, fontWeight: fontWeight.regular },
-  /** Screen and section titles. */
-  title: { fontSize: 24, lineHeight: 30, letterSpacing: -0.5, fontWeight: fontWeight.medium },
+  /** The name of a screen or of a page, at its top. */
+  headline: { fontSize: 28, lineHeight: 34, letterSpacing: -0.7, fontWeight: fontWeight.medium },
+  /** Titles of sections and cards. */
+  title: { fontSize: 22, lineHeight: 28, letterSpacing: -0.4, fontWeight: fontWeight.medium },
   /** Running text. */
   body: { fontSize: 17, lineHeight: 24, letterSpacing: 0, fontWeight: fontWeight.regular },
   /** Buttons, pills and other controls. */

@@ -11,6 +11,7 @@ import {
   openAccount,
   openAccountPage,
   openApp,
+  openMore,
   openProfile,
   type Profile,
   secondAccount,
@@ -62,6 +63,7 @@ async function write(page: Page, words: string): Promise<void> {
 }
 
 async function end(page: Page): Promise<void> {
+  await page.getByRole("button", { name: text("messages.more"), exact: true }).click();
   await page.getByRole("button", { name: text("messages.end") }).click();
   await page.getByTestId("confirm").getByText(text("messages.end"), { exact: true }).click();
   await expect(page.getByTestId("over")).toHaveText(text("messages.over.left"));
@@ -128,6 +130,8 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   await start(page);
   await expect(page.getByTestId("message-text")).toBeFocused();
   await checkScreen(page, "conversation before the first message");
+  await page.getByRole("button", { name: text("messages.backup.decide") }).click();
+  await checkScreen(page, "question about the backup");
   await page.getByRole("button", { name: text("messages.backup.yes") }).click();
   await confirmWith(page, way, async () => {
     await checkScreen(page, "words for the backup");
@@ -149,7 +153,7 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   await shoot(other.page, "conversations");
   // All of the row opens the chat, and only its name is a link.
   await expect(chat.getByRole("link")).toHaveCount(1);
-  await chat.getByText(/^Last message/).click();
+  await chat.getByText(/^(Now|\d+ min)$/).click();
   await expect(message(other.page, first)).toBeVisible();
   await other.page.getByTestId("message-text").fill("And then");
   await other.page.getByRole("button", { name: text("common.back"), exact: true }).click();
@@ -198,7 +202,7 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   await openApp(tab);
   await openProfile(tab);
   await openAccount(tab);
-  await tab.getByRole("link", { name: text("messages.backup.link") }).click();
+  await tab.getByRole("link", { name: text("messages.backup.title") }).click();
   await expect(tab.getByTestId("backup-state")).toContainText("The last one is from");
   await checkScreen(tab, "backup");
   await shoot(tab, "backup");
@@ -281,18 +285,19 @@ test("words of any length fit, a block stops messages, and messages that do not 
   await write(page, long);
   await expect(message(page, long)).toContainText("Sent.");
   // The newest message is taller than what shows, so its end does.
-  await expect(message(page, long).getByText(/Sent\.$/)).toBeInViewport({ ratio: 1 });
+  await expect(message(page, long).getByText(/, sent$/)).toBeInViewport({ ratio: 1 });
   // Also for somebody who read further up as they sent it.
   await page.getByRole("heading", { level: 1 }).scrollIntoViewIfNeeded();
-  await expect(message(page, long).getByText(/Sent\.$/)).not.toBeInViewport();
+  await expect(message(page, long).getByText(/, sent$/)).not.toBeInViewport();
   await write(page, "Did you read it?");
-  await expect(message(page, "Did you read it?").getByText(/Sent\.$/)).toBeInViewport({ ratio: 1 });
+  await expect(message(page, "Did you read it?").getByText(/, sent$/)).toBeInViewport({ ratio: 1 });
   await expectNoHorizontalOverflow(page, "conversation at 200 percent");
   await shoot(page, "conversation at 200 percent");
 
   // Neither side reads why the other gets no message.
   await expect(message(other.page, long)).toBeVisible();
   await openAccountPage(other.page, vera.handle);
+  await openMore(other.page);
   await other.page.getByRole("button", { name: text("block.block"), exact: true }).click();
   await other.page.getByTestId("confirm").getByText(text("block.block"), { exact: true }).click();
   await expect(other.page.getByRole("button", { name: text("block.unblock") })).toBeEnabled();

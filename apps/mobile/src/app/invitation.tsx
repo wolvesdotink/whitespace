@@ -24,7 +24,7 @@ export default function InvitationScreen() {
       actions={<PillButton label={intl.formatMessage({ id: "notFound.home" })} {...home} />}
     >
       <Panel gap="lg">
-        <Text variant="title" role="heading">
+        <Text variant="headline" role="heading">
           {intl.formatMessage({ id: "invitation.title" })}
         </Text>
         <Text>{intl.formatMessage({ id: "invitation.body" })}</Text>

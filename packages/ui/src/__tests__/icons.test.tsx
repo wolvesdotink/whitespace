@@ -89,8 +89,8 @@ describe("Icon", () => {
 
   const mirrored = names.filter((name) => "mirrorInRtl" in ICON_LIST[name]);
 
-  it("mirrors back and forward, and nothing else", () => {
-    expect(mirrored.sort()).toEqual(["back", "forward"]);
+  it("mirrors what points along the reading direction, and nothing else", () => {
+    expect(mirrored.sort()).toEqual(["arrow", "back", "forward", "send"]);
   });
 
   it.each(["back", "forward", "heart"] as const)(

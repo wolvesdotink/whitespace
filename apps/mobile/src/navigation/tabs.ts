@@ -8,12 +8,14 @@ import type { IconName } from "@whitespace/ui";
 export const TABS = [
   { name: "index", label: "tabs.home", icon: "home" },
   { name: "explore", label: "tabs.explore", icon: "compass" },
-  { name: "create", label: "tabs.create", icon: "create" },
   { name: "profile", label: "tabs.profile", icon: "user" },
+  { name: "create", label: "tabs.create", icon: "create", apart: true },
 ] as const satisfies readonly {
   name: string;
   label: MessageId;
   icon: IconName;
+  /** Stands in a round piece of its own, since it makes something and shows nothing. */
+  apart?: true;
 }[];
 
 export type TabName = (typeof TABS)[number]["name"];

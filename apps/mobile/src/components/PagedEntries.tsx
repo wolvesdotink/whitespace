@@ -1,8 +1,9 @@
 import type { MessageId } from "@whitespace/i18n";
-import { PillButton, Text } from "@whitespace/ui";
+import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import type { ReactNode } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { dayOf } from "../i18n/when";
 import { useShowMore } from "../page/useShowMore";
 import { refusesText } from "../session/problems";
 import { useSnapshot } from "../state/accountStores";
@@ -31,17 +32,29 @@ export function PagedEntries<T extends { readonly id: string }>({
   list,
   words,
   testID,
+  madeAt,
   children,
 }: {
   list: PagedList<T, unknown>;
   words: EntriesWords;
   testID: string;
+  /**
+   * When an entry was made, in seconds since the Unix epoch. With it, the
+   * entries of a day stand as rows on one panel under the name of the day.
+   */
+  madeAt?: (entry: T) => number;
   /** One panel for each entry. */
   children: (entry: T) => ReactNode;
 }) {
   const intl = useIntl();
+  const theme = useTheme();
   const { first, items, more, refreshing } = useSnapshot(list);
   const { showMore, rowRef } = useShowMore(list);
+  const row = (entry: T) => (
+    <View key={entry.id} ref={rowRef(entry.id)} tabIndex={-1}>
+      {children(entry)}
+    </View>
+  );
   return (
     <>
       {(first.kind === "idle" || first.kind === "loading") && (
@@ -68,11 +81,20 @@ export function PagedEntries<T extends { readonly id: string }>({
           {intl.formatMessage({ id: words.rule })}
         </Text>
       )}
-      {items.map((entry) => (
-        <View key={entry.id} ref={rowRef(entry.id)} tabIndex={-1}>
-          {children(entry)}
-        </View>
-      ))}
+      {madeAt === undefined
+        ? items.map(row)
+        : daysOf(items, (entry) => dayOf(madeAt(entry), intl)).map(({ day, entries }) => (
+            <View key={day} style={{ gap: theme.space.sm }}>
+              <View style={{ paddingHorizontal: theme.space.lg }}>
+                <Text variant="caption" tone="muted" level={2}>
+                  {day}
+                </Text>
+              </View>
+              <Panel gap="lg" padding="lg">
+                {entries.map(row)}
+              </Panel>
+            </View>
+          ))}
       {more.kind === "idle" && words.more !== undefined && (
         <PillButton
           label={intl.formatMessage({ id: words.more })}
@@ -97,4 +119,16 @@ export function PagedEntries<T extends { readonly id: string }>({
       )}
     </>
   );
+}
+
+/** The entries by the name of their day, in the order they came. */
+function daysOf<T>(items: readonly T[], nameOf: (entry: T) => string) {
+  const days: { readonly day: string; readonly entries: T[] }[] = [];
+  for (const entry of items) {
+    const day = nameOf(entry);
+    const last = days.at(-1);
+    if (last?.day === day) last.entries.push(entry);
+    else days.push({ day, entries: [entry] });
+  }
+  return days;
 }

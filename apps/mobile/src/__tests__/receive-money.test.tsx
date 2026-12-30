@@ -6,7 +6,7 @@ import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { AppState, Linking } from "react-native";
 import FromProviderRoute from "../app/from-provider/receiving";
 import { moneyApi, storedPayment } from "../money/api";
-import { MoneyPanel, ReceiveScreen } from "../money/ReceiveScreen";
+import { MoneySection, ReceiveScreen } from "../money/ReceiveScreen";
 import { storesFor } from "../state/accountStores";
 import { clientAnswering, problem } from "../testing/fakeHub";
 import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
@@ -290,8 +290,8 @@ it("shows no way to money on the account screen of a hub that takes no payments"
   await renderScreens(closed.api, {
     index: () => (
       <>
-        <MoneyPanel api={closed.api} disabled={false} />
-        <MoneyPanel api={open.api} disabled={false} />
+        <MoneySection api={closed.api} disabled={false} />
+        <MoneySection api={open.api} disabled={false} />
       </>
     ),
   });

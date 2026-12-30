@@ -21,7 +21,7 @@ export function StopScreen() {
   const token = useStopToken();
   return (
     <ActionScreen testID="stop" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "stop.title" })}
       </Text>
       {token === null ? (

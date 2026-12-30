@@ -96,7 +96,7 @@ test("the feed shows two accounts' posts newest first, the next page on request,
   await expect(page.getByRole("feed", { name: text("feed.label") })).toBeAttached();
   await expect(post(1)).toHaveAccessibleName(`${ada.profile.name}, Ada, newest.`);
   await expect(post(1)).toHaveAttribute("aria-setsize", "-1");
-  await page.getByTestId("story-add").focus();
+  await page.getByRole("button", { name: text("feed.ruleOpen") }).focus();
   await page.keyboard.press("Tab");
   await page.keyboard.press("PageDown");
   await expect(post(2)).toBeFocused();
@@ -139,7 +139,7 @@ test("the feed shows two accounts' posts newest first, the next page on request,
   // the one Tab reaches after it: with every page read, the tab bar, which
   // Tab reaches by wrapping round.
   await page.keyboard.press("Control+Home");
-  await expect(page.getByTestId("story-add")).toBeFocused();
+  await expect(page.getByRole("button", { name: text("feed.ruleOpen") })).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Control+End");
   await expect(page.getByRole("tab", { selected: true })).toBeFocused();
@@ -217,7 +217,7 @@ test("Enter on a byline and a tap on its initials open the author's page, and Ta
   expect(stops.filter((stop) => stop === `link "${name}"`)).toHaveLength(1);
   // Nor are they a stop of their own, which a screen reader could not name:
   // the link is the next stop after the control before the list.
-  await page.getByTestId("story-add").focus();
+  await page.getByRole("button", { name: text("feed.ruleOpen") }).focus();
   // Enter opens the byline's link inside the app, at its address.
   await followLink(
     page,

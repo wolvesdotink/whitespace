@@ -46,7 +46,7 @@ describe("form controls in dark and rtl", () => {
     await renderWithTheme(<Field />, SETUP);
     const input = screen.getByLabelText(LONG_NAME);
     expect(input).toHaveProp("accessibilityHint", LONG_RTL_NAME);
-    expect(input).toHaveStyle({ minHeight: touch.min, color: colors.onPanel });
+    expect(input).toHaveStyle({ minHeight: touch.control, color: colors.onPanel });
     // The outline meets 3:1, so it uses the muted colour, not the hairline.
     expect(input).toHaveStyle({ borderColor: colors.onPanelMuted });
     await fireEvent.changeText(input, LONG_RTL_NAME);
@@ -116,7 +116,7 @@ describe("form controls in dark and rtl", () => {
     );
     const button = screen.getByRole("button", { name: LONG_NAME });
     expect(button).toBeDisabled();
-    expect(button).toHaveStyle({ backgroundColor: colors.onPanelMuted });
+    expect(button).toHaveStyle({ backgroundColor: colors.panelControl });
     await fireEvent.press(button);
     expect(onPress).not.toHaveBeenCalled();
   });

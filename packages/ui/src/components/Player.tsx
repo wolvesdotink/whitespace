@@ -15,14 +15,20 @@ import {
 import { type Pressable, View } from "react-native";
 import { SurfaceProvider } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
+import { through } from "../theme/through";
 import { webElement } from "../web";
 import { PillButton } from "./PillButton";
 import {
+  holdsControls,
+  PictureControls,
   PlayerControls,
+  type PlayerControlsProps,
   type PlayerFailure,
   type PlayerNow,
   type PlayerWords,
+  pictureRoom,
   timeOf,
+  useQuiet,
 } from "./PlayerControls";
 
 export type { PlayerFailure } from "./PlayerControls";
@@ -42,6 +48,17 @@ const onFullScreen = (change: () => void) => {
 };
 const fullScreenElement = () => document.fullscreenElement;
 
+/** Over the whole picture, however wide that is. */
+const lies = {
+  position: "absolute",
+  top: 0,
+  bottom: 0,
+  left: 0,
+  right: 0,
+  // `alignSelf` centres such a box from top to bottom, without a height.
+  marginHorizontal: "auto",
+} as const;
+
 export type PlayerProps = {
   /** Whether it has moving pictures, and no sound alone. */
   video: boolean;
@@ -49,8 +66,6 @@ export type PlayerProps = {
   name: string;
   /** Text above the controls, such as the title of a recording. */
   title?: string;
-  /** What the video shows, in the words its picture carries as its name. */
-  description?: string;
   /** Width over height of the video's box. */
   ratio: number;
   maxHeight: number;
@@ -59,7 +74,10 @@ export type PlayerProps = {
   /** How loud each part of a sound is, from 0 to 255, drawn in place of the plain bar. */
   peaks?: Uint8Array | null;
   words: PlayerWords;
-  /** The poster or the cover, with what starts it until it plays, or `null` for none. */
+  /**
+   * The poster or the cover, with what starts it until it plays, or `null` for
+   * none. The start is for a finger: a button of the player does the same.
+   */
   picture: ((start?: () => void) => ReactNode) | null;
   /**
    * Feeds `element` from `from` seconds after the beginning, and answers how
@@ -113,7 +131,6 @@ export function Player({
   video,
   name,
   title,
-  description = "",
   ratio,
   maxHeight,
   seconds,
@@ -236,25 +253,116 @@ export function Player({
     media.pause();
     media.currentTime = Math.max(begin.current ?? 0, media.currentTime + by * PICTURE);
   };
+  const controls: PlayerControlsProps = {
+    words,
+    video,
+    driven,
+    full,
+    now,
+    seconds,
+    failure,
+    button,
+    peaks,
+    ...(title !== undefined && { title }),
+    ...(instead !== undefined && { instead: instead(retry) }),
+    onRetry: retry,
+    onToggle: toggle,
+    onMute: () => {
+      if (element.current !== null) element.current.muted = !element.current.muted;
+    },
+    onFull: () => {
+      if (full) void document.exitFullscreen();
+      else enterFullScreen(box.current, element.current);
+    },
+    slider: now !== null && (
+      <input
+        type="range"
+        aria-label={words.position}
+        aria-valuetext={timeOf(words, now)}
+        min={0}
+        max={now.length}
+        // An arrow key moves by one step.
+        step={now.length < 20 ? 0.1 : 1}
+        value={now.at}
+        onChange={({ currentTarget }) => {
+          const to = Number(currentTarget.value);
+          if (begin.current === null) resume.current = to;
+          else if (element.current !== null) {
+            element.current.currentTime = begin.current + to;
+          }
+          read();
+        }}
+        // The feed takes Page Down for itself, and the browser moves the slider with it.
+        onKeyDown={(event) => event.stopPropagation()}
+        style={{
+          display: "block",
+          width: "100%",
+          height: theme.touch.min,
+          margin: 0,
+          // Over the peaks, the handle and the focus ring alone show.
+          ...(peaks !== null && {
+            position: "relative",
+            appearance: "none",
+            background: "none",
+          }),
+          accentColor: theme.colors.onInk,
+        }}
+      />
+    ),
+    ...(moment !== undefined && {
+      moment: {
+        label: moment.label,
+        onPress: (at) => {
+          moment.onPress(at);
+          // The picture shows again, and this button goes.
+          stop();
+          webElement(button.current)?.focus();
+        },
+      },
+    }),
+  };
+  const [width, setWidth] = useState(0);
+  const onPicture = video && !full && (driven || holdsControls(width, ratio, maxHeight));
+  const { quiet, wake } = useQuiet(
+    onPicture && !driven && now?.paused === false && !now.waiting,
+    () => {
+      const active = document.activeElement;
+      return active?.matches(":focus-visible") === true && box.current?.contains(active) === true;
+    },
+  );
   const tapped = ({ clientX }: { clientX: number }) => {
     const area = box.current?.getBoundingClientRect();
     if (area !== undefined) drive?.onTap((clientX - area.left) / area.width);
   };
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: it only hears that somebody is there, to keep the controls in sight.
     <div
       ref={box}
       data-testid={testID}
       tabIndex={-1}
+      onPointerMove={wake}
+      onPointerDown={wake}
+      onFocus={wake}
       style={{
         display: "flex",
         flexDirection: "column",
         justifyContent: "center",
         gap: theme.space.sm,
-        ...(full && { backgroundColor: theme.colors.frame, padding: theme.layout.gutter }),
+        ...(full
+          ? { backgroundColor: theme.colors.launch, padding: theme.layout.gutter }
+          : // A sound has no picture of its own, so its player is a dark card.
+            !video && {
+              backgroundColor: theme.colors.ink,
+              borderRadius: theme.radius.card,
+              padding: `${theme.space.md}px 0`,
+            }),
       }}
     >
-      <SurfaceProvider surface={full ? "frame" : "panel"}>
+      <SurfaceProvider surface={full || !video ? "ink" : "panel"}>
         <View
+          onLayout={({ nativeEvent }) => {
+            if (!full) setWidth(nativeEvent.layout.width);
+          }}
           style={{
             // Without a picture, sound shows its title and no empty box.
             ...((failure === "removed" || (!video && picture === null)) && { display: "none" }),
@@ -298,7 +406,7 @@ export function Player({
                 alignSelf: "center",
                 width: "100%",
                 objectFit: "contain",
-                backgroundColor: theme.colors.frame,
+                backgroundColor: theme.colors.launch,
                 ...(full
                   ? { height: "100%" }
                   : {
@@ -309,87 +417,27 @@ export function Player({
               }}
             />
           </div>
+          {onPicture && (
+            <View style={[{ ...lies, maxWidth: maxHeight * ratio }, through]}>
+              <PictureControls {...controls} quiet={quiet} />
+            </View>
+          )}
           {over !== undefined && (
             <View
-              style={{
-                position: "absolute",
-                top: 0,
-                bottom: 0,
-                left: 0,
-                right: 0,
-                // `alignSelf` centres such a box from top to bottom, without a height.
-                marginHorizontal: "auto",
-                ...(!full && { maxWidth: maxHeight * ratio }),
-                pointerEvents: "box-none",
-              }}
+              style={[
+                {
+                  ...lies,
+                  ...(!full && { maxWidth: maxHeight * ratio }),
+                  ...(onPicture && { bottom: pictureRoom(theme) }),
+                },
+                through,
+              ]}
             >
               {over}
             </View>
           )}
         </View>
-        <PlayerControls
-          {...{ words, video, driven, full, now, seconds, description, failure, button }}
-          {...(title !== undefined && { title })}
-          {...(instead !== undefined && { instead: instead(retry) })}
-          onRetry={retry}
-          onToggle={toggle}
-          onMute={() => {
-            if (element.current !== null) element.current.muted = !element.current.muted;
-          }}
-          onFull={() => {
-            if (full) void document.exitFullscreen();
-            else enterFullScreen(box.current, element.current);
-          }}
-          slider={
-            now !== null && (
-              <input
-                type="range"
-                aria-label={words.position}
-                aria-valuetext={timeOf(words, now)}
-                min={0}
-                max={now.length}
-                // An arrow key moves by one step.
-                step={now.length < 20 ? 0.1 : 1}
-                value={now.at}
-                onChange={({ currentTarget }) => {
-                  const to = Number(currentTarget.value);
-                  if (begin.current === null) resume.current = to;
-                  else if (element.current !== null) {
-                    element.current.currentTime = begin.current + to;
-                  }
-                  read();
-                }}
-                // The feed takes Page Down for itself, and the browser moves the slider with it.
-                onKeyDown={(event) => event.stopPropagation()}
-                style={{
-                  display: "block",
-                  width: "100%",
-                  height: theme.touch.min,
-                  margin: 0,
-                  // Over the peaks, the handle and the focus ring alone show.
-                  ...(peaks !== null && {
-                    position: "relative",
-                    appearance: "none",
-                    background: "none",
-                  }),
-                  accentColor: full ? theme.colors.onFrame : theme.colors.onPanel,
-                }}
-              />
-            )
-          }
-          peaks={peaks}
-          {...(moment !== undefined && {
-            moment: {
-              label: moment.label,
-              onPress: (at) => {
-                moment.onPress(at);
-                // The picture shows again, and this button goes.
-                stop();
-                webElement(button.current)?.focus();
-              },
-            },
-          })}
-        >
+        <PlayerControls {...controls} row={!onPicture}>
           {words.closer !== undefined && now !== null && (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
               {video && (

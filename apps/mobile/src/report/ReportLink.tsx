@@ -1,4 +1,4 @@
-import { PillButton } from "@whitespace/ui";
+import { IconButton, PillButton } from "@whitespace/ui";
 import type { Href } from "expo-router";
 import { useIntl } from "react-intl";
 import { isolate } from "../i18n/isolate";
@@ -62,6 +62,7 @@ export function ReportLink({
       }
       labels="reportComment"
       name={author}
+      short
     />
   );
 }
@@ -71,6 +72,7 @@ export function ReportPageLink({
   href,
   labels,
   name,
+  short = false,
 }: {
   href: Href;
   labels:
@@ -80,10 +82,22 @@ export function ReportPageLink({
     | "reportProject"
     | "reportRequest";
   name: string;
+  /** Shows the flag alone, for one of many entries of a list. */
+  short?: boolean;
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   const words = NAMED_LABELS[labels];
+  if (short) {
+    return (
+      <IconButton
+        testID="report-link"
+        icon="flag"
+        label={intl.formatMessage({ id: words.name }, { name: isolate(name) })}
+        {...linkTo(href)}
+      />
+    );
+  }
   return (
     <PillButton
       testID="report-link"

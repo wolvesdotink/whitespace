@@ -197,7 +197,7 @@ test("another account's posts show their images on its page and in the feed, eac
   await expectNoHorizontalOverflow(page, "feed with images");
 
   // The post with one image is liked and taken back with the control in
-  // its header, above its text and image.
+  // its footer, under its text and image.
   const like = cardOf(feed, ONE, page.getByTestId("like-control")).getByRole("button", {
     name: text("like.toggle"),
     exact: true,
@@ -208,7 +208,7 @@ test("another account's posts show their images on its page and in the feed, eac
   const photoBox = await photo.boundingBox();
   if (likeBox === null || photoBox === null)
     throw new Error("the post's control or image is not laid out");
-  expect(likeBox.y + likeBox.height).toBeLessThanOrEqual(photoBox.y);
+  expect(likeBox.y).toBeGreaterThanOrEqual(photoBox.y + photoBox.height);
   await like.click();
   await expect(like).toHaveAttribute("aria-pressed", "true");
   await expectAnnounced(page, "announcements", text("like.added"));
@@ -233,7 +233,7 @@ test("another account's posts show their images on its page and in the feed, eac
     }),
   });
   await expect(byline).toHaveCount(1);
-  await page.getByTestId("story-add").focus();
+  await page.getByRole("button", { name: text("feed.ruleOpen") }).focus();
   await followLink(
     page,
     byline,

@@ -146,7 +146,9 @@ describe("TabBar compact form on the web", () => {
     expect(layer.position).toBe("absolute");
     expect(layer.bottom).toBe(`${-tabBarCompact.lower}px`);
     expect(getComputedStyle(motion()).pointerEvents).toBe("none");
-    expect(getComputedStyle(list).pointerEvents).toBe("box-none");
+    // The gaps between the tabs let a press through, and the tabs take theirs.
+    expect(getComputedStyle(list).pointerEvents).toBe("none");
+    expect(getComputedStyle(tab(ITEMS[0]?.key ?? "")).pointerEvents).toBe("auto");
     // The icons are drawn for sight only. The tabs carry the names.
     expect(byTestId("bar-icons")?.getAttribute("aria-hidden")).toBe("true");
   });

@@ -9,12 +9,12 @@ const read = (file: string) => readFileSync(join(root, file), "utf8");
 const lower = (colour: string) => colour.toLowerCase();
 
 // The frame and the ring are the same in both themes.
-const frame = lower(palettes.dark.frame);
-const onFrame = lower(palettes.dark.onFrame);
+const frame = lower(palettes.dark.launch);
+const onFrame = lower(palettes.dark.onLaunch);
 
-it("uses one frame colour in both themes", () => {
-  expect(lower(palettes.light.frame)).toBe(frame);
-  expect(lower(palettes.light.onFrame)).toBe(onFrame);
+it("uses one launch colour in both themes", () => {
+  expect(lower(palettes.light.launch)).toBe(frame);
+  expect(lower(palettes.light.onLaunch)).toBe(onFrame);
 });
 
 it("gives the native splash the frame colour and the mark width", () => {

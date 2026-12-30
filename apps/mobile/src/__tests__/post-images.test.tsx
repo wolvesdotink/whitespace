@@ -179,7 +179,7 @@ it("shows a set one image at a time, fetches the one shown and its neighbours, a
   await renderFeed(memory.api);
   // The set is the sixth row.
   await onScreen(5, 5);
-  expect(screen.getByText("Image 1 of 5")).toBeOnTheScreen();
+  expect(screen.getByLabelText("Image 1 of 5")).toBeOnTheScreen();
   expect(screen.getByRole("img", { name: "Step 1." })).toBeOnTheScreen();
   const set = fetched(memory).filter((request) => request.includes("/s"));
   expect(set.sort()).toEqual(["GET /v1/objects/s0", "GET /v1/objects/s1", "GET /v1/objects/s4"]);
@@ -188,14 +188,14 @@ it("shows a set one image at a time, fetches the one shown and its neighbours, a
   expect(frame.maxWidth).toBeCloseTo(frame.maxHeight * frame.aspectRatio);
   // The frame is the first image's, whatever image shows.
   await fireEvent.press(screen.getByRole("button", { name: en["image.next"] }));
-  expect(screen.getByText("Image 2 of 5")).toBeOnTheScreen();
+  expect(screen.getByLabelText("Image 2 of 5")).toBeOnTheScreen();
   expect(screen.getByRole("img", { name: "Step 2." })).toBeOnTheScreen();
   expect(fetched(memory)).toContain("GET /v1/objects/s2");
   await fireEvent.press(screen.getByRole("button", { name: en["image.previous"] }));
   await fireEvent.press(screen.getByRole("button", { name: en["image.previous"] }));
-  expect(screen.getByText("Image 5 of 5")).toBeOnTheScreen();
+  expect(screen.getByLabelText("Image 5 of 5")).toBeOnTheScreen();
   expect(screen.getByRole("img", { name: "Step 5." })).toBeOnTheScreen();
-  expect(screen.getByText("Image 5 of 5").props["aria-live"]).toBe("polite");
+  expect(screen.getByLabelText("Image 5 of 5").props["aria-live"]).toBe("polite");
 });
 
 it("opens an image alone with its description, turns to the others there, and leaves the set at the last one", async () => {
@@ -216,7 +216,7 @@ it("opens an image alone with its description, turns to the others there, and le
   expect(viewer.getByRole("img", { name: "Step 5." })).toBeOnTheScreen();
   await fireEvent.press(viewer.getByRole("button", { name: en["image.close"] }));
   expect(screen.queryByTestId("photo-viewer")).toBeNull();
-  expect(screen.getByText("Image 5 of 5")).toBeOnTheScreen();
+  expect(screen.getByLabelText("Image 5 of 5")).toBeOnTheScreen();
 });
 
 it("loads the smaller version that fills the frame, and the original once the photo is opened alone", async () => {
@@ -306,13 +306,13 @@ describe("a swipe of a set", () => {
   it("moves the set to the next image and back as a finger lifts", async () => {
     await renderFeed(memoryApi(world()).api);
     await onScreen(5, 5);
-    expect(screen.getByText("Image 1 of 5")).toBeOnTheScreen();
+    expect(screen.getByLabelText("Image 1 of 5")).toBeOnTheScreen();
     await turn(-60);
-    expect(screen.getByText("Image 2 of 5")).toBeOnTheScreen();
+    expect(screen.getByLabelText("Image 2 of 5")).toBeOnTheScreen();
     await turn(20);
-    expect(screen.getByText("Image 2 of 5")).toBeOnTheScreen();
+    expect(screen.getByLabelText("Image 2 of 5")).toBeOnTheScreen();
     await turn(60);
-    expect(screen.getByText("Image 1 of 5")).toBeOnTheScreen();
+    expect(screen.getByLabelText("Image 1 of 5")).toBeOnTheScreen();
   });
 
   it("moves the set the other way in a layout from right to left", async () => {
@@ -321,9 +321,9 @@ describe("a swipe of a set", () => {
       await renderFeed(memoryApi(world()).api);
       await onScreen(5, 5);
       await turn(60);
-      expect(screen.getByText("Image 2 of 5")).toBeOnTheScreen();
+      expect(screen.getByLabelText("Image 2 of 5")).toBeOnTheScreen();
       await turn(-60);
-      expect(screen.getByText("Image 1 of 5")).toBeOnTheScreen();
+      expect(screen.getByLabelText("Image 1 of 5")).toBeOnTheScreen();
     } finally {
       rtl.restore();
     }

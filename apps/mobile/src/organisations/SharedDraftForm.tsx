@@ -101,7 +101,7 @@ export function SharedDraftForm({ api, organisation, id }: Props) {
   if (read !== null) return <Writer {...{ api, organisation, id, read, leave, again }} />;
   return (
     <ActionScreen testID="shared-draft-form" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "sharedDrafts.write" })}
       </Text>
       {answer === null || answer.ok ? (

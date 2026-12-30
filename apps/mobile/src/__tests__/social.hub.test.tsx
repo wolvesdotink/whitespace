@@ -123,8 +123,9 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   expect(screen.getByText("Poster One")).toBeOnTheScreen();
 
   // The own numbers count the follow.
-  await fireEvent.press(await button("Profile, tab, 4 of 4"));
-  expect(await text("0 people follow you · You follow 1")).toBeOnTheScreen();
+  await fireEvent.press(await button("Profile, tab, 3 of 4"));
+  const following = { name: `1 ${en["ownProfile.followingLink"]}` };
+  expect(await screen.findByRole("link", following, WAIT)).toBeOnTheScreen();
 
   // The author line leads to the page, where the reader unfollows.
   await fireEvent.press(await button("Home, tab, 1 of 4"));

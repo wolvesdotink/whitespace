@@ -130,12 +130,12 @@ it("offers the author no heart but the list of who likes the story, until it end
   const memory = hub();
   await open(memory, OWN);
   expect(screen.queryByTestId("like-control")).toBeNull();
-  await press(en["storyLikers.open"]);
+  await fireEvent.press(screen.getByRole("link", { name: en["storyLikers.open"] }));
   expect(screen).toHavePathname("/story-likes/mine");
   expect(await screen.findByText("Aurelia")).toBeOnTheScreen();
   expect(screen.getByTestId("likers-total")).toHaveTextContent("1 person likes this story.");
   memory.world.stories.set(OWN, []);
   await press(en["common.back"]);
-  await press(en["storyLikers.open"]);
+  await fireEvent.press(screen.getByRole("link", { name: en["storyLikers.open"] }));
   expect(await screen.findByText(en["storyLikers.gone"])).toBeOnTheScreen();
 });

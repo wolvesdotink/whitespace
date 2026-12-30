@@ -136,7 +136,7 @@ export function Opening({
       }}
       style={[
         StyleSheet.absoluteFill,
-        { backgroundColor: colors.frame, alignItems: "center", justifyContent: "center" },
+        { backgroundColor: colors.launch, alignItems: "center", justifyContent: "center" },
         motion?.frame,
       ]}
     >

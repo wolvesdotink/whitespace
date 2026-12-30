@@ -1,15 +1,27 @@
-import { PillButton, Text, useTheme, webElement } from "@whitespace/ui";
+import {
+  IconButton,
+  type IconName,
+  IconTile,
+  PillButton,
+  Text,
+  useTheme,
+  webElement,
+} from "@whitespace/ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { type FocusTarget, focus } from "./focus";
 
 interface Shown {
+  /** What it is about. It repeats the sentence, so screen readers skip it. */
+  icon?: IconName;
   /** The sentence of what is chosen. */
   chosen: string;
   /** The label of the button that opens the choices. */
   change: string;
   editable: boolean;
-  /** What stands under the choices. */
+  /** What the choice means, which stands above the choices once they are open. */
+  why?: string;
+  /** What stands under the sentence, open or not. */
   children?: ReactNode;
   buttonRef?: ((view: FocusTarget | null) => void) | undefined;
   blockRef?: ((view: FocusTarget | null) => void) | undefined;
@@ -58,10 +70,12 @@ export function Choice<K extends string | null>({
  * the whole block to a screen that moves focus itself.
  */
 export function Fold({
+  icon,
   chosen,
   change,
   editable,
   open,
+  why,
   children,
   buttonRef,
   blockRef,
@@ -94,31 +108,31 @@ export function Fold({
       }}
       style={{ gap: theme.space.sm }}
     >
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: theme.space.sm,
-        }}
-      >
-        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-          <Text tone="muted">{chosen}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.md }}>
+        {icon !== undefined && <IconTile icon={icon} />}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text variant="label">{chosen}</Text>
+          {children}
         </View>
         {editable && (
-          <PillButton
+          <IconButton
             ref={(view) => {
               button.current = view;
               buttonRef?.(view);
             }}
+            icon={choosing ? "close" : "open"}
             label={change}
             expanded={choosing}
             onPress={() => setChoosing((now) => !now)}
           />
         )}
       </View>
+      {choosing && editable && why !== undefined && (
+        <Text variant="caption" tone="muted">
+          {why}
+        </Text>
+      )}
       {choosing && editable && open(close)}
-      {children}
     </View>
   );
 }

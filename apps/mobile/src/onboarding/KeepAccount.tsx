@@ -217,7 +217,7 @@ function KeepPasskey({
       <Panel gap="lg">
         <Icon name="key" decorative />
         <View ref={heading} tabIndex={-1}>
-          <Text variant="title" role="heading">
+          <Text variant="headline" role="heading">
             {say(text?.title ?? "account.keepTitle")}
           </Text>
         </View>

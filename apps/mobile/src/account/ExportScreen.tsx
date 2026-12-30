@@ -150,7 +150,7 @@ export function ExportScreen({ api, organisation }: { api: AccountApi; organisat
       }
     >
       <Panel gap="lg">
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {intl.formatMessage({ id: words.title })}
         </Text>
         <Text>{intl.formatMessage({ id: words.body })}</Text>

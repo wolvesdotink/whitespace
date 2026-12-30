@@ -39,5 +39,6 @@ function resolveSurface(surface: Surface, colors: Colors): SurfaceColors {
     muted: colors[roles.muted],
     hairline: colors[roles.hairline],
     pressed: colors[roles.pressed],
+    control: colors[roles.control],
   };
 }

@@ -136,7 +136,7 @@ export function RequestsScreen({
       back={leave}
       {...(change.failed !== null && { actions: <ChangeNotice change={change} /> })}
     >
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "collaborations.title" })}
       </Text>
       {organisation !== null && <ActsForOne {...{ api, organisation }} />}

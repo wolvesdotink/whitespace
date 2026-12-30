@@ -1,4 +1,5 @@
 import {
+  type AvatarSize,
   EmptyState,
   excerptOf,
   type IconName,
@@ -7,10 +8,12 @@ import {
   Notice,
   Panel,
   PillButton,
+  SurfaceProvider,
   TEXT_POST_LAYOUT,
   Text,
   TextCard,
   textPostLayout,
+  through,
   useSurface,
   useTheme,
   webElement,
@@ -30,15 +33,25 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { FlatList, Platform, Pressable, RefreshControl, View, type ViewProps } from "react-native";
+import {
+  FlatList,
+  Platform,
+  Pressable,
+  RefreshControl,
+  useWindowDimensions,
+  View,
+  type ViewProps,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { EntryBoundary, FailedEntry } from "../components/DrawingError";
 import type { FocusTarget } from "../components/focus";
 import { FieldScroll } from "../components/keyboard";
 import { useAppShows } from "../components/useAppShows";
+import type { When } from "../i18n/when";
 import type { PostImage } from "../images/read";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
+import { PLAYS } from "../player/media";
 import { RecordingPlayer } from "../player/RecordingPlayer";
 import type { PostRecording } from "../player/read";
 import type { ImageStore } from "../state/images";
@@ -48,7 +61,7 @@ import { controlBeside, feedMove } from "./feedKeys";
 import { useLatest } from "./LikeControl";
 import { MarkLine } from "./MarkLine";
 import { PageAvatar } from "./PageAvatar";
-import { PostImages } from "./PostImages";
+import { PostImages, usePhotoMaxHeight } from "./PostImages";
 import { UnsupportedCard } from "./UnsupportedCard";
 
 /** Who wrote a post, for a timeline that mixes authors, such as the feed. */
@@ -68,8 +81,8 @@ export type TimelineItem =
       readonly id: string;
       readonly kind: "text";
       readonly text: string;
-      /** When the post was published, already formatted. */
-      readonly date: string;
+      /** When the post was published. */
+      readonly date: When;
       /** What marks the post as advertising, on one that its author signed or the hub marked as that. */
       readonly advertising?: string;
       /** The organisation that `advertising` names, whose page it leads to. */
@@ -77,7 +90,7 @@ export type TimelineItem =
       /** That its author got a new key by email, which leads to the page of `byline`, or null. */
       readonly cameBack: string | null;
       readonly byline?: TimelineByline;
-      /** The post's own controls, such as its menu, at the end of its header. */
+      /** The post's own controls, such as its menu, at the end of the line under it. */
       readonly menu?: ReactElement;
       /** A control under the post, such as the way to the posts it stands for. */
       readonly below?: ReactElement;
@@ -90,7 +103,7 @@ export type TimelineItem =
       readonly id: string;
       readonly kind: "post";
       readonly blocks: readonly TimelineBlock[];
-      readonly date: string;
+      readonly date: When;
       readonly advertising?: string;
       /** The organisation that `advertising` names, whose page it leads to. */
       readonly payer?: string;
@@ -103,7 +116,13 @@ export type TimelineItem =
   /** A post the app cannot show, with a sentence that says why. */
   | { readonly id: string; readonly kind: "notice"; readonly text: string }
   /** An entry that is not a post, such as an account in a list, drawn by the caller. */
-  | { readonly id: string; readonly kind: "row"; readonly row: ReactElement };
+  | {
+      readonly id: string;
+      readonly kind: "row";
+      readonly row: ReactElement;
+      /** Whether it goes on the surface of the row before it, without a gap. */
+      readonly joined?: boolean;
+    };
 
 /** One block of a post of more than text, as the timeline lays it out. */
 export type TimelineBlock =
@@ -157,7 +176,7 @@ export type TimelineProps = {
   header: ReactElement;
   /** The posts, in the order the hub gave them. The list does not sort. */
   items: readonly TimelineItem[];
-  /** How the list is sorted, in words, such as "Newest first". */
+  /** How the list is sorted, in words, such as "Newest first", or "" where the header says it. */
   rule: string;
   status: TimelineStatus;
   more: TimelineMore;
@@ -458,9 +477,11 @@ export function Timeline({
     if (waiting.from.contains(document.activeElement)) element.focus();
   };
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
-  const inset = (child: ReactElement) => (
+  const inset = (child: ReactElement, joined = false) => (
     <View
       style={{
+        // The list puts a gap between all of its rows.
+        ...(joined && { marginTop: -theme.space.sm }),
         paddingHorizontal: side,
         width: "100%",
         maxWidth: theme.layout.maxContentWidth + 2 * side,
@@ -474,7 +495,13 @@ export function Timeline({
   const listHeader = inset(
     <View style={{ gap: theme.space.lg, paddingBottom: theme.space.sm }}>
       {header}
-      <View ref={startRef} tabIndex={-1} testID="timeline-start">
+      <View
+        ref={startRef}
+        tabIndex={-1}
+        testID="timeline-start"
+        // Without a rule it takes no room.
+        style={rule === "" && { marginTop: -theme.space.lg }}
+      >
         {rule !== "" && (
           <Text variant="caption" tone="muted">
             {rule}
@@ -555,6 +582,7 @@ export function Timeline({
         keyExtractor={(item) => item.id}
         extraData={open}
         renderItem={({ item, index }) => {
+          const joined = item.kind === "row" && item.joined === true;
           const entry = (failed: boolean) => {
             const shown = failed ? (
               <FailedEntry />
@@ -590,7 +618,7 @@ export function Timeline({
                 // The keys of the feed move from post to post, past the mark.
                 {...(index === beside && { "aria-describedby": markId })}
                 onKeyDown={onEntryKey(index)}
-                style={{ borderRadius: theme.radius.panel }}
+                style={{ borderRadius: joined ? 0 : theme.radius.panel }}
               >
                 {shown}
               </View>
@@ -601,6 +629,7 @@ export function Timeline({
               {mark?.before === item.id && markText}
               <EntryBoundary>{entry}</EntryBoundary>
             </>,
+            joined,
           );
         }}
         viewabilityConfigCallbackPairs={viewability}
@@ -677,7 +706,8 @@ const TimelineEntry = memo(function TimelineEntry({
   return (
     <TextCard
       text={item.text}
-      header={<PostHeader item={item} />}
+      header={hasHeader(item) && <PostHeader item={item} />}
+      footer={<PostFooter item={item} />}
       {...(truncated && {
         readMore: {
           label: expanded ? showLess : readMore,
@@ -699,11 +729,13 @@ export function SinglePost({
 }) {
   // As blocks, since the card of a long text shows only its start.
   const blocks = item.kind === "post" ? item.blocks : [{ kind: "text" as const, text: item.text }];
+  // A post on its own has the room to say when, and not only how long ago.
+  const whole = { text: item.date.spoken, spoken: item.date.spoken };
   const focused = useIsFocused();
   const near = useMemo(() => ({ subscribe: () => () => {}, has: () => focused }), [focused]);
   return (
     <NearContext value={near}>
-      <PostEntry item={{ ...item, kind: "post", blocks }} images={images} />
+      <PostEntry item={{ ...item, kind: "post", blocks, date: whole }} images={images} />
     </NearContext>
   );
 }
@@ -713,38 +745,92 @@ type HeaderItem = Pick<
   "byline" | "advertising" | "payer" | "cameBack" | "date" | "menu"
 >;
 
-/**
- * The author, what a reader has to know of them and of the post, the date and the post's own
- * controls, above its content.
- */
+/** Whether a reader has to know something of the author or the post before its content. */
+const isMarked = (item: HeaderItem) => item.advertising !== undefined || item.cameBack !== null;
+
+const hasHeader = (item: HeaderItem) => item.byline !== undefined || isMarked(item);
+
+/** The author, and what a reader has to know of them and of the post, above its content. */
 function PostHeader({ item }: { item: HeaderItem }) {
   const theme = useTheme();
   return (
     <View style={{ gap: theme.space.sm }}>
       {item.byline !== undefined && <BylineView byline={item.byline} />}
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: theme.space.sm,
-        }}
-      >
-        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+      {isMarked(item) && (
+        <View>
           {item.advertising !== undefined && (
             <AdvertisingLabel text={item.advertising} payer={item.payer} testID="advertising" />
           )}
           {item.cameBack !== null && (
             <MarkLine text={item.cameBack} page={item.byline?.open} testID="came-back" />
           )}
-          <Text variant="caption" tone="muted" testID="post-date">
-            {item.date}
-          </Text>
         </View>
-        {item.menu}
-      </View>
+      )}
     </View>
   );
+}
+
+/** The date and the post's own controls, under its content, so that the content comes first. */
+function PostFooter({ item }: { item: HeaderItem }) {
+  const theme = useTheme();
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        flexWrap: "wrap",
+        gap: theme.space.xs,
+        minHeight: theme.touch.min,
+        // The glyph of the last control lines up with the text above it.
+        marginEnd: item.menu === undefined ? 0 : -theme.space.sm,
+      }}
+    >
+      {/* A long date breaks before it pushes a control to the next line. */}
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: LEAST_DATE, minWidth: 0 }}>
+        <Text variant="caption" tone="muted" testID="post-date" spoken={item.date.spoken}>
+          {item.date.text}
+        </Text>
+      </View>
+      {item.menu}
+    </View>
+  );
+}
+
+/** The room a date takes at least beside the controls, in points. */
+const LEAST_DATE = 88;
+
+/** How wide the picture of a block is for its height, or `undefined` for a block without one. */
+function pictureRatio(block: TimelineBlock): number | undefined {
+  if (block.kind === "images") return block.images[0]?.ratio;
+  if (block.kind !== "recording") return undefined;
+  const { medium, removed, ratio } = block.recording;
+  return PLAYS && medium === "video" && !removed ? ratio : undefined;
+}
+
+/** The least width and height of a photo that has room for its author's name, in points. */
+const OVERLAY_MIN = { width: 280, height: 260 } as const;
+/** With text larger than this, the name would cover too much of the photo. */
+const OVERLAY_MAX_FONT_SCALE = 1.3;
+
+/**
+ * Where the author's name lies on the photo or the video that opens a post, from the edges
+ * of the post's images, or null where it stands above it: a mark must never
+ * lie over a picture, and a small photo or large text has no room for a name.
+ */
+function useOverlay(item: Extract<TimelineItem, { kind: "post" }>, gone: boolean): number | null {
+  const theme = useTheme();
+  const window = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const maxHeight = usePhotoMaxHeight();
+  const [lead] = item.blocks;
+  if (lead === undefined || item.byline === undefined || isMarked(item)) return null;
+  const ratio = gone ? undefined : pictureRatio(lead);
+  if (ratio === undefined || window.fontScale > OVERLAY_MAX_FONT_SCALE) return null;
+  const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
+  const room = Math.min(window.width - 2 * side, theme.layout.maxContentWidth) - 2 * theme.space.sm;
+  const width = Math.min(room, maxHeight * ratio);
+  if (width < OVERLAY_MIN.width || width / ratio < OVERLAY_MIN.height) return null;
+  return (room - width) / 2 + theme.space.sm;
 }
 
 /**
@@ -752,6 +838,9 @@ function PostHeader({ item }: { item: HeaderItem }) {
  * from the panel's edge as on a text post, the images and the cards of
  * parts this version cannot show inset by `space.sm` with corners that run
  * parallel to the panel's. Its text is shown whole, in body type.
+ *
+ * A post that opens with a photo or a video opens with the picture itself, and its author
+ * stands on it (`useOverlay`).
  */
 function PostEntry({
   item,
@@ -765,11 +854,48 @@ function PostEntry({
   const isNear = () => nearness.has(item.id);
   const near = useSyncExternalStore(nearness.subscribe, isNear, isNear);
   const inner = theme.space.xl - theme.space.sm;
+  // A video can turn out to be taken down only once it is played.
+  const [gone, setGone] = useState(false);
+  const overlay = useOverlay(item, gone);
+  const onPhoto = images !== undefined && overlay !== null && item.byline !== undefined;
   return (
     <Panel padding="sm" gap="md">
-      <View style={{ paddingHorizontal: inner, paddingTop: inner }}>
-        <PostHeader item={item} />
-      </View>
+      {onPhoto ? (
+        <View
+          style={[
+            {
+              position: "absolute",
+              zIndex: 1,
+              top: 2 * theme.space.sm,
+              start: theme.space.sm + overlay,
+              end: theme.space.sm + overlay,
+              alignItems: "flex-start",
+            },
+            through,
+          ]}
+        >
+          <View
+            testID="byline-on-photo"
+            style={{
+              maxWidth: "100%",
+              paddingStart: theme.space.xs,
+              paddingEnd: theme.space.md,
+              borderRadius: theme.radius.pill,
+              backgroundColor: theme.colors.glassTint,
+            }}
+          >
+            <SurfaceProvider surface="ink">
+              <BylineView byline={item.byline} onPhoto />
+            </SurfaceProvider>
+          </View>
+        </View>
+      ) : (
+        hasHeader(item) && (
+          <View style={{ paddingHorizontal: inner, paddingTop: inner }}>
+            <PostHeader item={item} />
+          </View>
+        )
+      )}
       {item.blocks.map((block, index) => {
         const key = `${item.id}-${index}`;
         if (block.kind === "text") {
@@ -786,6 +912,7 @@ function PostEntry({
             <RecordingPlayer
               key={key}
               recording={block.recording}
+              onRemoved={() => setGone(true)}
               store={images}
               near={near}
               testID={`recording-${item.id}-${index}`}
@@ -802,7 +929,9 @@ function PostEntry({
           />
         );
       })}
-      <View style={{ height: inner - theme.space.md }} />
+      <View style={{ paddingHorizontal: inner }}>
+        <PostFooter item={item} />
+      </View>
     </Panel>
   );
 }
@@ -820,14 +949,32 @@ function PostEntry({
  * of the Tab order on the web, and no accessibility element on iOS, so the
  * link stays the one control a screen reader or the keyboard finds.
  */
-export function BylineView({ byline }: { byline: TimelineByline }) {
+export function BylineView({
+  byline,
+  onPhoto = false,
+  whole = true,
+  pictured = true,
+  size = "small",
+}: {
+  byline: TimelineByline;
+  /** Whether a long name wraps, and not ends in an ellipsis where a line is all there is. */
+  whole?: boolean;
+  /** Whether the picture shows. Without it, the names have its room. */
+  pictured?: boolean;
+  size?: AvatarSize;
+  /** Keeps each line whole on one, and as light as the other, where it lies on a photo. */
+  onPhoto?: boolean;
+}) {
   const theme = useTheme();
   const surface = useSurface();
+  const oneLine = (onPhoto || !whole) && { numberOfLines: 1 };
   const names = (
     <View style={{ flexShrink: 1, minWidth: 0 }}>
-      <Text variant="label">{byline.name}</Text>
+      <Text variant="label" {...oneLine}>
+        {byline.name}
+      </Text>
       {byline.handle !== undefined && (
-        <Text variant="caption" tone="muted">
+        <Text variant="caption" {...oneLine} {...(!onPhoto && { tone: "muted" })}>
           {byline.handle}
         </Text>
       )}
@@ -845,8 +992,8 @@ export function BylineView({ byline }: { byline: TimelineByline }) {
         maxWidth: "100%",
       }}
     >
-      {byline.open === undefined ? (
-        <PageAvatar name={byline.name} picture={byline.picture} />
+      {!pictured ? null : byline.open === undefined ? (
+        <PageAvatar name={byline.name} picture={byline.picture} size={size} />
       ) : (
         <Pressable
           testID="byline-avatar"
@@ -856,7 +1003,7 @@ export function BylineView({ byline }: { byline: TimelineByline }) {
           focusable={false}
           tabIndex={-1}
         >
-          <PageAvatar name={byline.name} picture={byline.picture} />
+          <PageAvatar name={byline.name} picture={byline.picture} size={size} />
         </Pressable>
       )}
       {byline.open === undefined ? (

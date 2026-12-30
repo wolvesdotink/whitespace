@@ -19,6 +19,7 @@ import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
 import { organisationPageHref } from "../organisations/routes";
 import { usePhotoMaxHeight } from "../page/PostImages";
+import { RuleLine } from "../page/RuleLine";
 import { CameraStep } from "../photos/CameraStep";
 import { PUBLISH_SHORT_SIDE } from "../photos/plan";
 import type { PickedPhoto } from "../photos/prepare";
@@ -654,7 +655,7 @@ export function ComposeScreen({
           {shared !== undefined && (
             <PillButton
               ref={focusRef("bar:save")}
-              variant={mayPost ? "outline" : "primary"}
+              variant={mayPost ? "soft" : "primary"}
               label={intl.formatMessage({ id: "sharedDrafts.save" })}
               disabled={blocked !== null}
               onPress={() => void save()}
@@ -847,10 +848,31 @@ export function ComposeScreen({
     </View>
   );
 
+  const title = (
+    <View style={{ minHeight: theme.touch.control, justifyContent: "center" }}>
+      <Text variant={own === undefined ? "headline" : "title"} role="heading">
+        {intl.formatMessage({ id: WORDS[kindOfForm].title })}
+      </Text>
+    </View>
+  );
+  const files = [
+    ...(kit === undefined
+      ? []
+      : [intl.formatMessage({ id: "compose.photosPrivacy" }, { max: maxPhotos })]),
+    ...(recordingKit === undefined || !editable || recording !== null
+      ? []
+      : [
+          intl.formatMessage(
+            { id: "compose.recording.privacy" },
+            { minutes: MAX_SECONDS.post / 60, converts: recordingKit.converts ? "yes" : "no" },
+          ),
+        ]),
+  ];
+
   return (
     <ActionScreen
       testID="compose"
-      {...(own !== undefined && { back: own.leave })}
+      {...(own !== undefined && { back: own.leave, bar: title })}
       endSpace={tabBar}
       scroll={scroll}
       actions={
@@ -860,36 +882,14 @@ export function ComposeScreen({
         </>
       }
     >
+      {own === undefined && title}
+      {own?.about}
       <Panel gap="lg">
-        <Text variant="title" role="heading">
-          {intl.formatMessage({ id: WORDS[kindOfForm].title })}
-        </Text>
-        {own?.about}
         {standing !== null && <ProblemNotice testID="compose-standing" problem={standing} />}
-        {own === undefined && (
-          <VoiceChoice
-            api={api}
-            voice={voice}
-            unread={unreadVoice}
-            means={hidden ? "compose.voiceMeansMembers" : "compose.voiceMeans"}
-            photos={photos}
-            recording={recording}
-            editable={editable}
-            onPick={(id) => {
-              draft.pickVoice(id);
-              // The picks of a page leave with their blocks.
-              setPickingPage({ organisation: false, project: false });
-            }}
-            onChoose={(chosen) => {
-              draft.setVoice(chosen);
-              setPickingPage({ organisation: false, project: false });
-            }}
-            blockRef={focusRef("voice")}
-          />
-        )}
         <TextField
           ref={focusRef("text")}
           testID="compose-text"
+          page
           label={intl.formatMessage({ id: "compose.label" })}
           value={state.text}
           onChangeText={(text) => draft.setText(text)}
@@ -992,77 +992,97 @@ export function ComposeScreen({
             {intl.formatMessage({ id: "sharedDrafts.noPhotos" })}
           </Text>
         )}
-        {kit !== undefined && (
-          <View style={{ gap: theme.space.sm }}>
-            {editable && (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-                <PillButton
-                  ref={focusRef("add")}
-                  testID="compose-add-photos"
-                  label={intl.formatMessage({
-                    id: photos.length === 0 ? "compose.addPhotos" : "compose.addMorePhotos",
-                  })}
-                  disabled={photos.length >= maxPhotos}
-                  onPress={() => void pick(() => kit.pick())}
-                />
-                {kit.camera !== undefined && (
-                  <CameraStep
-                    camera={kit.camera}
-                    use={own === undefined ? "post" : null}
-                    disabled={photos.length >= maxPhotos}
-                    onTaken={(photo) => void add([photo])}
-                    buttonRef={focusRef("camera")}
-                  />
-                )}
-              </View>
+        {editable && (kit ?? recordingKit) !== undefined && (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+            {kit !== undefined && (
+              <PillButton
+                ref={focusRef("add")}
+                testID="compose-add-photos"
+                icon="photo"
+                label={intl.formatMessage({
+                  id: photos.length === 0 ? "compose.addPhotos" : "compose.addMorePhotos",
+                })}
+                disabled={photos.length >= maxPhotos}
+                onPress={() => void pick(() => kit.pick())}
+              />
             )}
-            <Text variant="caption" tone="muted">
-              {intl.formatMessage({ id: "compose.photosPrivacy" }, { max: maxPhotos })}
-            </Text>
-            {withoutAlt > 0 && editable && (
-              <Text variant="caption" tone="muted">
-                {intl.formatMessage({ id: "compose.altMissing" }, { photos: withoutAlt })}
-              </Text>
+            {kit?.camera !== undefined && (
+              <CameraStep
+                camera={kit.camera}
+                use={own === undefined ? "post" : null}
+                disabled={photos.length >= maxPhotos}
+                onTaken={(photo) => void add([photo])}
+                buttonRef={focusRef("camera")}
+              />
             )}
-          </View>
-        )}
-        {recordingKit !== undefined && editable && recording === null && (
-          <View style={{ gap: theme.space.sm }}>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+            {recordingKit !== undefined && recording === null && (
               <PillButton
                 ref={focusRef("addRecording")}
                 testID="compose-add-recording"
+                icon="video"
                 label={intl.formatMessage({
                   id: pickFile === undefined ? "compose.recording.add" : "storyWriter.addVideo",
                 })}
                 disabled={photos.length >= MAX_PHOTOS}
                 onPress={() => void pickRecording(() => recordingKit.pick("post"))}
               />
-              {pickFile !== undefined && (
-                <PillButton
-                  label={intl.formatMessage({ id: "compose.recording.addFile" })}
-                  disabled={photos.length >= MAX_PHOTOS}
-                  onPress={() => void pickRecording(() => pickFile("post"))}
-                />
-              )}
-              {recordingKit.film !== undefined && (
-                <CameraStep
-                  takes="video"
-                  camera={recordingKit.film}
-                  use={own === undefined ? "post" : null}
-                  disabled={photos.length >= MAX_PHOTOS}
-                  onTaken={addRecording}
-                  buttonRef={focusRef("film")}
-                />
-              )}
-            </View>
-            <Text variant="caption" tone="muted">
-              {intl.formatMessage(
-                { id: "compose.recording.privacy" },
-                { minutes: MAX_SECONDS.post / 60, converts: recordingKit.converts ? "yes" : "no" },
-              )}
-            </Text>
+            )}
+            {pickFile !== undefined && recording === null && (
+              <PillButton
+                icon="folder"
+                label={intl.formatMessage({ id: "compose.recording.addFile" })}
+                disabled={photos.length >= MAX_PHOTOS}
+                onPress={() => void pickRecording(() => pickFile("post"))}
+              />
+            )}
+            {recordingKit?.film !== undefined && recording === null && (
+              <CameraStep
+                takes="video"
+                camera={recordingKit.film}
+                use={own === undefined ? "post" : null}
+                disabled={photos.length >= MAX_PHOTOS}
+                onTaken={addRecording}
+                buttonRef={focusRef("film")}
+              />
+            )}
           </View>
+        )}
+        {withoutAlt > 0 && editable && (
+          <Text variant="caption" tone="muted">
+            {intl.formatMessage({ id: "compose.altMissing" }, { photos: withoutAlt })}
+          </Text>
+        )}
+        {files.length > 0 && (
+          <RuleLine label={intl.formatMessage({ id: "compose.files" })}>
+            {files.map((sentence) => (
+              <Text key={sentence} variant="caption" tone="muted">
+                {sentence}
+              </Text>
+            ))}
+          </RuleLine>
+        )}
+      </Panel>
+      <Panel gap="lg">
+        {own === undefined && (
+          <VoiceChoice
+            api={api}
+            voice={voice}
+            unread={unreadVoice}
+            means={hidden ? "compose.voiceMeansMembers" : "compose.voiceMeans"}
+            photos={photos}
+            recording={recording}
+            editable={editable}
+            onPick={(id) => {
+              draft.pickVoice(id);
+              // The picks of a page leave with their blocks.
+              setPickingPage({ organisation: false, project: false });
+            }}
+            onChoose={(chosen) => {
+              draft.setVoice(chosen);
+              setPickingPage({ organisation: false, project: false });
+            }}
+            blockRef={focusRef("voice")}
+          />
         )}
         <LanguageChoice
           language={language}
@@ -1152,6 +1172,7 @@ export function ComposeScreen({
         )}
         {chooses && (
           <Choice
+            icon="comments"
             testID="compose-comments"
             chosen={intl.formatMessage(
               { id: "compose.comments" },

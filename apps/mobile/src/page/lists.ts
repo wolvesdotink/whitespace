@@ -5,6 +5,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import type { IntlShape } from "react-intl";
 import { wayOut } from "../components/wayOut";
+import { whenOf } from "../i18n/when";
 import type { Post, PostPart } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import type { ListSnapshot, PagedList } from "../state/pagedList";
@@ -95,7 +96,7 @@ export function postItem(
 ): TimelineItem {
   switch (post.kind) {
     case "text": {
-      const date = intl.formatDate(new Date(post.publishedAt * 1000), { dateStyle: "medium" });
+      const date = whenOf(post.publishedAt, intl);
       const blocks = blocksOf(post.parts, missing);
       const advertising = advertisingOf(post, intl);
       const header = {

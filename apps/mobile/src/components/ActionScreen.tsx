@@ -1,8 +1,8 @@
-import { IconButton, SurfaceProvider, useTheme } from "@whitespace/ui";
+import { SurfaceProvider, useTheme } from "@whitespace/ui";
 import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { useIntl } from "react-intl";
 import { Platform, type ScrollViewProps, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BackButton } from "./BackButton";
 import { FieldScroll, type Scroller, useKeyboardCover } from "./keyboard";
 
 export type ActionScreenProps = {
@@ -10,6 +10,11 @@ export type ActionScreenProps = {
   /** Leaves the screen: the arrow above its content, where every screen has it. */
   back?: () => void;
   backDisabled?: boolean;
+  /**
+   * What stands beside the arrow and stays while the content scrolls, such as
+   * the person a conversation is with. It keeps no state of its own.
+   */
+  bar?: ReactNode;
   /**
    * The screen's actions, at the bottom of the screen within thumb reach.
    * The primary action goes last, nearest the thumb.
@@ -37,6 +42,9 @@ export type ActionScreenProps = {
 /** With fewer lines of the reader's text size than this above the actions, all is one page. */
 const LEAST_LINES = 6;
 
+/** The least width, in text of the usual size, that has room for a title beside the arrow back. */
+const BESIDE_ARROW = 300;
+
 /**
  * A screen with content that scrolls and actions that stay at the bottom,
  * for onboarding and forms. It sits on the frame, keeps inside the safe
@@ -50,26 +58,29 @@ export function ActionScreen({
   children,
   back,
   backDisabled = false,
+  bar,
   actions,
   endSpace = 0,
   scroll: { ref: given, ...scroll } = {},
   testID,
 }: ActionScreenProps) {
-  const intl = useIntl();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const { covered, box, onLayout } = useKeyboardCover();
   const outer = useRef<Scroller>(null);
   const content = useRef<Scroller>(null);
   /** Whether the person last touched the actions, not the content. */
   const inActions = useRef(false);
-  const [heights, setHeights] = useState({ box: 0, content: 0, actions: 0 });
+  const [heights, setHeights] = useState({ box: 0, content: 0, actions: 0, bar: 0 });
   const measured = (now: Partial<typeof heights>) => setHeights((was) => ({ ...was, ...now }));
   const top = insets.top + theme.layout.gutter;
-  const least = top + LEAST_LINES * theme.typeScale.body.lineHeight * fontScale;
+  const least =
+    (bar === undefined ? top : theme.layout.gutter) +
+    LEAST_LINES * theme.typeScale.body.lineHeight * fontScale;
   // The room without the keyboard, which does not count.
-  const room = heights.box - heights.actions;
+  const pinned = bar === undefined ? 0 : heights.bar;
+  const room = heights.box - heights.actions - pinned;
   // What the content has beyond its room. Up to a point is rounding.
   const beyond = Math.max(0, heights.content - room);
   const known = heights.box > 0 && heights.actions > 0;
@@ -106,6 +117,24 @@ export function ActionScreen({
   // A browser scrolls the page through a scroller that has nothing to scroll, but not through
   // one that is off.
   const scrolls = (on: boolean) => ({ scrollEnabled: on || Platform.OS === "web" });
+  // Beside the arrow, a title would break inside a word there, so it stands under it.
+  const narrow = width / fontScale < BESIDE_ARROW;
+  const head = back !== undefined && (
+    <View
+      style={{
+        flexDirection: "row",
+        flexWrap: narrow ? "wrap" : "nowrap",
+        alignItems: "flex-start",
+        gap: theme.space.sm,
+      }}
+    >
+      <BackButton onPress={back} disabled={backDisabled} />
+      {bar !== undefined && (
+        <View style={narrow ? { width: "100%" } : { flex: 1, minWidth: 0 }}>{bar}</View>
+      )}
+    </View>
+  );
+  const pins = bar !== undefined && !page;
   const edge = Math.max(insets.bottom, endSpace);
   const under = Math.max(0, edge - covered);
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
@@ -125,6 +154,15 @@ export function ActionScreen({
         testID={testID}
         style={{ flex: 1, paddingBottom: covered, backgroundColor: theme.colors.frame }}
       >
+        {pins && (
+          <View
+            testID="pinned-bar"
+            onLayout={({ nativeEvent }) => measured({ bar: nativeEvent.layout.height })}
+            style={{ paddingTop: top, paddingBottom: theme.space.sm, paddingHorizontal: side }}
+          >
+            <View style={column}>{head}</View>
+          </View>
+        )}
         <FieldScroll
           ref={outer}
           {...(page && scroll)}
@@ -147,7 +185,7 @@ export function ActionScreen({
             style={page ? { flexShrink: 0 } : { flexBasis: 0 }}
             contentContainerStyle={{
               flexGrow: 1,
-              paddingTop: top,
+              paddingTop: pins ? theme.space.sm : top,
               // Without a bar of actions the list itself ends above what
               // `endSpace` names, such as the tab bar.
               paddingBottom: (actions === undefined ? endSpace : 0) + theme.layout.gutter,
@@ -155,17 +193,7 @@ export function ActionScreen({
             }}
           >
             <View {...touched(false)} style={{ ...column, gap: theme.space.lg }}>
-              {back !== undefined && (
-                // In a row: a column would stretch the button and centre its icon.
-                <View style={{ flexDirection: "row" }}>
-                  <IconButton
-                    icon="back"
-                    label={intl.formatMessage({ id: "common.back" })}
-                    onPress={back}
-                    disabled={backDisabled}
-                  />
-                </View>
-              )}
+              {!pins && head}
               {children}
             </View>
           </FieldScroll>

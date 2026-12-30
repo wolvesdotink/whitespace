@@ -37,7 +37,7 @@ export function OwnRequests({
   return (
     <ActionScreen testID="way-back" back={onBack}>
       <View ref={head} tabIndex={-1}>
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {intl.formatMessage({ id: "wayBack.title" })}
         </Text>
       </View>

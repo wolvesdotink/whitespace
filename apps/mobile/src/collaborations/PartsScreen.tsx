@@ -61,7 +61,7 @@ export function PartsScreen({
     );
   return (
     <ActionScreen testID="parts" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {/* Until the answer is there, it can be a partnership. */}
         {intl.formatMessage({
           id: read === null ? "collaborations.title" : "collaborations.parts.title",

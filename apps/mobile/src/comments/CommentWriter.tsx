@@ -1,5 +1,5 @@
 import type { SignedComment } from "@whitespace/crypto";
-import { Notice, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
+import { IconButton, Notice, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -249,17 +249,6 @@ export function CommentWriter({ mode }: { mode: CommentMode }) {
   const kept = sending.kind === "open" && sending.kept !== null;
   return (
     <View style={{ gap: theme.space.sm }} testID="comment-writer">
-      <TextField
-        ref={fieldRef}
-        testID="comment-text"
-        label={intl.formatMessage({ id: "comments.label" })}
-        value={text}
-        onChangeText={changeText}
-        multiline
-        disabled={sending.kind === "sending"}
-        {...(hint !== undefined && { hint })}
-        {...(error !== undefined && { error, errorKey: faults })}
-      />
       {replacing !== null && (
         <View
           style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}
@@ -280,24 +269,38 @@ export function CommentWriter({ mode }: { mode: CommentMode }) {
       )}
       {mode.cutOff && <Notice text={intl.formatMessage({ id: "cutOff.comment" })} />}
       {otherProblem !== null && <ProblemNotice problem={otherProblem} testID="comment-problem" />}
-      <View style={{ flexDirection: "row" }}>
-        <PillButton
-          ref={button}
-          variant="primary"
-          label={intl.formatMessage({
-            id:
-              sending.kind === "sending"
-                ? "comments.sending"
-                : kept
-                  ? "comments.sendAgain"
-                  : "comments.send",
-          })}
-          disabled={
-            sending.kind === "sending" || (!kept && (room.kind === "empty" || room.kind === "over"))
-          }
-          onPress={() => void send()}
-        />
-      </View>
+      <TextField
+        ref={fieldRef}
+        testID="comment-text"
+        label={intl.formatMessage({ id: "comments.label" })}
+        value={text}
+        onChangeText={changeText}
+        multiline
+        capsule
+        disabled={sending.kind === "sending"}
+        {...(hint !== undefined && { hint })}
+        {...(error !== undefined && { error, errorKey: faults })}
+        end={
+          <IconButton
+            ref={button}
+            variant="primary"
+            icon="send"
+            label={intl.formatMessage({
+              id:
+                sending.kind === "sending"
+                  ? "comments.sending"
+                  : kept
+                    ? "comments.sendAgain"
+                    : "comments.send",
+            })}
+            disabled={
+              sending.kind === "sending" ||
+              (!kept && (room.kind === "empty" || room.kind === "over"))
+            }
+            onPress={() => void send()}
+          />
+        }
+      />
     </View>
   );
 }

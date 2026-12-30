@@ -1,8 +1,10 @@
 import { useId } from "react";
 import { Platform, Pressable, type PressableProps, View } from "react-native";
 import { Icon } from "../icons/Icon";
+import type { IconName } from "../icons/icon-list";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
+import { IconTile } from "./LinkRow";
 import { Text } from "./Text";
 
 export type CheckboxProps = {
@@ -17,6 +19,8 @@ export type CheckboxProps = {
   disabled?: boolean;
   /** What stands below the row and is heard after the label, already translated: one text, or several. */
   hint?: string | readonly string[];
+  /** Draws it as a row of settings: this icon in a tile, then the label, and the box at the end. */
+  icon?: IconName;
   testID?: string;
 };
 
@@ -32,6 +36,7 @@ export function Checkbox({
   onChange,
   disabled = false,
   hint,
+  icon,
   testID,
 }: CheckboxProps) {
   const theme = useTheme();
@@ -56,6 +61,7 @@ export function Checkbox({
     event.preventDefault();
     if (repeat !== true) onChange(!checked);
   };
+  const box = <Icon name={checked ? "checked" : "checkbox"} decorative />;
   const row = (
     <Pressable
       testID={testID}
@@ -77,16 +83,21 @@ export function Checkbox({
         flexDirection: "row",
         alignItems: "center",
         gap: theme.space.md,
-        paddingVertical: theme.space.sm,
-        paddingHorizontal: theme.space.sm,
+        ...(icon === undefined && { padding: theme.space.sm }),
         borderRadius: theme.radius.thumbnail,
         backgroundColor: pressed ? surface.pressed : undefined,
       })}
     >
-      <Icon name={checked ? "checked" : "checkbox"} decorative />
-      <View style={{ flexShrink: 1 }}>
-        <Text tone={disabled ? "muted" : "default"}>{label}</Text>
+      {icon === undefined ? box : <IconTile icon={icon} />}
+      <View style={{ flexShrink: 1, ...(icon !== undefined && { flexGrow: 1 }) }}>
+        <Text variant={icon === undefined ? "body" : "label"} tone={disabled ? "muted" : "default"}>
+          {label}
+        </Text>
       </View>
+      {icon !== undefined && (
+        // As wide as the button that ends the other rows.
+        <View style={{ width: theme.touch.min, alignItems: "center" }}>{box}</View>
+      )}
     </Pressable>
   );
   if (lines.length === 0) return row;

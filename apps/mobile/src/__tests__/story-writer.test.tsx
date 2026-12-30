@@ -6,6 +6,7 @@
 
 import { png } from "@whitespace/crypto/test-png";
 import { MESSAGES } from "@whitespace/i18n";
+import { typeScale } from "@whitespace/ui";
 import { router, Stack } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { createIntl } from "react-intl";
@@ -66,9 +67,8 @@ it("signs once on a double press, says it is publishing, and opens the own stori
   memory.queue("publishStory", answer.promise);
   await renderWriter(memory);
   await write();
-  expect(screen.getByTestId("story-preview")).toHaveTextContent(
-    `${en["storyWriter.previewCaption"]}${WORDS}`,
-  );
+  // The words stand as they will in the story, so there is no preview beside them.
+  expect(field()).toHaveStyle({ fontSize: typeScale.display.fontSize });
   const button = publishButton(en["storyWriter.publish"]);
   await act(async () => {
     fireEvent.press(button);
@@ -246,7 +246,9 @@ describe("a mention", () => {
       ]),
     });
   const handleField = () => screen.getByLabelText(en["storyWriter.mention.label"]);
+  const openField = () => fireEvent.press(publishButton(en["storyWriter.mention.choose"]));
   const name = async (handle: string) => {
+    if (screen.queryByTestId("story-mention-handle") === null) await openField();
     await fireEvent.changeText(handleField(), handle);
     await fireEvent.press(publishButton(en["storyWriter.mention.add"]));
   };
@@ -267,6 +269,7 @@ describe("a mention", () => {
     expect(await screen.findByText("stories screen")).toBeOnTheScreen();
     expect(memory.world.stories.get(OWN)).toMatchObject([{ mentioned: B }]);
     await comeBack();
+    await openField();
     expect(handleField()).toHaveDisplayValue("");
   });
 
@@ -292,7 +295,7 @@ describe("a mention", () => {
     await fireEvent.press(publishButton(en["storyWriter.publish"]));
     expect(await screen.findByText(en["storyWriter.mention.refused"])).toBeOnTheScreen();
     await fireEvent.press(publishButton(en["storyWriter.mention.remove"]));
-    expect(handleField()).toBeOnTheScreen();
+    expect(publishButton(en["storyWriter.mention.choose"])).toBeOnTheScreen();
     await fireEvent.press(publishButton(en["storyWriter.publish"]));
     expect(await screen.findByText("stories screen")).toBeOnTheScreen();
     expect(memory.world.stories.get(OWN)).toMatchObject([{ id: "story-2", mentioned: null }]);

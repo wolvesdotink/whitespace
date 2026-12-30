@@ -180,7 +180,7 @@ export function PhotoDraft({
                 return (
                   <PillButton
                     key={code}
-                    variant={code === copy.aspect ? "primary" : "outline"}
+                    variant={code === copy.aspect ? "primary" : "soft"}
                     active={code === copy.aspect}
                     label={intl.formatMessage({ id: "compose.photo.ratio" }, { a, b })}
                     onPress={() => {

@@ -16,7 +16,7 @@ export function FromProvider({ children }: { children: (api: AccountApi) => Reac
   return (
     <ActionScreen testID="from-provider">
       <Panel gap="lg">
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {intl.formatMessage({ id: "money.back.title" })}
         </Text>
         <Text>{intl.formatMessage({ id: "money.back.body" })}</Text>

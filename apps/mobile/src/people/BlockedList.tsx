@@ -3,6 +3,7 @@ import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { BackButton } from "../components/BackButton";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
@@ -59,7 +60,7 @@ export function BlockedList({ api, organisation }: { api: AccountApi; organisati
   const intl = useIntl();
   const theme = useTheme();
   const linkTo = useLinkTo();
-  const leave = useLeave();
+  const leave = useLeave("/account");
   const stores = storesFor(api);
   const { announcer } = stores;
   const [blocks] = useState(() => (organisation === undefined ? api : api.blocksOf(organisation)));
@@ -122,7 +123,7 @@ export function BlockedList({ api, organisation }: { api: AccountApi; organisati
         startRef={start}
         header={
           <View style={{ gap: theme.space.xs }}>
-            <Text variant="title" role="heading">
+            <Text variant="headline" role="heading">
               {intl.formatMessage({ id: "block.listTitle" })}
             </Text>
             <Text tone="muted">{intl.formatMessage({ id: says.about })}</Text>
@@ -155,7 +156,7 @@ export function BlockedList({ api, organisation }: { api: AccountApi; organisati
       />
       <BottomBar>
         <ChangeNotice change={change} />
-        <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+        <BackButton onPress={leave} />
       </BottomBar>
     </View>
   );

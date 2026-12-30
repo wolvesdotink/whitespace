@@ -21,7 +21,7 @@ import { TOPIC_NAMES, topicHref } from "../topics/topics";
 import { useSeen } from "../views/useSeen";
 
 /**
- * The post its comments stand under, under a heading of its own: whole, or
+ * The post its comments stand under: whole, or
  * `null` for one whose author the reader blocks, which it says instead. Links
  * lead to the other posts of its topic and of its place. With
  * the `api` of a signed-in reader, another account's post has the like and
@@ -40,10 +40,11 @@ export function PostAbove({
   const intl = useIntl();
   const theme = useTheme();
   return (
-    <View style={{ gap: theme.space.lg }}>
-      <Text variant="title" role="heading">
-        {intl.formatMessage({ id: "comments.post" })}
-      </Text>
+    <View
+      role="group"
+      aria-label={intl.formatMessage({ id: "comments.post" })}
+      style={{ gap: theme.space.lg }}
+    >
       {above === null ? (
         <Panel>
           <Text tone="muted">{intl.formatMessage({ id: "comments.postBlocked" })}</Text>

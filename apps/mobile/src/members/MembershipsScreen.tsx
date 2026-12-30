@@ -157,7 +157,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
       }
     >
       <View ref={start} tabIndex={-1} testID={`${testID}-start`}>
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {intl.formatMessage({ id: words.title })}
         </Text>
       </View>

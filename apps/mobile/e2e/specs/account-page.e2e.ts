@@ -8,9 +8,12 @@ import {
   follow,
   isolated,
   newProfile,
+  openAccount,
   openAccountPage,
   openApp,
   openFeed,
+  openMore,
+  openProfile,
   openTab,
   secondAccount,
   signedInAccount,
@@ -106,12 +109,16 @@ test("following an account found on the Explore tab brings its posts into the fe
   // date line holds a date and nothing else, so no number hides beside it.
   const dates = await page.getByTestId("account-page").getByTestId("post-date").allTextContents();
   expect(dates).toHaveLength(1);
-  for (const date of dates) expect(date).toMatch(/^\d{1,2} \p{L}{3,4} \d{4}$/u);
+  // It shows how long ago that was, and tells a screen reader the date and the time.
+  const parts = dates.map((date) =>
+    /^(Now|\d{1,2} min)(\d{1,2} \p{L}+ \d{4} at \d{2}:\d{2})$/u.exec(date)?.slice(1),
+  );
+  expect(parts).not.toContain(undefined);
   const shown = [
     author.profile.handle,
     author.profile.name,
     "A post from before the follow.",
-    ...dates,
+    ...parts.flatMap((part) => part ?? []),
   ];
   await expect(page.getByTestId("profile-own-numbers")).toHaveCount(0);
   await expect(page.getByText(text("ownProfile.numbersPrivate"))).toHaveCount(0);
@@ -190,6 +197,7 @@ test("following an account found on the Explore tab brings its posts into the fe
 
   // Block the author: the confirmation opens, the follow control hides,
   // the blocked accounts list holds the account, and unblock brings it back.
+  await openMore(page);
   await page.getByRole("button", { name: text("block.block"), exact: true }).click();
   const confirm = page.getByTestId("confirm");
   await expect(confirm).toBeVisible();
@@ -226,7 +234,8 @@ test("following an account found on the Explore tab brings its posts into the fe
     .getByTestId("account-actions")
     .getByRole("button", { name: text("common.back") })
     .click();
-  await openTab(page, "tabs.profile");
+  await openProfile(page);
+  await openAccount(page);
   await page.getByRole("link", { name: text("block.listLink") }).click();
   const blockedList = page.getByTestId("blocked-list");
   await expect(page.getByRole("heading", { name: text("block.listTitle") })).toBeVisible();
@@ -251,6 +260,7 @@ test("following an account found on the Explore tab brings its posts into the fe
   await expect(
     page.getByRole("button", { name: text("follow.follow"), exact: true }),
   ).toBeEnabled();
+  await openMore(page);
   await expect(page.getByRole("button", { name: text("block.block"), exact: true })).toBeEnabled();
 });
 

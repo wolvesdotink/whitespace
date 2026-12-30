@@ -204,7 +204,7 @@ export function ThreadScreen({
       }
     >
       <View ref={top} tabIndex={-1}>
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {intl.formatMessage({ id: "collaborations.thread.title" })}
         </Text>
       </View>

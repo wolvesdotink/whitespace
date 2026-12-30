@@ -34,6 +34,8 @@ export type RecordingPlayerProps = {
   near: boolean;
   /** Offers the picture on screen for a choice, and hears its position in seconds. */
   onMoment?: (seconds: number) => void;
+  /** Hears that it was taken down since the page was read, and that its picture went. */
+  onRemoved?: () => void;
   /** Hands it to the viewer of stories: it starts without sound and leaves out what the viewer has. */
   drive?: PlayerProps["drive"];
   /** Lies over the picture and the video. */
@@ -62,6 +64,7 @@ function Playing({
   store,
   near,
   onMoment,
+  onRemoved,
   drive,
   over,
   maxHeight: most,
@@ -90,7 +93,7 @@ function Playing({
     <Player
       video={video}
       name={video ? altText || nameless : title}
-      {...(!video ? { title } : drive === undefined && { description: altText })}
+      {...(!video && { title })}
       {...(drive !== undefined && { drive, muted: true })}
       {...(over !== undefined && { over })}
       ratio={ratio}
@@ -110,6 +113,7 @@ function Playing({
         });
         const heard = (reason: PlayerFailure, why: Refused | null) => {
           setRefused(why);
+          if (reason === "removed") onRemoved?.();
           failed(why?.state.kind === "asks" ? null : reason);
         };
         return attach(
@@ -165,8 +169,13 @@ function Playing({
                 label: altText || nameless,
                 maxHeight,
                 ...(start !== undefined && {
-                  // Words over the picture would cover the sign.
-                  press: { label: "", icon: over ? null : ("play" as const), onPress: start },
+                  // The button on the picture says it, and has the sign. A story has its button in
+                  // the header, so the picture has the sign, unless words would lie on it.
+                  press: {
+                    label: "",
+                    icon: drive === undefined || over ? null : ("play" as const),
+                    onPress: start,
+                  },
                 }),
                 ...(testID !== undefined && { testID: `${testID}-picture` }),
               };

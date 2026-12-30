@@ -43,7 +43,7 @@ export type StoryRingProps = {
 };
 
 /**
- * A story preview: a rounded square with the name below. A ring around it says
+ * A story preview: a round picture with the name below. A ring around it says
  * that the story is unopened, so the state does not depend on colour.
  *
  * The name is the button. The picture above it opens the same, for the
@@ -75,7 +75,7 @@ export function StoryRing({
         <View
           {...partID(testID, "ring")}
           style={{
-            borderRadius: theme.radius.thumbnail + gap + width,
+            borderRadius: theme.radius.pill,
             borderWidth: ringWidth,
             borderColor: surface.foreground,
             padding,
@@ -89,8 +89,8 @@ export function StoryRing({
               style={{
                 width: size,
                 height: size,
-                borderRadius: theme.radius.thumbnail,
-                backgroundColor: surface.pressed,
+                borderRadius: theme.radius.pill,
+                backgroundColor: surface.control,
                 alignItems: "center",
                 justifyContent: "center",
               }}

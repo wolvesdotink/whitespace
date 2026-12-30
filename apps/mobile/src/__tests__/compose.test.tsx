@@ -131,9 +131,9 @@ it("publishes the post with the topic the person chose, and starts the next with
   const memory = memoryApi();
   await renderCompose(memory.api);
   expect(screen.getByText(named("topic.none"))).toBeOnTheScreen();
-  // What it costs to choose none stands there without a press.
-  expect(screen.getByText(en["topic.why"])).toBeOnTheScreen();
   await fireEvent.press(button(en["topic.change"]));
+  // What it costs to choose none stands over the topics.
+  expect(screen.getByText(en["topic.why"])).toBeOnTheScreen();
   await fireEvent.press(button(en["topic.music"]));
   expect(screen.getByText(named("topic.music"))).toBeOnTheScreen();
   await fireEvent.changeText(screen.getByLabelText(en["compose.label"]), "Soft moss.");
@@ -145,6 +145,7 @@ it("publishes the post with the topic the person chose, and starts the next with
 
 async function choosePlace(search: string, name: string) {
   await fireEvent.press(button(en["area.change"]));
+  expect(screen.getByText(en["area.why"])).toBeOnTheScreen();
   await fireEvent.changeText(await screen.findByTestId("area-search"), search);
   await fireEvent.press(button(name));
 }
@@ -153,7 +154,6 @@ it("tells the hub the place the person found, right after the post, and starts t
   const memory = memoryApi();
   await renderCompose(memory.api);
   expect(screen.getByText("Place: None")).toBeOnTheScreen();
-  expect(screen.getByText(en["area.why"])).toBeOnTheScreen();
   await choosePlace("leip", "Leipzig, Germany");
   expect(screen.queryByTestId("area-search")).toBeNull();
   expect(screen.getByText("Place: Leipzig")).toBeOnTheScreen();

@@ -1,6 +1,6 @@
 import type { KeyFrom } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
-import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { IconTile, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -50,13 +50,39 @@ const TEXTS: Record<Open, readonly [title: MessageId, ...body: MessageId[]]> = {
 
 /**
  * The question whether this device keeps a backup, on a page with messages:
- * once, and again if the backup is gone or needs the key to the account.
+ * once, and again if the backup is gone or needs the key to the account. The
+ * first time it takes little room and opens on a press, since what the person
+ * came for are the messages. It stays until they answered.
  */
 export function BackupAsk({ api, store }: { api: AccountApi; store: BackupStore }) {
   const open = openOf(useSnapshot(store));
   const [said, setSaid] = useState<MessageId | null>(null);
+  const [reads, setReads] = useState(false);
   if (open === null) return said && <Said id={said} />;
-  return <Question key={open} {...{ api, store, open }} onAnswer={setSaid} />;
+  if (open === "new" && !reads) return <ShortQuestion onRead={() => setReads(true)} />;
+  return <Question key={open} {...{ api, store, open }} asked={reads} onAnswer={setSaid} />;
+}
+
+/** That there is something to decide, and the way to all of it. */
+function ShortQuestion({ onRead }: { onRead: () => void }) {
+  const intl = useIntl();
+  const theme = useTheme();
+  return (
+    <Panel gap="md" padding="lg" testID="backup-question">
+      <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.md }}>
+        <IconTile icon="shield" />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text variant="label" level={2}>
+            {intl.formatMessage({ id: "messages.backup.question" })}
+          </Text>
+          <Text variant="caption" tone="muted">
+            {intl.formatMessage({ id: "messages.backup.short" })}
+          </Text>
+        </View>
+      </View>
+      <PillButton label={intl.formatMessage({ id: "messages.backup.decide" })} onPress={onRead} />
+    </Panel>
+  );
 }
 
 /** What the answer did, in the place of the question, with the focus that was in it. */
@@ -77,11 +103,14 @@ function Question({
   store,
   open,
   mayDecline = true,
+  asked = false,
   onAnswer,
 }: {
   api: AccountApi;
   store: BackupStore;
   open: Open;
+  /** Whether a press opened it, whose button gave its place and its focus to the question. */
+  asked?: boolean;
   mayDecline?: boolean;
   onAnswer?: (said: MessageId) => void;
 }) {
@@ -89,6 +118,10 @@ function Question({
   const theme = useTheme();
   const { busy, failed, run } = useAction();
   const [title, ...body] = TEXTS[open];
+  const top = useRef<FocusTarget>(null);
+  useEffect(() => {
+    if (asked) focus(top.current);
+  }, [asked]);
   const problem = failed === "not_reachable" ? null : failed;
   const start = async (from: KeyFrom | null) => {
     const answer = await store.start(from);
@@ -103,9 +136,11 @@ function Question({
     });
   return (
     <Panel gap="md" testID="backup-question">
-      <Text variant="title" level={2}>
-        {intl.formatMessage({ id: title })}
-      </Text>
+      <View ref={top} tabIndex={-1}>
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: title })}
+        </Text>
+      </View>
       {body.map((id) => (
         <Text key={id}>{intl.formatMessage({ id })}</Text>
       ))}
@@ -155,7 +190,7 @@ export function BackupScreen({ api }: { api: AccountApi }) {
   }, [backup, ready, restoring]);
   return (
     <ActionScreen testID="message-backup" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "messages.backup.title" })}
       </Text>
       <OpeningState store={store} phase={phase} problem={problem} />

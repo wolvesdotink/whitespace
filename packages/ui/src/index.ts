@@ -6,6 +6,7 @@ export { ErrorScreen, type ErrorScreenProps } from "./components/ErrorScreen";
 export { FreeSoftware } from "./components/FreeSoftware";
 export { Glass, type GlassProps } from "./components/Glass";
 export { IconButton, type IconButtonProps } from "./components/IconButton";
+export { IconTile, LinkRow, type LinkRowProps, RowGroup } from "./components/LinkRow";
 export { List, type ListProps } from "./components/List";
 export { type LinkTarget, linkPressable } from "./components/link";
 export {
@@ -18,7 +19,9 @@ export { Panel, type PanelProps } from "./components/Panel";
 export { Photo, type PhotoProps } from "./components/Photo";
 export { Pill, type PillProps } from "./components/Pill";
 export { PillButton, type PillButtonProps } from "./components/PillButton";
+export { Rail, type RailProps } from "./components/Rail";
 export { Screen, type ScreenProps } from "./components/Screen";
+export { SpokenSpace } from "./components/SpokenSpace";
 export { StoryRing, type StoryRingProps, type StoryState } from "./components/StoryRing";
 export { StoryRow, type StoryRowItem, type StoryRowProps } from "./components/StoryRow";
 export {
@@ -37,6 +40,7 @@ export {
 } from "./components/TextCard";
 export { TextField, type TextFieldProps } from "./components/TextField";
 export { TextLink } from "./components/TextLink";
+export { Unseen } from "./components/Unseen";
 export { csvOf, download, type SavedFile } from "./file";
 export { Icon, type IconProps } from "./icons/Icon";
 export { ICON_LIST, type IconName } from "./icons/icon-list";
@@ -51,11 +55,14 @@ export {
 } from "./theme/surface";
 export {
   type Direction,
+  OffStage,
+  Stage,
   type Theme,
   ThemeProvider,
   type ThemeProviderProps,
   useTheme,
 } from "./theme/ThemeProvider";
+export { through } from "./theme/through";
 export {
   type ColorName,
   type ColorScheme,

@@ -19,12 +19,12 @@ export type GlassProps = {
  * component checks the platform for it.
  *
  * On iOS 26 and later it is Liquid Glass, tinted with `glassTint`. Everywhere
- * else it is a solid panel with a hairline edge and a soft shadow, so it
- * stays apart from a panel of the same colour that scrolls under it. The children sit on the panel surface
- * in both cases, so they take the panel's foreground colours, which the tint
+ * else it is solid ink with a hairline edge and a soft shadow, so it
+ * stays apart from dark content that scrolls under it. The children sit on ink
+ * in both cases, so they take its foreground colours, which the tint
  * keeps readable over any photo.
  *
- * On iOS it also stays the solid panel while Reduce Transparency is on, while
+ * On iOS it also stays solid while Reduce Transparency is on, while
  * the setting is still unknown, and when the system cannot report it, so
  * glass appears only once the setting is known to be off.
  *
@@ -36,7 +36,7 @@ export type GlassProps = {
  * against opacity below 1 on a glass view or its parents, and UIKit leaves
  * the effect out while the combined opacity is near zero. Do not change its
  * size or its glass props while it moves either: `expo-glass-effect` sets the
- * effect again on every prop change. The fallback panel takes the same
+ * effect again on every prop change. The fallback takes the same
  * transforms, so a caller animates both paths the same way.
  */
 export function Glass({ children, padding = "none", testID }: GlassProps) {
@@ -46,15 +46,14 @@ export function Glass({ children, padding = "none", testID }: GlassProps) {
     borderRadius: theme.radius.pill,
     padding: theme.space[padding],
   };
-  const content = <SurfaceProvider surface="panel">{children}</SurfaceProvider>;
+  const content = <SurfaceProvider surface="ink">{children}</SurfaceProvider>;
   if (glass) {
     return (
       <GlassView
         testID={testID}
         glassEffectStyle="regular"
-        // The glass follows the app's theme, not the system's, so the tint
-        // and the foreground colours on it always belong to the same theme.
-        colorScheme={theme.scheme}
+        // Ink is dark in both themes, so the glass under its tint is too.
+        colorScheme="dark"
         tintColor={theme.colors.glassTint}
         style={shape}
       >
@@ -67,9 +66,9 @@ export function Glass({ children, padding = "none", testID }: GlassProps) {
       testID={testID}
       style={{
         ...shape,
-        backgroundColor: theme.colors.panel,
+        backgroundColor: theme.colors.ink,
         borderWidth: theme.borderWidth.thin,
-        borderColor: theme.colors.panelHairline,
+        borderColor: theme.colors.inkHairline,
         boxShadow: `0 ${theme.space.sm}px ${theme.space.xl}px ${theme.colors.floatShadow}`,
       }}
     >

@@ -117,7 +117,7 @@ test.describe("the feed screens in German", () => {
       page.getByTestId("own-timeline").getByText("Ein Beitrag auf Deutsch, mit Umlauten: äöüß."),
     ).toBeVisible({ timeout: 20_000 });
     await expect(
-      page.getByText(text("ownProfile.numbers", { followedBy: 0, follows: 0 }, de)),
+      page.getByRole("link", { name: `0 ${text("ownProfile.followersLink", undefined, de)}` }),
     ).toBeVisible();
     await expectNoHorizontalOverflow(page, "profile with a post");
     await shoot(page, "profile with a post");

@@ -1,12 +1,12 @@
 import {
   type LinkTarget,
-  PillButton,
+  OffStage,
   SurfaceProvider,
   Text,
   textPostLayout,
   useTheme,
 } from "@whitespace/ui";
-import { type ComponentProps, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { useIntl } from "react-intl";
 import { type GestureResponderEvent, Platform, Pressable, ScrollView, View } from "react-native";
 import { useSwipe } from "../components/swipe";
@@ -34,21 +34,20 @@ export const PREVIEW_HEIGHT = 360;
 export const VIDEO_HEIGHT = 560;
 
 /**
- * One story in the 9:16 frame. A text story shows its caption and its
- * text in the layout a text post of its length gets. An image story shows
- * its picture filling the frame, drawn as a post's picture is, with the
- * caption above the frame. A video story shows its video that way, with the
+ * One story in the 9:16 frame. A text story shows its text in the layout a text
+ * post of its length gets, on a sheet in the app's own theme, also where the
+ * room around it is dark. An image story shows its picture filling the frame,
+ * drawn as a post's picture is. A video story shows its video that way, with the
  * controls below it, and `drive` says whether it plays. What marks a story as advertising, and its author as one with a new key, stands above
  * the frame of each, so no picture lies behind it and no long text scrolls
- * it away, and begins the frame's name. With `onStep`, a tap on the end half goes on,
+ * it away, and begins the frame's name. A `caption` stands above the text on its sheet, and above the frame of the others. With `onStep`, a tap on the end half goes on,
  * on the start half back; the viewer's buttons do the same for a keyboard
  * and a screen reader, so the frame is no control of its own. A swipe to the
  * side does what the tap does, and one down calls `onClose`, except in a text
- * that scrolls and where the screen is `scrolled`: there it scrolls. The line and
- * the buttons above the picture then stand below it. Without `onStep` the frame takes no swipe.
- * The words of a story lie over its picture, unless the picture failed and its
- * sentence stands there. With `onStep`, buttons above the frame hide them and open
- * the ones that do not fit, which pauses the viewer.
+ * that scrolls and where the screen is `scrolled`: there it scrolls. Without `onStep` the frame takes no swipe.
+ * The words of a story lie over its picture, unless they are `wordless` or the picture failed and its
+ * sentence stands there. With `onStep`, a button under words that do not fit opens
+ * the whole ones, which pauses the viewer.
  * The picture is fetched only while `wanted` holds. The question about somebody's own
  * computer stands below the frame, where a tap does not turn the story.
  */
@@ -61,13 +60,14 @@ export function StoryFrame({
   onStep,
   onClose,
   scrolled = false,
+  wordless = false,
   drive,
   store,
   testID = "story",
   wanted = true,
 }: {
   content: StoryContent;
-  caption: string;
+  caption?: string;
   label: string;
   /** What its reader has to know of it. */
   marks: Advertised & Signed;
@@ -76,6 +76,8 @@ export function StoryFrame({
   onStep?: (step: 1 | -1) => void;
   onClose?: () => void;
   scrolled?: boolean;
+  /** Whether the person hid the words over the picture. */
+  wordless?: boolean;
   drive?: Omit<NonNullable<RecordingPlayerProps["drive"]>, "onTap">;
   store: ImageStore;
   testID?: string;
@@ -93,9 +95,8 @@ export function StoryFrame({
   const [room, setRoom] = useState(0);
   const [text, setText] = useState(0);
   const words = content.kind === "text" ? null : content.words;
-  const [laid, setLaid] = useState<"over" | "whole" | "hidden">("over");
-  const [cut, setCut] = useState(false);
-  const whole = laid === "whole";
+  const [opened, setWhole] = useState(false);
+  const whole = opened && !wordless;
   const scrolls = content.kind === "text" ? text > room + 1 : whole;
   const swipes = onStep !== undefined;
   const down = scrolls || scrolled;
@@ -116,7 +117,7 @@ export function StoryFrame({
     store,
     content.kind === "image" ? content.image : null,
   );
-  const captionText = (
+  const captionText = caption !== undefined && (
     <Text variant="caption" tone="muted">
       {caption}
     </Text>
@@ -128,9 +129,28 @@ export function StoryFrame({
   };
   const covered = useSyncExternalStore(store.subscribe, speaks, speaks);
   const over =
-    words === null || laid === "hidden" || covered ? undefined : (
-      <PictureWords words={words} whole={whole} onCut={setCut} testID={`${testID}-words`} />
+    words === null || wordless || covered ? undefined : (
+      <PictureWords
+        words={words}
+        whole={whole}
+        onWhole={
+          swipes
+            ? (all) => {
+                if (all) drive?.onPlaying(false);
+                setWhole(all);
+              }
+            : undefined
+        }
+        testID={`${testID}-words`}
+      />
     );
+  // As tall as its picture also where the width sets the size, so that the
+  // words lie on the picture. A text uses the room below.
+  const most = content.kind !== "text" && space !== null ? (space.width * 16) / 9 : null;
+  const tall =
+    space === null
+      ? null
+      : Math.max(0, Math.min(space.height - theme.space.sm, most ?? Number.POSITIVE_INFINITY));
 
   let inside: React.ReactElement;
   if (content.kind === "video") {
@@ -143,9 +163,7 @@ export function StoryFrame({
         {...(drive !== undefined && {
           drive: { ...drive, onTap: (across) => tapped(across < 0.5) },
         })}
-        {...(space !== null && {
-          maxHeight: Math.max(0, space.height - theme.touch.min - 3 * theme.space.sm),
-        })}
+        {...(tall !== null && { maxHeight: tall })}
         testID={`${testID}-video`}
       />
     );
@@ -200,39 +218,13 @@ export function StoryFrame({
       </ScrollView>
     );
   }
-  const about = content.kind !== "text" && (
-    <View
-      style={{
-        flexDirection: "row",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: theme.space.sm,
-      }}
-    >
-      <View style={{ flexGrow: 1, flexShrink: 1 }}>{captionText}</View>
-      {swipes && words !== null && (cut || whole) && laid !== "hidden" && (
-        <PillButton
-          label={intl.formatMessage({ id: "stories.words.whole" })}
-          expanded={whole}
-          onPress={() => {
-            if (!whole) drive?.onPlaying(false);
-            setLaid(whole ? "over" : "whole");
-          }}
-        />
-      )}
-      {swipes && words !== null && (
-        <PillButton
-          label={intl.formatMessage({
-            id: laid === "hidden" ? "stories.words.show" : "stories.words.hide",
-          })}
-          onPress={() => setLaid(laid === "hidden" ? "over" : "hidden")}
-        />
-      )}
-    </View>
+  const sheet = (
+    <Sheet>
+      <View {...panHandlers} testID={`${testID}-swipe`} style={{ flex: 1 }}>
+        <SurfaceProvider surface="panel">{inside}</SurfaceProvider>
+      </View>
+    </Sheet>
   );
-  // As tall as its photo also where the width sets the size, so that the words
-  // lie on the photo. A text and the controls of a video use the room below.
-  const most = content.kind === "image" && space !== null ? (space.width * 16) / 9 : null;
   return (
     <>
       {advertising !== null && (
@@ -245,7 +237,7 @@ export function StoryFrame({
       {cameBack !== null && (
         <MarkLine text={cameBack} page={authorPage} testID={`${testID}-came-back`} />
       )}
-      {!scrolled && about}
+      {content.kind !== "text" && captionText}
       <View
         style={{
           flex: 1,
@@ -263,18 +255,9 @@ export function StoryFrame({
           aria-label={said === null ? label : `${said}, ${label}`}
           testID={testID}
           style={{
-            height:
-              space === null
-                ? "100%"
-                : Math.max(
-                    0,
-                    Math.min(space.height - theme.space.sm, most ?? Number.POSITIVE_INFINITY),
-                  ),
+            height: tall ?? "100%",
             maxWidth: "100%",
             aspectRatio: 9 / 16,
-            backgroundColor: theme.colors.panel,
-            borderRadius: theme.radius.panel,
-            overflow: "hidden",
             ...touches,
           }}
           onLayout={(event) => {
@@ -282,14 +265,28 @@ export function StoryFrame({
             setRoom(event.nativeEvent.layout.height);
           }}
         >
-          <View {...panHandlers} testID={`${testID}-swipe`} style={{ flex: 1 }}>
-            <SurfaceProvider surface="panel">{inside}</SurfaceProvider>
-          </View>
+          {content.kind === "text" ? <OffStage>{sheet}</OffStage> : sheet}
         </View>
       </View>
-      {scrolled && about}
       {question !== null && <ScrollView style={{ flexGrow: 0 }}>{question}</ScrollView>}
     </>
+  );
+}
+
+/** The card a story lies on, in the colour of the theme it stands in. */
+function Sheet({ children }: { children: ReactNode }) {
+  const theme = useTheme();
+  return (
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: theme.colors.panel,
+        borderRadius: theme.radius.panel,
+        overflow: "hidden",
+      }}
+    >
+      {children}
+    </View>
   );
 }
 

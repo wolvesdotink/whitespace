@@ -83,7 +83,7 @@ export function ObjectionScreen({ api, request, part: key, organisation }: Props
   if (now === null || part === undefined || (problem !== null && !isKept))
     return (
       <ActionScreen testID="objection" back={leave}>
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {title}
         </Text>
         {answer === null || problem === null ? (
@@ -153,7 +153,7 @@ export function ObjectionScreen({ api, request, part: key, organisation }: Props
       back={leave}
       {...(change.failed !== null && { actions: <ChangeNotice change={change} /> })}
     >
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {title}
       </Text>
       {shown.own !== null && <ActsFor name={shown.own} />}

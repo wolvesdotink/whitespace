@@ -106,9 +106,9 @@ test("a reader opens an account's stories from its page, reads them by keyboard 
   const story = page.getByTestId("story");
   await expect(page.getByRole("heading", { name: authorProfile.name })).toBeVisible();
   await expect(story.getByText(one, { exact: true })).toBeVisible();
-  await expect(
-    story.getByText(text("stories.published", { ago: text("stories.justNow") })),
-  ).toBeVisible();
+  await expect(page.getByTestId("story-time")).toContainText(
+    text("stories.published", { ago: text("stories.justNow") }),
+  );
   await expect(page).toHaveTitle(text("stories.title"));
   await expect(page.getByTestId("stories-failed")).toHaveCount(0);
   await expect(page.getByRole("button", { name: text("stories.play") })).toBeVisible();

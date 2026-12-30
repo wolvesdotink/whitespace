@@ -188,7 +188,7 @@ function Support({
     payee.name === null ? intl.formatMessage({ id: "money.platform.name" }) : isolate(payee.name);
   const title = (
     <View ref={heading} tabIndex={-1}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "money.give.title" }, { name })}
       </Text>
     </View>
@@ -464,7 +464,7 @@ function GiveForm({
               <PillButton
                 key={choice}
                 label={intl.formatMessage({ id: `money.give.${choice}` })}
-                variant={monthly === (choice === "monthly") ? "primary" : "outline"}
+                variant={monthly === (choice === "monthly") ? "primary" : "soft"}
                 active={monthly === (choice === "monthly")}
                 disabled={asking}
                 onPress={() => setMonthly(choice === "monthly")}
@@ -501,7 +501,7 @@ function GiveForm({
               <PillButton
                 key={`${choice}`}
                 label={intl.formatMessage({ id: choice ? "money.yes" : "money.no" })}
-                variant={towards === choice ? "primary" : "outline"}
+                variant={towards === choice ? "primary" : "soft"}
                 active={towards === choice}
                 disabled={asking}
                 onPress={() => setTowards(choice)}
@@ -529,7 +529,7 @@ function GiveForm({
                 <PillButton
                   key={choice}
                   label={intl.formatMessage({ id: `money.give.${choice}` })}
-                  variant={visibility === choice ? "primary" : "outline"}
+                  variant={visibility === choice ? "primary" : "soft"}
                   active={visibility === choice}
                   disabled={asking}
                   onPress={() => setVisibility(choice)}

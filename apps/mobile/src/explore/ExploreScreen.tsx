@@ -1,4 +1,4 @@
-import { IconButton, PillButton, Text, useTheme } from "@whitespace/ui";
+import { IconButton, Panel, PillButton, Rail, Text, useTheme } from "@whitespace/ui";
 import { useIsFocused, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -11,6 +11,7 @@ import { useEntryItems } from "../feed/useEntryItems";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { useDropGone } from "../page/LikeControl";
 import { listMore, listStatus } from "../page/lists";
+import { RuleLine } from "../page/RuleLine";
 import { Timeline } from "../page/Timeline";
 import { SearchPeople } from "../people/SearchPeople";
 import type { AccountApi } from "../session/controller";
@@ -38,8 +39,8 @@ const ORDERS = [
 ] as const;
 
 /**
- * The Explore tab: the search at the top, under it the running collections and
- * the topics and the way to the places, and then a sample of recent posts. While a search shows, the posts it found stand in place of the
+ * The Explore tab: the search at the top, under it the way to the places and
+ * the topics in one row, the running collections, and then a sample of recent posts. While a search shows, the posts it found stand in place of the
  * sample, so the screen does not jump under a person who is reading results.
  * One tree: the search form stays mounted when a search starts or ends.
  *
@@ -56,7 +57,6 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
   const start = useRef<FocusTarget>(null);
   const [search, setSearch] = useState<SearchText | null>(null);
   const searching = search !== null;
-  const [ruleOpen, setRuleOpen] = useState(false);
 
   const [list] = useState(() => entryList(api, api.readExplore, blockStore));
   useLeaveOut(blockStore, list, entryAuthor);
@@ -80,15 +80,13 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
 
   const refreshSample = () => list.refresh().then(readCollections);
   const sampleHeading = (
-    <View style={{ gap: theme.space.lg }}>
-      <ExploreCollections collections={collections} />
-      <Text variant="title" role="heading">
-        {intl.formatMessage({ id: "explore.topics" })}
-      </Text>
-      <View
-        testID="explore-topics"
-        style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}
-      >
+    <View style={{ gap: theme.space.xl }}>
+      <Rail testID="explore-topics" label={intl.formatMessage({ id: "explore.topics" })}>
+        <PillButton
+          icon="place"
+          label={intl.formatMessage({ id: "area.title" })}
+          {...linkTo(areasHref())}
+        />
         {TOPICS.map((topic) => (
           <PillButton
             key={topic}
@@ -96,37 +94,28 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
             {...linkTo(topicHref(topic))}
           />
         ))}
-      </View>
-      <View style={{ alignItems: "flex-start" }}>
-        <PillButton label={intl.formatMessage({ id: "area.title" })} {...linkTo(areasHref())} />
-      </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text variant="title" role="heading">
-            {intl.formatMessage({ id: "explore.heading" })}
-          </Text>
+      </Rail>
+      <ExploreCollections collections={collections} />
+      <View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text variant="title" role="heading">
+              {intl.formatMessage({ id: "explore.heading" })}
+            </Text>
+          </View>
+          <IconButton
+            icon="refresh"
+            variant="soft"
+            label={intl.formatMessage({ id: "explore.refresh" })}
+            onPress={() => void refreshSample()}
+          />
         </View>
-        <IconButton
-          icon="refresh"
-          label={intl.formatMessage({ id: "explore.refresh" })}
-          onPress={() => void refreshSample()}
-        />
+        <RuleLine label={intl.formatMessage({ id: "explore.ruleShort" })}>
+          <Panel>
+            <Text>{intl.formatMessage({ id: "explore.rule" })}</Text>
+          </Panel>
+        </RuleLine>
       </View>
-      <Text variant="caption" tone="muted">
-        {intl.formatMessage({ id: "explore.ruleShort" })}
-      </Text>
-      <View style={{ alignItems: "flex-start" }}>
-        <PillButton
-          label={intl.formatMessage({ id: "explore.ruleOpen" })}
-          expanded={ruleOpen}
-          onPress={() => setRuleOpen(!ruleOpen)}
-        />
-      </View>
-      {ruleOpen && (
-        <Text variant="caption" tone="muted">
-          {intl.formatMessage({ id: "explore.rule" })}
-        </Text>
-      )}
     </View>
   );
 

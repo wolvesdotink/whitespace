@@ -111,6 +111,7 @@ test("a person reports messages, and who sent them reads the warning and not who
     await tabTo(page, new RegExp(`"${label}`), 60);
     await page.keyboard.press("Enter");
   };
+  await enter(text("messages.more"));
   await enter(text("report.messagesTitle"));
   await expect(page.locator(":focus")).toHaveText(text("report.messagesTitle"));
   const boxes = form.getByTestId("report-message");

@@ -1,8 +1,8 @@
-import { type IconName, PillButton } from "@whitespace/ui";
-import { useIntl } from "react-intl";
+import type { IconName } from "@whitespace/ui";
 import { View } from "react-native";
 import type { Unavailable } from "../session/environment-types";
 import { useSession } from "../session/SessionProvider";
+import { BackButton } from "./BackButton";
 import { BottomBar } from "./BottomBar";
 import { NotBuiltScreen } from "./NotBuiltScreen";
 
@@ -31,14 +31,13 @@ export function AccountNeeded({
   testID?: string;
   leave?: () => void;
 }) {
-  const intl = useIntl();
   const screen = <Explanation icon={icon} {...(testID !== undefined && { testID })} />;
   if (leave === undefined) return screen;
   return (
     <View style={{ flex: 1 }}>
       {screen}
       <BottomBar>
-        <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+        <BackButton onPress={leave} />
       </BottomBar>
     </View>
   );

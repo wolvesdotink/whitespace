@@ -49,7 +49,7 @@ export function ScannerView({ read, onEnd, label }: ScannerViewProps) {
         aspectRatio: 1,
         overflow: "hidden",
         borderRadius: theme.radius.panel,
-        backgroundColor: theme.colors.frame,
+        backgroundColor: theme.colors.launch,
       }}
     />
   );

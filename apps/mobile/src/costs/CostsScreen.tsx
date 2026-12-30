@@ -4,6 +4,7 @@ import { useFocusEffect } from "expo-router";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { type LayoutChangeEvent, Linking, View } from "react-native";
+import { BackButton } from "../components/BackButton";
 import { BottomBar } from "../components/BottomBar";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
@@ -76,7 +77,7 @@ export function CostsScreen({ store, support }: { store: CostStore; support?: Re
           <View style={{ gap: theme.space.md }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text variant="title" level={1}>
+                <Text variant="headline" level={1}>
                   {intl.formatMessage({ id: "costs.title" })}
                 </Text>
               </View>
@@ -111,7 +112,7 @@ export function CostsScreen({ store, support }: { store: CostStore; support?: Re
         refresh={{ refreshing: snapshot.refreshing, onRefresh: () => void store.refresh() }}
       />
       <BottomBar>
-        <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+        <BackButton onPress={leave} />
       </BottomBar>
     </View>
   );

@@ -85,7 +85,8 @@ test("a person writes a text story, publishes it from the own profile, and delet
   }
   await page.getByTestId("story-text").fill(WORDS);
   await writer.getByRole("checkbox", { name: text("storyWriter.advertising") }).click();
-  await expect(page.getByTestId("story-preview").getByText(WORDS, { exact: true })).toBeVisible();
+  // The words stand as readers will see them, with the mark over them.
+  await expect(page.getByTestId("story-preview-advertising")).toBeVisible();
   await expectNoHorizontalOverflow(page, "story writer");
   await shoot(page, "story writer");
   await walkScreen(page, "story writer");
@@ -219,6 +220,7 @@ test("a person publishes a photo as a story that mentions somebody, who sees it 
   await expect(page.getByTestId("story-preview-words")).toHaveText(OVER);
   // A handle that waits holds the story back; Enter asks whose it is.
   const publish = writer.getByRole("button", { name: text("storyWriter.publish") });
+  await writer.getByRole("button", { name: text("storyWriter.mention.choose") }).click();
   await page.getByTestId("story-mention-handle").fill(`@${reader.profile.handle}`);
   await expect(publish).toBeDisabled();
   await expect(publish).toHaveAccessibleDescription(text("storyWriter.mention.open"));
@@ -269,8 +271,11 @@ test("a person publishes a photo as a story that mentions somebody, who sees it 
   await shoot(reader.page, "a photo story with words");
   await walkScreen(reader.page, "a photo story with words");
   await axe(reader.page, "a photo story with words");
+  const more = reader.page.getByRole("button", { name: text("stories.more"), exact: true });
+  await more.click();
   await reader.page.getByRole("button", { name: text("stories.words.hide") }).click();
   await expect(over).toHaveCount(0);
+  await more.click();
   await reader.page.getByRole("button", { name: text("stories.words.show") }).click();
 
   // The mentioned person takes their name out: it is gone for the author too.

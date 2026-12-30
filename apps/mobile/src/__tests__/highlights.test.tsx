@@ -92,6 +92,7 @@ it("leave the page of an account while the reader blocks it", async () => {
   const { shown } = open(B, "/u/noa");
   await shown();
   await screen.findByTestId("highlights");
+  await fireEvent.press(await screen.findByRole("button", { name: en["accountPage.more"] }));
   await fireEvent.press(await screen.findByRole("button", { name: /^Block/ }));
   await fireEvent.press(
     within(await screen.findByTestId("confirm")).getByRole("button", { name: /^Block/ }),

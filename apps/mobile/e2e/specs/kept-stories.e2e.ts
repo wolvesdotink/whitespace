@@ -22,7 +22,7 @@ test("a person has this browser keep their stories, finds one after a reload, an
   await signedInAccount(page);
   await openProfile(page);
   await openAccount(page);
-  await page.getByRole("link", { name: text("keptStories.link") }).click();
+  await page.getByRole("link", { name: text("keptStories.title") }).click();
   const now = page.getByTestId("keeping-now");
   await expect(now).toHaveText(text("keptStories.nowOff"));
   await expect(page.getByText(text("keptStories.browser"))).toBeVisible();

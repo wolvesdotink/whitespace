@@ -68,7 +68,7 @@ export function SupportersScreen({ api, account }: { api: ReaderApi; account: st
   }, [list]);
   return (
     <ActionScreen testID="supporters" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "money.supporters.title" })}
       </Text>
       <Text>{intl.formatMessage({ id: "money.supporters.intro" })}</Text>
@@ -141,7 +141,7 @@ export function SupportersPanel({
           <PillButton
             key={`${choice}`}
             label={intl.formatMessage({ id: choice ? "money.yes" : "money.no" })}
-            variant={shown === choice ? "primary" : "outline"}
+            variant={shown === choice ? "primary" : "soft"}
             active={shown === choice}
             disabled={asking}
             onPress={() => void choose(choice)}

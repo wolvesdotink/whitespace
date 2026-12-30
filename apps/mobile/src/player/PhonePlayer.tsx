@@ -3,13 +3,18 @@
 // picture and what feeds it, as to the web's `Player` of packages/ui.
 
 import type { Size } from "@whitespace/crypto/phone-feed";
-import { SurfaceProvider, useTheme } from "@whitespace/ui";
+import { SurfaceProvider, through, useAccessibilitySetting, useTheme } from "@whitespace/ui";
 import type { PlayerProps } from "@whitespace/ui/player";
 import {
+  holdsControls,
+  PictureControls,
   PlayerControls,
+  type PlayerControlsProps,
   type PlayerFailure,
   type PlayerNow,
+  pictureRoom,
   timeOf,
+  useQuiet,
 } from "@whitespace/ui/player-controls";
 import { createVideoPlayer, type VideoPlayer, type VideoSource, VideoView } from "expo-video";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -40,6 +45,16 @@ export type PhonePlayerProps = Omit<PlayerProps, "attach"> & {
   ) => () => void;
 };
 
+/** Over the whole picture, however wide that is. */
+const lies = {
+  // With `left` or `right`, `alignSelf` would do nothing.
+  position: "absolute",
+  top: 0,
+  bottom: 0,
+  alignSelf: "center",
+  width: "100%",
+} as const;
+
 /** The one of the app that plays. Another that starts pauses it. */
 let playing: { readonly pause: () => void } | null = null;
 
@@ -66,7 +81,6 @@ export function PhonePlayer({
   video,
   name,
   title,
-  description = "",
   ratio,
   maxHeight,
   seconds,
@@ -103,6 +117,8 @@ export function PhonePlayer({
   /** Runs out once it stood still for `STILL_MS`. What it does next, or is told, ends the wait. */
   const still = useRef<ReturnType<typeof setTimeout>>(undefined);
   const width = useRef(0);
+  /** The same, for where the controls stand. */
+  const [wide, setWide] = useState(0);
   const [now, setNow] = useState<PlayerNow | null>(null);
   /** Whether the video has a picture to show, in place of the poster. */
   const [drawn, setDrawn] = useState(false);
@@ -299,12 +315,66 @@ export function PhonePlayer({
   // After the view that showed it is gone.
   useEffect(() => () => player?.release(), [player]);
 
+  const onPicture = video && !full && (driven || holdsControls(wide, ratio, maxHeight));
+  const speaks = useAccessibilitySetting("screenReader");
+  // Until the system says, somebody may listen.
+  const touched = useRef(false);
+  const { quiet, wake } = useQuiet(
+    onPicture && !driven && drawn && now?.paused === false && !now.waiting,
+    () => speaks !== false || touched.current,
+  );
+  const touch = (on: boolean) => () => {
+    touched.current = on;
+    wake();
+  };
+  const controls: PlayerControlsProps = {
+    words,
+    video,
+    driven,
+    full,
+    now,
+    seconds,
+    failure,
+    peaks,
+    ...(title !== undefined && { title }),
+    ...(instead !== undefined && { instead: instead(retry) }),
+    onToggle: toggle,
+    onRetry: retry,
+    onMute: () => {
+      muted.current = !muted.current;
+      if (media.current !== null) media.current.muted = muted.current;
+      read();
+    },
+    onFull: () => setFull(!full),
+    slider: now !== null && (
+      <Slider
+        label={words.position}
+        text={timeOf(words, now)}
+        at={now.at}
+        length={now.length}
+        bare={peaks !== null}
+        onSeek={seek}
+      />
+    ),
+    ...(moment !== undefined && {
+      moment: {
+        label: moment.label,
+        onPress: (at) => {
+          moment.onPress(at);
+          // The picture shows again.
+          stop();
+        },
+      },
+    }),
+  };
   const start = shown === null && now === null ? toggle : undefined;
   const screen = (
-    <SurfaceProvider surface={full ? "frame" : "panel"}>
+    <SurfaceProvider surface={full || !video ? "ink" : "panel"}>
       <View
         onLayout={({ nativeEvent }) => {
-          if (!full) width.current = nativeEvent.layout.width;
+          if (full) return;
+          width.current = nativeEvent.layout.width;
+          setWide(nativeEvent.layout.width);
         }}
         style={[
           // Without a picture, sound shows its title and no empty box.
@@ -319,7 +389,8 @@ export function PhonePlayer({
           focusable={false}
           disabled={!driven && !drawn}
           onPress={({ nativeEvent }) => {
-            if (drive === undefined) toggle();
+            if (quiet) wake();
+            else if (drive === undefined) toggle();
             else drive.onTap(nativeEvent.locationX / width.current);
           }}
           style={full && { flex: 1, justifyContent: "center" }}
@@ -339,7 +410,7 @@ export function PhonePlayer({
                         alignSelf: "center",
                         width: "100%",
                         overflow: "hidden",
-                        backgroundColor: theme.colors.frame,
+                        backgroundColor: theme.colors.launch,
                         ...(full
                           ? { flex: 1 }
                           : {
@@ -371,62 +442,47 @@ export function PhonePlayer({
             {!drawn && picture?.(start)}
           </View>
         </Pressable>
+        {onPicture && (
+          <View
+            onTouchStart={touch(true)}
+            onTouchEnd={touch(false)}
+            onTouchCancel={touch(false)}
+            style={[{ ...lies, maxWidth: maxHeight * ratio }, through]}
+          >
+            <PictureControls {...controls} quiet={quiet} />
+          </View>
+        )}
         {over !== undefined && (
           <View
-            style={{
-              // With `left` or `right`, `alignSelf` would do nothing.
-              position: "absolute",
-              top: 0,
-              bottom: 0,
-              alignSelf: "center",
-              width: "100%",
-              ...(!full && { maxWidth: maxHeight * ratio }),
-              pointerEvents: "box-none",
-            }}
+            style={[
+              {
+                ...lies,
+                ...(!full && { maxWidth: maxHeight * ratio }),
+                ...(onPicture && { bottom: pictureRoom(theme) }),
+              },
+              through,
+            ]}
           >
             {over}
           </View>
         )}
       </View>
-      <PlayerControls
-        {...{ words, video, driven, full, now, seconds, description, failure, peaks }}
-        {...(title !== undefined && { title })}
-        {...(instead !== undefined && { instead: instead(retry) })}
-        onToggle={toggle}
-        onRetry={retry}
-        onMute={() => {
-          muted.current = !muted.current;
-          if (media.current !== null) media.current.muted = muted.current;
-          read();
-        }}
-        onFull={() => setFull(!full)}
-        slider={
-          now !== null && (
-            <Slider
-              label={words.position}
-              text={timeOf(words, now)}
-              at={now.at}
-              length={now.length}
-              bare={peaks !== null}
-              onSeek={seek}
-            />
-          )
-        }
-        {...(moment !== undefined && {
-          moment: {
-            label: moment.label,
-            onPress: (at) => {
-              moment.onPress(at);
-              // The picture shows again.
-              stop();
-            },
-          },
-        })}
-      />
+      <PlayerControls {...controls} row={!onPicture} />
     </SurfaceProvider>
   );
   return (
-    <View testID={testID} style={{ gap: theme.space.sm }}>
+    <View
+      testID={testID}
+      style={{
+        gap: theme.space.sm,
+        // A sound has no picture of its own, so its player is a dark card.
+        ...(!video && {
+          backgroundColor: theme.colors.ink,
+          borderRadius: theme.radius.card,
+          paddingVertical: theme.space.md,
+        }),
+      }}
+    >
       {full ? (
         <Modal
           aria-label={name}
@@ -438,7 +494,7 @@ export function PhonePlayer({
             style={{
               flex: 1,
               gap: theme.space.sm,
-              backgroundColor: theme.colors.frame,
+              backgroundColor: theme.colors.launch,
               paddingTop: insets.top + theme.layout.gutter,
               paddingBottom: insets.bottom + theme.layout.gutter,
               paddingHorizontal: theme.layout.gutter,

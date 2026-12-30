@@ -10,7 +10,7 @@ export default function NotFoundScreen() {
     <Screen>
       <Stack.Screen options={{ title: intl.formatMessage({ id: "notFound.title" }) }} />
       <Panel>
-        <Text variant="title" role="heading">
+        <Text variant="headline" role="heading">
           {intl.formatMessage({ id: "notFound.body" })}
         </Text>
       </Panel>

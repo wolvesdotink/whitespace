@@ -1,7 +1,7 @@
 // What an author sees of the collections in Explore: which ones show a post
 // of theirs, and whether the Whitespace team may choose their posts at all.
 
-import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { LinkRow, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -52,21 +52,17 @@ export function PostCollections({ api, post }: { api: AccountApi; post: string }
 }
 
 /** The account screen's way to `OwnCollectionsScreen`. */
-export function CollectionsPanel({ disabled }: { disabled: boolean }) {
+export function CollectionsRow({ disabled }: { disabled: boolean }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   return (
-    <Panel gap="lg">
-      <Text variant="title" level={2}>
-        {intl.formatMessage({ id: "collections.mine.title" })}
-      </Text>
-      <Text>{intl.formatMessage({ id: "collections.mine.accountBody" })}</Text>
-      <PillButton
-        label={intl.formatMessage({ id: "collections.mine.link" })}
-        {...linkTo(OWN_COLLECTIONS_PATH)}
-        disabled={disabled}
-      />
-    </Panel>
+    <LinkRow
+      icon="bookmark"
+      title={intl.formatMessage({ id: "collections.mine.title" })}
+      body={intl.formatMessage({ id: "collections.mine.accountBody" })}
+      {...linkTo(OWN_COLLECTIONS_PATH)}
+      disabled={disabled}
+    />
   );
 }
 
@@ -116,7 +112,7 @@ export function OwnCollectionsScreen({
   const words = organisation === undefined ? "mine" : "voice";
   return (
     <ActionScreen testID="own-collections" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: `collections.${words}.title` })}
       </Text>
       <Text>{intl.formatMessage({ id: "collections.what" })}</Text>

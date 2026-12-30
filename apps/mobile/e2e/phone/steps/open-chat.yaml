@@ -11,6 +11,7 @@ appId: ink.wolves.whitespace
     visible:
       id: backup-question
     timeout: 30000
+- tapOn: ${messages_backup_decide}
 - scrollUntilVisible:
     element: ${messages_backup_no}
 - tapOn: ${messages_backup_no}

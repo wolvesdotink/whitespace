@@ -391,7 +391,7 @@ export function Pending({
       }
     >
       <Panel gap="lg">
-        <Text variant="title" role="heading">
+        <Text variant="headline" role="heading">
           {intl.formatMessage({
             id: busy ? say.busyTitle : refused ? say.refusedTitle : say.title,
           })}
@@ -442,7 +442,7 @@ export function Damaged({
     >
       <Panel gap="lg">
         <Icon name="warning" decorative />
-        <Text variant="title" role="heading">
+        <Text variant="headline" role="heading">
           {intl.formatMessage({ id: other ? "damaged.otherHubTitle" : "damaged.title" })}
         </Text>
         <Text>{intl.formatMessage({ id: other ? "damaged.otherHubBody" : "damaged.body" })}</Text>
@@ -481,7 +481,7 @@ export function StoreFailed({
     >
       <Panel gap="lg">
         <Icon name="warning" decorative />
-        <Text variant="title" role="heading">
+        <Text variant="headline" role="heading">
           {intl.formatMessage({ id: "storeFailed.title" })}
         </Text>
         <Text>{intl.formatMessage({ id: "storeFailed.body" })}</Text>
@@ -552,7 +552,7 @@ export function ProfileSetup({
         <Panel gap="lg">
           {/* The same heading as the form's, so a screen reader that lands
               here hears which step this is before the line under it. */}
-          <Text variant="title" role="heading">
+          <Text variant="headline" role="heading">
             {intl.formatMessage({ id: "account.title" })}
           </Text>
           {read.kind === "reading" ? (
@@ -707,7 +707,7 @@ export function SignedOut({
     >
       <Panel gap="lg">
         <Icon name="signOut" decorative />
-        <Text variant="title" role="heading">
+        <Text variant="headline" role="heading">
           {intl.formatMessage({ id: signedOutTitle(gone) })}
         </Text>
         <Text>{intl.formatMessage({ id: signedOutBody(gone) })}</Text>

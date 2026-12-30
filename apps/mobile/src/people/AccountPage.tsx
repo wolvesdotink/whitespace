@@ -17,8 +17,9 @@ import { askHref } from "../collaborations/routes";
 import { ShownPartners } from "../collaborations/ShownPartners";
 import { CommentsLink } from "../comments/CommentsLink";
 import { ActionScreen } from "../components/ActionScreen";
+import { BackButton } from "../components/BackButton";
 import { BottomBar } from "../components/BottomBar";
-import type { FocusTarget } from "../components/focus";
+import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { HighlightRow } from "../highlights/HighlightRow";
 import { isolate } from "../i18n/isolate";
@@ -100,7 +101,7 @@ export function AccountPage({
     );
   }
 
-  const back = <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />;
+  const back = <BackButton onPress={leave} />;
   let body: React.ReactElement;
   let other: React.ReactElement | null = null;
   switch (state.kind) {
@@ -273,6 +274,17 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
   );
   const blockState = useSyncExternalStore(blockStore.subscribe, readBlock, readBlock);
   const blocked = blockState.kind === "ready" && blockState.on;
+  // Whoever blocked the account finds the way back without looking for it. It
+  // stays open after that, so that the pressed control does not disappear.
+  const [more, setMore] = useState<boolean | null>(null);
+  if (blocked && more === null) setMore(true);
+  const shown = more === true;
+  // It opens at the other end of the page, within thumb reach: focus follows.
+  const asked = useRef(false);
+  const actions = useRef<FocusTarget>(null);
+  useEffect(() => {
+    if (shown && asked.current) focus(actions.current);
+  }, [shown]);
   const focused = useIsFocused();
   const start = useRef<FocusTarget>(null);
   const list = usePostsOf(api, profile.account);
@@ -323,6 +335,18 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
       startRef={start}
       onSeen={(id) => seen.saw("posts", id)}
       links={<StoriesLink api={api} account={profile.account} />}
+      corner={
+        <IconButton
+          icon="more"
+          variant="soft"
+          label={intl.formatMessage({ id: "accountPage.more" })}
+          expanded={shown}
+          onPress={() => {
+            asked.current = !shown;
+            setMore(!shown);
+          }}
+        />
+      }
       highlights={blocked ? null : highlights}
       raised={
         blockState.kind === "ready" && !blocked && <Shown api={api} account={profile.account} />
@@ -348,30 +372,38 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
     >
       {!blocked && <FollowControl api={api} account={profile.account} name={name} />}
       {MESSAGES_OFFERED && !own && blockState.kind === "ready" && !blocked && (
-        <PillButton
-          label={intl.formatMessage({ id: "messages.write" })}
-          {...linkTo(conversationHref(profile.account))}
-        />
-      )}
-      {/* Together, so that neither stands alone on a row where they do not all fit. */}
-      <View
-        style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm, maxWidth: "100%" }}
-      >
-        <BlockControl
-          store={blockStore}
-          account={profile.account}
-          handle={profile.handle}
-          name={name}
-          api={api}
-        />
-        {!own && (
-          <ReportPageLink
-            href={reportProfileHref(profile.account)}
-            labels="reportProfile"
-            name={author}
+        <View style={{ flexGrow: 1 }}>
+          <PillButton
+            label={intl.formatMessage({ id: "messages.write" })}
+            {...linkTo(conversationHref(profile.account))}
           />
-        )}
-      </View>
+        </View>
+      )}
+      {shown && (
+        <View
+          ref={actions}
+          tabIndex={-1}
+          role="group"
+          aria-label={intl.formatMessage({ id: "accountPage.more" })}
+          testID="account-more"
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm, maxWidth: "100%" }}
+        >
+          <BlockControl
+            store={blockStore}
+            account={profile.account}
+            handle={profile.handle}
+            name={name}
+            api={api}
+          />
+          {!own && (
+            <ReportPageLink
+              href={reportProfileHref(profile.account)}
+              labels="reportProfile"
+              name={author}
+            />
+          )}
+        </View>
+      )}
     </PostsPage>
   );
 }
@@ -386,7 +418,7 @@ function Shown(shown: { api: ReaderApi; account: string }) {
   );
 }
 
-/** The page of `profile` for every reader: its header with `links`, whether it got a new key by email, its `highlights`, `below` them more and what it `raised`, its posts, and what `children` can do, with a `notice` above it. */
+/** The page of `profile` for every reader: its header with `links` and what stands in its `corner`, whether it got a new key by email, its `highlights`, `below` them more and what it `raised`, its posts, and what `children` can do, with a `notice` above it. */
 function PostsPage({
   profile,
   list,
@@ -395,6 +427,7 @@ function PostsPage({
   startRef,
   onSeen,
   links,
+  corner,
   highlights,
   raised,
   below,
@@ -405,6 +438,8 @@ function PostsPage({
   list: PagedList<Post, number | null>;
   images: ImageStore;
   links?: ReactNode;
+  /** A round button of its own beside the picture. */
+  corner?: ReactNode;
   /** Null while the reader blocks the account. */
   highlights: PagedList<Post> | null;
   raised: ReactNode;
@@ -445,17 +480,17 @@ function PostsPage({
               links={profile.links}
               title={profile.title}
               notice={profile.legal_notice}
-              actions={
+              actions={links}
+              corner={
                 <>
-                  {links}
-                  <ShareButton handle={profile.handle} />
-                  <View style={{ marginStart: "auto" }}>
-                    <IconButton
-                      icon="refresh"
-                      label={intl.formatMessage({ id: "accountPage.refresh" })}
-                      onPress={refresh}
-                    />
-                  </View>
+                  <IconButton
+                    icon="refresh"
+                    variant="soft"
+                    label={intl.formatMessage({ id: "accountPage.refresh" })}
+                    onPress={refresh}
+                  />
+                  {corner}
+                  <ShareButton handle={profile.handle} variant="soft" />
                 </>
               }
             />
@@ -491,7 +526,7 @@ function PostsPage({
       />
       <BottomBar testID="account-actions">
         {notice}
-        <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+        <BackButton onPress={leave} />
         {children}
       </BottomBar>
     </View>

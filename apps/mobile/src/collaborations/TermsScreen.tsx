@@ -154,7 +154,7 @@ export function TermsScreen({
       {...(change.failed !== null && { actions: <ChangeNotice change={change} /> })}
     >
       <View ref={top} tabIndex={-1}>
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {intl.formatMessage({ id: "collaborations.terms.title" })}
         </Text>
       </View>

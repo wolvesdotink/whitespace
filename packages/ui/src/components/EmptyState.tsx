@@ -1,6 +1,7 @@
 import { View } from "react-native";
 import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
+import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import { PillButton } from "./PillButton";
 import { Text } from "./Text";
@@ -17,12 +18,13 @@ export type EmptyStateProps = {
 };
 
 /**
- * What a screen or list shows when it has nothing yet: one icon, a title, a
+ * What a screen or list shows when it has nothing yet: one icon on a quiet disc, a title, a
  * sentence and an optional way forward, centred with room around them. It
  * draws no surface of its own and takes the colours of the one it sits on.
  */
 export function EmptyState({ icon, title, body, action, testID }: EmptyStateProps) {
-  const { space } = useTheme();
+  const { space, radius, rowTile } = useTheme();
+  const surface = useSurface();
   return (
     <View
       testID={testID}
@@ -33,7 +35,17 @@ export function EmptyState({ icon, title, body, action, testID }: EmptyStateProp
         paddingVertical: space.xxxl,
       }}
     >
-      <View style={{ marginBottom: space.md }}>
+      <View
+        style={{
+          marginBottom: space.md,
+          width: rowTile.size + space.lg,
+          height: rowTile.size + space.lg,
+          borderRadius: radius.pill,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: surface.control,
+        }}
+      >
         <Icon name={icon} decorative />
       </View>
       <Text variant="title" role="heading" align="center">
@@ -46,7 +58,7 @@ export function EmptyState({ icon, title, body, action, testID }: EmptyStateProp
       )}
       {action !== undefined && (
         <View style={{ marginTop: space.xl, maxWidth: "100%" }}>
-          <PillButton variant="primary" {...action} />
+          <PillButton variant="primary" arrow {...action} />
         </View>
       )}
     </View>

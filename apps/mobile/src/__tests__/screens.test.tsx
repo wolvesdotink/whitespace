@@ -40,15 +40,15 @@ const TABS = [
     title: NO_ACCOUNTS.en,
   },
   {
-    url: "/create",
-    tab: "Create",
-    spoken: "Create, tab, 3 of 4",
+    url: "/profile",
+    tab: "Profile",
+    spoken: "Profile, tab, 3 of 4",
     title: NO_ACCOUNTS.en,
   },
   {
-    url: "/profile",
-    tab: "Profile",
-    spoken: "Profile, tab, 4 of 4",
+    url: "/create",
+    tab: "Create",
+    spoken: "Create, tab, 4 of 4",
     title: NO_ACCOUNTS.en,
   },
 ] as const;
@@ -79,7 +79,7 @@ describe("the tabs", () => {
       .getAllByRole("button", { name: /\d$/ })
       .map((tab) => (tab.props as { accessibilityLabel?: string }).accessibilityLabel);
     expect(names).toEqual(TABS.map((t) => t.spoken));
-    expect(screen.getByRole("button", { selected: true, name: TABS[3].spoken })).toBeTruthy();
+    expect(screen.getByRole("button", { selected: true, name: TABS[2].spoken })).toBeTruthy();
   });
 
   it("names the tabs on Android by their labels, as tabs", async () => {
@@ -90,7 +90,7 @@ describe("the tabs", () => {
         .getAllByRole("tab")
         .map((tab) => (tab.props as { accessibilityLabel?: string }).accessibilityLabel);
       expect(names).toEqual(TABS.map((t) => t.tab));
-      expect(screen.getByRole("tab", { selected: true, name: TABS[3].tab })).toBeTruthy();
+      expect(screen.getByRole("tab", { selected: true, name: TABS[2].tab })).toBeTruthy();
     } finally {
       platform.restore();
     }

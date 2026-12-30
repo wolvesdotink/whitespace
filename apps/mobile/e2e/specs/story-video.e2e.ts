@@ -248,13 +248,15 @@ test("a person publishes a video as a story, and somebody else sees it", async (
   await reader.page.getByRole("button", { name: text("stories.play") }).click();
   const film = reader.page.getByTestId("story").locator("video");
   await expect(film).toBeVisible();
-  // The words have the whole video to lie on, at its foot here, and not the controls below it.
-  const over = await reader.page.getByTestId("story-words").boundingBox();
+  // The words lie on the video, at its foot here, and right above the controls on it.
+  const story = reader.page.getByTestId("story");
   const line = await reader.page.getByText(OVER, { exact: true }).boundingBox();
   const under = await film.boundingBox();
-  if (over === null || line === null || under === null) throw new Error("nothing is laid out");
-  expect(Math.abs(over.height - under.height)).toBeLessThanOrEqual(1);
-  expect(under.y + under.height - line.y - line.height).toBeLessThan(40);
+  const controls = await story.getByRole("slider").boundingBox();
+  if (line === null || under === null || controls === null) throw new Error("nothing is laid out");
+  expect(controls.y + controls.height).toBeLessThanOrEqual(under.y + under.height);
+  expect(line.y).toBeGreaterThan(under.y + under.height / 2);
+  expect(line.y + line.height).toBeLessThanOrEqual(controls.y);
   await expect(reader.page.getByTestId("story-words")).toHaveText(OVER);
 
   // The author keeps it. The hub makes the new post from the video it has, and the story goes.

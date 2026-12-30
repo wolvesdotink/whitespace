@@ -2,6 +2,7 @@ import { PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { Fold } from "../components/Choice";
 import { type FocusTarget, refocus } from "../components/focus";
 import { isolate } from "../i18n/isolate";
 import { profileByHandle } from "../people/resolvePage";
@@ -17,7 +18,7 @@ export const mentionOf = ({ account, display_name, handle }: PublicProfile): Men
 });
 
 /**
- * Whom a story mentions: a field for a handle, and "Mention", which asks the
+ * Whom a story mentions: a row that opens a field for a handle, and "Mention", which asks the
  * hub whose it is, or the name that stands and what takes it out again. A
  * handle in the field mentions nobody, so the screen that holds it as
  * `handle` publishes only once it is gone.
@@ -104,10 +105,9 @@ export function MentionField({
       </View>
     );
   }
-  return (
-    <View style={{ gap: theme.space.sm }}>
+  const field = (
+    <>
       <TextField
-        ref={moved ? took : null}
         testID="story-mention-handle"
         label={intl.formatMessage({ id: "storyWriter.mention.label" })}
         hint={intl.formatMessage({ id: "storyWriter.mention.hint" })}
@@ -128,6 +128,16 @@ export function MentionField({
           />
         </View>
       )}
-    </View>
+    </>
+  );
+  return (
+    <Fold
+      icon="user"
+      chosen={intl.formatMessage({ id: "storyWriter.mention.label" })}
+      change={intl.formatMessage({ id: "storyWriter.mention.choose" })}
+      editable={editable}
+      buttonRef={moved ? took : undefined}
+      open={() => field}
+    />
   );
 }

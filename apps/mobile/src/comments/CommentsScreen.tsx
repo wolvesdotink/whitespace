@@ -2,13 +2,15 @@ import { Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useIsFocused } from "expo-router";
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import { PostArea } from "../areas/PostArea";
+import { BackButton } from "../components/BackButton";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
 import { useSystemBack } from "../components/systemBack";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
+import { whenOf } from "../i18n/when";
 import { PROJECTS_OFFERED } from "../members/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { cameBackLine } from "../page/cameBack";
@@ -224,60 +226,86 @@ export function commentList(
 const UNKNOWN: Byline = { kind: "unknown" };
 
 /** What a list offers for one comment, given its writer's name and whether it is pinned. */
-type RowAction = (comment: PostComment, writer: string, pinned: boolean) => ReactNode;
+type RowAction = (
+  comment: PostComment,
+  writer: string,
+  pinned: boolean,
+) => {
+  /** One round button at the end of the writer's line. */
+  readonly corner?: ReactNode;
+  /** What else can be done about it, under its text. */
+  readonly below?: ReactNode;
+};
+
+/** From this width on, in points of text of the usual size, a comment starts under its writer's name. */
+const INDENT_FROM = 320;
+/** With less room than these, in points, a name and the field take a line of their own. */
+const LEAST_NAME = 140;
+const LEAST_FIELD = 200;
 
 /**
- * One comment: its writer's line, whether they got a new key by email, its date, what `action` offers for it,
- * and its text. Drawn again only when its entry or `action` changes.
+ * One comment, a row on the panel that all of them share: its writer's line
+ * with how long ago it came and what `action` offers for it, whether they got a
+ * new key by email, and its text. Drawn again only when its entry, its place
+ * on the panel or `action` changes.
  */
 const CommentRow = memo(function CommentRow({
   comment,
   pinned,
   forMembers,
   byline,
+  join,
   action,
 }: {
   comment: PostComment;
   pinned: boolean;
   forMembers: boolean;
   byline: Byline;
+  join: "first" | "middle" | "last" | undefined;
   action: RowAction;
 }) {
   const intl = useIntl();
   const theme = useTheme();
   const linkTo = useLinkTo();
+  const { width, fontScale } = useWindowDimensions();
   const line = bylineOf(byline, intl, (handle) => linkTo(pageHref(handle, comment.writer)));
   const cameBack = cameBackLine(comment, intl);
+  const at = whenOf(comment.receivedAt, intl);
+  const { corner, below } = action(comment, line.name, pinned);
+  const indent =
+    width / fontScale < INDENT_FROM ? 0 : theme.avatarSize.small + theme.space.sm + theme.space.xs;
   return (
-    <Panel gap="sm">
+    <Panel gap="xs" padding="lg" {...(join !== undefined && { join })}>
       {pinned && (
-        <Text variant="label" testID="pinned">
-          {intl.formatMessage({ id: "comments.pinned" })}
-        </Text>
-      )}
-      <BylineView byline={line} />
-      {cameBack !== null && <MarkLine text={cameBack} page={line.open} testID="came-back" />}
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          alignItems: "center",
-          gap: theme.space.sm,
-        }}
-      >
-        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-          <Text variant="caption" tone="muted">
-            {intl.formatDate(new Date(comment.receivedAt * 1000), { dateStyle: "medium" })}
+        <View style={{ paddingStart: indent }}>
+          <Text variant="caption" tone="muted" testID="pinned">
+            {intl.formatMessage({ id: "comments.pinned" })}
           </Text>
         </View>
-        {action(comment, line.name, pinned)}
-      </View>
-      {forMembers && (
-        <Text variant="caption" tone="muted" testID="comment-members-only">
-          {intl.formatMessage({ id: "comments.forMembers" })}
-        </Text>
       )}
-      <Text variant="body">{comment.text}</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: LEAST_NAME, minWidth: 0 }}>
+          <BylineView byline={line} />
+        </View>
+        <Text variant="caption" tone="muted" spoken={at.spoken} testID="comment-date">
+          {at.text}
+        </Text>
+        {corner}
+      </View>
+      <View style={{ paddingStart: indent, gap: theme.space.sm }}>
+        {cameBack !== null && <MarkLine text={cameBack} page={line.open} testID="came-back" />}
+        <Text variant="body">{comment.text}</Text>
+        {forMembers && (
+          <Text variant="caption" tone="muted" testID="comment-members-only">
+            {intl.formatMessage({ id: "comments.forMembers" })}
+          </Text>
+        )}
+        {below !== undefined && (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+            {below}
+          </View>
+        )}
+      </View>
     </Panel>
   );
 });
@@ -291,11 +319,14 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
   const intl = useIntl();
   return useMemo(() => {
     const firstFailed = entries.find((entry) => entry.kind === "failed");
-    return entries
-      .filter((entry) => entry.kind === "comment" || entry === firstFailed)
-      .map((entry) => ({
+    const rows = entries.filter((entry) => entry.kind === "comment" || entry === firstFailed);
+    const isComment = (index: number) => rows[index]?.kind === "comment";
+    return rows.map((entry, index) => {
+      const [above, below] = [isComment(index - 1), isComment(index + 1)];
+      return {
         id: entry.id,
         kind: "row" as const,
+        joined: entry.kind === "comment" && above,
         row:
           entry.kind === "comment" ? (
             <CommentRow
@@ -303,13 +334,39 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
               pinned={entry.pinned}
               forMembers={entry.forMembers}
               byline={entry.byline}
+              join={above ? (below ? "middle" : "last") : below ? "first" : undefined}
               action={action}
             />
           ) : (
             <Notice testID="comments-failed" text={intl.formatMessage({ id: "comments.failed" })} />
           ),
-      }));
+      };
+    });
   }, [entries, intl, action]);
+}
+
+/** "Comments", with how they are sorted at the end of the line. */
+export function CommentsHeading({ title }: { title: string }) {
+  const intl = useIntl();
+  const theme = useTheme();
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "baseline",
+        justifyContent: "space-between",
+        columnGap: theme.space.md,
+      }}
+    >
+      <Text variant="title" role="heading">
+        {title}
+      </Text>
+      <Text variant="caption" tone="muted">
+        {intl.formatMessage({ id: "comments.rule" })}
+      </Text>
+    </View>
+  );
 }
 
 /**
@@ -319,8 +376,8 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
  * out, and the screen says that some were. Leaving the screen stops what it
  * reads. The post itself stands above them, since a shared address leads here.
  *
- * Above the list, the account writes a comment (`CommentWriter`) and sees
- * its own comments that others do not (`OwnComments`); one that the review
+ * At the bottom, within thumb reach, the account writes a comment
+ * (`CommentWriter`). Above the list it sees its own comments that others do not (`OwnComments`); one that the review
  * publishes meanwhile moves into the list by itself, or stands above it,
  * marked as published, until the pages read so far hold it or the person
  * read that. For the post's
@@ -516,31 +573,34 @@ export function CommentsScreen({
   const items = useCommentRows(
     snapshot.items,
     useCallback(
-      (comment: PostComment, writer: string, pinned: boolean) => (
-        <>
-          {comment.writer === api.account ? (
+      (comment: PostComment, writer: string, pinned: boolean) => ({
+        corner:
+          comment.writer === api.account ? (
             <PostMenu subject="comment" onDelete={() => deleteComment(comment.id)} />
           ) : (
             <ReportLink postId={post} commentId={comment.id} author={writer} />
-          )}
-          {authored && comment.writer !== api.account && (
-            <CommentAction
-              labels={NAMED_LABELS.hideComment}
-              values={{ name: isolate(writer) }}
-              question={voice ? "comments.hideForVoice" : "comments.hideConfirm"}
-              run={() => hideComment(comment.id)}
-            />
-          )}
-          {authored && (
-            <CommentAction
-              key={pinned ? "unpin" : "pin"}
-              labels={pinned ? NAMED_LABELS.unpinComment : NAMED_LABELS.pinComment}
-              values={{ name: isolate(writer) }}
-              run={() => pinComment(comment.id, !pinned)}
-            />
-          )}
-        </>
-      ),
+          ),
+        ...(authored && {
+          below: (
+            <>
+              {comment.writer !== api.account && (
+                <CommentAction
+                  labels={NAMED_LABELS.hideComment}
+                  values={{ name: isolate(writer) }}
+                  question={voice ? "comments.hideForVoice" : "comments.hideConfirm"}
+                  run={() => hideComment(comment.id)}
+                />
+              )}
+              <CommentAction
+                key={pinned ? "unpin" : "pin"}
+                labels={pinned ? NAMED_LABELS.unpinComment : NAMED_LABELS.pinComment}
+                values={{ name: isolate(writer) }}
+                run={() => pinComment(comment.id, !pinned)}
+              />
+            </>
+          ),
+        }),
+      }),
       [api, post, authored, voice, deleteComment, hideComment, pinComment],
     ),
   );
@@ -597,9 +657,7 @@ export function CommentsScreen({
                 />
               </>
             )}
-            <Text variant="title" role="heading">
-              {title}
-            </Text>
+            <CommentsHeading title={title} />
             {authored && settled && !gone && (
               <AuthorControls
                 api={api}
@@ -628,16 +686,6 @@ export function CommentsScreen({
                   {mode.text}
                 </Text>
               </View>
-            )}
-            {settled && !gone && !closed && above !== null && (
-              <>
-                {voice !== undefined && (
-                  <Text variant="caption" tone="muted">
-                    {intl.formatMessage({ id: "comments.asYourself" })}
-                  </Text>
-                )}
-                <CommentWriter mode={mode} />
-              </>
             )}
             {!gone &&
               // On a list read to its end one that is not there is gone again.
@@ -684,7 +732,8 @@ export function CommentsScreen({
         }
         startRef={start}
         items={gone ? [] : items}
-        rule={intl.formatMessage({ id: "comments.rule" })}
+        // The heading says it.
+        rule=""
         label={title}
         readMore={intl.formatMessage({ id: "feed.readMore" })}
         showLess={intl.formatMessage({ id: "feed.showLess" })}
@@ -696,8 +745,21 @@ export function CommentsScreen({
         status={listStatus(snapshot, list, intl, LABELS)}
         more={listMore(snapshot, list, intl, LABELS)}
       />
-      <BottomBar>
-        <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+      <BottomBar stays>
+        {/* On the middle of a field of one line, which is taller. */}
+        <View style={{ paddingBottom: theme.space.xs }}>
+          <BackButton onPress={leave} />
+        </View>
+        {settled && !gone && !closed && above !== null && (
+          <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: LEAST_FIELD, minWidth: 0 }}>
+            {voice !== undefined && (
+              <Text variant="caption" tone="muted">
+                {intl.formatMessage({ id: "comments.asYourself" })}
+              </Text>
+            )}
+            <CommentWriter mode={mode} />
+          </View>
+        )}
       </BottomBar>
     </View>
   );

@@ -10,7 +10,8 @@ const WORDS = "What I wrote so far";
 test("a post begun stands after larger text and after Android ended the app", async ({ phone }) => {
   await signUp(phone);
   await phone.run("write-post", { WORDS });
-  const label = text("compose.label");
+  // A small text: Android leaves large ones as they are.
+  const label = text("compose.post");
   const small = await phone.heightOf(label);
 
   await phone.textSize(1.3);

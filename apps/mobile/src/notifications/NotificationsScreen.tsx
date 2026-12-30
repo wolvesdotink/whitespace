@@ -1,8 +1,19 @@
-import { excerptOf, Panel, PillButton, Text } from "@whitespace/ui";
+import {
+  excerptOf,
+  IconButton,
+  type IconName,
+  IconTile,
+  PillButton,
+  Text,
+  through,
+  useTheme,
+} from "@whitespace/ui";
 import { useState } from "react";
 import { useIntl } from "react-intl";
+import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { isolate } from "../i18n/isolate";
+import { fullDate, timeOf } from "../i18n/when";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { BylineView } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
@@ -21,8 +32,14 @@ import {
 
 const WORDS: DecisionsWords = {
   title: "notifications.title",
-  intro: "notifications.intro",
-  ...(COLLABORATIONS_OFFERED && { note: "notifications.work" }),
+  intro: "notifications.short",
+  about: {
+    label: "notifications.about",
+    texts: [
+      "notifications.intro",
+      ...(COLLABORATIONS_OFFERED ? ["notifications.work" as const] : []),
+    ],
+  },
   loading: "notifications.loading",
   empty: "notifications.empty",
   rule: null,
@@ -33,8 +50,14 @@ const WORDS: DecisionsWords = {
 const VOICE_WORDS: DecisionsWords = {
   ...WORDS,
   title: "notifications.voice.title",
-  intro: "notifications.voice.intro",
-  ...(COLLABORATIONS_OFFERED && { note: "notifications.voice.work" }),
+  intro: "notifications.voice.short",
+  about: {
+    label: "notifications.about",
+    texts: [
+      "notifications.voice.intro",
+      ...(COLLABORATIONS_OFFERED ? ["notifications.voice.work" as const] : []),
+    ],
+  },
   empty: "notifications.voice.empty",
 };
 
@@ -72,9 +95,10 @@ export function NotificationsScreen({
       list={list}
       words={organisation === undefined ? WORDS : VOICE_WORDS}
       testID="notifications"
+      madeAt={({ notification }) => notification.made_at}
     >
       {(entry) => (
-        <NotificationPanel
+        <NotificationRow
           key={entry.id}
           entry={entry}
           account={organisation ?? api.account}
@@ -85,8 +109,28 @@ export function NotificationsScreen({
   );
 }
 
-/** One notification, with the links its kind names. */
-function NotificationPanel({
+/** What a notification is about, by the first part of the message its first link leads with. */
+const ICONS: Readonly<Record<string, IconName>> = {
+  collaborations: "briefcase",
+  collections: "bookmark",
+  comments: "comments",
+  money: "wallet",
+  organisations: "building",
+  projects: "folder",
+  reports: "flag",
+  statements: "shield",
+  stories: "photo",
+};
+
+/** The least width, in text of the usual size, that has room for the way on beside the words. */
+const WITH_ARROW = 300;
+
+/**
+ * One notification: what happened, of which post, and when. The one link its
+ * kind names is an arrow at the end, and a press anywhere on the row follows it
+ * too. Several links are named, one under the other.
+ */
+function NotificationRow({
   entry,
   account,
   voice,
@@ -96,7 +140,9 @@ function NotificationPanel({
   voice: boolean;
 }) {
   const intl = useIntl();
+  const theme = useTheme();
   const linkTo = useLinkTo();
+  const { width, fontScale } = useWindowDimensions();
   const { notification, follower, post, complaint } = entry;
   const words = post?.parts
     .map((part) => (part.kind === "text" ? part.text : ""))
@@ -104,44 +150,94 @@ function NotificationPanel({
     .trim();
   const { sentence, since, role, links } = notificationSentence(notification, account, voice);
   const said = role?.(intl);
+  const [first] = links;
+  const only = links.length === 1 ? first : undefined;
+  const way = only && linkTo(only.href);
+  const icon = follower === undefined ? ICONS[first?.label.split(".")[0] ?? ""] : "user";
+  const made = notification.made_at;
   return (
-    <Panel gap="md" testID="notification">
-      <Text variant="title" level={2}>
-        {intl.formatMessage(
-          { id: "notifications.heading" },
-          { date: dateOf(notification.made_at) },
-        )}
-      </Text>
-      <Text>
-        {intl.formatMessage(
-          { id: complaint ?? sentence },
-          { ...(since !== undefined && { date: dateOf(since) }), ...(said && { role: said.name }) },
-        )}
-      </Text>
-      {said && <Text>{said.means}</Text>}
-      {post !== undefined && (
-        <Text tone="muted">
-          {words
-            ? intl.formatMessage(
-                { id: voice ? "notifications.voice.post" : "notifications.yourPost" },
-                { text: isolate(excerptOf(words.replace(/\s+/g, " "), EXCERPT)) },
-              )
-            : intl.formatMessage(
-                { id: voice ? "notifications.voice.postOf" : "notifications.yourPostOf" },
-                { date: dateOf(post.publishedAt) },
-              )}
-        </Text>
-      )}
-      {follower !== undefined && (
-        <BylineView
-          byline={bylineOf(follower.byline, intl, (handle) =>
-            linkTo(pageHref(handle, follower.account)),
-          )}
+    <View testID="notification">
+      {way !== undefined && (
+        <Pressable
+          accessible={false}
+          focusable={false}
+          tabIndex={-1}
+          onPress={way.onPress}
+          style={StyleSheet.absoluteFill}
         />
       )}
-      {links.map((l) => (
-        <PillButton key={l.label} label={intl.formatMessage({ id: l.label })} {...linkTo(l.href)} />
-      ))}
-    </Panel>
+      <View
+        style={[
+          {
+            flexDirection: "row",
+            flexWrap: width / fontScale < WITH_ARROW ? "wrap" : "nowrap",
+            gap: theme.space.md,
+          },
+          through,
+        ]}
+      >
+        <IconTile icon={icon ?? "bell"} />
+        <View
+          style={[
+            { flexGrow: 1, flexShrink: 1, flexBasis: WITH_ARROW / 3, gap: theme.space.xs },
+            through,
+          ]}
+        >
+          <Text>
+            {intl.formatMessage(
+              { id: complaint ?? sentence },
+              {
+                ...(since !== undefined && { date: dateOf(since) }),
+                ...(said && { role: said.name }),
+              },
+            )}
+          </Text>
+          {said && (
+            <Text variant="caption" tone="muted">
+              {said.means}
+            </Text>
+          )}
+          {post !== undefined && (
+            <Text variant="caption" tone="muted">
+              {words
+                ? intl.formatMessage(
+                    { id: voice ? "notifications.voice.post" : "notifications.yourPost" },
+                    { text: isolate(excerptOf(words.replace(/\s+/g, " "), EXCERPT)) },
+                  )
+                : intl.formatMessage(
+                    { id: voice ? "notifications.voice.postOf" : "notifications.yourPostOf" },
+                    { date: dateOf(post.publishedAt) },
+                  )}
+            </Text>
+          )}
+          {follower !== undefined && (
+            <BylineView
+              byline={bylineOf(follower.byline, intl, (handle) =>
+                linkTo(pageHref(handle, follower.account)),
+              )}
+            />
+          )}
+          {links.length > 1 && (
+            <View style={{ alignItems: "flex-start", gap: theme.space.sm }}>
+              {links.map((l) => (
+                <PillButton
+                  key={l.label}
+                  label={intl.formatMessage({ id: l.label })}
+                  {...linkTo(l.href)}
+                />
+              ))}
+            </View>
+          )}
+          <Text variant="caption" tone="muted" spoken={fullDate(made, intl)}>
+            {timeOf(made, intl)}
+          </Text>
+        </View>
+        {only !== undefined && way !== undefined && (
+          <View style={{ alignSelf: "center", marginStart: "auto" }}>
+            <IconButton icon="forward" label={intl.formatMessage({ id: only.label })} {...way} />
+          </View>
+        )}
+      </View>
+    </View>
   );
 }

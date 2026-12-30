@@ -111,7 +111,7 @@ export function AuthorControls({
             {...(switching.kind !== "idle" && switching.asked === choice.from && { ref: chosen })}
             testID={`comments-from-${choice.from}`}
             label={intl.formatMessage({ id: choice.label })}
-            variant={from === choice.from ? "primary" : "outline"}
+            variant={from === choice.from ? "primary" : "soft"}
             active={from === choice.from}
             disabled={switching.kind === "running"}
             onPress={() => {

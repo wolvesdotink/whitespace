@@ -1,11 +1,12 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Checkbox, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { Checkbox, LinkRow, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useCallback, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { RowSection } from "../components/RowSection";
 import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { isPublic, type Organisation } from "../organisations/api";
@@ -33,42 +34,42 @@ import { useReceiving } from "./useReceiving";
 import { YearsPanel } from "./YearsPanel";
 
 /** The account screen's way to money. A hub that takes no payments, or did not say, shows none of it. */
-export function MoneyPanel({ api, disabled }: { api: AccountApi; disabled: boolean }) {
+export function MoneySection({ api, disabled }: { api: AccountApi; disabled: boolean }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   const [answer] = useRead(api.money.readReceiving);
   if (!answer?.ok || answer.value.state === "closed") return null;
   return (
-    <Panel gap="lg">
-      <Text variant="title" level={2}>
-        {intl.formatMessage({ id: "money.title" })}
-      </Text>
-      <Text>{intl.formatMessage({ id: "money.accountBody" })}</Text>
-      <PillButton
-        label={intl.formatMessage({ id: "money.receive.title" })}
+    <RowSection title={intl.formatMessage({ id: "money.title" })}>
+      <LinkRow
+        icon="wallet"
+        title={intl.formatMessage({ id: "money.receive.title" })}
         {...linkTo(RECEIVE_PATH)}
         disabled={disabled}
       />
       {answer.value.state !== "not_begun" && (
-        <PillButton
-          label={intl.formatMessage({ id: "money.received.title" })}
+        <LinkRow
+          icon="download"
+          title={intl.formatMessage({ id: "money.received.title" })}
           {...linkTo(RECEIVED_PATH)}
           disabled={disabled}
         />
       )}
-      <PillButton
-        label={intl.formatMessage({ id: "money.given.title" })}
+      <LinkRow
+        icon="heart"
+        title={intl.formatMessage({ id: "money.given.title" })}
         {...linkTo(GIVEN_PATH)}
         disabled={disabled}
       />
       {api.money.underWay() !== null && (
-        <PillButton
-          label={intl.formatMessage({ id: "money.payment.title" })}
+        <LinkRow
+          icon="refresh"
+          title={intl.formatMessage({ id: "money.payment.title" })}
           {...linkTo(UNDER_WAY_HREF)}
           disabled={disabled}
         />
       )}
-    </Panel>
+    </RowSection>
   );
 }
 
@@ -213,7 +214,7 @@ export function ReceiveScreen({
         ),
       })}
     >
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "money.receive.title" })}
       </Text>
       <Panel gap="lg">
@@ -406,7 +407,7 @@ function PayoutsPanel({
           <>
             <Text>{intl.formatMessage({ id: "money.receive.checkBank" })}</Text>
             <PillButton
-              variant={next?.wait === "bank" ? "primary" : "outline"}
+              variant={next?.wait === "bank" ? "primary" : "soft"}
               label={intl.formatMessage({ id: "money.toProvider" })}
               disabled={disabled}
               onPress={onProvider}
@@ -473,7 +474,7 @@ function CountryChoice({
               key={code}
               label={nameOf(code)}
               active={code === country}
-              variant={code === country ? "primary" : "outline"}
+              variant={code === country ? "primary" : "soft"}
               onPress={() => {
                 onChoose(code);
                 setChoosing(false);

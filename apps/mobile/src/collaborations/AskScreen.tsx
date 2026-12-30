@@ -188,7 +188,7 @@ function AskForm({
       }
     >
       <Panel gap="lg">
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {intl.formatMessage({ id: "collaborations.ask.heading" }, { name })}
         </Text>
         <Text>{intl.formatMessage({ id: "collaborations.ask.intro" }, { name })}</Text>
@@ -206,7 +206,7 @@ function AskForm({
               <PillButton
                 key={one.organisation}
                 label={one.name ?? intl.formatMessage({ id: "collaborations.write.you" })}
-                variant={one === by ? "primary" : "outline"}
+                variant={one === by ? "primary" : "soft"}
                 active={one === by}
                 onPress={() => {
                   setChosen(one);

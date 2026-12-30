@@ -1,8 +1,9 @@
-import { IconButton, useTheme } from "@whitespace/ui";
+import { useTheme } from "@whitespace/ui";
 import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useRef } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { BackButton } from "../components/BackButton";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
 import { isolate } from "../i18n/isolate";
@@ -125,7 +126,7 @@ function Posts({
         more={more}
       />
       <BottomBar testID="project-posts-actions">
-        <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+        <BackButton onPress={leave} />
       </BottomBar>
     </View>
   );

@@ -527,7 +527,9 @@ it("says which role somebody has now, and what it may do", async () => {
   );
 });
 
-it("shows each notification under its time, and links a removal to the statements", async () => {
+it("shows each notification under its day, and links a removal to the statements", async () => {
+  // A month later, so that the day reads as a date and not as "Today".
+  const now = jest.spyOn(Date, "now").mockReturnValue(1_802_678_400_000);
   const memory = memoryApi({
     notifications: [
       notification(3, { kind: "project_announced", project: CASE, public_at: 1_800_000_000 }),
@@ -544,16 +546,17 @@ it("shows each notification under its time, and links a removal to the statement
   expect(
     within(announced).getByText(/^From January 1[45], 2027 on, everyone sees/),
   ).toBeOnTheScreen();
-  for (const panel of [unknown, removed]) {
-    expect(
-      within(panel).getByRole("heading", { name: /^January 1[45], 2027, / }),
-    ).toBeOnTheScreen();
+  // All three came on one day, whose name stands once over them.
+  expect(screen.getAllByRole("heading", { name: /^Jan 1[45]$/ })).toHaveLength(1);
+  for (const row of [unknown, removed]) {
+    expect(within(row).getByLabelText(/^January 1[45], 2027/)).toBeOnTheScreen();
   }
   expect(within(unknown).getByText(en["notifications.unknown"])).toBeOnTheScreen();
   expect(within(unknown).queryByRole("link")).toBeNull();
   expect(within(removed).getByText(en["notifications.postRemoved"])).toBeOnTheScreen();
   await fireEvent.press(within(removed).getByRole("link", { name: en["statements.link"] }));
   expect(screen).toHavePathname("/decisions");
+  now.mockRestore();
 });
 
 it("names a follower and leads to their page, until the reader blocks them", async () => {
@@ -838,6 +841,7 @@ it("shows an organisation its posts and the outcome of its complaints, and leave
     index: () => <NotificationsScreen api={memory.api} organisation={NORTH} />,
   });
   expect(await screen.findByText(`The post: ${isolate("Fog over the pier.")}`)).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["notifications.about"] }));
   expect(screen.getByText(en["notifications.voice.intro"])).toBeOnTheScreen();
   expect(screen.getByText(en["notifications.voice.work"])).toBeOnTheScreen();
   expect(screen.getByText(en["notifications.voice.complaintUpheld"])).toBeOnTheScreen();

@@ -51,6 +51,7 @@ async function pick(
 
 it("shows each picked photo as the post will, and sends nothing before Post", async () => {
   const { memory, photos } = await setup();
+  await fireEvent.press(button(en["compose.files"]));
   expect(screen.getByText(en["compose.photosPrivacy"].replace("{max}", "31"))).toBeOnTheScreen();
   await pick(photos, picked("hill.png", 1), picked("lake.png", 2, 120, 160));
   expect(screen.getByLabelText("Photo 1 of 2, no description yet")).toBeOnTheScreen();

@@ -198,6 +198,7 @@ test("a person reports the story on screen, comes back to it, and reads its remo
     name: text("report.openStoryName", { name: isolated(profile.name) }),
   });
   // Once it shows, the reads that verify the story are done.
+  await page.getByRole("button", { name: text("stories.more"), exact: true }).click();
   await expect(report).toBeVisible();
   const sent = recordHubRequests(page);
   const question = page.getByTestId("confirm");
@@ -237,6 +238,7 @@ test("a person reports the story on screen, comes back to it, and reads its remo
   if (!decided.ok) throw new Error(decided.error.message);
 
   // The viewer still shows the story it read; the hub takes no report of it.
+  await page.getByRole("button", { name: text("stories.more"), exact: true }).click();
   await report.click();
   await fill();
   await form.getByRole("button", { name: text("report.send") }).click();

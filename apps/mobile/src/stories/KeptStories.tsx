@@ -1,4 +1,4 @@
-import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { LinkRow, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Platform, View } from "react-native";
@@ -41,21 +41,17 @@ const MEANS = [
 ] as const;
 
 /** The account screen's way to `KeptStoriesScreen`. */
-export function KeptStoriesPanel({ disabled }: { disabled: boolean }) {
+export function KeptStoriesRow({ disabled }: { disabled: boolean }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   return (
-    <Panel gap="lg">
-      <Text variant="title" level={2}>
-        {intl.formatMessage({ id: "keptStories.title" })}
-      </Text>
-      <Text>{intl.formatMessage({ id: "keptStories.accountBody" })}</Text>
-      <PillButton
-        label={intl.formatMessage({ id: "keptStories.link" })}
-        {...linkTo("/kept-stories")}
-        disabled={disabled}
-      />
-    </Panel>
+    <LinkRow
+      icon="archive"
+      title={intl.formatMessage({ id: "keptStories.title" })}
+      body={intl.formatMessage({ id: "keptStories.accountBody" })}
+      {...linkTo("/kept-stories")}
+      disabled={disabled}
+    />
   );
 }
 
@@ -84,7 +80,7 @@ export function KeptStoriesScreen({ api }: { api: AccountApi }) {
   };
   return (
     <ActionScreen testID="kept-stories" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "keptStories.title" })}
       </Text>
       <Panel gap="lg">

@@ -43,7 +43,7 @@ test("a person creates a project, invites another, hands it over and leaves, and
 
   await openProfile(page);
   await openAccount(page);
-  await page.getByRole("link", { name: text("projects.link"), exact: true }).click();
+  await page.getByRole("link", { name: text("projects.link") }).click();
   await expect(page.getByTestId("projects-empty")).toBeVisible();
   await page.getByRole("link", { name: text("newProject.title"), exact: true }).click();
   await page.getByTestId("project-name").fill("Nigth Shift");

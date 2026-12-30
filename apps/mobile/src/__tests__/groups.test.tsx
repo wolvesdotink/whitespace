@@ -192,8 +192,8 @@ it("says who wrote each message, who came and went, and what a block hides", asy
   await open(`/group/${GROUP}`, [group(ADA, lines.length, "Choir")], lines);
   const [ada, ben, cleo] = ["Ada Example", "Ben Example", "Cleo Example"].map(inSentence);
   const [first, second] = await screen.findAllByTestId("message");
-  expect(first).toHaveTextContent(`Tomorrow at eight.From ${ada}`, { exact: false });
-  expect(second).toHaveTextContent(`I bring cake.From ${ben}`, { exact: false });
+  expect(first).toHaveTextContent(`${ada}Tomorrow at eight.`, { exact: false });
+  expect(second).toHaveTextContent(`${ben}I bring cake.`, { exact: false });
   expect(screen.getByTestId("name")).toHaveTextContent(`${ada} named this group`, { exact: false });
   const [came, went] = screen.getAllByTestId("devices");
   expect(came).toHaveTextContent(`${cleo} is in this group now`, { exact: false });
@@ -213,7 +213,8 @@ it("offers to report messages of others while the person is in the group", async
   const report = { name: en["report.messagesTitle"] };
   // The device lost the thread, and the hub still has the person in the group.
   await open(`/group/${GROUP}`, [{ ...group(ADA, 1), state: "behind" }], lines);
-  expect(await screen.findByRole("link", report)).toBeOnTheScreen();
+  await fireEvent.press(await screen.findByRole("button", { name: en["messages.more"] }));
+  expect(screen.getByRole("link", report)).toBeOnTheScreen();
   await screen.unmount();
   await open(`/group/${GROUP}`, [{ ...group(ADA, 1), state: "left" }], lines);
   expect(await screen.findByTestId("over")).toBeOnTheScreen();
@@ -295,7 +296,7 @@ it("tells two people apart who go by the same name", async () => {
   ].map(([name = "", handle = ""]) => `${inSentence(name)} (@${inSentence(handle)})`);
   const messages = await screen.findAllByTestId("message");
   for (const [at, who] of [ada, ben, cleo].entries()) {
-    expect(messages[at]).toHaveTextContent(`From ${who}`, { exact: false });
+    expect(messages[at]).toHaveTextContent(`${who}`, { exact: false });
   }
   expect(screen.getByRole("heading", { name: `Group with ${ada}, ${ben}` })).toBeOnTheScreen();
 });

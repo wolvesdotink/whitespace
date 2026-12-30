@@ -2,6 +2,7 @@ import {
   Logo,
   logoSize,
   Opening,
+  palettes,
   SurfaceProvider,
   Text,
   ThemeProvider,
@@ -55,7 +56,7 @@ import {
 } from "../session/SessionProvider";
 import { storesFor } from "../state/accountStores";
 import { STOP_PATH } from "../stop/token";
-import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
+import { navigationTheme, useBrowserBar, useOnStage } from "../theme/navigation";
 
 // If the native module refuses, the splash hides on its own and startup
 // goes on.
@@ -214,7 +215,7 @@ function ThemedApp() {
             onReveal={reveal}
             onDone={finish}
           >
-            <Logo width={logoSize.opening} color="onFrame" />
+            <Logo width={logoSize.opening} color="onLaunch" />
           </Opening>
         )}
       </View>
@@ -224,7 +225,7 @@ function ThemedApp() {
 
 /**
  * Gives the screen backgrounds the colours of the frame, and the status bar
- * light content to match.
+ * content that is readable on them.
  *
  * The native navigation header is off. Its title does not grow with the
  * system font size on iOS, and its bar has a fixed height, so a title that
@@ -233,7 +234,10 @@ function ThemedApp() {
  * names the browser tab on the web, through `DocumentTitle`.
  */
 function Navigation() {
-  const { colors } = useTheme();
+  const { scheme, colors } = useTheme();
+  const onStage = useOnStage();
+  const edge = onStage ? palettes.dark.frame : colors.frame;
+  useBrowserBar(edge);
   const insets = useSafeAreaInsets();
   const { state, actions } = useSession();
   // Another tab can put another account in place at any moment, of which this says nothing.
@@ -244,7 +248,7 @@ function Navigation() {
     [record],
   );
   const stopped = ended?.record === record ? ended.stopped : null;
-  const theme = useMemo(() => navigationTheme(colors), [colors]);
+  const theme = useMemo(() => navigationTheme({ scheme, colors }), [scheme, colors]);
   // A notice above the screens keeps clear of the top edge for them.
   const [notice, setNotice] = useState(false);
   const below = useMemo(() => (notice ? { ...insets, top: 0 } : insets), [notice, insets]);
@@ -289,7 +293,7 @@ function Navigation() {
   }, [hidden]);
   return (
     <NavigationThemeProvider value={theme}>
-      <StatusBar style={STATUS_BAR_STYLE} />
+      <StatusBar style={onStage || scheme === "dark" ? "light" : "dark"} />
       {(signedIn || isKeeping) && (
         <AccountNotices
           key={state.record}
@@ -326,7 +330,7 @@ function Navigation() {
           top: 0,
           width: "100%",
           height: insets.top,
-          backgroundColor: colors.frame,
+          backgroundColor: edge,
           pointerEvents: "none",
         }}
       />

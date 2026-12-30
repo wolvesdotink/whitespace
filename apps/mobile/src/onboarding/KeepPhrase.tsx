@@ -196,7 +196,7 @@ export function KeepPhrase({
       <Panel gap="lg">
         <Icon name="key" decorative />
         <View ref={heading} tabIndex={-1}>
-          <Text variant="title" level={1}>
+          <Text variant="headline" level={1}>
             {say(checking ? "recovery.checkTitle" : text.title)}
           </Text>
         </View>

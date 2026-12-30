@@ -133,7 +133,7 @@ export function SharesScreen({
   const notice = (of: "accept" | "save") =>
     failed?.of === of && <ProblemNotice problem={failed.problem} testID={`${of}-problem`} />;
   const title = (
-    <Text variant="title" level={1}>
+    <Text variant="headline" level={1}>
       {intl.formatMessage({ id: "money.shares.title" })}
     </Text>
   );

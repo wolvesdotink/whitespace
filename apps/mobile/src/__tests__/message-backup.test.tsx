@@ -161,7 +161,11 @@ const settings = (api: AccountApi) =>
 it("asks beside the first conversation, and backs up only after a yes with the right words", async () => {
   const { api, world, state } = device({}, { keyless: true });
   await conversation(api);
-  expect(await screen.findByText(en["messages.backup.risk"])).toBeOnTheScreen();
+  // The conversation itself has only the question, and a press opens all of it.
+  expect(await screen.findByText(en["messages.backup.question"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["messages.backup.risk"])).toBeNull();
+  await press(en["messages.backup.decide"]);
+  expect(screen.getByText(en["messages.backup.risk"])).toBeOnTheScreen();
   expect(state().on).toBe(false);
   await press(en["messages.backup.yes"]);
   const type = async (words: string) => {
@@ -185,7 +189,7 @@ const passkey: Passkey = {
 it("turns the backup on with a passkey at the first press, unless the sheet was closed", async () => {
   const { api, memory, state } = device({}, { keyless: true, passkeys: [passkey] });
   await conversation(api);
-  await screen.findByText(en["messages.backup.risk"]);
+  await press(en["messages.backup.decide"]);
   memory.queue("usePasskey", refused({ kind: "passkey", why: "dismissed" }));
   await press(en["messages.backup.yes"]);
   expect(await screen.findByText(en["passkey.error.dismissed"])).toBeOnTheScreen();
@@ -217,6 +221,7 @@ it.each([
 it("takes a no, and asks no second time", async () => {
   const { api, state } = device();
   await conversation(api);
+  await press(en["messages.backup.decide"]);
   await press(en["messages.backup.no"]);
   expect(await screen.findByText(en["messages.backup.off"])).toBeOnTheScreen();
   expect(screen.queryByTestId("backup-question")).toBeNull();

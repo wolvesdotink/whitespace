@@ -7,7 +7,7 @@ import { MESSAGES } from "@whitespace/i18n";
 import { router, Stack } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import type { Device } from "../devices/devices";
-import { EmailPanel, EmailScreen } from "../email/EmailScreen";
+import { EmailScreen, EmailSection } from "../email/EmailScreen";
 import { EMAIL_PATH, type EmailState } from "../email/email";
 import type { KeyFileApi, Passkey } from "../passkeys/passkeys";
 import { storesFor } from "../state/accountStores";
@@ -252,14 +252,18 @@ it("leads there from the page of the account, and shows nothing on a hub without
   const panel = async (email: EmailState | null) => {
     const { api } = memoryApi({ email });
     const read = jest.spyOn(api.email, "read");
-    await renderScreens(api, { panel: () => <EmailPanel api={api} disabled={false} /> }, "/panel");
+    await renderScreens(
+      api,
+      { panel: () => <EmailSection api={api} disabled={false} /> },
+      "/panel",
+    );
     await waitFor(() => expect(read).toHaveBeenCalled());
     await act(async () => void (await read.mock.results[0]?.value));
   };
   await panel(null);
   expect(screen.queryByTestId("email-panel")).toBeNull();
   await panel(none);
-  expect(await screen.findByText(en["email.what"])).toBeOnTheScreen();
+  expect(await screen.findByText(new RegExp(en["email.what"].slice(0, 40)))).toBeOnTheScreen();
   await panel({ address: null, fits: false, consent: "of another", consentedOn: 20_000 });
   expect(await screen.findByText(en["email.mismatch"])).toBeOnTheScreen();
   expect(screen.queryByText(en["email.none"])).toBeNull();

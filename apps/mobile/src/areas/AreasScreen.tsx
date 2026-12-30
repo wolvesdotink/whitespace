@@ -56,7 +56,7 @@ function List({
   const place = country === null ? "" : atlas.name(country);
   return (
     <ActionScreen testID="areas" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: country === null ? "area.title" : "area.inside" }, { place })}
       </Text>
       {country === null ? (

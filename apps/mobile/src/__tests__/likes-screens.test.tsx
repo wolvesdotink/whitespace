@@ -339,13 +339,13 @@ describe("a post with images", () => {
   const imageRequests = (memory: Memory) =>
     memory.requests.filter((request) => request.startsWith("GET /v1/objects/"));
 
-  it("carries the like control in its header, above its images, in the feed and on its author's page", async () => {
+  it("carries the like control under its images, in the feed and on its author's page", async () => {
     const memory = memoryApi(imageWorld());
     await renderFeed(memory);
     await screen.findByText("From the ridge.");
     await onScreen("home-feed", 1);
     const feedCard = cardOf("From the ridge.");
-    expect(order(feedCard)).toEqual(["post-date", "like-control", "images-b2-1"]);
+    expect(order(feedCard)).toEqual(["images-b2-1", "post-date", "like-control"]);
     expect(within(feedCard).getByRole("button", { name: en["like.toggle"] })).toBeEnabled();
     // One read for the feed's posts, the image post among them.
     expect(likeRequests(memory)).toEqual(["GET /social/post-likes?post_ids=b2,c1"]);
@@ -358,7 +358,7 @@ describe("a post with images", () => {
     await screen.findByTestId("account-timeline");
     await onScreen("account-timeline", 0);
     const card = cardOf("From the ridge.");
-    expect(order(card)).toEqual(["post-date", "like-control", "images-b2-1"]);
+    expect(order(card)).toEqual(["images-b2-1", "post-date", "like-control"]);
     await fireEvent.press(within(card).getByRole("button", { name: en["like.toggle"] }));
     expect(selected(within(card).getByTestId("like-control"))).toBe(true);
     expect(likeRequests(memory)).toEqual([

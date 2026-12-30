@@ -5,6 +5,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
+import { BackButton } from "../components/BackButton";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
@@ -186,16 +187,18 @@ function Found<P extends PublicWords>({
               avatar={pictureOf(id, page.picture)}
               description={description}
               links={links}
-              actions={
+              corner={
                 <>
-                  <ShareButton {...(kind === "project" ? { project: id } : { organisation: id })} />
-                  <View style={{ marginStart: "auto" }}>
-                    <IconButton
-                      icon="refresh"
-                      label={intl.formatMessage({ id: "accountPage.refresh" })}
-                      onPress={refresh}
-                    />
-                  </View>
+                  <IconButton
+                    icon="refresh"
+                    variant="soft"
+                    label={intl.formatMessage({ id: "accountPage.refresh" })}
+                    onPress={refresh}
+                  />
+                  <ShareButton
+                    {...(kind === "project" ? { project: id } : { organisation: id })}
+                    variant="soft"
+                  />
                 </>
               }
             />
@@ -217,7 +220,7 @@ function Found<P extends PublicWords>({
       />
       <BottomBar testID="page-actions">
         {followable && <StateNotice store={followStore} account={id} />}
-        <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+        <BackButton onPress={leave} />
         {followable && <FollowControl api={api} account={id} name={name} page={kind} />}
       </BottomBar>
     </View>

@@ -65,7 +65,7 @@ export function FootprintScreen({
 
   return (
     <ActionScreen testID="footprint" back={leave}>
-      <Text variant="title" level={1} role="heading">
+      <Text variant="headline" level={1} role="heading">
         {intl.formatMessage({ id: words.title })}
       </Text>
       <Text>{intl.formatMessage({ id: words.intro })}</Text>

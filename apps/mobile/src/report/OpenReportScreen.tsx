@@ -53,7 +53,7 @@ export function OpenReportScreen() {
   return (
     <ActionScreen testID="open-report" back={leave}>
       <View ref={heading} tabIndex={-1}>
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {intl.formatMessage({ id: "openReport.title" })}
         </Text>
       </View>

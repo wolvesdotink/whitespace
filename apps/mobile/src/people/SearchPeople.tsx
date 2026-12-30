@@ -1,5 +1,5 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
+import { IconButton, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import {
   memo,
   type ReactElement,
@@ -86,6 +86,9 @@ export function SearchPeople({
   const { announcer, blockStore } = storesFor(api);
 
   const [value, setValue] = useState("");
+  // What to type and what is sent shows once the person begins, and stays: on
+  // its way out it would move what they press next.
+  const [begun, setBegun] = useState(false);
   const [fieldError, setFieldError] = useState<MessageId | null>(null);
   const [sort, setSort] = useState<Sort>("newest");
   const [search, setSearch] = useState<Search | null>(null);
@@ -147,14 +150,16 @@ export function SearchPeople({
 
   return (
     <View style={{ gap: theme.space.lg }}>
-      <Panel gap="lg">
-        <Text variant="title" role="heading">
+      <View style={{ gap: theme.space.md }}>
+        <Text variant={act === undefined ? "headline" : "title"} role="heading">
           {intl.formatMessage({ id: act === undefined ? "search.title" : "search.titlePeople" })}
         </Text>
         <TextField
           testID="search-field"
+          capsule
           label={intl.formatMessage({ id: "search.label" })}
-          hint={intl.formatMessage({ id: "search.hint" })}
+          {...(begun && { hint: intl.formatMessage({ id: "search.hint" }) })}
+          onFocus={() => setBegun(true)}
           value={value}
           onChangeText={(text) => {
             setValue(text);
@@ -167,17 +172,22 @@ export function SearchPeople({
           returnKeyType="search"
           onSubmitEditing={submit}
           {...(error !== null && { error: intl.formatMessage({ id: error }) })}
+          end={
+            <IconButton
+              variant="primary"
+              icon="search"
+              label={intl.formatMessage({ id: "search.go" })}
+              onPress={submit}
+              disabled={first.kind === "loading"}
+            />
+          }
         />
-        <PillButton
-          variant="primary"
-          label={intl.formatMessage({ id: "search.go" })}
-          onPress={submit}
-          disabled={first.kind === "loading"}
-        />
-        <Text variant="caption" tone="muted">
-          {intl.formatMessage({ id: "search.privacy" })}
-        </Text>
-      </Panel>
+        {begun && (
+          <Text variant="caption" tone="muted">
+            {intl.formatMessage({ id: "search.privacy" })}
+          </Text>
+        )}
+      </View>
 
       {active && (items.length > 0 || search.resorted) && (
         <OrderButtons

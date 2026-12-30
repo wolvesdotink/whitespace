@@ -27,7 +27,7 @@ export function YouAreBack({ onEnter }: { onEnter: () => void }) {
       }
     >
       <View ref={head} tabIndex={-1}>
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {intl.formatMessage({ id: "takeBack.back" })}
         </Text>
       </View>

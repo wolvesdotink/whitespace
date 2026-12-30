@@ -289,6 +289,12 @@ export async function openAccount(page: Page): Promise<void> {
   await address;
 }
 
+/** On the page of another account: opens what one can do about it, to block and to report. */
+export async function openMore(page: Page): Promise<void> {
+  await page.getByRole("button", { name: text("accountPage.more") }).click();
+  await expect(page.getByTestId("account-more")).toBeVisible();
+}
+
 /** This device's sign-out as the hub received and answered it. */
 export interface HubSignOut {
   readonly url: string;

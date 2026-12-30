@@ -4,7 +4,7 @@
 import { useId, useMemo } from "react";
 import { View } from "react-native";
 import Svg, { ClipPath, Defs, Path, Rect } from "react-native-svg";
-import { useTheme } from "../theme/ThemeProvider";
+import { useSurface } from "../theme/surface";
 
 export type WaveformProps = {
   /** How loud each part is, from 0 to 255. */
@@ -18,7 +18,7 @@ const LINE = 0.04;
 
 /** Fills its box, with the loudest part at the full height: a quiet recording shows its shape too. */
 export function Waveform({ peaks, played }: WaveformProps) {
-  const { colors } = useTheme();
+  const surface = useSurface();
   const part = useId();
   const shape = useMemo(() => {
     const loudest = Math.max(...peaks, 1);
@@ -45,9 +45,9 @@ export function Waveform({ peaks, played }: WaveformProps) {
             <Rect width={peaks.length * played} height={2} />
           </ClipPath>
         </Defs>
-        {/* At least 3:1 against the panel and against the part that was played, in light and dark. */}
-        <Path d={shape} fill={colors.onPanelMuted} opacity={0.7} />
-        <Path d={shape} fill={colors.onPanel} clipPath={`url(#${part})`} />
+        {/* At least 3:1 against the surface and against the part that was played, in light and dark. */}
+        <Path d={shape} fill={surface.muted} opacity={0.7} />
+        <Path d={shape} fill={surface.foreground} clipPath={`url(#${part})`} />
       </Svg>
     </View>
   );

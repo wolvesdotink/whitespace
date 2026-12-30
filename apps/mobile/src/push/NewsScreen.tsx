@@ -59,7 +59,7 @@ export function NewsScreen({ api }: { api: AccountApi }) {
   const chosen = useSnapshot(push).choices?.news;
   return (
     <ActionScreen testID="news" back={leave}>
-      <Text variant="title" level={1}>
+      <Text variant="headline" level={1}>
         {intl.formatMessage({ id: "news.title" })}
       </Text>
       {/* First, so that a person knows whether this device tells them anything before they choose when. */}

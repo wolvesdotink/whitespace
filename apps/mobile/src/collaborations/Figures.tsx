@@ -76,7 +76,7 @@ function Offered({ api, organisation, figures, onChange, disabled }: Choosing) {
         <PillButton
           label={intl.formatMessage({ id: "collaborations.figures.followers" })}
           active={figures.followers}
-          variant={figures.followers ? "primary" : "outline"}
+          variant={figures.followers ? "primary" : "soft"}
           onPress={() => onChange({ ...figures, followers: !figures.followers })}
           disabled={disabled}
         />
@@ -94,7 +94,7 @@ function Offered({ api, organisation, figures, onChange, disabled }: Choosing) {
                 <PillButton
                   label={nameOf(post)}
                   active={chosen}
-                  variant={chosen ? "primary" : "outline"}
+                  variant={chosen ? "primary" : "soft"}
                   onPress={() => onChange({ ...figures, postIds: toggle(post.id) })}
                   disabled={disabled || (!chosen && postIds.length >= POSTS_MAX)}
                 />

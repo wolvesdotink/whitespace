@@ -1,7 +1,10 @@
 import { type ComponentRef, type Ref, useCallback } from "react";
 import { Platform, Pressable, View } from "react-native";
+import { Icon } from "../icons/Icon";
+import type { IconName } from "../icons/icon-list";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
+import { SURFACES } from "../tokens/colors";
 import { webElement } from "../web";
 import { type LinkTarget, linkPressable } from "./link";
 import { Text } from "./Text";
@@ -19,14 +22,21 @@ type PillButtonCommon = {
   name?: string;
   /**
    * `primary` fills the pill with the surface's foreground colour, for the
-   * one main action of a screen. `outline` draws only its edge, for the
+   * one main action of a screen. `soft` fills it quietly, for the
    * rest. A screen has at most one primary button.
    */
-  variant?: "outline" | "primary";
+  variant?: "soft" | "primary";
+  /** An icon before the label. It repeats the label, so screen readers skip it. */
+  icon?: IconName;
+  /**
+   * Ends the pill in a disc with an arrow, for the one button that leads on,
+   * such as from an empty list or a card.
+   */
+  arrow?: boolean;
   /**
    * Turns the button off, for example while its action runs. Screen readers
-   * hear it as unavailable, and it draws its edge and label in the muted
-   * colour.
+   * hear it as unavailable, and it draws an edge in place of its fill and
+   * its label in the muted colour.
    */
   disabled?: boolean;
   /**
@@ -62,7 +72,7 @@ export type PillButtonProps = PillButtonCommon &
 
 /**
  * A button with a text label in a pill. It is one target of at least 44 by
- * 44 pt, and its label wraps instead of being cut off. The ends stay as round
+ * 48 pt, and its label wraps instead of being cut off. The ends stay as round
  * as those of one line: a rounder box would cut into the first and last lines.
  */
 export function PillButton(props: PillButtonProps) {
@@ -70,7 +80,9 @@ export function PillButton(props: PillButtonProps) {
     label,
     name = label,
     onPress,
-    variant = "outline",
+    variant = "soft",
+    icon,
+    arrow = false,
     disabled = false,
     describedBy,
     testID,
@@ -81,7 +93,11 @@ export function PillButton(props: PillButtonProps) {
   }
   const theme = useTheme();
   const surface = useSurface();
-  const primary = variant === "primary";
+  const roles = SURFACES[surface.surface];
+  // A main action that is not possible yet waits as a quiet button does. The
+  // dark fill in grey read as broken.
+  const primary = variant === "primary" && !disabled;
+  const ink = primary ? roles.background : disabled ? roles.muted : roles.foreground;
   const expanded = props.role === "link" ? undefined : props.expanded;
   const active = props.role === "link" ? undefined : props.active;
   const explained = Platform.OS === "web" && disabled && describedBy !== undefined;
@@ -118,28 +134,40 @@ export function PillButton(props: PillButtonProps) {
       {...(explained && { tabIndex: 0 as const })}
       style={({ pressed }) => ({
         maxWidth: "100%",
-        minHeight: theme.touch.min,
-        minWidth: theme.touch.min,
+        minHeight: theme.touch.control,
+        minWidth: theme.touch.control,
+        flexDirection: "row",
         justifyContent: "center",
         alignItems: "center",
-        paddingHorizontal: theme.space.xl,
-        paddingVertical: theme.space.sm,
-        borderRadius: theme.touch.min / 2,
+        gap: theme.space.sm,
+        paddingStart: theme.space.xl - theme.space.xs,
+        paddingEnd: arrow ? theme.space.xs : theme.space.xl - theme.space.xs,
+        paddingVertical: arrow ? theme.space.xs - theme.borderWidth.thin : theme.space.sm,
+        borderRadius: theme.touch.control / 2,
         borderWidth: theme.borderWidth.thin,
-        borderColor: disabled || (primary && pressed) ? surface.muted : surface.foreground,
         // A press darkens the primary fill towards the muted colour, and lays
-        // the pressed layer under an outline button.
+        // the pressed layer in place of a quiet fill.
+        borderColor: primary
+          ? pressed
+            ? surface.muted
+            : surface.foreground
+          : disabled
+            ? surface.hairline
+            : "transparent",
         backgroundColor: primary
-          ? pressed || disabled
+          ? pressed
             ? surface.muted
             : surface.foreground
           : pressed
             ? surface.pressed
-            : undefined,
+            : disabled && variant !== "primary"
+              ? undefined
+              : surface.control,
       })}
     >
+      {icon !== undefined && <Icon name={icon} size="small" color={ink} decorative />}
       {/* A word wider than the button, such as an address, breaks only inside a box with a width. */}
-      <View style={{ maxWidth: "100%" }}>
+      <View style={{ maxWidth: "100%", flexShrink: 1, ...(arrow && { flexGrow: 1 }) }}>
         <Text
           variant="label"
           align="center"
@@ -148,6 +176,25 @@ export function PillButton(props: PillButtonProps) {
           {label}
         </Text>
       </View>
+      {arrow && (
+        <View
+          style={{
+            width: theme.touch.control - 2 * theme.space.xs,
+            height: theme.touch.control - 2 * theme.space.xs,
+            borderRadius: theme.radius.pill,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: primary ? surface.background : surface.foreground,
+          }}
+        >
+          <Icon
+            name="arrow"
+            size="small"
+            color={primary ? roles.foreground : roles.background}
+            decorative
+          />
+        </View>
+      )}
     </Pressable>
   );
 }

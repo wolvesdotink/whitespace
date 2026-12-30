@@ -37,6 +37,7 @@ export function AdvertisingChoice({
   return (
     <View ref={blockRef}>
       <Checkbox
+        icon="megaphone"
         label={intl.formatMessage({ id: `${words}.advertising` })}
         checked={checked || paidFor !== null}
         onChange={onChange}

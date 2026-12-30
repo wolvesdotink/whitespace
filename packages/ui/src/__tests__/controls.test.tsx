@@ -10,7 +10,7 @@ const SETUP = { scheme: "dark", direction: "rtl" } as const;
 
 describe("controls in dark and rtl", () => {
   const colors = palettes[SETUP.scheme];
-  it.each(["primary", "outline"] as const)("keeps the %s action one target", async (variant) => {
+  it.each(["primary", "soft"] as const)("keeps the %s action one target", async (variant) => {
     const onPress = jest.fn();
     await renderWithTheme(
       <Panel>
@@ -19,7 +19,7 @@ describe("controls in dark and rtl", () => {
       SETUP,
     );
     const target = screen.getByRole("button", { name: LONG_RTL_NAME });
-    expect(target).toHaveStyle({ minHeight: touch.min, minWidth: touch.min });
+    expect(target).toHaveStyle({ minHeight: touch.control, minWidth: touch.control });
     expect(screen.getByText(LONG_RTL_NAME)).toHaveStyle({
       color: variant === "primary" ? colors.panel : colors.onPanel,
     });

@@ -119,7 +119,7 @@ export function StoppedDevice({
             <>
               <PillButton
                 ref={trigger}
-                variant={stopped.kind === "paused" || reads ? "outline" : "primary"}
+                variant={stopped.kind === "paused" || reads ? "soft" : "primary"}
                 label={intl.formatMessage({ id: busy ? "account.signingOut" : "account.signOut" })}
                 onPress={holdsMessages ? ask : signOut}
                 disabled={busy}
@@ -148,7 +148,7 @@ export function StoppedDevice({
         {/* A long text scrolls, which a keyboard does only from inside it. */}
         <View tabIndex={0} role="group" aria-label={intl.formatMessage({ id: "stopped.title" })}>
           <Panel gap="lg">
-            <Text variant="title" level={1}>
+            <Text variant="headline" level={1}>
               {intl.formatMessage({ id: "stopped.title" })}
             </Text>
             {said !== null && (

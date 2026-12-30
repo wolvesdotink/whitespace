@@ -137,7 +137,7 @@ export function AddDevice({
     <ActionScreen testID="add-device" back={onBack} {...(bar !== undefined && { actions: bar })}>
       <Panel gap="lg">
         <Icon name="key" decorative />
-        <Text variant="title" level={1}>
+        <Text variant="headline" level={1}>
           {say("approval.addTitle")}
         </Text>
         {at.kind === "failed" && <ProblemNotice problem={at.problem} />}

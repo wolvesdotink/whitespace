@@ -36,7 +36,7 @@ afterEach(async () => {
 
 const button = (name: string) =>
   [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
-    (element) => element.textContent === name,
+    (element) => (element.getAttribute("aria-label") ?? element.textContent) === name,
   );
 const settle = async () => {
   for (let round = 0; round < 20; round += 1) await act(async () => {});
@@ -131,11 +131,11 @@ it("keeps the field and the pressed control on the page, with focus, while a sea
     const slow = deferred<{ ok: false; problem: { kind: "unreachable" } }>();
     if (name !== en["search.go"]) memory.queue("searchProfiles", slow.promise);
     await press(name);
-    expect(document.activeElement?.textContent).toBe(name);
+    expect(document.activeElement).toBe(button(name));
     if (name === en["search.go"]) continue;
     expect(document.querySelector('[data-testid="search-loading"]')).not.toBeNull();
     await act(async () => slow.resolve({ ok: false, problem: { kind: "unreachable" } }));
-    expect(document.activeElement?.textContent).toBe(name);
+    expect(document.activeElement).toBe(button(name));
   }
   await type("");
   expect(document.querySelector("input") === field && button(en["search.go"]) === go).toBe(true);

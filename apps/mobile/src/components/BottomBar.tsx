@@ -12,11 +12,21 @@ import { useKeyboardCover } from "./keyboard";
  * the screen in front, the actions are away and leave their room to what the
  * person types. A bar behind that screen keeps them, with what is open in them.
  */
-export function BottomBar({ children, testID }: { children: ReactNode; testID?: string }) {
+export function BottomBar({
+  children,
+  stays = false,
+  testID,
+}: {
+  children: ReactNode;
+  /** Whether it rises with the keyboard, since the field the person writes in stands in it. */
+  stays?: boolean;
+  testID?: string;
+}) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { covered, box, onLayout } = useKeyboardCover();
-  const away = useIsFocused() && covered > 0;
+  const rises = covered > 0;
+  const away = useIsFocused() && rises && !stays;
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
   return (
     <SurfaceProvider surface="frame">
@@ -31,7 +41,8 @@ export function BottomBar({ children, testID }: { children: ReactNode; testID?: 
             paddingHorizontal: side,
             ...(!away && {
               paddingTop: theme.space.sm,
-              paddingBottom: insets.bottom + theme.space.lg,
+              paddingBottom:
+                (rises ? 0 : insets.bottom) + (rises && stays ? theme.space.sm : theme.space.lg),
             }),
           }}
         >
@@ -41,7 +52,7 @@ export function BottomBar({ children, testID }: { children: ReactNode; testID?: 
               maxWidth: theme.layout.maxContentWidth,
               alignSelf: "center",
               flexDirection: "row",
-              alignItems: "center",
+              alignItems: stays ? "flex-end" : "center",
               flexWrap: "wrap",
               gap: theme.space.sm,
             }}
