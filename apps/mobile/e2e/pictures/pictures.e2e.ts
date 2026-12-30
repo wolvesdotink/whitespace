@@ -52,6 +52,13 @@ for (const board of BOARD_NAMES) {
         height += more;
         await page.setViewportSize({ width, height });
       }
+      // Of a row that scrolls, Chromium keeps the smoothed edges from before the
+      // window grew in one run and not in the next. Now it draws all anew.
+      await page.evaluate(() => {
+        document.body.style.display = "none";
+        document.body.getBoundingClientRect();
+        document.body.style.display = "";
+      });
       await expect(page).toHaveScreenshot(`${name}.png`);
       expect(errors).toEqual([]);
     });
