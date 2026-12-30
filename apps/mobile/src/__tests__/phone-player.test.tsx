@@ -233,7 +233,7 @@ it("begins from the start after the end", async () => {
 it("keeps the controls while it waits for bytes or a finger holds them, and brings them back at a tap", async () => {
   jest.useFakeTimers();
   try {
-    jest.spyOn(AccessibilityInfo, "isScreenReaderEnabled").mockResolvedValue(false);
+    jest.spyOn(AccessibilityInfo, "isScreenReaderEnabled").mockResolvedValueOnce(false);
     await show(recording("video"));
     await press("recording.play");
     await act(() => jest.advanceTimersByTimeAsync(9000));
