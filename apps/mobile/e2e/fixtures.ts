@@ -410,7 +410,11 @@ async function shootFullHeight(page: Page, path: string): Promise<void> {
           await nextFrame(page);
           return hidden;
         },
-        { message: "the content still scrolls in the taller viewport" },
+        {
+          message: "the content still scrolls in the taller viewport",
+          // The composer's field takes half of each step, so it needs many.
+          intervals: [50],
+        },
       )
       .toBe(0);
     await page.screenshot({ path, animations: "disabled", caret: "hide" });
