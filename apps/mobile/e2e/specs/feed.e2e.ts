@@ -73,8 +73,7 @@ test("the feed shows two accounts' posts newest first, the next page on request,
   expect(feedReads().map(({ path }) => path)).toEqual(["/posts/feed"]);
 
   // Page Down and Page Up move from post to post. The next page is held,
-  // so Page Down on the last post of the first page waits for it, whether
-  // the key or the scroll near the end asked for it.
+  // so Page Down on the last post of the first page waits for it.
   let answer = () => {};
   const answered = new Promise<void>((resolve) => {
     answer = resolve;
@@ -124,6 +123,9 @@ test("the feed shows two accounts' posts newest first, the next page on request,
     await page.keyboard.press("PageDown");
     await expect(post(n)).toBeFocused();
   }
+  // The end of the list is in view, and nobody asked for more.
+  await expect(feed.getByRole("button", { name: text("timeline.loadMore") })).toBeInViewport();
+  expect(feedReads()).toHaveLength(1);
   await page.keyboard.press("PageDown");
   await read;
   await expect(post(PAGE)).toBeFocused();

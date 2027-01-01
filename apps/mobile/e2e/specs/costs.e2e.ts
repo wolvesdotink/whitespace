@@ -77,21 +77,12 @@ async function axe(page: Page, screen: string): Promise<void> {
 
 const month = (page: Page, id: string) => page.getByTestId(`cost-month-${id}`);
 
-/**
- * Scrolls the list to its end, where it reads the next page by itself, until
- * the month `id` is there. A click on "Show earlier months" would race that
- * read: the button leaves the page once the list pressed it. So would a
- * screenshot of the full height with a page still to read: it grows the
- * viewport to the list's end, and the list grows again.
- */
-async function scrollUntil(page: Page, id: string): Promise<void> {
-  const list = await page.getByTestId("costs-timeline").boundingBox();
-  if (list === null) throw new Error("the list is not drawn");
-  await page.mouse.move(list.x + list.width / 2, list.y + list.height / 2);
-  await expect(async () => {
-    await page.mouse.wheel(0, 20_000);
-    await expect(month(page, id)).toBeAttached({ timeout: 1_000 });
-  }).toPass();
+/** Presses "Show earlier months" and waits for the two oldest, after which there is no further page. */
+async function showEarlier(page: Page, label = text("costs.loadMore")): Promise<void> {
+  const more = page.getByRole("button", { name: label });
+  await more.click();
+  await expect(month(page, "2024-08")).toBeAttached();
+  await expect(more).toHaveCount(0);
 }
 
 /**
@@ -182,7 +173,7 @@ type Shoot = (page: Page, name: string) => Promise<void>;
 /**
  * Screenshots the cost page once every amount on it is whole and seen. An
  * amount is unseen until its first fit, and a month the list mounted last,
- * as `scrollUntil` does, may not have fitted its amounts yet.
+ * as `showEarlier` does, may not have fitted its amounts yet.
  */
 async function shootCosts(page: Page, shoot: Shoot, name: string): Promise<void> {
   await expectAmountsWhole(page, name);
@@ -224,12 +215,7 @@ test("anyone reads the costs from the welcome screen, opens a month and loads ea
   await expect(month(page, "2024-09")).toHaveCount(0);
   expect(costReads(sent)).toEqual(["GET /costs/months unsigned"]);
 
-  // The next page, read when the list scrolls to its end: the two oldest
-  // months, and no further page. A person's press of "Show earlier months"
-  // is claimed by costs-screen.test.tsx ("reads the next page with the
-  // month the hub named").
-  await scrollUntil(page, "2024-08");
-  await expect(page.getByRole("button", { name: text("costs.loadMore") })).toHaveCount(0);
+  await showEarlier(page);
   await expectNoHorizontalOverflow(page, "costs");
   await shootCosts(page, shoot, "costs");
   await walkScreen(page, "costs");
@@ -296,10 +282,9 @@ test.describe("in German", () => {
       await fontSize(september.getByTestId("cost-name").first()),
     );
     await expectNoHorizontalOverflow(page, "costs in German at 180");
-    await scrollUntil(page, "2024-08");
+    await showEarlier(page, text("costs.loadMore", undefined, de));
     await shootCosts(page, shoot, "costs at 180");
     await page.setViewportSize({ width: 360, height: 780 });
-    await scrollUntil(page, "2024-08");
     await shootCosts(page, shoot, "costs");
   });
 });

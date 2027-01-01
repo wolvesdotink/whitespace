@@ -60,14 +60,18 @@ async function findByLabel(label: string): Promise<HTMLElement> {
   throw new Error(`Nothing is named ${label}`);
 }
 
-/** Renders the feed with `post`, by Ada, whom the person follows. */
-async function renderFeed(post: Post): Promise<void> {
-  const memory = memoryApi({
-    profiles: new Map([[ADA, profileOf(ADA, "ada", "Ada")]]),
-    posts: new Map([[ADA, [post]]]),
-    following: [ADA],
-  });
+/** Renders the feed with `posts`, two to a page, by Ada, whom the person follows. */
+async function renderFeed(...posts: Post[]) {
+  const memory = memoryApi(
+    {
+      profiles: new Map([[ADA, profileOf(ADA, "ada", "Ada")]]),
+      posts: new Map([[ADA, posts]]),
+      following: [ADA],
+    },
+    { pageSize: 2 },
+  );
   await renderPage(() => <FeedScreen api={memory.api} />);
+  return memory;
 }
 
 async function renderPage(Screen: ComponentType): Promise<void> {
@@ -175,4 +179,25 @@ it("reads the mark after everything new to who moves by keys from post to post, 
   const article = await findByLabel("Ada, Morning light.");
   const described = article.getAttribute("aria-describedby") ?? "";
   expect(document.getElementById(described)?.textContent).toBe(en["feed.end"]);
+});
+
+it("moves focus to the first post of the next page after its button, also when it first failed", async () => {
+  const memory = await renderFeed(
+    textPost("a3", ADA, "Third.", 1_800_000_300),
+    textPost("a2", ADA, "Second.", 1_800_000_200),
+    textPost("a1", ADA, "First.", 1_800_000_100),
+  );
+  await findByLabel("Ada, Second.");
+  const press = (name: string) =>
+    act(async () => {
+      const buttons = [...document.querySelectorAll<HTMLElement>('[role="button"], button')];
+      const button = buttons.find(({ textContent }) => textContent === name);
+      button?.focus();
+      button?.click();
+    });
+  memory.queue("readFeed", { ok: false, problem: { kind: "server" } });
+  await press(en["timeline.loadMore"]);
+  await press(en["common.tryAgain"]);
+  const oldest = await findByLabel("Ada, First.");
+  expect(document.activeElement).toBe(oldest);
 });

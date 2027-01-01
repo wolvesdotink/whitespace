@@ -211,7 +211,7 @@ describe("Timeline", () => {
     expect(screen.getByText("No connection.")).toBeOnTheScreen();
   });
 
-  it("offers the next page with a button and loads it near the end", async () => {
+  it("loads the next page on a press of its button, and never because somebody scrolled to the end", async () => {
     const load = jest.fn();
     await render(
       wrap(
@@ -220,9 +220,10 @@ describe("Timeline", () => {
         }),
       ),
     );
-    await fireEvent.press(screen.getByRole("button", { name: "Load more" }));
     await fireEvent(screen.getByTestId("timeline"), "onEndReached");
-    expect(load).toHaveBeenCalledTimes(2);
+    expect(load).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Load more" }));
+    expect(load).toHaveBeenCalledTimes(1);
   });
 
   describe("long text posts", () => {
