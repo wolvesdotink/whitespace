@@ -61,7 +61,7 @@ async function findByLabel(label: string): Promise<HTMLElement> {
 }
 
 /** Renders the feed with `posts`, two to a page, by Ada, whom the person follows. */
-async function renderFeed(...posts: Post[]): Promise<void> {
+async function renderFeed(...posts: Post[]) {
   const memory = memoryApi(
     {
       profiles: new Map([[ADA, profileOf(ADA, "ada", "Ada")]]),
@@ -71,6 +71,7 @@ async function renderFeed(...posts: Post[]): Promise<void> {
     { pageSize: 2 },
   );
   await renderPage(() => <FeedScreen api={memory.api} />);
+  return memory;
 }
 
 async function renderPage(Screen: ComponentType): Promise<void> {
@@ -180,20 +181,23 @@ it("reads the mark after everything new to who moves by keys from post to post, 
   expect(document.getElementById(described)?.textContent).toBe(en["feed.end"]);
 });
 
-it("moves focus to the first post of the next page after its button, which leaves the screen", async () => {
-  await renderFeed(
+it("moves focus to the first post of the next page after its button, also when it first failed", async () => {
+  const memory = await renderFeed(
     textPost("a3", ADA, "Third.", 1_800_000_300),
     textPost("a2", ADA, "Second.", 1_800_000_200),
     textPost("a1", ADA, "First.", 1_800_000_100),
   );
   await findByLabel("Ada, Second.");
-  const older = [...document.querySelectorAll<HTMLElement>('[role="button"], button')].find(
-    (button) => button.textContent === en["timeline.loadMore"],
-  );
-  await act(async () => {
-    older?.focus();
-    older?.click();
-  });
+  const press = (name: string) =>
+    act(async () => {
+      const buttons = [...document.querySelectorAll<HTMLElement>('[role="button"], button')];
+      const button = buttons.find(({ textContent }) => textContent === name);
+      button?.focus();
+      button?.click();
+    });
+  memory.queue("readFeed", { ok: false, problem: { kind: "server" } });
+  await press(en["timeline.loadMore"]);
+  await press(en["common.tryAgain"]);
   const oldest = await findByLabel("Ada, First.");
   expect(document.activeElement).toBe(oldest);
 });

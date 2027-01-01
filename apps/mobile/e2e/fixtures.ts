@@ -390,8 +390,7 @@ const TALLEST = 8000;
  * with the viewport made tall enough that nothing scrolls, then restores
  * the viewport. The viewport shot stays what a person sees first. Content
  * grows with the viewport: a photo in a post follows the screen's size, which
- * the browser's emulated screen follows too, and a list such as Explore reads
- * its next page once its end is in sight. So the viewport grows by what is
+ * the browser's emulated screen follows too. So the viewport grows by what is
  * still hidden until nothing is, or until it is as tall as a shot can be.
  */
 async function shootFullHeight(page: Page, path: string): Promise<void> {

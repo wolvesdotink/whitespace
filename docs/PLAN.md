@@ -171,23 +171,25 @@ S3-compatible buckets are a third option, for now only in `ws-node`: its operato
 
 Whitespace runs only on hosting powered by renewable energy. Hetzner is the first choice for the start: the hub, the worker, the database, the hosted storage and the reviewer's model server would run in its data centres in Germany and Finland, which Hetzner states run on electricity from renewable sources. The owner confirms the provider's current statement before launch. The cost page names the provider and links its statement. A later provider must document the same.
 
-The rule covers what the platform hosts. It does not reach storage providers that users connect, which are their own choice; services of others that the platform uses but does not host on, such as payments, the app stores, the build service, push delivery, email and DNS; or the phones. Backups, and a content delivery network if one is ever used, hold the platform's content, so the rule covers them.
+The rule covers what the platform hosts. It does not reach storage providers that users connect, which are their own choice; services of others that the platform uses but does not host on, such as payments, the app stores, push delivery, email and DNS; or the phones. Backups, and a content delivery network if one is ever used, hold the platform's content, so the rule covers them.
 
 The servers are declared in the repository, see "Infrastructure in the admin app".
 
 ### Services of others
 
-What the platform cannot do alone, by principle 11. Each stands behind an interface of ours, so another can take its place.
+What the platform cannot do alone, by principle 11. Mail, payments, pushes and the list of known pictures each stand behind an interface of ours, so another can take their place. The servers are declared for Hetzner, and a move means new declarations.
 
 | Service | From | What for, and what it learns | Without it |
 |---|---|---|---|
 | Hetzner | Germany | Servers, storage and backups: everything the hub holds, messages only encrypted | Any provider that documents renewable energy |
-| A mail provider, not chosen yet | To be from the EU | The emails of the hub, and the mailbox for authorities: addresses and the texts of the mails | No emails. The way back by mail is then closed |
+| A mail provider, not chosen yet | To be from the EU | The emails of the hub: addresses and the texts of the mails. Also the mailbox for authorities | No emails, and no way back by mail. The mailbox has to exist before the public launch |
 | Stripe | United States, with a company in Ireland | Payments and payouts: who pays whom and how much, and who a recipient is | No money. Before the first live payment the owner compares it with providers from Europe, such as Mollie and Adyen |
-| Apple, Google, Mozilla and Microsoft | United States | Push to phones and browsers: that a device was woken and when, never why or by whom | Pushes stay off, and everything shows in the app. A push for Android without Google is open |
+| Apple, Google, Mozilla and Microsoft | United States | Push to phones and browsers: that a device was woken and when, and never what happened or who wrote. Apple and Google also see whether an account asked for news or messages, and on Android Google learns the version of the app and the days on which it was opened, see [the phone apps in the stores](app-stores.md) | Pushes stay off, and everything shows in the app. A push for Android without Google is open |
 | The app stores of Apple and Google | United States | Who installed the app | The web app |
-| Passkeys of Apple, Google or a password manager | The person's choice | Keeps the passkey, encrypted | A security key, a key file or the recovery phrase |
-| Shield, of the Canadian Centre for Child Protection | Canada | Fingerprints of published pictures, to find known pictures of child abuse, see [decision 0010](decisions/0010-known-images.md) | No comparison with a list |
+| Passkeys of Apple, Google or a password manager | The person's choice | Keeps the passkey, encrypted. On Android 13 and below Google learns the host and the handle | A security key, a key file or the recovery phrase |
+| Shield, of the Canadian Centre for Child Protection | Canada | Fingerprints of uploaded pictures, to find known pictures of child abuse, see [decision 0010](decisions/0010-known-images.md) | No comparison with a list |
+| DNS, and Let's Encrypt for certificates | The owner's choice, United States | The names of our servers. Nothing of people | Another registrar or issuer |
+| The addresses that tell the operator and call the people on call | The owner's choice | That something waits or is overdue, in one sentence without data of a person | Nobody hears in time of an order of an authority |
 | GitHub, of Microsoft | United States | The public source and its tests. No data of people who use Whitespace | Any other host of Git |
 
 The model that reviews comments is no service: its weights run on our servers, whoever trained it.

@@ -556,6 +556,11 @@ export function Timeline({
       </Panel>
     ) : null;
 
+  const askFor = (next: Action) => {
+    awaited.current = { index: items.length };
+    next.onPress();
+  };
+  const retry = more.kind === "error" ? more.retry : undefined;
   const footer =
     items.length === 0 ? null : more.kind === "end" ? (
       mark?.before === null && markText ? (
@@ -563,20 +568,17 @@ export function Timeline({
       ) : null
     ) : more.kind === "idle" ? (
       <View style={{ alignItems: "center", paddingTop: theme.space.sm }}>
-        <PillButton
-          {...more.load}
-          onPress={() => {
-            awaited.current = { index: items.length };
-            more.load.onPress();
-          }}
-        />
+        <PillButton {...more.load} onPress={() => askFor(more.load)} />
       </View>
     ) : more.kind === "loading" ? (
       <Text tone="muted" align="center" aria-live="polite">
         {more.label}
       </Text>
     ) : (
-      <Notice text={more.message} {...(more.retry !== undefined && { action: more.retry })} />
+      <Notice
+        text={more.message}
+        {...(retry !== undefined && { action: { ...retry, onPress: () => askFor(retry) } })}
+      />
     );
 
   return (

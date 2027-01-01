@@ -219,12 +219,7 @@ export async function walkScreen(page: Page, screen: string, limit = 300): Promi
     stops.push(node);
   }
   const reached = new Set(stops.map(key));
-  // A list that reads its next page as the walk nears its end takes its
-  // "Show more" button away: only a control that is still there was missed.
-  const left = new Set((await axNodes(page)).filter((node) => node.control).map(key));
-  const missed = [...expected]
-    .filter(([id]) => left.has(id) && !reached.has(id))
-    .map(([, label]) => label);
+  const missed = [...expected].filter(([id]) => !reached.has(id)).map(([, label]) => label);
   expect(missed, `controls on ${screen} that Tab never reached`).toEqual([]);
   return stops.map((node) => node.label);
 }
