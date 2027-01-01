@@ -212,7 +212,9 @@ export function PhonePlayer({
           go(before);
           ready.current = before.status === "readyToPlay";
         };
-        before.replaceAsync(source).then(replaced, () => undefined);
+        before.replaceAsync(source).then(replaced, () => {
+          if (replacing.current === own) replacing.current = null;
+        });
         return;
       }
       // With its source at once: an empty one clears itself a moment later.
@@ -258,6 +260,9 @@ export function PhonePlayer({
             ready.current = false;
             gaveUp(resume.current, jumped.current);
             jumped.current = false;
+          } else if (one.status === "readyToPlay" && replacing.current === null) {
+            // `sourceLoad` may have come while the source was replaced.
+            ready.current = true;
           }
           read();
         }),

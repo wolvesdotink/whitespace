@@ -215,9 +215,12 @@ it("keeps the place while another version takes over, whatever the system says m
   let replaced = () => {};
   player.replaceAsync = () => new Promise((resolve) => (replaced = resolve));
   await act(async () => feeds[0]?.play("http://127.0.0.1:1/s/other", 0.5));
-  await player.tells("sourceLoad", { currentTime: 0 });
+  await player.tells("sourceLoad", { currentTime: 0, status: "loading" });
   await act(async () => replaced());
   expect(player).toMatchObject({ playing: true, currentTime: 61.5 });
+  await player.tells("statusChange", { status: "readyToPlay" });
+  await player.tells("timeUpdate", { currentTime: 62.5 });
+  expect(screen.getByLabelText("1:02 of 1:40")).toBeOnTheScreen();
 });
 
 it("says why nothing plays, and tries again where that can help", async () => {
