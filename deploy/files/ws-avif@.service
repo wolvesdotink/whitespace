@@ -19,8 +19,10 @@ ExecStart=/usr/bin/aomenc --quiet --disable-warning-prompt \
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
-# systemd would log a start and an end for each.
+# systemd would log a start and an end for each. The lines of the program come
+# through: with --quiet it writes one only when it fails.
 LogLevelMax=notice
+SyslogLevel=notice
 # As long as the hub waits for it.
 RuntimeMaxSec=60
 # The larger version takes 43 MB.

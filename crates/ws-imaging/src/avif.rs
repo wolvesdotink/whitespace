@@ -184,12 +184,12 @@ fn level(bytes: &[u8], width: u32, height: u32) -> Option<u8> {
     let sides = [read(across)?.checked_add(1)?, read(down)?.checked_add(1)?];
     // The tools that the picture may use say nothing of its form.
     read(6)?;
-    let (deep, grey) = (read(1)?, read(1)?);
-    if read(1)? == 1 {
-        read(24)?;
-    }
-    let full_range = read(1)?;
-    (sides == [width, height] && [deep, grey, full_range] == [0, 0, 1]).then_some(level)
+    // 8 bits and in colour. The encoder names no colours, which the file does:
+    // some of them would mean another form of picture.
+    let (deep, grey, named) = (read(1)?, read(1)?, read(1)?);
+    let (full_range, place) = (read(1)?, read(2)?);
+    let form = [deep, grey, named, full_range, place];
+    (sides == [width, height] && form == [0, 0, 0, 1, 0]).then_some(level)
 }
 
 #[cfg(test)]
@@ -233,8 +233,9 @@ mod tests {
             let cut = file(&STREAM[..end], 720, 108, &[]);
             assert!(cut.is_none(), "cut after {end} bytes");
         }
-        // Bits of the sequence header: profile 1, and limited range.
-        for (at, bit) in [(4, 0x20), (9, 0x08)] {
+        // Bits of the sequence header: profile 1, colours of its own, limited
+        // range, and colours that stand elsewhere between the pixels.
+        for (at, bit) in [(4, 0x20), (9, 0x10), (9, 0x08), (9, 0x04)] {
             let mut other = STREAM.to_vec();
             other[at] ^= bit;
             assert!(file(&other, 720, 108, &[]).is_none(), "byte {at}");

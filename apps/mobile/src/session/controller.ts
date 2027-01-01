@@ -1802,7 +1802,7 @@ export class SessionController {
     // the core still arrives, and starting it again would begin at zero.
     this.#coreLoad ??= {
       promise: (async () => {
-        const drawsAvif = environment.drawsAvif?.() ?? false;
+        const drawsAvif = environment.drawsAvif?.().catch(() => false);
         const module = await environment.loadCore();
         const crypto = await module.loadCrypto();
         return { module, crypto, versionTypes: (await drawsAvif) ? [1, 4] : [1] };

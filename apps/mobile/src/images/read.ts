@@ -11,7 +11,7 @@ import type {
   PhotoResult,
   ProviderAddresses,
 } from "@whitespace/crypto";
-import { headerSize, withinScanLimit } from "@whitespace/crypto/image-header";
+import { headerSize, versionSize, withinScanLimit } from "@whitespace/crypto/image-header";
 import type { DecodedImage, ImageDecoder } from "@whitespace/crypto/web-decoder";
 
 /** One image of a verified post, as the app needs it to fetch and frame it. */
@@ -167,7 +167,8 @@ async function readFile(
         return failed(failureOf(result.attempts));
     }
   }
-  const size = headerSize(result.bytes, mediaType);
+  const stated = image.whole === undefined ? headerSize : versionSize;
+  const size = stated(result.bytes, mediaType);
   if (size === null) return failed("undecodable");
   if (!withinScanLimit(size)) return failed("too_large");
   const decoded = await deps.decode(result.bytes, mediaType);

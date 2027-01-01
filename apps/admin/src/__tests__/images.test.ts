@@ -10,7 +10,7 @@ import type {
   VerifiedPost,
 } from "@whitespace/crypto";
 import { png, pngClaiming } from "@whitespace/crypto/test-png";
-import type { DecodedImage } from "@whitespace/crypto/web-decoder";
+import { type DecodedImage, SMALLEST_AVIF } from "@whitespace/crypto/web-decoder";
 import {
   delistedOf,
   type Frame,
@@ -261,6 +261,12 @@ test.each<[string, string, () => Promise<Response>, Frame]>([
     "a type the hub does not scan",
     "image/gif",
     async () => new Response(png(4, 4, 1)),
+    failed("unshowable"),
+  ],
+  [
+    "a type only the hub writes",
+    "image/avif",
+    async () => new Response(Buffer.from(SMALLEST_AVIF, "base64")),
     failed("unshowable"),
   ],
   [

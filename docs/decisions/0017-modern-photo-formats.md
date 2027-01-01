@@ -6,7 +6,7 @@ Marks: **[M]** measured for this document, **[R]** read in the linked source on 
 
 ## Decision
 
-**The hub makes the two smaller versions of a photo as AVIF instead of JPEG.** These are the files that every feed, page and story list loads. At the same look they take 40 percent fewer bytes at 1440 pixels and 37 percent fewer at 720 [M]. A device that cannot draw AVIF gets the original, as it does today when a version is missing.
+**The hub makes the two smaller versions of a photo as AVIF instead of JPEG.** These are the files that every list of posts loads. Stories keep the original. At the same look they take 40 percent fewer bytes at 1440 pixels and 37 percent fewer at 720 [M]. A device that cannot draw AVIF gets the original, as it does today when a version is missing.
 
 **libaom encodes them, in a process of its own.** It is C, so it runs apart from the hub: systemd starts Ubuntu's `aomenc` for each picture, without a network, a file to write or a key in reach. Pixels go in, an AV1 stream comes out, and the hub puts it into a file.
 

@@ -164,8 +164,14 @@ async fn versions(
     };
     let mut made = Vec::new();
     for picture in pictures {
-        let version = match encoder {
-            Some(encoder) => as_avif(encoder, &picture, photo.size).await,
+        let avif = encoder.is_some();
+        let asked = computed(move || Ok((avif.then(|| picture.for_av1()).flatten(), picture)));
+        let (frame, picture) = match asked.await {
+            Ok(asked) => asked,
+            Err(why) => return defect(why),
+        };
+        let version = match encoder.zip(frame) {
+            Some((encoder, frame)) => as_avif(encoder, &picture, &frame, photo.size).await,
             None => None,
         };
         let version = match version {
@@ -182,11 +188,16 @@ async fn versions(
     Ok(made)
 }
 
-/// `picture` as an AVIF of fewer than `most` bytes. None for one in shades of
-/// grey, and when the encoder fails: a JPEG in its place is larger than it had
-/// to be, and the original would be larger still.
-async fn as_avif(encoder: &AvifEncoder, picture: &Picture, most: u64) -> Option<Rendition> {
-    let stream = encoder.encode(&picture.for_av1()?, most).await;
+/// `picture`, which the encoder reads as `frame`, as an AVIF of fewer than
+/// `most` bytes. None when the encoder fails: a JPEG in its place is larger
+/// than it had to be, and the original would be larger still.
+async fn as_avif(
+    encoder: &AvifEncoder,
+    picture: &Picture,
+    frame: &[u8],
+    most: u64,
+) -> Option<Rendition> {
+    let stream = encoder.encode(frame, most).await;
     let version = stream
         .map_err(|error| error.to_string())
         .and_then(|stream| picture.avif(&stream).map_err(|error| error.to_string()));

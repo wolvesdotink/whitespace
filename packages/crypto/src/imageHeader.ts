@@ -22,9 +22,20 @@ export type HeaderSize = { readonly width: number; readonly height: number };
  * `image/jpeg` give `null`.
  */
 export function headerSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
-  const size = statedSize(bytes, mediaType);
-  return size === null || size.width === 0 || size.height === 0 ? null : size;
+  return positive(statedSize(bytes, mediaType));
 }
+
+/**
+ * As `headerSize`, for a smaller version that the hub made and signed. Only
+ * such a one is an AVIF. Of a stranger's AVIF this size says nothing: its
+ * picture can be larger.
+ */
+export function versionSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
+  return mediaType === "image/avif" ? positive(avifSize(bytes)) : headerSize(bytes, mediaType);
+}
+
+const positive = (size: HeaderSize | null): HeaderSize | null =>
+  size === null || size.width === 0 || size.height === 0 ? null : size;
 
 function statedSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
   switch (mediaType) {
@@ -34,8 +45,6 @@ function statedSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
       return jpegSize(bytes);
     case "image/webp":
       return webpSize(bytes);
-    case "image/avif":
-      return avifSize(bytes);
     default:
       return null;
   }
@@ -112,8 +121,9 @@ function jpegSize(bytes: Uint8Array): HeaderSize | null {
 
 /**
  * The boxes of a still picture as the hub writes them: `ftyp`, then `meta`
- * with the size in `iprp`, `ipco` and `ispe`. Each step into or over a box
- * moves on by at least 8 bytes, so the loop ends within the length of the bytes.
+ * with the size in `iprp`, `ipco` and `ispe`, each within the one around it.
+ * Each step into or over a box moves on by at least 8 bytes, so the loop ends
+ * within the length of the bytes.
  */
 function avifSize(bytes: Uint8Array): HeaderSize | null {
   if (!ascii(bytes, 4, "ftypavif")) return null;
@@ -125,19 +135,19 @@ function avifSize(bytes: Uint8Array): HeaderSize | null {
     ["ipco", 0],
   ];
   let at = 0;
-  while (at + 20 <= bytes.length) {
-    if (ascii(bytes, at + 4, "ispe")) {
-      return way.length > 0
-        ? null
-        : { width: data.getUint32(at + 12), height: data.getUint32(at + 16) };
-    }
+  let end = bytes.length;
+  while (at + 20 <= end) {
     const size = data.getUint32(at);
+    if (size < 8 || at + size > end) return null;
     const [next] = way;
+    if (next === undefined && size === 20 && ascii(bytes, at + 4, "ispe")) {
+      return { width: data.getUint32(at + 12), height: data.getUint32(at + 16) };
+    }
     if (next !== undefined && ascii(bytes, at + 4, next[0])) {
+      end = at + size;
       at += 8 + next[1];
       way.shift();
     } else {
-      if (size < 8) return null;
       at += size;
     }
   }
