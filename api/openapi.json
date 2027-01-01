@@ -6180,7 +6180,7 @@
           "costs"
         ],
         "summary": "The platform's costs.",
-        "description": "What the platform paid per finished month, from its cost ledger: the\ntotal, each category, every entry summed per category, kind and the\nday of its take-in, the number\nof accounts when the month closed, and the cost per account. The same\nfor every caller, without a signature. Amounts are whole minor units of\n`currency`, as decimal digits that can pass 2^53: parse them as big\nintegers. Single entries and their notes are not\nserved.\n\nOnly months that are over, by the hub's UTC clock, and that have at\nleast one entry are served, newest first. A page holds `limit` months,\n12 by default and 120 at most. Pass `next_before` as `before` for the\nnext page.\n\nOn a hub that takes payments each month also has its commission, the\nsupport given to the platform, what the platform bore itself and the\ndifference, and the answer has the commission rate with the numbers that\nproduced it. An amount that could show what one person gave or got waits\nfor a later month.\n\nThe answer also names where the platform runs and what storage and traffic\ncost it, as its operator states them.",
+        "description": "What the platform paid per finished month, from its cost ledger: the\ntotal, each category, every entry summed per category, kind and the\nday of its take-in, the number\nof accounts when the month closed, and the cost per account. The same\nfor every caller, without a signature. Amounts are whole minor units of\n`currency`, as decimal digits that can pass 2^53: parse them as big\nintegers. Single entries and their notes are not\nserved.\n\nOnly months that are over, by the hub's UTC clock, and that have at\nleast one entry are served, newest first. A page holds `limit` months,\n12 by default and 120 at most. Pass `next_before` as `before` for the\nnext page.\n\nOn a hub that takes payments each month also has its commission, the\nsupport given to the platform, what the platform bore itself and the\ndifference, and the answer has the commission rate with the numbers that\nproduced it. An amount that could show what one person gave or got waits\nfor a later month.\n\nThe answer also names where the platform runs, what storage and traffic\ncost it and how much electricity its servers take, as its operator states\nthem.",
         "operationId": "get_months",
         "parameters": [
           {
@@ -44041,6 +44041,17 @@
             "example": 2,
             "minimum": 0
           },
+          "electricity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Electricity",
+                "description": "How much electricity the servers take, as ranges. Null if its operator\ndoes not state it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "hosting": {
             "oneOf": [
               {
@@ -45210,6 +45221,24 @@
           }
         ],
         "description": "The video or the sound of a shared draft, as its block in a post states it\n(sections 8.6 and 8.7 of docs/protocol/posts.md). Its files are originals of the\nupload list, each named by its content id of 66 lowercase hex digits."
+      },
+      "Electricity": {
+        "type": "object",
+        "description": "How much electricity the platform takes, as its operator works it out from\nthe servers it rents. Nobody measures it, so each number is a range.\n`docs/decisions/0019-electricity.md` says how, and why there is none for\ntraffic.",
+        "required": [
+          "servers_watts",
+          "stored_tb_month_watt_hours"
+        ],
+        "properties": {
+          "servers_watts": {
+            "$ref": "#/components/schemas/WholeRange",
+            "description": "What the rented servers, their disks, the backups and the cooling take\ntogether at any moment, in watts."
+          },
+          "stored_tb_month_watt_hours": {
+            "$ref": "#/components/schemas/WholeRange",
+            "description": "What keeping 10^12 bytes for 30 days takes, with every copy and the\ncooling, in watt-hours."
+          }
+        }
       },
       "EmailAddress": {
         "type": "object",
@@ -56416,6 +56445,30 @@
           "tree": {
             "type": "string",
             "description": "The ratchet tree in the form of RFC 9420, section 12.4.3.3, in\nbase64url without padding."
+          }
+        }
+      },
+      "WholeRange": {
+        "type": "object",
+        "description": "The least and the most that an amount can be.",
+        "required": [
+          "low",
+          "high"
+        ],
+        "properties": {
+          "high": {
+            "type": "integer",
+            "format": "int32",
+            "description": "At least `low`.",
+            "example": 40,
+            "minimum": 1
+          },
+          "low": {
+            "type": "integer",
+            "format": "int32",
+            "description": "At least 1.",
+            "example": 5,
+            "minimum": 1
           }
         }
       },

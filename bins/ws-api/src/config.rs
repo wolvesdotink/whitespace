@@ -18,6 +18,7 @@
 //! | `WS_API_VIDEO_STORIES` | `off` | Whether the hub takes a video as a story: `on` or `off`. See [`Config::video_stories`] |
 //! | `WS_API_HOSTING_PROVIDER`, `WS_API_HOSTING_ENERGY_URL` | unset | Where the platform runs, for the public cost page. See [`Config::stated`] |
 //! | `WS_API_STORED_GB_MONTH_PRICE`, `WS_API_SERVED_GB_PRICE` | unset | What storage and traffic cost, for the estimate of what an account costs. See [`Config::stated`] |
+//! | `WS_API_SERVERS_WATTS`, `WS_API_STORED_TB_MONTH_WATT_HOURS` | unset | How much electricity the servers and a stored terabyte take, as ranges. See [`Config::stated`] |
 //! | `WS_API_MEDIA_RELAY` | `off` | Whether the hub brings photos from people's own computers to viewers: `on` or `off`. See [`Config::media_relay`] |
 //! | `WS_API_STORAGE_NODES` | `off` | Whether people connect computers of their own for their photos: `on` or `off`. See [`Config::storage_nodes`] |
 //! | `WS_API_AUDIENCE` | the key id of the hub root key | If set, it must equal the key id of the hub root key, 64 lowercase hex digits |
@@ -74,7 +75,7 @@ use ws_app::legal::{LEGAL_TEXTS_DIR, LegalTexts};
 use ws_app::open_parts::OpenParts;
 use ws_app::payments::Payments;
 use ws_core::LimitClass;
-use ws_costs::{Hosting, Stated, UnitPrices};
+use ws_costs::{Electricity, Hosting, Stated, UnitPrices};
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, SymmetricKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
 use ws_fetch::Egress;
@@ -590,8 +591,9 @@ pub struct Config {
     /// `WS_API_VIDEO_STORIES`: whether the hub takes a video as a story. Not
     /// unless the operator says so: the apps that show one must be out first.
     pub video_stories: VideoStories,
-    /// `WS_API_HOSTING_PROVIDER` with `WS_API_HOSTING_ENERGY_URL`, and
-    /// `WS_API_STORED_GB_MONTH_PRICE` with `WS_API_SERVED_GB_PRICE`: what the
+    /// `WS_API_HOSTING_PROVIDER` with `WS_API_HOSTING_ENERGY_URL`,
+    /// `WS_API_STORED_GB_MONTH_PRICE` with `WS_API_SERVED_GB_PRICE`, and
+    /// `WS_API_SERVERS_WATTS` with `WS_API_STORED_TB_MONTH_WATT_HOURS`: what the
     /// public costs say of the hosting, see [`ws_costs::Stated`]. Each two
     /// belong together, and without them the page says nothing of it.
     pub stated: Stated,
@@ -1209,11 +1211,13 @@ fn video_stories(vars: &Vars<'_>) -> Result<VideoStories, ConfigError> {
 
 const HOSTING: [&str; 2] = ["WS_API_HOSTING_PROVIDER", "WS_API_HOSTING_ENERGY_URL"];
 const PRICES: [&str; 2] = ["WS_API_STORED_GB_MONTH_PRICE", "WS_API_SERVED_GB_PRICE"];
+const ELECTRICITY: [&str; 2] = ["WS_API_SERVERS_WATTS", "WS_API_STORED_TB_MONTH_WATT_HOURS"];
 
 fn stated(vars: &Vars<'_>) -> Result<Stated, ConfigError> {
     Ok(Stated {
         hosting: pair(vars, HOSTING, Hosting::new)?,
         prices: pair(vars, PRICES, UnitPrices::new)?,
+        electricity: pair(vars, ELECTRICITY, Electricity::new)?,
     })
 }
 
@@ -1554,18 +1558,22 @@ mod tests {
     fn what_the_operator_states_of_the_hosting_comes_in_pairs() -> Result<(), ConfigError> {
         let [provider, energy] = HOSTING;
         let [stored, served] = PRICES;
+        let [servers, kept] = ELECTRICITY;
         let all = [
             ("DATABASE_URL", URL),
             (provider, "Example Hosting"),
             (energy, "https://hosting.example/energy"),
             (stored, "0.044"),
             (served, "0.001"),
+            (servers, "5-40"),
+            (kept, "1000-10000"),
         ];
         let stated = parse(&all)?.stated;
         assert!(stated.hosting.is_some() && stated.prices.is_some());
-        for (left_out, named) in [(1, provider), (2, energy), (3, stored), (4, served)] {
+        assert!(stated.electricity.is_some());
+        for left_out in 1..all.len() {
             let mut some = all.to_vec();
-            some.remove(left_out);
+            let (named, _) = some.remove(left_out);
             assert_eq!(parse(&some).err().map(|err| err.var), Some(named));
         }
         let wrong = [("DATABASE_URL", URL), (stored, "0,044"), (served, "0.001")];

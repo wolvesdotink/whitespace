@@ -16,7 +16,7 @@ use crate::commission::{CommissionInForce, MonthPayments};
 use crate::error::{Code, Failure};
 use crate::ledger::totals::{EntryKind, cost_per_account, month_totals, node_share};
 use crate::ledger::{self, Category, Month};
-use crate::stated::{Hosting, Stated, UnitPrices};
+use crate::stated::{Electricity, Hosting, Stated, UnitPrices};
 
 /// `Cache-Control` of an answer of the cost months: the same for everyone,
 /// and it changes only when the operator takes entries in or a month ends,
@@ -172,6 +172,9 @@ pub(crate) struct CostMonths {
     /// account costs. Null if its operator does not state it, or without a
     /// `currency`.
     pub prices: Option<UnitPrices>,
+    /// How much electricity the servers take, as ranges. Null if its operator
+    /// does not state it.
+    pub electricity: Option<Electricity>,
 }
 
 /// The payments of a month whose costs come to `total`.
@@ -224,8 +227,9 @@ fn parse_month(value: Option<&[u8]>) -> Result<Option<Month>, Failure> {
 /// produced it. An amount that could show what one person gave or got waits
 /// for a later month.
 ///
-/// The answer also names where the platform runs and what storage and traffic
-/// cost it, as its operator states them.
+/// The answer also names where the platform runs, what storage and traffic
+/// cost it and how much electricity its servers take, as its operator states
+/// them.
 #[utoipa::path(
     get,
     path = "/months",
@@ -327,6 +331,7 @@ pub(super) async fn get_months(
     let body = CostMonths {
         prices: stated.prices.filter(|_| page.currency.is_some()),
         hosting: stated.hosting,
+        electricity: stated.electricity,
         currency: page.currency.map(|c| c.code().to_owned()),
         currency_digits: page.currency.map(ledger::Currency::digits),
         months,

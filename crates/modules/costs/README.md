@@ -69,7 +69,9 @@ Body of `GET /costs/months?limit=1` on a hub with two months of entries, whose o
     "cost_per_account_minor": "449", "node_share_basis_points": null, "payments": null}],
  "next_before": "2026-11", "commission": null,
  "hosting": {"provider": "Example Hosting", "energy_statement": "https://hosting.example/energy"},
- "prices": {"stored_gb_month": "0.044", "served_gb": "0.001"}}
+ "prices": {"stored_gb_month": "0.044", "served_gb": "0.001"},
+ "electricity": {"servers_watts": {"low": 5, "high": 40},
+                 "stored_tb_month_watt_hours": {"low": 1000, "high": 10000}}}
 ```
 
 On a hub that takes payments, `payments` and `commission` hold objects instead. Here the support waits, and no rate was calculated yet:
@@ -98,6 +100,7 @@ Where each number comes from:
 | `difference_minor` in `payments` | `commission_minor` plus `support_minor`, less `borne_minor` and `total_cost_minor`. An amount that waits is left out, so the difference gives none away. It follows a late cost, as the total does |
 | `hosting` | `WS_API_HOSTING_PROVIDER` and `WS_API_HOSTING_ENERGY_URL`, the same on every page: who runs the servers, and where that provider itself says which energy they run on. The hub does not check the statement. Null without the settings |
 | `prices` | `WS_API_STORED_GB_MONTH_PRICE` and `WS_API_SERVED_GB_PRICE`, the same on every page: what keeping 10^9 bytes for 30 days and serving 10^9 bytes costs the platform, as decimals in units of `currency`. The app estimates from them what an account costs. Null without the settings, and while the ledger has no currency |
+| `electricity` | `WS_API_SERVERS_WATTS` and `WS_API_STORED_TB_MONTH_WATT_HOURS`, the same on every page: what all servers take at any moment, and what keeping 10^12 bytes for 30 days takes, each from the least to the most. The operator works them out, and nothing measures them. There is none for traffic: [decision 0019](../../../docs/decisions/0019-electricity.md) says why. Null without the settings |
 | `commission` | The rate in force, the same on every page. Null on a hub that never took payments |
 | `calculation` in `commission` | The last row of `rates` that applies, with the day it was calculated and the day since when it applies. Null before the first applies, while the rate is the ceiling |
 | `next` in `commission` | The rate after this one: the quarter it comes from, the first of the month from which it applies, and the rate once it is calculated. Until then the day is the earliest possible, and it moves on while a month of that quarter has no cost. Null before the first calculation, since no quarter is sure to be the first |
