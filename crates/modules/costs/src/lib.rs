@@ -107,7 +107,7 @@ pub use ledger::{
     Note, Refusal, RefusalKind, Source, SourceFuture, Sourced,
 };
 pub use routes::{BODY_LIMIT_BYTES, DEFAULT_DAYS, MAX_DAYS, NO_STORE, UsageDay, UsagePage};
-pub use stated::{Hosting, Stated, UnitPrices};
+pub use stated::{Electricity, Hosting, Stated, UnitPrices, WholeRange};
 
 /// The costs module.
 pub struct Costs {

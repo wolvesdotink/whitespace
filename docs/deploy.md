@@ -348,9 +348,22 @@ Stop Caddy on the hub for ten minutes once, before you open it to others, and se
    ```
 
    Make the next links when the moderators keep up. No restart is needed. Nobody can print a link again: the hub keeps only a hash of its code. A link cannot be called back either: if one gets around, it lets in at most the accounts you made it for, so keep the number and the days small.
-3. **`everybody`**, once the moderators can take a crowd, two people are on call and three drills for the night in a row took at most 20 minutes. Before that, set `WS_API_HOSTING_PROVIDER` and the lines after it, so that the public cost page names your provider and its own statement on energy, and read that statement: the plan runs the platform only on renewable energy. Links that are still out lead to the same welcome screen, which then asks for no code.
+3. **`everybody`**, once the moderators can take a crowd, two people are on call and three drills for the night in a row took at most 20 minutes. Before that, set `WS_API_HOSTING_PROVIDER` and the lines after it, so that the public cost page names your provider and its own statement on energy, and read that statement: the plan runs the platform only on renewable energy. [Work out the electricity](#electricity-for-the-public-pages) of your servers too. Links that are still out lead to the same welcome screen, which then asks for no code.
 
 You can go back a step at any time, for example to `nobody` while spam comes in. Who began to create an account before the restart has ten minutes to finish.
+
+## Electricity for the public pages
+
+`WS_API_SERVERS_WATTS` and `WS_API_STORED_TB_MONTH_WATT_HOURS` say how much electricity your servers take, for the cost page and for "Your footprint". Nobody measures it for you, so each is a range. For the servers that `infra/` declares as it stands, `5-40` and `1000-10000` fit. [Decision 0019](decisions/0019-electricity.md) shows that calculation with its sources.
+
+Work the first one out anew whenever you rent a server or give one up:
+
+1. For a dedicated server, take its idle and its maximum power from the provider's product page.
+2. For a cloud server, take its share of a dedicated server of the same kind: by threads at idle for the low number, by memory at maximum for the high one.
+3. Add 0.3 to 1.9 W for each terabyte of disk, times the copies the provider keeps, and the same for the backup space.
+4. Multiply by the provider's factor for cooling, its PUE. Hetzner states 1.10 to 1.16.
+
+The second one changes only with the kind of disk or the number of copies. If the provider tells you the power itself, use that and make the range narrower.
 
 ## Open the closed parts
 

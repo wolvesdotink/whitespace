@@ -1,5 +1,6 @@
 //! What the operator states about the platform's hosting: who runs the
-//! servers, and what a unit of storage and traffic costs.
+//! servers, what a unit of storage and traffic costs, and how much
+//! electricity the servers take.
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -16,6 +17,8 @@ pub struct Stated {
     pub hosting: Option<Hosting>,
     /// What storage and traffic cost it.
     pub prices: Option<UnitPrices>,
+    /// How much electricity the servers take.
+    pub electricity: Option<Electricity>,
 }
 
 /// Where the platform runs, as its operator states it.
@@ -97,6 +100,58 @@ fn is_price(text: &str) -> bool {
     }
 }
 
+/// How much electricity the platform takes, as its operator works it out from
+/// the servers it rents. Nobody measures it, so each number is a range.
+/// `docs/decisions/0019-electricity.md` says how, and why there is none for
+/// traffic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Electricity {
+    /// What the rented servers, their disks, the backups and the cooling take
+    /// together at any moment, in watts.
+    servers_watts: WholeRange,
+    /// What keeping 10^12 bytes for 30 days takes, with every copy and the
+    /// cooling, in watt-hours.
+    stored_tb_month_watt_hours: WholeRange,
+}
+
+/// The least and the most that an amount can be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct WholeRange {
+    /// At least 1.
+    #[schema(example = 5, minimum = 1)]
+    low: u32,
+    /// At least `low`.
+    #[schema(example = 40, minimum = 1)]
+    high: u32,
+}
+
+impl Electricity {
+    /// The electricity of the servers and of a stored terabyte, each written
+    /// as `low-high`.
+    ///
+    /// # Errors
+    ///
+    /// The shape of a range, if one has another.
+    pub fn new(servers_watts: &str, stored_tb_month: &str) -> Result<Self, &'static str> {
+        let read = |text| {
+            WholeRange::parse(text)
+                .ok_or("a range is two whole numbers above 0, the smaller one first, such as 5-40")
+        };
+        Ok(Self {
+            servers_watts: read(servers_watts)?,
+            stored_tb_month_watt_hours: read(stored_tb_month)?,
+        })
+    }
+}
+
+impl WholeRange {
+    fn parse(text: &str) -> Option<Self> {
+        let (low, high) = text.split_once('-')?;
+        let (low, high) = (low.parse().ok()?, high.parse().ok()?);
+        (0 < low && low <= high).then_some(Self { low, high })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +178,16 @@ mod tests {
         }
         for bad in ["", "-1", "1,5", ".5", "5.", "1000", "0.0000001", "1e3"] {
             assert!(UnitPrices::new("0.044", bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn electricity_is_a_range_that_does_not_start_at_zero() {
+        for good in ["5-40", "7-7"] {
+            assert!(Electricity::new(good, "1000-10000").is_ok(), "{good}");
+        }
+        for bad in ["", "40", "40-5", "0-40", "-5-40", "5-", "0.5-4", "5 - 40"] {
+            assert!(Electricity::new("5-40", bad).is_err(), "{bad}");
         }
     }
 }

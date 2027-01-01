@@ -6,6 +6,7 @@ import { type IntlShape, useIntl } from "react-intl";
 import { type LayoutChangeEvent, Linking, View } from "react-native";
 import { BackButton } from "../components/BackButton";
 import { BottomBar } from "../components/BottomBar";
+import { Opener } from "../components/Opener";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { OWN_COMPUTER_OPEN } from "../node/open";
@@ -18,6 +19,7 @@ import {
 import { useLeave } from "../people/useLeave";
 import { messageOf, type Problem } from "../session/problems";
 import { useSnapshot } from "../state/accountStores";
+import { formatRange, formatWattHours, inThirtyDays, lamps } from "./electricity";
 import { formatDay, formatMoney, formatMonth, formatRate } from "./format";
 import {
   CATEGORY_NAMES,
@@ -31,6 +33,7 @@ import {
   type MonthPayments,
   monthAt,
   monthIndex,
+  type Range,
 } from "./months";
 import type { CostSnapshot, CostStore } from "./store";
 
@@ -67,7 +70,7 @@ export function CostsScreen({ store, support }: { store: CostStore; support?: Re
     () => itemsOf(snapshot.months, open, toggle, intl),
     [snapshot.months, open, toggle, intl],
   );
-  const { first, commission, hosting } = snapshot;
+  const { first, commission, hosting, electricity } = snapshot;
   const empty = first.kind === "ready" && first.ledger === "empty";
   return (
     <View style={{ flex: 1 }} testID="costs">
@@ -93,6 +96,7 @@ export function CostsScreen({ store, support }: { store: CostStore; support?: Re
             {!commission && <Text tone="muted">{intl.formatMessage({ id: "costs.notYet" })}</Text>}
             {support}
             {hosting && <HostingPanel hosting={hosting} />}
+            {electricity && <ElectricityPanel watts={electricity.serversWatts} />}
             {commission && <CommissionPanel commission={commission} />}
             {commission && <Text tone="muted">{intl.formatMessage({ id: "costs.waits" })}</Text>}
           </View>
@@ -262,6 +266,38 @@ function HostingPanel({ hosting }: { hosting: Hosting }) {
         onPress={() => void Linking.openURL(energyStatement).catch(() => undefined)}
         label={intl.formatMessage({ id: "costs.hostingOpen" }, { provider })}
       />
+    </Panel>
+  );
+}
+
+/** How much electricity all servers take, as the operator works it out, and what that leaves out. */
+function ElectricityPanel({ watts }: { watts: Range }) {
+  const intl = useIntl();
+  return (
+    <Panel gap="lg" testID="cost-electricity">
+      <Text variant="title" level={2}>
+        {intl.formatMessage({ id: "costs.electricity" })}
+      </Text>
+      <Text>
+        {intl.formatMessage({ id: "costs.electricityWatts" }, { range: formatRange(intl, watts) })}
+      </Text>
+      <Text>
+        {intl.formatMessage(
+          { id: "costs.electricityLamps" },
+          { range: formatRange(intl, lamps(watts)), most: lamps(watts).high },
+        )}
+      </Text>
+      <Text tone="muted">
+        {intl.formatMessage(
+          { id: "costs.electricityMonth" },
+          { range: formatWattHours(intl, inThirtyDays(watts)) },
+        )}
+      </Text>
+      <Opener label={intl.formatMessage({ id: "electricity.how" })}>
+        <Text tone="muted">{intl.formatMessage({ id: "costs.electricityHow" })}</Text>
+        <Text tone="muted">{intl.formatMessage({ id: "costs.electricityLeftOut" })}</Text>
+        <Text tone="muted">{intl.formatMessage({ id: "costs.electricityCo2" })}</Text>
+      </Opener>
     </Panel>
   );
 }

@@ -92,6 +92,7 @@ test("the export downloads one checked file and keeps nothing in the browser", a
     text("notifications.title"),
     text("account.devicesTitle"),
     text("account.keepTitle"),
+    text("quality.accountTitle"),
     text("account.privacyTitle"),
     text("account.withOthersTitle"),
     text("statements.accountTitle"),

@@ -85,7 +85,7 @@ The plan has [the switch of each part](PLAN.md#built-and-closed-until-the-owner-
 37. **Known pictures:** Shield, once the calls at night work.
 38. **People you know,** by [invitation](deploy.md#open-the-hub-step-by-step), a few at a time, as many as the moderators keep up with.
 39. **The phone apps** in the stores.
-40. **Everybody:** `WS_API_SIGN_UP=everybody`, once three drills for the night in a row took at most 20 minutes. Before that, name the hosting provider and its energy on the cost page, and enter the first month's costs.
+40. **Everybody:** `WS_API_SIGN_UP=everybody`, once three drills for the night in a row took at most 20 minutes. Before that, name the hosting provider, its energy and the electricity of your servers on the cost page, and enter the first month's costs.
 
 Each part below can open before or after step 40, on its own:
 

@@ -99,7 +99,11 @@ export const EMPTY_LEDGER: WireMonths = {
 export const STATED = {
   hosting: { provider: "Example Hosting", energy_statement: "https://hosting.example/energy" },
   prices: { stored_gb_month: "0.044", served_gb: "0.1" },
-} as const satisfies Pick<WireMonths, "hosting" | "prices">;
+  electricity: {
+    servers_watts: { low: 5, high: 40 },
+    stored_tb_month_watt_hours: { low: 1000, high: 10_000 },
+  },
+} as const satisfies Pick<WireMonths, "hosting" | "prices" | "electricity">;
 
 /** One request as the fetch saw it. */
 type SeenRequest = { url: string; init: RequestInit };

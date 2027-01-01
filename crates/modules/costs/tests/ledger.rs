@@ -572,7 +572,7 @@ async fn a_stranger_reads_finished_months_newest_first_in_pages(pool: PgPool) {
     assert_eq!(empty.header("cache-control"), Some("public, max-age=3600"));
     assert_eq!(
         *empty.assert_status(StatusCode::OK),
-        json!({"currency": null, "currency_digits": null, "months": [], "next_before": null, "commission": null, "hosting": null, "prices": null})
+        json!({"currency": null, "currency_digits": null, "months": [], "next_before": null, "commission": null, "hosting": null, "prices": null, "electricity": null})
     );
 
     site.clock.set(FEB_14);
@@ -794,6 +794,7 @@ async fn a_stranger_reads_what_the_operator_states_of_the_hosting(pool: PgPool) 
     site.state(ws_costs::Stated {
         hosting: ws_costs::Hosting::new("Example Hosting", "https://hosting.example/energy").ok(),
         prices: ws_costs::UnitPrices::new("0.044", "0.001").ok(),
+        electricity: ws_costs::Electricity::new("5-40", "1000-10000").ok(),
     });
     let empty = site.months("").await;
     let body = empty.assert_status(StatusCode::OK);
@@ -804,6 +805,11 @@ async fn a_stranger_reads_what_the_operator_states_of_the_hosting(pool: PgPool) 
         (&body["hosting"], &body["prices"]),
         (&hosting, &Value::Null)
     );
+    let electricity = json!({
+        "servers_watts": {"low": 5, "high": 40},
+        "stored_tb_month_watt_hours": {"low": 1000, "high": 10000},
+    });
+    assert_eq!(body["electricity"], electricity);
     let text = cost("nov", "2029-11", "other", "1.00");
     assert_eq!(taken(site.take_in(&text).await), (1, 0));
     let page = site.months("").await;

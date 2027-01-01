@@ -552,6 +552,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
                 "https://hosting.example/energy",
             )?),
             prices: Some(ws_costs::UnitPrices::new("0.044", "0.001")?),
+            electricity: Some(ws_costs::Electricity::new("5-40", "1000-10000")?),
         });
     let state = with_nodes(state, hub_root.verifying_key())?;
     let provider = match app_url {
