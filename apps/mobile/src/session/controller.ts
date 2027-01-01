@@ -1611,6 +1611,8 @@ export type SessionState =
 /** The environment once the client core has loaded. */
 type Available = Omit<Extract<SessionEnvironment, { kind: "available" }>, "loadCore"> & {
   readonly core: CryptoCore;
+  /** The media type codes of the smaller versions of photos that this device draws. */
+  readonly versionTypes: readonly number[];
 };
 
 /** A passkey or a key file, as the person used it. */
@@ -1804,17 +1806,21 @@ export class SessionController {
     // the core still arrives, and starting it again would begin at zero.
     this.#coreLoad ??= {
       promise: (async () => {
+        const drawsAvif = environment.drawsAvif?.().catch(() => false);
         const module = await environment.loadCore();
-        return { module, crypto: await module.loadCrypto() };
+        const crypto = await module.loadCrypto();
+        return { module, crypto, versionTypes: (await drawsAvif) ? [1, 4] : [1] };
       })(),
       timeouts: 0,
     };
     const load = this.#coreLoad;
     let core: CryptoCore;
+    let versionTypes: readonly number[];
     try {
       const loaded = await withinTime(CORE_LOAD_LIMIT_MS, () => load.promise);
       core = loaded.module;
       this.#crypto = loaded.crypto;
+      versionTypes = loaded.versionTypes;
     } catch (error: unknown) {
       if (error instanceof TimedOut) {
         load.timeouts += 1;
@@ -1840,7 +1846,7 @@ export class SessionController {
       return;
     }
     const { loadCore: _, ...rest } = environment;
-    this.#ready = { ...rest, core };
+    this.#ready = { ...rest, core, versionTypes };
     this.#stopListening = rest.channel?.listen(this.#heard);
     await this.#exclusive(
       async () => {
@@ -3411,6 +3417,7 @@ export class SessionController {
     };
     const mediaOf = (viewer: ViewerState): PostMedia => ({
       addresses: lookupOf(viewer),
+      versionTypes: env.versionTypes,
       open: openRecording,
       start: (shownBy, { objects, locations, peaks }, signal, way) => {
         const read = {
@@ -6073,7 +6080,10 @@ export class SessionController {
  */
 export const CORE_LOAD_LIMIT_MS = 15_000;
 
-type LoadedCore = { readonly module: CryptoCore; readonly crypto: WhitespaceCrypto };
+type LoadedCore = Pick<Available, "versionTypes"> & {
+  readonly module: CryptoCore;
+  readonly crypto: WhitespaceCrypto;
+};
 
 /** A load of the client core, and how often the wait for it ran out of time. */
 type CoreLoad = { readonly promise: Promise<LoadedCore>; timeouts: number };
@@ -6344,6 +6354,8 @@ function isWrongHub(error: unknown): boolean {
 type PostPage = components["schemas"]["PostPage"];
 /** How the media of a verified post are fetched. */
 type PostMedia = {
+  /** The media type codes of the smaller versions of photos that this device draws. */
+  readonly versionTypes: readonly number[];
   /** The directory lookup of the viewer state that verified the post. */
   readonly addresses: ProviderAddresses;
   /** Reads what to play for the original `original` of the post `postId`. */
@@ -6464,7 +6476,7 @@ function verifyPage(
       };
       const of = accountBytes !== undefined && { requestedAccount: accountBytes };
       const post = viewer.verifyPost({ ...input, ...of }, "shown");
-      const versionsOf = versionsIn(core, viewer, input, view);
+      const versionsOf = versionsIn(core, viewer, input, view, media.versionTypes);
       const parts = partsOf(core, post, view, versionsOf, {
         ...media,
         inProject: view.project != null,
@@ -6557,7 +6569,7 @@ function partsOf(
 }
 
 /**
- * The smaller versions of an image of the post `view`, which verified from
+ * The smaller versions, of `versionTypes`, of an image of the post `view`, which verified from
  * `input`, by its original. None of them verifies in a post without media, and
  * an answer that does not decode names none: the originals show then.
  */
@@ -6566,6 +6578,7 @@ function versionsIn(
   viewer: ViewerState,
   input: Omit<Parameters<ViewerState["verifyPost"]>[0], "requestedPost" | "requestedAccount">,
   view: PostsToVerify["posts"][number],
+  versionTypes: PostMedia["versionTypes"],
 ): (original: string) => readonly ImageVersion[] {
   const { manifest } = input;
   const { image_versions: envelopes = [], post_id: id } = view;
@@ -6573,8 +6586,7 @@ function versionsIn(
   try {
     const requested = { ...input, manifest, requestedPost: core.fromHex(id) };
     const verified = viewer.verifyImageVersions(requested, envelopes.map(core.fromBase64));
-    // JPEG, all that the hub makes now. Another type waits for an app that knows it.
-    const drawn = verified.filter(({ mediaType }) => mediaType === 1);
+    const drawn = verified.filter(({ mediaType }) => versionTypes.includes(mediaType));
     return (original) => drawn.filter((version) => version.original === original);
   } catch {
     return () => [];

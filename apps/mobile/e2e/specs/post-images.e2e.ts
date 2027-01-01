@@ -17,6 +17,7 @@ import type { Locator, Page, Request } from "@playwright/test";
 import { loadCrypto } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
 import { scene } from "@whitespace/crypto/test-png";
+import { SMALLEST_AVIF } from "@whitespace/crypto/web-decoder";
 import { expect, test } from "../fixtures";
 import {
   expectAccountPage,
@@ -71,6 +72,20 @@ async function expectDrawn(page: Page, list: string, names: readonly string[]): 
       )
       .toBe(true);
   }
+}
+
+/**
+ * Whether the page draws the AVIF by which the app asks what the browser can.
+ * If it did not, every photo would load at its full size and nobody would see why.
+ */
+function drawsAvif(page: Page): Promise<boolean> {
+  return page.evaluate(async (file) => {
+    const bytes = Uint8Array.from(atob(file), (char) => char.charCodeAt(0));
+    const image = new Image();
+    image.src = URL.createObjectURL(new Blob([bytes], { type: "image/avif" }));
+    await image.decode();
+    return image.naturalWidth === 8;
+  }, SMALLEST_AVIF);
 }
 
 /** The card of the post whose text block is `body`: the innermost element that holds it and a control. */
@@ -134,6 +149,7 @@ test("another account's posts show their images on its page and in the feed, eac
   await expect(timeline.getByText(text("image.position", { position: 2, last: 3 }))).toBeVisible();
   // An image without alt text is named as one.
   await expectDrawn(page, "account-timeline", [text("timeline.imageWithoutAlt")]);
+  expect(await drawsAvif(page)).toBe(true);
   await timeline.getByRole("button", { name: text("image.previous") }).click();
   await timeline.getByRole("button", { name: text("image.previous") }).click();
   await expect(timeline.getByText(text("image.position", { position: 3, last: 3 }))).toBeVisible();

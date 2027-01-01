@@ -132,6 +132,9 @@ export function defaultEnvironment(): SessionEnvironment {
     saveFile,
     pickSmallFile: (most) => nativePickSmallFile(phoneCode, most),
     decodeImage: nativeDecoder,
+    // iOS draws it from 16.4, the oldest we support. On Android Glide does,
+    // with the decoder that expo-image brings, so also before Android 12.
+    drawsAvif: async () => true,
     pickPhotos: nativePickPhotos,
     camera: (account) => photoCamera(camera, account),
     encodePhoto: nativePhotoEncoder,

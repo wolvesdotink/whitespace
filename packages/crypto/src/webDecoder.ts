@@ -29,6 +29,18 @@ export type DecodedImage = {
  */
 export type ImageDecoder = (bytes: Uint8Array, mediaType: string) => Promise<DecodedImage | null>;
 
+/** An AVIF of 8 by 8 pixels, as the hub writes one. */
+export const SMALLEST_AVIF =
+  "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADmbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAEOAAAAGQAAACNpaW5mAAAAAAABAAAAFWluZmUCAAAAAAEAAGF2MDEAAAAAamlwcnAAAABLaXBjbwAAABRpc3BlAAAAAAAAAAgAAAAIAAAAEHBpeGkAAAAAAwgICAAAAAxhdjFDgQAMAAAAABNjb2xybmNseAABAA0ABoAAAAAXaXBtYQAAAAAAAAABAAEEAQKDBAAAACFtZGF0CgUYCL9oQjIQFoeHhiVDDDDeQAAAkEXO7A==";
+
+/** Whether this browser draws AVIF. Safari does from 16.4, and every other browser since 2024. */
+export async function webDrawsAvif(): Promise<boolean> {
+  const bytes = Uint8Array.from(atob(SMALLEST_AVIF), (char) => char.charCodeAt(0));
+  const image = await webDecoder(bytes, "image/avif");
+  image?.release();
+  return image !== null;
+}
+
 /**
  * Decodes in an `HTMLImageElement` that is never attached to the page. The
  * address lives until `release`, which the owner of downloaded images calls

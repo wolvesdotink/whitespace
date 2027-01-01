@@ -1,17 +1,30 @@
 //! The smaller versions of a photo, which the hub makes itself.
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use ws_imaging::{MediaProcessor, RustProcessor};
-use ws_media::make_next_photo_versions;
+use ws_media::{AvifEncoder, make_next_photo_versions};
 
 use super::*;
 
 /// A photo of 800 by 120 pixels, which gets one smaller version.
 fn photo(seed: u8) -> Vec<u8> {
+    jpeg(seed, 90, true)
+}
+
+/// Grain at a quality of 1 to 100, in shades of grey or in colour.
+fn jpeg(seed: u8, quality: u8, grey: bool) -> Vec<u8> {
     let grain = |at: u32| (at.wrapping_mul(2_654_435_761) >> 27) as u8;
-    let pixels: Vec<u8> = (0..800 * 120).map(|at| grain(at) + seed).collect();
+    let channels = if grey { 1 } else { 3 };
+    let colour = match grey {
+        true => jpeg_encoder::ColorType::Luma,
+        false => jpeg_encoder::ColorType::Rgb,
+    };
+    let pixels: Vec<u8> = (0..800 * 120 * channels)
+        .map(|at| grain(at) + seed)
+        .collect();
     let mut bytes = Vec::new();
-    jpeg_encoder::Encoder::new(&mut bytes, 90)
-        .encode(&pixels, 800, 120, jpeg_encoder::ColorType::Luma)
+    jpeg_encoder::Encoder::new(&mut bytes, quality)
+        .encode(&pixels, 800, 120, colour)
         .unwrap();
     bytes
 }
@@ -87,6 +100,55 @@ async fn a_posted_photo_gets_its_smaller_versions(pool: PgPool) {
     assert_eq!(world.usage(quill.account).await.stored_bytes, paid);
 }
 
+/// The versions are AVIF where a process encodes them. What it breaks off, and
+/// a photo in shades of grey, becomes a JPEG at once.
+#[sqlx::test(migrations = false)]
+async fn a_version_is_an_avif_and_a_jpeg_if_that_fails(pool: PgPool) {
+    const STREAM: &[u8] = include_bytes!("../../../../ws-imaging/tests/fixtures/still-720x108.obu");
+    let (mut world, quill) = start(pool, 10_000_000).await;
+    let folder = TempDir::new();
+    let socket = folder.0.join("avif.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let encoder = AvifEncoder::new(socket);
+    world.site.state = world.site.state.clone().with_extension(encoder);
+    let encoding = tokio::spawn(async move {
+        for stream in [STREAM, &STREAM[..200]] {
+            let (mut asked, _) = listener.accept().await.unwrap();
+            let mut picture = Vec::new();
+            asked.read_to_end(&mut picture).await.unwrap();
+            assert!(picture.starts_with(b"YUV4MPEG2 W720 H108 "));
+            asked.write_all(stream).await.unwrap();
+        }
+    });
+    let colour = |seed| jpeg(seed, 90, false);
+    for (case, bytes, expected) in [
+        ("encoded", colour(0), MediaType::Avif),
+        ("broken off", colour(1), MediaType::Jpeg),
+        ("grey", photo(2), MediaType::Jpeg),
+    ] {
+        let envelope = world.photo(&quill, &bytes, None).await;
+        world.show(&envelope).await;
+        assert_eq!(world.make_versions().await, 0, "{case}");
+        let objects = world.derived(&quill, &envelope).await;
+        assert_eq!(objects[0].media_type(), expected, "{case}");
+        let version = bytes_of(&world.provider, objects[0].id()).await;
+        let is_avif = version.ends_with(&STREAM[2..]) && &version[4..12] == b"ftypavif";
+        assert_eq!(is_avif, expected == MediaType::Avif, "{case}");
+    }
+    encoding.await.unwrap();
+}
+
+/// An original already packed more tightly than a version would be gets none.
+#[sqlx::test(migrations = false)]
+async fn a_version_with_more_bytes_than_the_photo_is_not_made(pool: PgPool) {
+    let (world, quill) = start(pool, 10_000_000).await;
+    let tight = jpeg(0, 1, true);
+    let envelope = world.photo(&quill, &tight, None).await;
+    world.show(&envelope).await;
+    assert_eq!(world.make_versions().await, 0);
+    assert!(!world.has_versions(&envelope).await);
+}
+
 /// The posts module gets the versions for its lists, and not among what plays.
 /// One that nobody can fetch takes the derivation with it.
 #[sqlx::test(migrations = false)]
@@ -121,7 +183,7 @@ async fn versions_are_served_while_every_one_is_there(pool: PgPool) {
 async fn versions_never_take_the_last_room_of_an_account(pool: PgPool) {
     let bytes = photo(0);
     let versions = RustProcessor::default().renditions(&bytes).unwrap();
-    let fits = bytes.len() + versions[0].bytes.len();
+    let fits = bytes.len() + versions[0].jpeg().unwrap().bytes.len();
     let (world, quill) = start(pool, fits as u64).await;
     let envelope = world.photo(&quill, &bytes, None).await;
     world.show(&envelope).await;

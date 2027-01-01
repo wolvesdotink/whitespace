@@ -1151,6 +1151,10 @@ pub async fn run(mut config: Config) -> Result<(), RunError> {
             ws_app::legal::LEGAL_TEXTS_DIR
         ),
     }
+    match config.avif {
+        Some(encoder) => state = state.with_extension(encoder),
+        None => info!("smaller versions of photos are JPEG: WS_AVIF_SOCKET is not set"),
+    }
     let mut converting = 0;
     match config.transcoders {
         Some(servers) => {

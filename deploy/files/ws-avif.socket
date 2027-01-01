@@ -1,0 +1,15 @@
+# Where ws-api has the smaller versions of photos encoded as AVIF.
+[Unit]
+Description=Whitespace photo encoding
+
+[Socket]
+ListenStream=/run/ws-avif.sock
+SocketUser=ws-api
+SocketMode=0600
+Accept=yes
+# The hub encodes one picture after the other. The second place is for one that
+# the hub gave up and that has not ended yet.
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

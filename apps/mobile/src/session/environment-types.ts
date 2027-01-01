@@ -251,6 +251,12 @@ export type SessionEnvironment =
        */
       readonly decodeImage?: ImageDecoder;
       /**
+       * Whether `decodeImage` decodes AVIF, in which the hub writes the
+       * smaller versions of photos. Asked once, while the client core loads.
+       * Where it does not, or is not there, viewers get the original.
+       */
+      readonly drawsAvif?: () => Promise<boolean>;
+      /**
        * Lets the person pick photos for a post, or with `multiple` false one
        * for a story, and resolves the files in the order chosen, or none.
        * The web build's is the browser's file input, the phones' the system's

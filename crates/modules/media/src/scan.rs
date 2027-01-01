@@ -58,8 +58,8 @@ use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 use tracing::warn;
 use ws_imaging::{
-    DeriveError, DisplayHints, ImageType, Limits as ImageLimits, MediaProcessor, Preview, Refusal,
-    Rendition, RustProcessor,
+    DeriveError, DisplayHints, ImageType, Limits as ImageLimits, MediaProcessor, Picture, Preview,
+    Refusal, RustProcessor,
 };
 use ws_protocol::{AccountId, MediaType};
 
@@ -115,14 +115,14 @@ pub trait Scanner: Send + Sync + 'static {
     /// no verdict.
     fn scan(&self, bytes: &[u8], declared: ImageType) -> Result<Shown, DeriveError>;
 
-    /// The smaller versions of a JPEG this scanner accepted, the largest
-    /// first, see [`MediaProcessor::renditions`]. Synchronous and CPU-bound. A
-    /// scanner without an encoder makes none.
+    /// A JPEG this scanner accepted, in the sizes of its smaller versions, the
+    /// largest first, see [`MediaProcessor::renditions`]. Synchronous and
+    /// CPU-bound. A scanner that does not scale makes none.
     ///
     /// # Errors
     ///
     /// [`DeriveError`] for a defect of the scanner.
-    fn renditions(&self, _jpeg: &[u8]) -> Result<Vec<Rendition>, DeriveError> {
+    fn renditions(&self, _jpeg: &[u8]) -> Result<Vec<Picture>, DeriveError> {
         Ok(Vec::new())
     }
 }
@@ -177,7 +177,7 @@ impl Scanner for ImageScanner {
         })
     }
 
-    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Rendition>, DeriveError> {
+    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Picture>, DeriveError> {
         self.processor.renditions(jpeg)
     }
 }

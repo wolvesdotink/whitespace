@@ -1,60 +1,119 @@
-//! Smaller versions of a photo: JPEG from the pixels as shown, so without an
+//! Smaller versions of a photo, from the pixels as shown, so without an
 //! orientation, and with the photo's ICC profile.
 
 use crate::raster::{self, Frame, Layout};
-use crate::{DeriveError, Orientation, RENDITION_QUALITY, RENDITION_SIDES, Rendition};
+use crate::{
+    DeriveError, ImageType, Orientation, RENDITION_QUALITY, RENDITION_SIDES, Rendition, avif,
+};
 
 fn failed(reason: impl ToString) -> DeriveError {
     DeriveError::Rendition(reason.to_string())
 }
 
-/// The versions of `frame`, the largest first: for each of [`RENDITION_SIDES`]
-/// the frame exceeds, one of fewer than `original` bytes, if there is one.
+/// A photo as shown, scaled down to the size of a smaller version and not yet
+/// encoded.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Picture {
+    width: u32,
+    height: u32,
+    colour: jpeg_encoder::ColorType,
+    pixels: Vec<u8>,
+    profile: Vec<u8>,
+}
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The pixels are a person's photo: never in a log.
+        write!(f, "Picture({} by {})", self.width, self.height)
+    }
+}
+
+impl Picture {
+    /// The picture as a baseline JPEG, which this crate writes itself.
+    ///
+    /// # Errors
+    ///
+    /// [`DeriveError::Rendition`] for a defect of the encoder.
+    pub fn jpeg(&self) -> Result<Rendition, DeriveError> {
+        let mut bytes = Vec::new();
+        // The encoder's own tables: for others it writes a scan for each
+        // component, which this crate refuses.
+        let mut encoder = jpeg_encoder::Encoder::new(&mut bytes, RENDITION_QUALITY);
+        encoder.set_chroma_subsampling_method(jpeg_encoder::ChromaSubsamplingMethod::Average);
+        encoder.add_icc_profile(&self.profile).map_err(failed)?;
+        let sides = (u16::try_from(self.width), u16::try_from(self.height));
+        let (Ok(width), Ok(height)) = sides else {
+            return Err(failed("a side above 65535 pixels"));
+        };
+        encoder
+            .encode(&self.pixels, width, height, self.colour)
+            .map_err(failed)?;
+        Ok(self.version(ImageType::Jpeg, bytes))
+    }
+
+    /// The picture as an AV1 encoder takes it from a pipe: one frame of
+    /// YUV4MPEG2 with full range. None for a photo in shades of grey, whose
+    /// profile fits no picture in colour.
+    pub fn for_av1(&self) -> Option<Vec<u8>> {
+        let pixels = match self.colour {
+            jpeg_encoder::ColorType::Rgb => self.pixels.as_chunks::<3>().0,
+            _ => return None,
+        };
+        Some(avif::picture(self.width, self.height, pixels))
+    }
+
+    /// The picture as an AVIF around `av1`, what an encoder made of
+    /// [`for_av1`](Self::for_av1).
+    ///
+    /// # Errors
+    ///
+    /// [`DeriveError::Rendition`] if `av1` is not one whole picture of this
+    /// size. What it shows is not compared.
+    pub fn avif(&self, av1: &[u8]) -> Result<Rendition, DeriveError> {
+        let bytes = avif::file(av1, self.width, self.height, &self.profile);
+        let bytes = bytes.ok_or_else(|| failed("the encoder wrote no picture of this size"))?;
+        Ok(self.version(ImageType::Avif, bytes))
+    }
+
+    fn version(&self, image_type: ImageType, bytes: Vec<u8>) -> Rendition {
+        Rendition {
+            image_type,
+            width: self.width,
+            height: self.height,
+            bytes,
+        }
+    }
+}
+
+/// `frame` in the size of each of its smaller versions, the largest first: one
+/// for each of [`RENDITION_SIDES`] that it exceeds.
 pub(crate) fn all(
     frame: &Frame<'_>,
     orientation: Orientation,
-    original: usize,
-) -> Result<Vec<Rendition>, DeriveError> {
-    let mut made = Vec::new();
-    for side in RENDITION_SIDES {
-        if frame.width().max(frame.height()) <= side {
-            continue;
-        }
-        let version = match frame.layout() {
-            Layout::Grey => encode::<1>(frame, orientation, side, jpeg_encoder::ColorType::Luma)?,
-            Layout::Rgb => encode::<3>(frame, orientation, side, jpeg_encoder::ColorType::Rgb)?,
+) -> Result<Vec<Picture>, DeriveError> {
+    let sides = RENDITION_SIDES.into_iter();
+    let smaller = sides.filter(|&side| frame.width().max(frame.height()) > side);
+    let made = smaller.map(|side| {
+        let (colour, (width, height, pixels)) = match frame.layout() {
+            Layout::Grey => (
+                jpeg_encoder::ColorType::Luma,
+                scale::<1>(frame, orientation, side)?,
+            ),
+            Layout::Rgb => (
+                jpeg_encoder::ColorType::Rgb,
+                scale::<3>(frame, orientation, side)?,
+            ),
             Layout::GreyAlpha | Layout::Rgba => return Err(failed("a JPEG with an alpha channel")),
         };
-        if version.bytes.len() < original {
-            made.push(version);
-        }
-    }
-    Ok(made)
-}
-
-fn encode<const N: usize>(
-    frame: &Frame<'_>,
-    orientation: Orientation,
-    side: u32,
-    colour: jpeg_encoder::ColorType,
-) -> Result<Rendition, DeriveError> {
-    let (width, height, pixels) = scale::<N>(frame, orientation, side)?;
-    let mut bytes = Vec::new();
-    // The encoder's own tables: for others it writes a scan for each
-    // component, which this crate refuses.
-    let mut encoder = jpeg_encoder::Encoder::new(&mut bytes, RENDITION_QUALITY);
-    encoder.set_chroma_subsampling_method(jpeg_encoder::ChromaSubsamplingMethod::Average);
-    encoder.add_icc_profile(frame.profile()).map_err(failed)?;
-    let sides = (u16::try_from(width), u16::try_from(height));
-    let (Ok(w), Ok(h)) = sides else {
-        return Err(failed("a side above 65535 pixels"));
-    };
-    encoder.encode(&pixels, w, h, colour).map_err(failed)?;
-    Ok(Rendition {
-        width,
-        height,
-        bytes,
-    })
+        Ok(Picture {
+            width,
+            height,
+            colour,
+            pixels,
+            profile: frame.profile().to_vec(),
+        })
+    });
+    made.collect()
 }
 
 /// How the pixel at one place of a side is shared between two boxes, in parts
@@ -203,8 +262,7 @@ mod tests {
 
     fn sizes(bytes: &[u8]) -> Vec<(u32, u32)> {
         let made = RustProcessor::default().renditions(bytes).unwrap();
-        assert!(made.iter().all(|version| version.bytes.len() < bytes.len()));
-        made.iter().map(|v| (v.width, v.height)).collect()
+        made.iter().map(|one| (one.width, one.height)).collect()
     }
 
     #[test]
@@ -212,13 +270,6 @@ mod tests {
         assert_eq!(sizes(&photo(1600, 200, &[])), [(1440, 180), (720, 90)]);
         assert_eq!(sizes(&photo(1440, 200, &[])), [(720, 100)]);
         assert_eq!(sizes(&photo(720, 200, &[])), []);
-        // An original already packed more tightly than a version would be.
-        let grain: Vec<u8> = (0..721 * 8u32).map(|at| (at * 37 % 251) as u8).collect();
-        let mut tight = Vec::new();
-        jpeg_encoder::Encoder::new(&mut tight, 1)
-            .encode(&grain, 721, 8, jpeg_encoder::ColorType::Luma)
-            .unwrap();
-        assert_eq!(sizes(&tight), []);
     }
 
     #[test]
@@ -234,6 +285,7 @@ mod tests {
 
         let hub = RustProcessor::default();
         let made = hub.renditions(&original).unwrap();
+        let made: Vec<Rendition> = made.iter().map(|one| one.jpeg().unwrap()).collect();
         assert_eq!(made.len(), 2);
         for version in &made {
             // The stored left is the shown top and the stored bottom the

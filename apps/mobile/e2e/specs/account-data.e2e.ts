@@ -63,7 +63,7 @@ test("the export downloads one checked file and keeps nothing in the browser", a
   // address ends.
   await page.clock.install();
   // Each address the page makes for a download, and when it revokes it,
-  // by the page's clock.
+  // by the page's clock. The app makes one for an image too, as it starts.
   await page.addInitScript(() => {
     const made: { url: string; at: number }[] = [];
     const revoked: { url: string; at: number }[] = [];
@@ -71,7 +71,8 @@ test("the export downloads one checked file and keeps nothing in the browser", a
     const revoke = URL.revokeObjectURL.bind(URL);
     URL.createObjectURL = (blob) => {
       const url = create(blob);
-      made.push({ url, at: Date.now() }); // check-allow(test-clock): the page clock the test installed.
+      const isImage = blob instanceof Blob && blob.type.startsWith("image/");
+      if (!isImage) made.push({ url, at: Date.now() }); // check-allow(test-clock): the page clock the test installed.
       return url;
     };
     URL.revokeObjectURL = (url) => {

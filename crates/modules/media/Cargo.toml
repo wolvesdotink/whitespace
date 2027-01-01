@@ -20,7 +20,7 @@ symphonia-core.workspace = true
 sqlx.workspace = true
 # Scans run on blocking threads: images bounded by a semaphore, videos by the
 # tasks that take them, in a bounded time.
-tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
