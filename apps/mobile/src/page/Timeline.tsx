@@ -44,7 +44,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { EntryBoundary, FailedEntry } from "../components/DrawingError";
-import type { FocusTarget } from "../components/focus";
+import { type FocusTarget, refocus } from "../components/focus";
 import { FieldScroll } from "../components/keyboard";
 import { useAppShows } from "../components/useAppShows";
 import type { When } from "../i18n/when";
@@ -311,9 +311,10 @@ function nearIds(items: readonly TimelineItem[], window: Window): ReadonlySet<st
 /**
  * One timeline of a page's posts, newest first, as a virtualised list on the
  * frame. It takes everything as props, so a person's page, an organisation's
- * and a project's can share it. It states its rule above the posts, never
- * sorts them, and loads the next page near the end of the list, with a
- * button for the same.
+ * and a project's can share it. It states its rule above the posts and never
+ * sorts them. The next page comes only when the person asks for it, with the
+ * button below the list or with Page Down on the last entry, so each page is a
+ * place to stop ("It ends" in docs/PLAN.md).
  *
  * It remembers which long posts are open by item id, above the rows, so a
  * row the list recycles shows the right state. A post that leaves `items`
@@ -437,9 +438,11 @@ export function Timeline({
     </View>
   );
   const entryId = (index: number) => `${feedId}-${index}`;
-  // Page Down on the last entry waits for the next page here, and the
-  // entry at `index` takes focus when it mounts, if focus is still in `from`.
-  const awaited = useRef<{ readonly index: number; readonly from: HTMLElement } | null>(null);
+  // Who asked for the next page waits for it here, and the entry at `index`
+  // takes focus when it mounts. After Page Down only if focus is still in
+  // `from`. The button leaves the screen while the page is read, so without
+  // `from` only if focus is nowhere.
+  const awaited = useRef<{ readonly index: number; readonly from?: HTMLElement } | null>(null);
   const onEntryKey = (index: number) => (event: KeyEvent) => {
     const move = feedMove(event);
     const entry = webElement(event.currentTarget);
@@ -474,7 +477,8 @@ export function Timeline({
     const element = webElement(node);
     if (waiting === null || waiting.index !== index || element === null) return;
     awaited.current = null;
-    if (waiting.from.contains(document.activeElement)) element.focus();
+    if (waiting.from === undefined) refocus(node);
+    else if (waiting.from.contains(document.activeElement)) element.focus();
   };
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
   const inset = (child: ReactElement, joined = false) => (
@@ -559,7 +563,13 @@ export function Timeline({
       ) : null
     ) : more.kind === "idle" ? (
       <View style={{ alignItems: "center", paddingTop: theme.space.sm }}>
-        <PillButton {...more.load} />
+        <PillButton
+          {...more.load}
+          onPress={() => {
+            awaited.current = { index: items.length };
+            more.load.onPress();
+          }}
+        />
       </View>
     ) : more.kind === "loading" ? (
       <Text tone="muted" align="center" aria-live="polite">
@@ -636,10 +646,6 @@ export function Timeline({
         ListHeaderComponent={listHeader}
         ListEmptyComponent={emptyContent === null ? undefined : inset(emptyContent)}
         ListFooterComponent={footer === null ? undefined : inset(footer)}
-        onEndReachedThreshold={0.5}
-        onEndReached={() => {
-          if (more.kind === "idle") more.load.onPress();
-        }}
         refreshControl={
           refresh === undefined ? undefined : (
             <RefreshControl

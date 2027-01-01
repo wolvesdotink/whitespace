@@ -6,7 +6,7 @@ Whitespace is a social platform for photos, videos, audio, text and stories, bui
 
 ## Principles
 
-These are rules the code enforces, and each one has a test.
+These are rules the code enforces, and each one has a test, apart from the parts of 10 and 11 that say a review holds them.
 
 1. **No ads, no paid reach.** Nobody can pay to place a post in front of anyone. Sponsored posts carry a paid-partnership label and reach people the same way any other post does.
 2. **No engagement ranking.** No list in the app orders content by predicted or measured engagement. See "Feeds and discovery".
@@ -17,6 +17,8 @@ These are rules the code enforces, and each one has a test.
 7. **Open source.** All of it, under AGPL-3.0, from the first commit.
 8. **Pluggable.** A new feature is a new module. It does not edit existing ones.
 9. **Mobile first.** The phone app is the product. We design every screen for a phone held in one hand, and test it there before anywhere else. The web build exists and must keep working, but it never holds a mobile feature back.
+10. **A small footprint.** Whitespace runs only on renewable energy, see "Hosting", and uses little of it. A file is sent when somebody is about to see it, in the smallest version that looks right at that size, and in the best one to who asks for it. Work is done once, on the device of whoever uploads where that saves energy overall. People see what their account stores and sends. A test of `infra/` holds the locations of the servers. A review holds the rest: it asks what a change costs in bytes, in computing time and in battery, and whether less would do.
+11. **No tech giant behind it.** No large technology company, from the United States or anywhere else, owns, pays for or hosts Whitespace, and none gets what people write, show or read. Where a phone or a payment leaves no way around one, it learns as little as possible, and the person can do without that part. "Services of others" lists them all. A review holds this list: a new service comes only with a row there, and one from Europe or one we run ourselves comes first.
 
 ## Architecture
 
@@ -173,15 +175,34 @@ The rule covers what the platform hosts. It does not reach storage providers tha
 
 The servers are declared in the repository, see "Infrastructure in the admin app".
 
+### Services of others
+
+What the platform cannot do alone, by principle 11. Each stands behind an interface of ours, so another can take its place.
+
+| Service | From | What for, and what it learns | Without it |
+|---|---|---|---|
+| Hetzner | Germany | Servers, storage and backups: everything the hub holds, messages only encrypted | Any provider that documents renewable energy |
+| A mail provider, not chosen yet | To be from the EU | The emails of the hub, and the mailbox for authorities: addresses and the texts of the mails | No emails. The way back by mail is then closed |
+| Stripe | United States, with a company in Ireland | Payments and payouts: who pays whom and how much, and who a recipient is | No money. Before the first live payment the owner compares it with providers from Europe, such as Mollie and Adyen |
+| Apple, Google, Mozilla and Microsoft | United States | Push to phones and browsers: that a device was woken and when, never why or by whom | Pushes stay off, and everything shows in the app. A push for Android without Google is open |
+| The app stores of Apple and Google | United States | Who installed the app | The web app |
+| Passkeys of Apple, Google or a password manager | The person's choice | Keeps the passkey, encrypted | A security key, a key file or the recovery phrase |
+| Shield, of the Canadian Centre for Child Protection | Canada | Fingerprints of published pictures, to find known pictures of child abuse, see [decision 0010](decisions/0010-known-images.md) | No comparison with a list |
+| GitHub, of Microsoft | United States | The public source and its tests. No data of people who use Whitespace | Any other host of Git |
+
+The model that reviews comments is no service: its weights run on our servers, whoever trained it.
+
 ## Feeds and discovery
 
 The goal is that users leave when they are done, and that nobody gets sorted into a bubble.
 
-**Following feed.** The posts of the people, organisations and projects the user follows, strictly newest first. A post that reaches the user by more than one of them appears once. When one account posts many times in a row, the feed collapses the run into one card, so frequent posters cannot crowd out everyone else. The feed ends with a marker when the user has seen everything new. Nothing recommended gets inserted.
+**Following feed.** The posts of the people, organisations and projects the user follows, strictly newest first. A post that reaches the user by more than one of them appears once. When one account posts many times in a row, the feed collapses the run into one card, so frequent posters cannot crowd out everyone else. A marker says where the user has seen everything new. Nothing recommended gets inserted.
 
 **Explore.** Identical for every user. It mixes editorial collections, topic and place browsing, and a random sample of recent posts that draws equally from every topic. Because nothing is personalised, there is no bubble to build.
 
 **Search.** The user picks the sort order. The default is newest.
+
+**It ends.** No list loads more because somebody scrolled. The next page comes only when the person asks for it, with the button below the list, so each page is a place to stop. Rejected: the next page on its own near the end of the list, as it was until January 2027. It saves a press, and is what keeps people scrolling who meant to stop.
 
 **Every list states its rule.** Each feed, search result and suggestion list has a "How this is sorted" line the user can open. The rules live in one documented place in the code.
 

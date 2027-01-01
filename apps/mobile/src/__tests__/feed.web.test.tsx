@@ -60,13 +60,16 @@ async function findByLabel(label: string): Promise<HTMLElement> {
   throw new Error(`Nothing is named ${label}`);
 }
 
-/** Renders the feed with `post`, by Ada, whom the person follows. */
-async function renderFeed(post: Post): Promise<void> {
-  const memory = memoryApi({
-    profiles: new Map([[ADA, profileOf(ADA, "ada", "Ada")]]),
-    posts: new Map([[ADA, [post]]]),
-    following: [ADA],
-  });
+/** Renders the feed with `posts`, two to a page, by Ada, whom the person follows. */
+async function renderFeed(...posts: Post[]): Promise<void> {
+  const memory = memoryApi(
+    {
+      profiles: new Map([[ADA, profileOf(ADA, "ada", "Ada")]]),
+      posts: new Map([[ADA, posts]]),
+      following: [ADA],
+    },
+    { pageSize: 2 },
+  );
   await renderPage(() => <FeedScreen api={memory.api} />);
 }
 
@@ -175,4 +178,22 @@ it("reads the mark after everything new to who moves by keys from post to post, 
   const article = await findByLabel("Ada, Morning light.");
   const described = article.getAttribute("aria-describedby") ?? "";
   expect(document.getElementById(described)?.textContent).toBe(en["feed.end"]);
+});
+
+it("moves focus to the first post of the next page after its button, which leaves the screen", async () => {
+  await renderFeed(
+    textPost("a3", ADA, "Third.", 1_800_000_300),
+    textPost("a2", ADA, "Second.", 1_800_000_200),
+    textPost("a1", ADA, "First.", 1_800_000_100),
+  );
+  await findByLabel("Ada, Second.");
+  const older = [...document.querySelectorAll<HTMLElement>('[role="button"], button')].find(
+    (button) => button.textContent === en["timeline.loadMore"],
+  );
+  await act(async () => {
+    older?.focus();
+    older?.click();
+  });
+  const oldest = await findByLabel("Ada, First.");
+  expect(document.activeElement).toBe(oldest);
 });
