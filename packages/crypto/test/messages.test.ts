@@ -63,19 +63,22 @@ test("unsent words are kept sealed while a look for messages hangs, until the se
   void messages.sync();
   await asked;
   const write = jest.spyOn(store, "write");
-  await messages.keepUnsent(() => new Map(Object.entries({ ada: "I began", ben: "Dear Ben" })));
-  await messages.keepUnsent(() => new Map([["ben", ""]]));
+  // Long enough that no random bytes and no random name hold them by chance.
+  const [ada, ben] = ["the talk with Ada", "the talk with Ben"];
+  const texts = { [ada]: "I began to write", [ben]: "Dear Ben, I began" };
+  await messages.keepUnsent(() => new Map(Object.entries(texts)));
+  await messages.keepUnsent(() => new Map([[ben, ""]]));
   expect(await (await opening(session, store)).unsent()).toEqual({
-    ada: { text: "I began", at: f.now },
+    [ada]: { text: "I began to write", at: f.now },
   });
   const rows = write.mock.calls.flatMap(([, , changes]) => [...changes]);
   expect(rows).toHaveLength(4);
   for (const [name, bytes] of rows) {
-    expect(name + Buffer.from(bytes ?? []).toString("latin1")).not.toMatch(/ada|ben|began/i);
+    expect(name + Buffer.from(bytes ?? []).toString("latin1")).not.toMatch(/talk with|I began/i);
   }
 
   await store.erase();
-  const late = messages.keepUnsent(() => new Map([["ada", "A late word"]]));
+  const late = messages.keepUnsent(() => new Map([[ada, "A late word"]]));
   await expect(late).rejects.toMatchObject({ code: "signed_out" });
   expect((await store.load(idOf(session))).size).toBe(0);
 });

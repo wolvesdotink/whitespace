@@ -13,7 +13,7 @@ These flows drive the Android app on an emulator, against a real test hub. They 
 | `camera` | Somebody refuses the camera, then allows it and posts a photo. Android ends the app while the camera is open, and the photo still arrives. The hub's copy says nothing of the phone or the place. |
 | `shared-link` | A link opens its page in the app, both when the app starts for it and when it is open already. |
 | `message` | Two people write to each other. Android stops the app, and the words of before and a new message are there. |
-| `sign-out` | Somebody signs out. The phone starts at the first screen, and the app has nothing left in its store but the two keys that lock it. |
+| `sign-out` | Somebody signs out. The phone starts at the first screen, and the app has nothing left in its store but the key that locks it. |
 
 After each step, the app holds exactly the permissions that a person gave it in the flow. One that nobody was asked for fails the step.
 

@@ -31,6 +31,14 @@ const MIRA = "b".repeat(32);
 const NORTH = "c".repeat(32);
 const REQUEST = "1".repeat(32);
 const PARTS = `GET /collaborations/requests/${REQUEST}/parts`;
+/** When the terms were written and each draft sent, on the day before the last one of the parts. */
+const WRITTEN = 1_800_000_000;
+
+// After its last day a part takes no draft, on whatever day the tests run.
+beforeEach(() => {
+  jest.spyOn(Date, "now").mockReturnValue(WRITTEN * 1000);
+});
+afterAll(() => jest.restoreAllMocks());
 
 const part = (shows: string, of: Partial<TermsPart> = {}): TermsPart => ({
   kind: "post",
@@ -43,7 +51,7 @@ const part = (shows: string, of: Partial<TermsPart> = {}): TermsPart => ({
 
 type Drafts = PartsStand["parts"][number]["drafts"];
 
-const waiting = { id: "draft-1", submitted_at: 1_800_000_000, answer_by: 4_000_000_000 };
+const waiting = { id: "draft-1", submitted_at: WRITTEN, answer_by: 4_000_000_000 };
 
 const approved = { ...waiting, answer: "approved", answered_at: 1_800_086_400 } as const;
 
@@ -92,7 +100,7 @@ function hub(
       {
         number,
         writtenBy: "first",
-        writtenAt: 1_800_000_000,
+        writtenAt: WRITTEN,
         note: "",
         terms,
         bytes: new Uint8Array(),
