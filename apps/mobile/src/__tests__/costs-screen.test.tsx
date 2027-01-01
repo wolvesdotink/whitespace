@@ -237,6 +237,19 @@ describe("what the cost page says beside the costs", () => {
     opened.mockRestore();
   });
 
+  it("says how much electricity the servers take, and on a press what that leaves out", async () => {
+    await renderCosts(serve({ ...EMPTY_LEDGER, electricity: STATED.electricity }));
+    const panel = within(await screen.findByTestId("cost-electricity"));
+    expect(panel.getByText(/together take about 5 to 40 watts, day and night/)).toBeOnTheScreen();
+    expect(panel.getByText(/as much as 1 to 8 LED lamps of 5 watts/)).toBeOnTheScreen();
+    expect(panel.getByText(/^In 30 days it comes to about 3\.6 to 29.kWh\.$/)).toBeOnTheScreen();
+    expect(panel.queryByText(en["costs.electricityLeftOut"])).toBeNull();
+    await fireEvent.press(panel.getByRole("button", { name: en["electricity.how"] }));
+    for (const id of ["How", "LeftOut", "Co2"] as const) {
+      expect(panel.getByText(en[`costs.electricity${id}`])).toBeOnTheScreen();
+    }
+  });
+
   it("shows the share of accounts with a computer of their own once people can connect one", async () => {
     const months = page([{ ...november(), node_share_basis_points: 125 }]);
     await renderCosts(serve(months));

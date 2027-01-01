@@ -1051,8 +1051,9 @@ export interface paths {
          *     produced it. An amount that could show what one person gave or got waits
          *     for a later month.
          *
-         *     The answer also names where the platform runs and what storage and traffic
-         *     cost it, as its operator states them.
+         *     The answer also names where the platform runs, what storage and traffic
+         *     cost it and how much electricity its servers take, as its operator states
+         *     them.
          */
         get: operations["get_months"];
         put?: never;
@@ -10341,6 +10342,7 @@ export interface components {
              * @example 2
              */
             currency_digits?: number | null;
+            electricity?: components["schemas"]["Electricity"] | null;
             hosting?: components["schemas"]["Hosting"] | null;
             /** @description The finished months with at least one ledger entry, newest first. */
             months: components["schemas"]["CostMonth"][];
@@ -11004,6 +11006,24 @@ export interface components {
             original: string;
             /** @description The title. */
             title: string;
+        };
+        /**
+         * @description How much electricity the platform takes, as its operator works it out from
+         *     the servers it rents. Nobody measures it, so each number is a range.
+         *     `docs/decisions/0019-electricity.md` says how, and why there is none for
+         *     traffic.
+         */
+        Electricity: {
+            /**
+             * @description What the rented servers, their disks, the backups and the cooling take
+             *     together at any moment, in watts.
+             */
+            servers_watts: components["schemas"]["WholeRange"];
+            /**
+             * @description What keeping 10^12 bytes for 30 days takes, with every copy and the
+             *     cooling, in watt-hours.
+             */
+            stored_tb_month_watt_hours: components["schemas"]["WholeRange"];
         };
         /** @description An address that the account confirmed. */
         EmailAddress: {
@@ -17138,6 +17158,21 @@ export interface components {
              *     base64url without padding.
              */
             tree: string;
+        };
+        /** @description The least and the most that an amount can be. */
+        WholeRange: {
+            /**
+             * Format: int32
+             * @description At least `low`.
+             * @example 40
+             */
+            high: number;
+            /**
+             * Format: int32
+             * @description At least 1.
+             * @example 5
+             */
+            low: number;
         };
         /**
          * @description One of the caller's comments that a moderator removed, as only its

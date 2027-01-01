@@ -41,6 +41,7 @@ const ok = (ids: string[], next: string | null = null): Outcome<CostPage> => ({
     commission: null,
     hosting: null,
     prices: null,
+    electricity: null,
   },
 });
 
