@@ -21,8 +21,8 @@ export interface WebBuild {
   readonly messengerChunk: string;
 }
 
-/** The base64 of `\0asm`, which starts each inlined WebAssembly module. */
-const WASM_MAGIC = "AGFzbQ";
+/** The hex of `\0asm` and the version 1, which start each inlined WebAssembly module. */
+const WASM_MAGIC = "0061736d01000000";
 
 /** A function of the client core's module, which only its glue names. */
 const CORE_FUNCTION = "rootkey_generate";

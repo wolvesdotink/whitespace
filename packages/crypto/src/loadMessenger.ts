@@ -1,13 +1,13 @@
 // Loads the messenger, a WebAssembly module of its own.
 
-import { fromBase64 } from "./bytes.ts";
+import { fromHex } from "./bytes.ts";
 import type { OpenMessenger } from "./core.ts";
 import { once } from "./once.ts";
 
 /** Loads what opens the conversations of a session. It can fail as a script that does not arrive. */
 export const loadMessenger = once(async (): Promise<OpenMessenger> => {
-  const { init, Messenger, wasmBase64 } = await import("./messengerModule.ts");
-  await init({ module_or_path: await WebAssembly.compile(fromBase64(wasmBase64)) });
+  const { init, Messenger, wasmHex } = await import("./messengerModule.ts");
+  await init({ module_or_path: await WebAssembly.compile(fromHex(wasmHex)) });
   return (session, names, values, now) => {
     const keys = session.messengerKeys(names.length === 0, now);
     try {

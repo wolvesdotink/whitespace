@@ -7,13 +7,16 @@ export function toHex(bytes: Uint8Array): string {
 }
 
 /** Lowercase or uppercase hex to bytes. Throws a `TypeError` on anything else. */
-export function fromHex(text: string): Uint8Array {
-  if (text.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(text)) {
+export function fromHex(text: string): Uint8Array<ArrayBuffer> {
+  if (text.length % 2 !== 0 || /[^0-9a-fA-F]/.test(text)) {
     throw new TypeError("not hex");
   }
+  // The low four bits of a digit are its value, and of a letter in either case
+  // its place from 1 on. A whole WebAssembly module comes this way.
+  const digit = (code: number) => (code & 15) + (code > 57 ? 9 : 0);
   const bytes = new Uint8Array(text.length / 2);
   for (let i = 0; i < bytes.length; i++) {
-    bytes[i] = Number.parseInt(text.slice(2 * i, 2 * i + 2), 16);
+    bytes[i] = (digit(text.charCodeAt(2 * i)) << 4) | digit(text.charCodeAt(2 * i + 1));
   }
   return bytes;
 }

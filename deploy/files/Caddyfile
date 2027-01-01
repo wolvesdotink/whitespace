@@ -41,6 +41,14 @@
 	}
 }
 
+# A release holds each text file a second time, packed by compress.mjs, for a
+# browser that takes Brotli. For others Caddy packs it.
+(files) {
+	file_server {
+		precompressed br
+	}
+}
+
 (web) {
 	import site
 	root * /opt/whitespace/current/{args[0]}
@@ -53,20 +61,20 @@
 	# Phones and Apple's servers get their files as they are.
 	@packed not path /.well-known/*
 	encode @packed zstd gzip
-	# A bundle's name carries its hash. One of an earlier release is gone and
-	# gets 404, not the page.
+	# The names of a bundle and of its fonts and pictures carry their hash. One
+	# of an earlier release is gone and gets 404, not the page.
 	@bundle {
-		path /_expo/static/*
+		path /_expo/static/* /assets/*
 		file
 	}
 	header @bundle Cache-Control "public, max-age=31536000, immutable"
-	@page not path /_expo/*
+	@page not path /_expo/* /assets/*
 	handle @page {
 		try_files {path} /index.html
-		file_server
+		import files
 	}
 	handle {
-		file_server
+		import files
 	}
 }
 
