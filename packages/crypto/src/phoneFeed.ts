@@ -6,9 +6,15 @@
 
 // Installs the player that opens the native library, so it comes first.
 import "@ubjs/react-native";
-import { choiceOf, mostLines, type Size } from "./choice.ts";
+import { choiceOf, mostLines, type Quality, SHARE, type Size } from "./choice.ts";
 import type { DerivedObject } from "./core.ts";
-import { downloadFailure, isMissing, type RecordingFailure, type RecordingRead } from "./feed.ts";
+import {
+  downloadFailure,
+  type Feed,
+  isMissing,
+  type RecordingFailure,
+  type RecordingRead,
+} from "./feed.ts";
 import { PieceServer } from "./generated/native/index";
 import type { Playback } from "./playback.ts";
 
@@ -19,7 +25,7 @@ const LOOK = 100;
 /** Two positions are one place if they are less than this apart, in seconds: a player tells its own in steps. */
 const SAME = 1;
 
-export interface PhoneFeed {
+export interface PhoneFeed extends Feed {
   /**
    * The player gave up `at` seconds after the beginning, as ExoPlayer does
    * when a piece takes longer than about 40 seconds. It gets its address
@@ -28,24 +34,27 @@ export interface PhoneFeed {
    * did not jump meanwhile (`jumped`), it cannot play this.
    */
   gaveUp(at: number, jumped: boolean): void;
-  /** Ends the server and every download. */
-  detach(): void;
 }
 
 /**
  * Reads what to play and serves it. `play` hears the address for the player,
  * which belongs in no log, and where on its timeline the recording begins. It
  * hears another one when the player has to begin again at the same place: iOS
- * ended the server while the app was away, or a version lacks a piece that
- * another one has. `failed` hears at most once why it cannot go on, and
- * everything has ended then.
+ * ended the server while the app was away, a version lacks a piece that
+ * another one has, or the person chose another one. `failed` hears at most
+ * once why it cannot go on, and everything has ended then.
  *
- * Of several versions it takes the one that `choiceOf` chooses once the first
- * piece at `from` arrived, and stays with it.
+ * Of several versions it takes the one that `choiceOf` chooses for `quality`
+ * once the first piece at `from` arrived, and stays with it until `choose`.
  */
 export function feedPhone(
   open: (signal: AbortSignal) => Promise<RecordingRead>,
-  { box, lines, from }: { box: () => Size; lines: number; from: () => number },
+  {
+    box,
+    lines,
+    from,
+    quality,
+  }: { box: () => Size; lines: number; from: () => number; quality: Quality },
   play: (address: string, begin: number) => void,
   failed: (failure: RecordingFailure) => void,
 ): PhoneFeed {
@@ -59,6 +68,9 @@ export function feedPhone(
   >();
   /** Gives the player its address, once there is one. */
   let serve = () => {};
+  let chosen = quality;
+  /** Takes the version that `chosen` asks for, once the versions are read. */
+  let change = () => {};
   let ended = false;
   let gaveUpAt = Number.NEGATIVE_INFINITY;
   /** Whether a piece arrived since the player got its address. */
@@ -82,7 +94,7 @@ export function feedPhone(
     const read = await open(reading.signal);
     if (ended) return;
     if (read.kind === "failed") return fail(read.failure);
-    const choice = choiceOf(read.versions, false, lines);
+    const choice = choiceOf(read.versions, chosen, lines);
     let version = choice.next(0, box());
 
     /** Brings `object` of `of`, and answers with its size, or `null` if it does not come. */
@@ -112,15 +124,32 @@ export function feedPhone(
       return brought;
     };
 
+    change = () => {
+      choice.choose(chosen);
+      const next = choice.next(0, box());
+      if (next === version) return;
+      version = next;
+      serve();
+    };
+
     server = PieceServer.open();
-    // The smallest one says how fast the line is, with the piece that the player needs first.
+    // The first one chosen says how fast the line is, with the piece that the player needs first.
     let size: number | null = null;
     let asked = 0;
     while (size === null) {
+      version = choice.next(0, box());
       const at = version.start + from();
-      const { object } = version.segments.find(({ end }) => end > at) ?? version.segments[0];
+      const { object, start, end } =
+        version.segments.find((one) => one.end > at) ?? version.segments[0];
       asked = performance.now();
+      const patience = setTimeout(
+        () => {
+          if (choice.late()) loads.get(object.contentId)?.leave.abort();
+        },
+        (end - start) * SHARE * 1000,
+      );
       size = await load(object, version);
+      clearTimeout(patience);
       if (ended) return;
     }
     choice.arrived(size, (performance.now() - asked) / 1000);
@@ -165,5 +194,9 @@ export function feedPhone(
       });
     },
     detach,
+    choose(next) {
+      chosen = next;
+      change();
+    },
   };
 }

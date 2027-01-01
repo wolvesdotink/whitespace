@@ -11,41 +11,88 @@ const ENOUGH = 10;
 /** In pixels. */
 export type Size = Pick<Playback, "width" | "height">;
 
+/** How somebody wants photos and videos to look, all of them. */
+export type Wish = "automatic" | "sparing" | "best";
+
+/** A wish, or for one video the version with this many lines. */
+export type Quality = Wish | number;
+
+/** The lines of a version: its shorter side, as people name a video. */
+export const linesOf = ({ width, height }: Size): number => Math.min(width, height);
+
+/** The most lines with which a video spares data. */
+const SPARING_LINES = 480;
+
+/** With these pixels for each one of the box, at two for a point, a video that spares data still looks right. */
+const SPARING_PIXELS = 0.75;
+
 /**
- * The most lines a video plays with, by its shorter side: 720 on a phone, also
+ * The most lines a video plays with by itself: 720 on a phone, also
  * in full screen. A phone is what a finger points at on a `screen` whose
  * shorter side is below 600 CSS pixels. A tablet has more and counts as a desk.
  */
 export function mostLines(screen: Size, coarse: boolean): number {
-  const phone = coarse && Math.min(screen.width, screen.height) < 600;
+  const phone = coarse && linesOf(screen) < 600;
   return phone ? 720 : Number.POSITIVE_INFINITY;
 }
 
 /**
- * Chooses for one playing. It starts with the first of `versions` and goes up
- * to the best one that the line carries and the box can show. It goes down
- * when the line proves too slow, and never up to that version again, so it
- * does not go back and forth. With `sparing` it stays with the first. One of
- * more than `lines` plays only if it is the first.
+ * Chooses for one playing, as `quality` says:
+ *
+ * - `automatic` starts with the first of `versions` and goes up to the best
+ *   one that the line carries and the box can show. One of more than `lines`
+ *   plays only if it is the first.
+ * - `sparing` does the same up to the smallest one that still looks right.
+ * - `best` starts with the last one, whatever the box shows.
+ * - A number of lines stays with that version, however slow the line is.
+ *
+ * The wishes go down when the line proves too slow, and never up to that
+ * version again, so they do not go back and forth.
  */
-export function choiceOf(versions: Versions, sparing: boolean, lines: number) {
+export function choiceOf(versions: Versions, quality: Quality, lines: number) {
   let left = versions;
+  let wanted = quality;
   /** What the line carries, in bits a second, or 0 before the first piece. */
   let rate = 0;
   /** The most bits a second a version may take. */
   let most = 0;
   /** As `most`, below what once proved too much for the line. */
-  let limit = sparing ? 0 : Number.POSITIVE_INFINITY;
+  let limit = Number.POSITIVE_INFINITY;
   let now = versions[0];
+  /** Those with no more than `highest` lines, up to the first that fills `box`. */
+  const filling = (box: Size, highest: number) => {
+    // The picture fits into the box, so it fills one side of it.
+    const full = left.findIndex((one) => one.width >= box.width || one.height >= box.height);
+    return (full < 0 ? left : left.slice(0, full + 1)).filter((one) => linesOf(one) <= highest);
+  };
+  const shown = (box: Size) => {
+    if (wanted === "best") return left;
+    if (wanted !== "sparing") return filling(box, lines);
+    const { width, height } = box;
+    const enough = { width: width * SPARING_PIXELS, height: height * SPARING_PIXELS };
+    return filling(enough, Math.min(lines, SPARING_LINES));
+  };
+  const choose = (next: Quality) => {
+    wanted = next;
+    limit = Number.POSITIVE_INFINITY;
+    most = next === "best" ? Number.POSITIVE_INFINITY : rate * SHARE;
+    // Nothing is known of the line yet: the best one tells.
+    if (next === "best" && rate === 0) rate = Number.POSITIVE_INFINITY;
+  };
+  choose(quality);
   return {
+    /** Goes on as `next` says. What the line carried still counts. */
+    choose,
     /** The version of the next piece, with `ahead` seconds held and a video of the size `box`. */
     next(ahead: number, box: Size): Playback {
-      // The picture fits into the box, so it fills one side of it.
-      const full = left.findIndex((one) => one.width >= box.width || one.height >= box.height);
-      const shown = (full < 0 ? left : left.slice(0, full + 1)).filter(
-        ({ width, height }) => Math.min(width, height) <= lines,
-      );
-      const best = () => shown.findLast((one) => one.bandwidth <= Math.min(most, limit)) ?? left[0];
+      if (typeof wanted === "number") {
+        const lines = wanted;
+        now = left.findLast((one) => linesOf(one) <= lines) ?? left[0];
+        return now;
+      }
+      const offered = shown(box);
+      const best = () =>
+        offered.findLast((one) => one.bandwidth <= Math.min(most, limit)) ?? left[0];
       if (best().bandwidth > rate && best() !== left[0] && ahead < ENOUGH) {
         limit = best().bandwidth - 1;
         most = rate * SHARE;
@@ -61,7 +108,7 @@ export function choiceOf(versions: Versions, sparing: boolean, lines: number) {
     },
     /** Hears that a piece is late. Answers whether a smaller one can take its place. */
     late(): boolean {
-      if (now === left[0]) return false;
+      if (now === left[0] || typeof wanted === "number") return false;
       limit = now.bandwidth - 1;
       // Until a piece arrives, nobody knows what the line still carries.
       [most, rate] = [0, 0];
