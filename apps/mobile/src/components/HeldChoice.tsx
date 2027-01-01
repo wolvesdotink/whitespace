@@ -18,12 +18,16 @@ export type HeldSetting<T extends string> = {
   readonly save: (api: AccountApi, wanted: T) => Promise<Outcome<T>>;
 };
 
+/** A request that runs, for a read without `wanted`, and the choice pressed since. */
+type Running<T> = { readonly wanted: T | null; next: T | null };
+
 /**
  * Shows and changes `setting`, which stays the same object. A press saves
  * at once. The buttons show only what the hub said it holds: after a save
  * without an answer they ask, and until they know, no choice is on. One
  * request runs at a time: two saves could reach the hub in another order
- * than their answers come back.
+ * than their answers come back. So a press while the buttons ask waits for
+ * the answer, and is saved then.
  */
 export function HeldChoice<T extends string>({
   api,
@@ -45,11 +49,14 @@ export function HeldChoice<T extends string>({
   const [failed, setFailed] = useState<{ problem: Problem; wanted: T | null } | null>(null);
   const first = useRef<FocusTarget>(null);
   // The request that runs. An answer to any other one changes nothing.
-  const request = useRef<object | null>(null);
+  const request = useRef<Running<T> | null>(null);
   const run = useCallback(
     async (wanted: T | null) => {
-      if (request.current !== null) return;
-      const own = {};
+      if (request.current !== null) {
+        if (request.current.wanted === null) request.current.next = wanted;
+        return;
+      }
+      const own: Running<T> = { wanted, next: null };
       request.current = own;
       setRunning(wanted === null ? "read" : "save");
       setFailed(null);
@@ -59,6 +66,7 @@ export function HeldChoice<T extends string>({
       request.current = null;
       const now = answer.ok ? answer.value : null;
       setHeld(now);
+      if (own.next !== null) return run(own.next);
       setRunning(null);
       if (!asked.ok && (now === null || now !== wanted)) {
         setFailed({ problem: asked.problem, wanted });
