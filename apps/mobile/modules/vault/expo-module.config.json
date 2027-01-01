@@ -1,6 +1,14 @@
 {
   "platforms": ["apple", "android"],
-  "apple": { "modules": ["VaultModule", "SaveFileModule", "SwitcherModule", "ConvertVideoModule"] },
+  "apple": {
+    "modules": [
+      "VaultModule",
+      "SaveFileModule",
+      "SwitcherModule",
+      "ConvertVideoModule",
+      "DataSaverModule"
+    ]
+  },
   "android": {
     "modules": [
       "ink.wolves.whitespace.vault.VaultModule",
@@ -9,7 +17,8 @@
       "ink.wolves.whitespace.vault.PhraseKeyboardModule",
       "ink.wolves.whitespace.vault.WhiteModule",
       "ink.wolves.whitespace.vault.PickedFileModule",
-      "ink.wolves.whitespace.vault.ConvertVideoModule"
+      "ink.wolves.whitespace.vault.ConvertVideoModule",
+      "ink.wolves.whitespace.vault.DataSaverModule"
     ]
   }
 }

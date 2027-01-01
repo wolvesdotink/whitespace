@@ -92,7 +92,7 @@ test("every screen from onboarding to signing out works with the keyboard alone,
 
   // The app README: the question takes the place of the button, focus moves
   // to it, and back to the button on "Cancel".
-  await tabTo(page, exact(text("account.signOut")));
+  await tabTo(page, exact(text("account.signOut")), 30);
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("confirm-question")).toBeFocused();
   await shoot(page, "confirm focus");

@@ -133,7 +133,7 @@ export function PostRecording({
           picture={pictured ? picture : null}
           attach={(element, ...hears) => {
             element.addEventListener("playing", onPlays, { once: true });
-            const detach = attach(element, read, ...hears);
+            const { detach } = attach(element, read, ...hears);
             return () => {
               element.removeEventListener("playing", onPlays);
               detach();

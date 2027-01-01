@@ -23,6 +23,7 @@ import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { storedNodes } from "../state/nodeChoices";
+import { storedQuality } from "../state/quality";
 import { STOP_PATH } from "../stop/token";
 import { storedOpened } from "../stories/opened";
 import { november, page } from "../testing/costs";
@@ -56,6 +57,7 @@ const loading: SessionEnvironment = {
   seen: storedSeen(undefined),
   feedSeen: storedFeedSeen(undefined),
   nodes: storedNodes(undefined),
+  quality: storedQuality(undefined),
   dismissed: storedDismissed(undefined),
   knownPasskeys: storedKnown(undefined),
   knownAddress: storedAddress(undefined),

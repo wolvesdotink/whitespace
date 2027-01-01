@@ -18,6 +18,7 @@ import type { SessionChannel, SessionEnvironment } from "../session/environment-
 import { memoryProgress } from "../session/progress";
 import { type Kept, storedWords } from "../state/keptWords";
 import { storedNodes } from "../state/nodeChoices";
+import { storedQuality } from "../state/quality";
 import { storedOpened } from "../stories/opened";
 import { memoryStorage } from "./memoryStorage";
 
@@ -33,6 +34,7 @@ export type TestDevice = Pick<
   | "seen"
   | "feedSeen"
   | "nodes"
+  | "quality"
   | "dismissed"
   | "knownPasskeys"
   | "knownAddress"
@@ -53,6 +55,7 @@ export function newDevice(): TestDevice {
     seen: storedSeen(memoryStorage()),
     feedSeen: storedFeedSeen(memoryStorage()),
     nodes: storedNodes(memoryStorage()),
+    quality: storedQuality(memoryStorage()),
     dismissed: storedDismissed(memoryStorage()),
     knownPasskeys: storedKnown(memoryStorage()),
     knownAddress: storedAddress(memoryStorage()),

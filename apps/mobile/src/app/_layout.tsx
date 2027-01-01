@@ -415,6 +415,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "computer.title" }) }}
         />
         <Stack.Screen
+          name="picture-quality"
+          options={{ title: intl.formatMessage({ id: "quality.title" }) }}
+        />
+        <Stack.Screen
           name="own-computers"
           options={{ title: intl.formatMessage({ id: "node.title" }) }}
         />

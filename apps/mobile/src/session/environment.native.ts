@@ -42,6 +42,7 @@ import {
 import { RECORDINGS_OFFERED } from "../recordings/offered";
 import { storedWords } from "../state/keptWords";
 import { storedNodes } from "../state/nodeChoices";
+import { storedQuality } from "../state/quality";
 import { storedOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import { buildHubSettings, buildWebUrl, readHubConfig } from "./config";
@@ -115,6 +116,7 @@ export function defaultEnvironment(): SessionEnvironment {
     seen: storedSeen(values),
     feedSeen: storedFeedSeen(values),
     nodes: storedNodes(values),
+    quality: storedQuality(values),
     dismissed: storedDismissed(values),
     knownPasskeys: storedKnown(values),
     knownAddress: storedAddress(values),

@@ -130,6 +130,7 @@ import type { PageKind, Problem } from "../session/problems";
 import type { Kept } from "../state/keptWords";
 import { storedNodes } from "../state/nodeChoices";
 import type { Page } from "../state/pagedList";
+import { storedQuality } from "../state/quality";
 import { type KeyValue, storedOpened } from "../stories/opened";
 import type { VoiceApi } from "../voice/api";
 import { memoryCollaborations, type StoredRequests } from "./memoryCollaborations";
@@ -231,6 +232,7 @@ type Method = Exclude<
   | "seenStorage"
   | "feedSeenStorage"
   | "nodeStorage"
+  | "qualityStorage"
   | "archiveStore"
   | "decodeImage"
   | "signComment"
@@ -590,6 +592,7 @@ export function memoryApi(
   const seen = storedSeen(options.storage ?? memoryStorage());
   const feedSeen = storedFeedSeen(options.storage ?? memoryStorage());
   const nodes = storedNodes(options.storage ?? memoryStorage());
+  const quality = storedQuality(options.storage ?? memoryStorage());
   const dismissed = storedDismissed(options.storage ?? memoryStorage());
   const knownPasskeys = storedKnown(options.storage ?? memoryStorage());
   const knownAddress = storedAddress(options.storage ?? memoryStorage());
@@ -2037,6 +2040,7 @@ export function memoryApi(
       organisation === undefined ? seen.of(OWN) : seen.ofOrganisation(OWN, organisation),
     feedSeenStorage: () => feedSeen.of(OWN),
     nodeStorage: () => nodes.of(OWN),
+    qualityStorage: () => quality.of(OWN),
     archiveStore: () => archive,
     decodeImage: options.decodeImage,
     saveFile: options.saveFile,

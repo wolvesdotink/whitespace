@@ -2,6 +2,7 @@
 // by the system, with our controls below it. The app gives the words, the
 // picture and what feeds it, as to the web's `Player` of packages/ui.
 
+import { SPARING_AHEAD } from "@whitespace/crypto/feed";
 import type { Size } from "@whitespace/crypto/phone-feed";
 import { SurfaceProvider, through, useAccessibilitySetting, useTheme } from "@whitespace/ui";
 import type { PlayerProps } from "@whitespace/ui/player";
@@ -14,6 +15,7 @@ import {
   type PlayerNow,
   pictureRoom,
   timeOf,
+  useQualityMenu,
   useQuiet,
 } from "@whitespace/ui/player-controls";
 import { createVideoPlayer, type VideoPlayer, type VideoSource, VideoView } from "expo-video";
@@ -28,9 +30,14 @@ export type Seat = {
   /**
    * Plays `source` from where the last one was. `gaveUp` hears the position
    * in seconds each time the system's player ends with an error, and whether
-   * the person jumped since the last time.
+   * the person jumped since the last time. With `spares` it loads only a few
+   * seconds ahead.
    */
-  readonly start: (source: VideoSource, gaveUp: (at: number, jumped: boolean) => void) => void;
+  readonly start: (
+    source: VideoSource,
+    gaveUp: (at: number, jumped: boolean) => void,
+    spares: boolean,
+  ) => void;
   /** The pixels a video can use. */
   readonly box: () => Size;
 };
@@ -94,6 +101,7 @@ export function PhonePlayer({
   removed = false,
   muted: silent = false,
   moment,
+  quality,
   drive,
   testID,
 }: PhonePlayerProps) {
@@ -109,6 +117,8 @@ export function PhonePlayer({
   const ended = useRef(false);
   /** Whether `media` knows its position. Before, `resume` holds it. */
   const ready = useRef(false);
+  /** Stands for the source that takes the place of another one, until it did. */
+  const replacing = useRef<object | null>(null);
   /** Where playing begins on the timeline of `media`. */
   const begin = useRef(0);
   const resume = useRef(0);
@@ -172,13 +182,16 @@ export function PhonePlayer({
     plays.current = false;
     ended.current = false;
     ready.current = false;
+    replacing.current = null;
     setPlayer(null);
     setNow(null);
     setDrawn(false);
     setFull(false);
   };
   const seat: Seat = {
-    start: (source, gaveUp) => {
+    start: (source, gaveUp, spares) => {
+      // Without a number the system decides.
+      const bufferOptions = spares ? { preferredForwardBufferDuration: SPARING_AHEAD } : {};
       const go = (one: VideoPlayer) => {
         if (media.current !== one) return;
         // The system goes there once it knows the recording.
@@ -189,10 +202,19 @@ export function PhonePlayer({
       ready.current = false;
       const before = media.current;
       if (before !== null) {
-        before.replaceAsync(source).then(
-          () => go(before),
-          () => undefined,
-        );
+        before.bufferOptions = bufferOptions;
+        // What it says meanwhile can be of the source before.
+        const own = {};
+        replacing.current = own;
+        const replaced = () => {
+          if (replacing.current !== own) return;
+          replacing.current = null;
+          go(before);
+          ready.current = before.status === "readyToPlay";
+        };
+        before.replaceAsync(source).then(replaced, () => {
+          if (replacing.current === own) replacing.current = null;
+        });
         return;
       }
       // With its source at once: an empty one clears itself a moment later.
@@ -200,6 +222,7 @@ export function PhonePlayer({
       const mine = (heard: () => void) => () => {
         if (media.current === one) heard();
       };
+      one.bufferOptions = bufferOptions;
       one.muted = muted.current;
       one.timeUpdateEventInterval = OFTEN;
       // Another device cannot reach the address of this phone.
@@ -207,6 +230,7 @@ export function PhonePlayer({
       one.addListener(
         "sourceLoad",
         mine(() => {
+          if (replacing.current !== null) return;
           ready.current = true;
           read();
         }),
@@ -236,6 +260,9 @@ export function PhonePlayer({
             ready.current = false;
             gaveUp(resume.current, jumped.current);
             jumped.current = false;
+          } else if (one.status === "readyToPlay" && replacing.current === null) {
+            // `sourceLoad` may have come while the source was replaced.
+            ready.current = true;
           }
           read();
         }),
@@ -316,12 +343,13 @@ export function PhonePlayer({
   useEffect(() => () => player?.release(), [player]);
 
   const onPicture = video && !full && (driven || holdsControls(wide, ratio, maxHeight));
+  const menu = useQualityMenu(quality);
   const speaks = useAccessibilitySetting("screenReader");
   // Until the system says, somebody may listen.
   const touched = useRef(false);
   const { quiet, wake } = useQuiet(
     onPicture && !driven && drawn && now?.paused === false && !now.waiting,
-    () => speaks !== false || touched.current,
+    () => speaks !== false || touched.current || menu?.open === true,
   );
   const touch = (on: boolean) => () => {
     touched.current = on;
@@ -356,6 +384,7 @@ export function PhonePlayer({
         onSeek={seek}
       />
     ),
+    ...(menu !== undefined && { quality: menu }),
     ...(moment !== undefined && {
       moment: {
         label: moment.label,

@@ -7,6 +7,7 @@ import type { ProviderGate, ProviderHeard } from "@whitespace/crypto";
 import type { DecodedImage, ImageFailure, ImageRead, PostImage } from "../images/read";
 import { canRetry } from "../images/read";
 import { NodeChoices } from "./nodeChoices";
+import { QualityChoice } from "./quality";
 
 /** What a screen shows in the place of one image. */
 export type ImageState =
@@ -182,6 +183,8 @@ export class ImageStore {
   /** The nodes' own slots: slow ones, however many, leave the hub's storage its `perProvider`. */
   readonly #nodeSlots: ProviderSlots;
   readonly nodes: NodeChoices;
+  /** How good what it loads, and what a player plays, is to look. */
+  readonly quality: QualityChoice;
   /** The failures in a row of each node. */
   readonly #failures = new Map<string, number>();
   /** The nodes in their pause, each with the function that cancels its end. */
@@ -198,6 +201,7 @@ export class ImageStore {
       perProvider = DOWNLOADS_PER_PROVIDER,
       atOnce = DOWNLOADS_AT_ONCE,
       nodes = new NodeChoices(),
+      quality = new QualityChoice(),
       relay,
       preview,
     }: {
@@ -205,6 +209,7 @@ export class ImageStore {
       perProvider?: number;
       atOnce?: number;
       nodes?: NodeChoices;
+      quality?: QualityChoice;
       relay?: RelayImage;
       preview?: ReadPreview;
     } = {},
@@ -216,6 +221,7 @@ export class ImageStore {
     this.#slots = new ProviderSlots(perProvider, atOnce);
     this.#nodeSlots = new ProviderSlots(perProvider, atOnce - perProvider);
     this.nodes = nodes;
+    this.quality = quality;
     nodes.subscribe(() => {
       for (const entry of this.#entries.values()) {
         const { image, state, node } = entry;

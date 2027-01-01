@@ -5,7 +5,7 @@
 import "@ubjs/react-native";
 import type { DerivedObject } from "../src/core.ts";
 import type { DownloadResult } from "../src/download.ts";
-import type { RecordingFailure, RecordingRead } from "../src/feed.ts";
+import type { Quality, RecordingFailure, RecordingRead } from "../src/feed.ts";
 import { PieceServer } from "../src/generated/native/index";
 import { loadCrypto } from "../src/index.ts";
 import { feedPhone } from "../src/phoneFeed.ts";
@@ -20,7 +20,13 @@ const refused = (status: number | null): DownloadResult => ({
 const arrived = (bytes: Uint8Array): DownloadResult => ({ ok: true, bytes, mediaType: null });
 
 /** A video of two versions with two segments each, and what the feed did with it. */
-async function setup({ from = 0, wide = 640 } = {}) {
+async function setup({
+  from = 0,
+  wide = 640,
+  quality = "automatic" as Quality,
+  /** What becomes of a download, if it does not arrive at once. */
+  fates = new Map<string, DownloadResult | Promise<DownloadResult>>(),
+} = {}) {
   const crypto = await loadCrypto();
   const bytes = new Map<string, Uint8Array>();
   const names = new Map<string, string>();
@@ -40,8 +46,6 @@ async function setup({ from = 0, wide = 640 } = {}) {
     ],
   });
   const versions = [version("small", 320), version("large", 640)] as const;
-  /** What becomes of a download, if it does not arrive at once. */
-  const fates = new Map<string, DownloadResult | Promise<DownloadResult>>();
   const loaded: string[] = [];
   const left: string[] = [];
   const read: RecordingRead = {
@@ -59,7 +63,7 @@ async function setup({ from = 0, wide = 640 } = {}) {
   const failures: RecordingFailure[] = [];
   const feed = feedPhone(
     async () => read,
-    { box: () => ({ width: wide, height: wide }), lines: 720, from: () => from },
+    { box: () => ({ width: wide, height: wide }), lines: 720, from: () => from, quality },
     (address, begin) => plays.push({ address, begin }),
     (failure) => failures.push(failure),
   );
@@ -119,6 +123,37 @@ test("a player gets the version that the line carries and the box shows, piece b
   expect(await small.ask("small 0")).toBe("small 0");
   // It was there already.
   expect(small.loaded).toEqual(["small 0"]);
+});
+
+test("somebody chooses another version while it plays, and the best one before it does", async () => {
+  const { feed, plays, playlistOf } = await setup();
+  await until(() => plays.length === 1);
+  feed.choose(320);
+  expect(playlistOf(plays[1]?.address)).toBe("small list");
+  // The same version again changes nothing.
+  feed.choose("sparing");
+  expect(plays).toHaveLength(2);
+
+  const best = await setup({ wide: 300, quality: "best" });
+  await until(() => best.plays.length === 1);
+  expect(best.loaded).toEqual(["large 0"]);
+  expect(best.playlistOf(best.plays[0]?.address)).toBe("large list");
+});
+
+test("a choice does not wait for a piece of the version before", async () => {
+  let leave = (_: DownloadResult) => {};
+  const hangs = new Promise<DownloadResult>((resolve) => {
+    leave = resolve;
+  });
+  const fates = new Map([["large 0", hangs]]);
+  const { feed, loaded, left, plays, playlistOf } = await setup({ quality: "best", fates });
+  await until(() => loaded.length === 1);
+  feed.choose(320);
+  expect(left).toEqual(["large 0"]);
+  leave(refused(null));
+  await until(() => plays.length === 1);
+  expect(loaded).toEqual(["large 0", "small 0"]);
+  expect(playlistOf(plays[0]?.address)).toBe("small list");
 });
 
 test("a version without a piece gives way to one that has it", async () => {
@@ -208,7 +243,7 @@ test("a feed that was taken away says nothing more", async () => {
   const feed = feedPhone(
     (signal) =>
       new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("left")))),
-    { box: () => ({ width: 1, height: 1 }), lines: 720, from: () => 0 },
+    { box: () => ({ width: 1, height: 1 }), lines: 720, from: () => 0, quality: "automatic" },
     play,
     failed,
   );
