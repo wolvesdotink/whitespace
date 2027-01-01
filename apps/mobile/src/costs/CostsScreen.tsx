@@ -278,9 +278,14 @@ function ElectricityPanel({ watts }: { watts: Range }) {
       <Text variant="title" level={2}>
         {intl.formatMessage({ id: "costs.electricity" })}
       </Text>
-      <Text>{intl.formatMessage({ id: "costs.electricityWatts" }, formatRange(intl, watts))}</Text>
       <Text>
-        {intl.formatMessage({ id: "costs.electricityLamps" }, formatRange(intl, lamps(watts)))}
+        {intl.formatMessage({ id: "costs.electricityWatts" }, { range: formatRange(intl, watts) })}
+      </Text>
+      <Text>
+        {intl.formatMessage(
+          { id: "costs.electricityLamps" },
+          { range: formatRange(intl, lamps(watts)), most: lamps(watts).high },
+        )}
       </Text>
       <Text tone="muted">
         {intl.formatMessage(

@@ -333,7 +333,7 @@ function parseElectricity(wire: NonNullable<Wire["electricity"]>): Electricity |
   const range = (raw: typeof wire.servers_watts): Range | null => {
     if (!isObject(raw)) return null;
     const { low, high } = raw;
-    if (typeof low !== "number" || typeof high !== "number") return null;
+    if (!Number.isSafeInteger(low) || !Number.isSafeInteger(high)) return null;
     return low > 0 && low <= high ? { low, high } : null;
   };
   const serversWatts = range(wire.servers_watts);

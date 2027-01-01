@@ -216,24 +216,30 @@ function StorageElectricity({
   const takes = monthlyWattHours(byteSeconds, days, perTb);
   // Below one watt-hour, 12 minutes of the lamp, digits would say more than anybody knows.
   const little = takes.high < 1;
-  // Watt-hours for a terabyte are thousandths of one for a gigabyte.
+  // A gigabyte takes a thousandth of a terabyte.
   const perGb = formatWattHours(intl, { low: perTb.low / 1000, high: perTb.high / 1000 });
   return (
     <>
-      <Text>
-        {little
-          ? intl.formatMessage({ id: "footprint.electricityLittle" })
-          : intl.formatMessage(
-              { id: "footprint.electricity" },
-              { range: formatWattHours(intl, takes) },
-            )}
-      </Text>
-      <Text>
-        {intl.formatMessage(
-          { id: little ? "footprint.electricityLampLittle" : "footprint.electricityLamp" },
-          { time: formatLampTime(intl, takes) },
-        )}
-      </Text>
+      {byteSeconds > 0n && (
+        <>
+          <Text>
+            {little
+              ? intl.formatMessage({ id: "footprint.electricityLittle" })
+              : intl.formatMessage(
+                  { id: "footprint.electricity" },
+                  { range: formatWattHours(intl, takes) },
+                )}
+          </Text>
+          <Text>
+            {little
+              ? intl.formatMessage({ id: "footprint.electricityLampLittle" })
+              : intl.formatMessage(
+                  { id: "footprint.electricityLamp" },
+                  { time: formatLampTime(intl, takes) },
+                )}
+          </Text>
+        </>
+      )}
       <Text tone="muted">{intl.formatMessage({ id: "footprint.electricitySent" })}</Text>
       <Opener label={intl.formatMessage({ id: "electricity.how" })}>
         <Text tone="muted">

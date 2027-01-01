@@ -32,10 +32,14 @@ function rounded(amount: number): number {
   return Number(amount.toPrecision(2));
 }
 
-/** Both ends of `range` in the reader's language, for a message with `low` and `high`. */
-export function formatRange(intl: IntlShape, range: Range): { low: string; high: string } {
-  const text = (amount: number) => intl.formatNumber(rounded(amount));
-  return { low: text(range.low), high: text(range.high) };
+/** `low` to `high`, or one of them where both read the same. */
+const between = (intl: IntlShape, low: string, high: string): string =>
+  low === high ? high : intl.formatMessage({ id: "electricity.range" }, { low, high });
+
+/** `range` in the reader's language, such as "5 to 40". */
+export function formatRange(intl: IntlShape, range: Range): string {
+  const text = (amount: number) => intl.formatNumber(amount, { maximumSignificantDigits: 2 });
+  return between(intl, text(range.low), text(range.high));
 }
 
 /** Watt-hours as "3.4 to 34 Wh", or in kWh once the most is a thousand. */
@@ -43,14 +47,14 @@ export function formatWattHours(intl: IntlShape, wattHours: Range): string {
   const kilo = rounded(wattHours.high) >= 1000;
   return intl.formatMessage(
     { id: kilo ? "electricity.kilowattHours" : "electricity.wattHours" },
-    formatRange(intl, kilo ? times(wattHours, 1 / 1000) : wattHours),
+    { range: formatRange(intl, kilo ? times(wattHours, 1 / 1000) : wattHours) },
   );
 }
 
 /** How long the lamp shines on `wattHours`, such as "41 minutes to 6.8 hours" or "1 to 10 hours". */
 export function formatLampTime(intl: IntlShape, wattHours: Range): string {
   const time = (exact: number) => {
-    const minutes = Math.max(1, Math.round(rounded(exact * 60)));
+    const minutes = Math.max(1, Math.round(exact * 60));
     if (minutes < 60) {
       const text = intl.formatMessage({ id: "electricity.minutes" }, { minutes });
       return { unit: "minutes", amount: minutes, text };
@@ -61,8 +65,7 @@ export function formatLampTime(intl: IntlShape, wattHours: Range): string {
   };
   const range = lamps(wattHours);
   const [low, high] = [time(range.low), time(range.high)];
-  return intl.formatMessage(
-    { id: "electricity.time" },
-    { low: low.unit === high.unit ? intl.formatNumber(low.amount) : low.text, high: high.text },
-  );
+  if (low.text === high.text) return high.text;
+  const from = low.unit === high.unit ? intl.formatNumber(low.amount) : low.text;
+  return between(intl, from, high.text);
 }

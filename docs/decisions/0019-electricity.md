@@ -63,7 +63,7 @@ For the hub and the database that `infra/` declares, 6 threads and 12 GB togethe
 | Backup space of 1 TB | 0.3 W | 1.9 W |
 | With the cooling, × 1.10 and × 1.16 | 4.6 W | 40.8 W |
 
-So **5 to 40 W** [C], or 3.6 to 29 kWh in 30 days: one to eight of the lamps that never go out. Hetzner's own hosts may hold more threads and memory than an AX162, which is why the high number is no upper bound that we could prove.
+So **5 to 40 W** [C], or 3.6 to 29 kWh in 30 days: one to eight of the lamps that never go out. We do not know which hosts Hetzner runs its cloud on, nor what they take for each thread and GB of memory, so the high number is no upper bound that we could prove.
 
 **Who enters it:** the operator, in the two settings beside the prices, and again whenever a server comes or goes. [deploy.md](../deploy.md#electricity-for-the-public-pages) has the steps.
 

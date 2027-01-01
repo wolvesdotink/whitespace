@@ -155,6 +155,13 @@ it("gives the electricity of the storage as a range and none for what was sent, 
   expect(screen.getByText(en["footprint.electricityLeftOut"])).toBeOnTheScreen();
 });
 
+it("says nothing of the electricity of storage where nothing is stored", async () => {
+  await renderFootprint([[wire("2026-12-15", 0, "5000000")]], "en", null, STATED.electricity);
+  expect(await screen.findByText(en["footprint.electricitySent"])).toBeOnTheScreen();
+  expect(screen.queryByText(/^Electricity for this storage/)).toBeNull();
+  expect(screen.queryByText(/LED lamp/)).toBeNull();
+});
+
 it("says in German that a little storage takes less than a watt-hour, and nothing where no electricity is stated", async () => {
   const little = [[wire("2026-12-15", 0.05, "0")]];
   await renderFootprint([...little], "de", PRICES, STATED.electricity);

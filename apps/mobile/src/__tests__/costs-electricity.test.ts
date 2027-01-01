@@ -21,3 +21,10 @@ it.each([
     expect(formatLampTime(intl, wattHours)).toBe(lamp);
   },
 );
+
+it("says one number where the range is too narrow for two", () => {
+  const intl = intlOf("en");
+  const narrow = { low: 5010, high: 5040 };
+  expect(formatWattHours(intl, narrow).replaceAll("\u00a0", " ")).toBe("5 kWh");
+  expect(formatLampTime(intl, narrow)).toBe("1,000 hours");
+});
