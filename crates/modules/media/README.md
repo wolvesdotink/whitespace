@@ -215,18 +215,18 @@ Decisions:
 
 ## Smaller versions of photos
 
-After a post is out, the hub makes two smaller JPEGs of each of its JPEG photos, posters and covers ([ws-imaging](../../ws-imaging/README.md), "Smaller versions"), so that a feed does not load the original for a small frame. `src/store/photos.rs` keeps the queue and `src/photos.rs` runs the jobs. The binary calls `make_next_photo_versions` in one task.
+After a post is out, the hub makes two smaller AVIFs of each of its JPEG photos, posters and covers ([ws-imaging](../../ws-imaging/README.md), "Smaller versions"), so that a feed does not load the original for a small frame. `src/store/photos.rs` keeps the queue and `src/photos.rs` runs the jobs. The binary calls `make_next_photo_versions` in one task.
 
-**A job.** The hub fetches the original, checks its content id, and scales and encodes in one of the two scan slots. It stores the versions for the account that posts, and signs a derivation that states their pixels (storage protocol section 9.4). A photo that is small, or whose versions would not be smaller, gets none. The posts module serves the derivation with every post, through `ManifestRecords::image_versions`. Until the job is done, and whenever a photo gets no version, viewers show the original.
+**A job.** The hub fetches the original, checks its content id, and scales in one of the two scan slots. The process behind `WS_AVIF_SOCKET` encodes each size (`src/avif.rs`), and `ws-imaging` checks its answer and writes the file. The hub stores the versions for the account that posts, and signs a derivation that states their pixels (storage protocol section 9.4). A photo that is small, or whose versions would not be smaller, gets none. The posts module serves the derivation with every post, through `ManifestRecords::image_versions`. Until the job is done, and whenever a photo gets no version, viewers show the original.
 
 **The queue.** The registration of a post's manifest writes a row for each photo into `media.photo_jobs`, and the end of the job removes it. The photo that became free last goes first, so a new photo waits neither for old ones nor for an account that posts hundreds. A deletion, a removal or a delisting tells the queue nothing: the job asks before it begins, and the signature asks again. A photo whose post is not out yet waits as a video does.
 
-**Failures.** When the hub cannot read or store, the photo waits ten minutes, as often as needed. A defect of the encoder ends the job with an error in the log, since the same bytes would meet it again. So does a job that took its process with it three times.
+**Failures.** When the hub cannot read or store, the photo waits ten minutes, as often as needed. When the AVIF encoder fails, or there is none, the version is a JPEG, and a failure leaves a warning in the log ([decision 0017](../../../docs/decisions/0017-modern-photo-formats.md)). A defect of `ws-imaging` ends the job with an error there, since the same bytes would meet it again. So does a job that took its process with it three times.
 
 Decisions:
 
 - The versions count for the account, and one that would leave less than a tenth of its room free is not made. Rejected: counting them for nobody, which hides what the hub pays; and filling the account, after which versions of old photos could refuse the person's next post.
-- A row for each photo and manifest, unlike the videos below. Rejected: asking all manifests for photos without versions, as the videos do: a hub holds many more photos, and the question would read all of them every few seconds. A photo in two posts is encoded twice, which takes a fraction of a second and stores the same bytes.
+- A row for each photo and manifest, unlike the videos below. Rejected: asking all manifests for photos without versions, as the videos do: a hub holds many more photos, and the question would read all of them every few seconds. A photo in two posts is encoded twice, which takes about two seconds of one core and stores the same bytes.
 - Stories keep the original: they fill the screen and end after a day. So do photos on a person's own computer, where the hub does not write.
 
 ## Smaller versions of videos

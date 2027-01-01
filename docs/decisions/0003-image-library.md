@@ -1,10 +1,10 @@
 # 0003: Library for decoding images on the hub
 
-Status: proposed, 2026-12-16; JPEG decoding revised the same day (see "JPEG: our own decoder"), smaller versions added on 2026-12-23. Applies to `crates/ws-imaging`.
+Status: proposed, 2026-12-16; JPEG decoding revised the same day (see "JPEG: our own decoder"), smaller versions added on 2026-12-23 and made AVIF on 2027-01-01 ([decision 0017](0017-modern-photo-formats.md)). Applies to `crates/ws-imaging`.
 
 ## Decision
 
-We decode images in pure Rust: JPEG with a baseline decoder of our own in `ws-imaging` that computes exactly what libjpeg-turbo 2.1.5 computes, PNG and APNG with `png` 0.18.1, and WebP with `image-webp` 0.2.5, which also encodes the previews. `jpeg-encoder` 0.7.1 encodes the smaller versions of photos. The crate, both decoders and the encoders forbid unsafe code. `ws-imaging` puts them behind the `MediaProcessor` trait of the plan, so a swap touches one crate.
+We decode images in pure Rust: JPEG with a baseline decoder of our own in `ws-imaging` that computes exactly what libjpeg-turbo 2.1.5 computes, PNG and APNG with `png` 0.18.1, and WebP with `image-webp` 0.2.5, which also encodes the previews. `jpeg-encoder` 0.7.1 encodes the smaller versions of photos where the hub has no AVIF encoder ([decision 0017](0017-modern-photo-formats.md)). The crate, both decoders and the encoders forbid unsafe code. `ws-imaging` puts them behind the `MediaProcessor` trait of the plan, so a swap touches one crate.
 
 The plan first named libvips. We do not use it now: it is C code that parses bytes from strangers inside the hub, the CI image lacks it, and its output depends on the library versions each host installs.
 
@@ -97,4 +97,4 @@ libvips fails criteria 1 and 4 and meets 2 only by adding more C parsers. It als
 - An advisory hits png or image-webp that a patch release does not fix, or a defect is found in our JPEG decoder.
 - image-webp builds Huffman tables only for the groups an image uses, as libwebp does. Then the bound on lossless WebP can go.
 - libjpeg-turbo changes the arithmetic of its default path for an accepted sampling. Then the decoder follows, or the walk refuses that sampling.
-- A pure Rust encoder writes WebP or AVIF of a photo well and fast enough. `zenwebp`, AGPL-3.0 and in safe Rust, was the best candidate, but 11 months old and with about ten dependencies. Then the smaller versions are made anew.
+- A Rust encoder writes AVIF of a photo as well and as fast as libaom. Then the process beside the hub can go, see [decision 0017](0017-modern-photo-formats.md).

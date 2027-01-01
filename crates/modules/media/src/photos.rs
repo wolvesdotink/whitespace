@@ -1,17 +1,18 @@
 //! The smaller versions of a photo, which the hub makes after the post is out.
 //!
 //! [`make_next_photo_versions`] takes a photo from `store/photos.rs`, scales
-//! and encodes it with `ws-imaging`, stores the versions for the account that
-//! posts and signs a derivation of them. Until then, and whenever the photo
-//! gets none, viewers show the original.
+//! it with `ws-imaging`, has it encoded as AVIF (`avif.rs`), stores the versions
+//! for the account that posts and signs a derivation of them. Until then, and
+//! whenever the photo gets none, viewers show the original.
 
 use std::sync::Arc;
 
 use tracing::{error, warn};
 use ws_core::AppState;
-use ws_imaging::Rendition;
+use ws_imaging::{DeriveError, ImageType, Picture, Rendition};
 use ws_protocol::{MediaType, ObjectEntry, ObjectRole};
 
+use crate::avif::AvifEncoder;
 use crate::derivation::{DerivationError, hub, store_derived};
 use crate::error::{Code, Failure};
 use crate::hosted::{Fetched, ScanSize};
@@ -83,7 +84,7 @@ async fn make(state: &AppState, hub: &Hub<'_>, job: &PhotoJob) -> Result<End, De
     }
     drop(conn);
 
-    let made = versions(hub, job, photo).await?;
+    let made = versions(hub, job, photo, state.extension::<AvifEncoder>()).await?;
     if made.is_empty() {
         return Ok(End::Over);
     }
@@ -102,12 +103,16 @@ async fn make(state: &AppState, hub: &Hub<'_>, job: &PhotoJob) -> Result<End, De
         let (state, original) = (state.clone(), job.original);
         let store = move || {
             let stored = made.iter().map(|version| {
+                let media_type = match version.image_type {
+                    ImageType::Avif => MediaType::Avif,
+                    _ => MediaType::Jpeg,
+                };
                 let entry = store_derived(
                     &state,
                     photo.account,
                     &original,
                     ObjectRole::Rendition,
-                    MediaType::Jpeg,
+                    media_type,
                     &|out| out.write_all(&version.bytes),
                 )?;
                 sized(entry, version)
@@ -127,31 +132,76 @@ async fn make(state: &AppState, hub: &Hub<'_>, job: &PhotoJob) -> Result<End, De
     Ok(End::Over)
 }
 
-/// The versions of `photo`, the largest first. None if the provider lost it,
-/// or for a defect of the encoder, which another try would meet again.
+/// The versions of `photo` that have fewer bytes than it, the largest first.
+/// None if the provider lost it, or for a defect of `ws-imaging`, which another
+/// try would meet again.
 async fn versions(
     hub: &Hub<'_>,
     job: &PhotoJob,
     photo: Photo,
+    encoder: Option<&AvifEncoder>,
 ) -> Result<Vec<Rendition>, DerivationError> {
     let hosted = hub.hosted;
     let Some(size) = ScanSize::new(photo.size, &*hosted.scanner) else {
         return Ok(Vec::new());
     };
-    let _slot = hosted.scans.slot().await?;
-    let fetched = hosted.storage.fetch_object(job.original, size).await;
-    let Fetched::Verified(bytes) = fetched.map_err(storage)? else {
-        return Ok(Vec::new());
+    let defect = |why: String| {
+        error!(original = %job.original, why, "media: a photo cannot get smaller versions");
+        Ok(Vec::new())
     };
-    let scanner = Arc::clone(&hosted.scanner);
-    let made = tokio::task::spawn_blocking(move || scanner.renditions(&bytes)).await;
-    let why = match made {
-        Ok(Ok(made)) => return Ok(made),
-        Ok(Err(why)) => why.to_string(),
-        Err(_) => "the encoder panicked".to_owned(),
+    let scaled = {
+        let _slot = hosted.scans.slot().await?;
+        let fetched = hosted.storage.fetch_object(job.original, size).await;
+        let Fetched::Verified(bytes) = fetched.map_err(storage)? else {
+            return Ok(Vec::new());
+        };
+        let scanner = Arc::clone(&hosted.scanner);
+        computed(move || scanner.renditions(&bytes)).await
     };
-    error!(original = %job.original, why, "media: a photo cannot get smaller versions");
-    Ok(Vec::new())
+    let pictures = match scaled {
+        Ok(pictures) => pictures,
+        Err(why) => return defect(why),
+    };
+    let mut made = Vec::new();
+    for picture in pictures {
+        let version = match encoder {
+            Some(encoder) => as_avif(encoder, &picture, photo.size).await,
+            None => None,
+        };
+        let version = match version {
+            Some(version) => version,
+            None => match computed(move || picture.jpeg()).await {
+                Ok(version) => version,
+                Err(why) => return defect(why),
+            },
+        };
+        if (version.bytes.len() as u64) < photo.size {
+            made.push(version);
+        }
+    }
+    Ok(made)
+}
+
+/// `picture` as an AVIF of fewer than `most` bytes. None for one in shades of
+/// grey, and when the encoder fails: a JPEG in its place is larger than it had
+/// to be, and the original would be larger still.
+async fn as_avif(encoder: &AvifEncoder, picture: &Picture, most: u64) -> Option<Rendition> {
+    let stream = encoder.encode(&picture.for_av1()?, most).await;
+    let version = stream
+        .map_err(|error| error.to_string())
+        .and_then(|stream| picture.avif(&stream).map_err(|error| error.to_string()));
+    version
+        .inspect_err(|why| warn!(%why, "media: a version of a photo is a JPEG, not an AVIF"))
+        .ok()
+}
+
+/// What `work` gives on a thread that may be busy, or why it gave nothing.
+async fn computed<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, DeriveError> + Send + 'static,
+) -> Result<T, String> {
+    let done = tokio::task::spawn_blocking(work).await;
+    let done = done.map_err(|_| "ws-imaging panicked".to_owned())?;
+    done.map_err(|why| why.to_string())
 }
 
 /// `entry` with the pixels of `version`, which the derivation states (section

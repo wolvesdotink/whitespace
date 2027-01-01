@@ -12,6 +12,8 @@ autobins = false
 cargo-fuzz = true
 
 [dependencies]
+# As the root Cargo.toml has it, for the photo of the target avif.
+jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
 libfuzzer-sys = "=0.4.13"
 # As the root Cargo.toml has them, for the helpers of the ws-mls tests.
 openmls = { version = "=0.10.0-rc.2", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
@@ -28,6 +30,10 @@ ws-video = { path = "../crates/ws-video" }
 [[bin]]
 name = "seeds"
 path = "src/seeds.rs"
+
+[[bin]]
+name = "avif"
+path = "targets/avif.rs"
 
 [[bin]]
 name = "backup"

@@ -167,6 +167,7 @@
 //! run the routes with the real identity module and a real provider.
 
 mod acting;
+mod avif;
 mod check;
 mod derivation;
 mod env;
@@ -205,6 +206,7 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 use crate::env::Env;
 
+pub use avif::AvifEncoder;
 pub use derivation::{DerivationError, attach_derivation, store_derived};
 pub use error::{Code, RETRY_AFTER_SECS};
 pub use hosted::{

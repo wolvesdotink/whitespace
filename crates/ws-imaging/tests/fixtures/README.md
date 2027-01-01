@@ -8,6 +8,7 @@ Every test image is made here, in `tests/common/mod.rs` or in `tests/inspect.rs`
 | `progressive.jpg` | `make_jpeg.py`: the same gradient as a progressive JPEG. The walk refuses it; a test checks that, and the property tests mutate it |
 | `grey.jpg` | `make_jpeg.py`: the gradient in grey, one component |
 | `cmyk.jpg` | `make_jpeg.py`: the gradient converted to CMYK, four components with an Adobe marker. The walk refuses it; a test checks that |
+| `still-720x108.obu` | A 720 by 108 gradient in YUV4MPEG2 with full range, encoded by aomenc 3.13.1 with the command line of `deploy/files/ws-avif@.service` |
 
 `make_jpeg.py` ran once with Python 3.14 and Pillow 12.1.1, which writes a JFIF header and no other metadata. Running it again with another Pillow or libjpeg may give other bytes; the pinned values in `tests/hints.rs` then change too.
 
