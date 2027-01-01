@@ -208,6 +208,18 @@ it("begins again at the same place when the system's player gave up", async () =
   expect(feeds[0]?.gaveUp).toHaveBeenLastCalledWith(25, false);
 });
 
+it("keeps the place while another version takes over, whatever the system says meanwhile", async () => {
+  await show(recording("video"));
+  const player = await plays();
+  await player.tells("timeUpdate", { currentTime: 61.5 });
+  let replaced = () => {};
+  player.replaceAsync = () => new Promise((resolve) => (replaced = resolve));
+  await act(async () => feeds[0]?.play("http://127.0.0.1:1/s/other", 0.5));
+  await player.tells("sourceLoad", { currentTime: 0 });
+  await act(async () => replaced());
+  expect(player).toMatchObject({ playing: true, currentTime: 61.5 });
+});
+
 it("says why nothing plays, and tries again where that can help", async () => {
   await show(recording("video"));
   const player = await plays();

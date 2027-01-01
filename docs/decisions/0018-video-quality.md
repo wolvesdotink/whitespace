@@ -124,7 +124,7 @@ All [M]. In all it takes 5 % more bytes, a calm video takes 39 % less, and the w
 |---|---|---|
 | **Automatic**, the default | The best version the line carries and the picture on screen can show, at most 720 lines on a phone. 30 seconds ahead | The smallest version that fills the frame |
 | **Save data** | The smallest version that still looks right: at least three quarters of the pixels on each side, at most 480 lines. 6 seconds ahead, one piece | Half the pixels on each side |
-| **Best quality** | The original from the first piece on, also on a phone. A smaller one only while the line is too slow | The original |
+| **Best quality** | The original from the first piece on, also on a phone. A smaller one only if the line proves too slow | The original |
 
 - **If the system is set to save data,** automatic becomes save data: `navigator.connection.saveData` in Chromium, Low Data Mode on an iPhone, Data Saver on Android. Safari and Firefox do not tell. A choice of the person's own wins.
 - **480 lines and not 360.** At today's rates 480 lines scored 80 to 94 on the phone model of VMAF on three clips, and 360 lines 56 to 81. The marathon looks bad in both, with 38 and 22 [M]. A wide video in a narrow post still gets 360.

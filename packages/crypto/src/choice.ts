@@ -76,8 +76,6 @@ export function choiceOf(versions: Versions, quality: Quality, lines: number) {
     wanted = next;
     limit = Number.POSITIVE_INFINITY;
     most = next === "best" ? Number.POSITIVE_INFINITY : rate * SHARE;
-    // Nothing is known of the line yet: the best one tells.
-    if (next === "best" && rate === 0) rate = Number.POSITIVE_INFINITY;
   };
   choose(quality);
   return {
@@ -93,7 +91,8 @@ export function choiceOf(versions: Versions, quality: Quality, lines: number) {
       const offered = shown(box);
       const best = () =>
         offered.findLast((one) => one.bandwidth <= Math.min(most, limit)) ?? left[0];
-      if (best().bandwidth > rate && best() !== left[0] && ahead < ENOUGH) {
+      // Before the first piece nothing is known of the line.
+      if (rate > 0 && best().bandwidth > rate && best() !== left[0] && ahead < ENOUGH) {
         limit = best().bandwidth - 1;
         most = rate * SHARE;
       } else most = Math.max(most, rate * SHARE);

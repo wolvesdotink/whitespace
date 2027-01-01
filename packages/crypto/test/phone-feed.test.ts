@@ -20,7 +20,13 @@ const refused = (status: number | null): DownloadResult => ({
 const arrived = (bytes: Uint8Array): DownloadResult => ({ ok: true, bytes, mediaType: null });
 
 /** A video of two versions with two segments each, and what the feed did with it. */
-async function setup({ from = 0, wide = 640, quality = "automatic" as Quality } = {}) {
+async function setup({
+  from = 0,
+  wide = 640,
+  quality = "automatic" as Quality,
+  /** What becomes of a download, if it does not arrive at once. */
+  fates = new Map<string, DownloadResult | Promise<DownloadResult>>(),
+} = {}) {
   const crypto = await loadCrypto();
   const bytes = new Map<string, Uint8Array>();
   const names = new Map<string, string>();
@@ -40,8 +46,6 @@ async function setup({ from = 0, wide = 640, quality = "automatic" as Quality } 
     ],
   });
   const versions = [version("small", 320), version("large", 640)] as const;
-  /** What becomes of a download, if it does not arrive at once. */
-  const fates = new Map<string, DownloadResult | Promise<DownloadResult>>();
   const loaded: string[] = [];
   const left: string[] = [];
   const read: RecordingRead = {
@@ -134,6 +138,22 @@ test("somebody chooses another version while it plays, and the best one before i
   await until(() => best.plays.length === 1);
   expect(best.loaded).toEqual(["large 0"]);
   expect(best.playlistOf(best.plays[0]?.address)).toBe("large list");
+});
+
+test("a choice does not wait for a piece of the version before", async () => {
+  let leave = (_: DownloadResult) => {};
+  const hangs = new Promise<DownloadResult>((resolve) => {
+    leave = resolve;
+  });
+  const fates = new Map([["large 0", hangs]]);
+  const { feed, loaded, left, plays, playlistOf } = await setup({ quality: "best", fates });
+  await until(() => loaded.length === 1);
+  feed.choose(320);
+  expect(left).toEqual(["large 0"]);
+  leave(refused(null));
+  await until(() => plays.length === 1);
+  expect(loaded).toEqual(["large 0", "small 0"]);
+  expect(playlistOf(plays[0]?.address)).toBe("small list");
 });
 
 test("a version without a piece gives way to one that has it", async () => {

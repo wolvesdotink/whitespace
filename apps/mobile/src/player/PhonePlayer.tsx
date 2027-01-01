@@ -117,6 +117,8 @@ export function PhonePlayer({
   const ended = useRef(false);
   /** Whether `media` knows its position. Before, `resume` holds it. */
   const ready = useRef(false);
+  /** Stands for the source that takes the place of another one, until it did. */
+  const replacing = useRef<object | null>(null);
   /** Where playing begins on the timeline of `media`. */
   const begin = useRef(0);
   const resume = useRef(0);
@@ -180,6 +182,7 @@ export function PhonePlayer({
     plays.current = false;
     ended.current = false;
     ready.current = false;
+    replacing.current = null;
     setPlayer(null);
     setNow(null);
     setDrawn(false);
@@ -200,10 +203,16 @@ export function PhonePlayer({
       const before = media.current;
       if (before !== null) {
         before.bufferOptions = bufferOptions;
-        before.replaceAsync(source).then(
-          () => go(before),
-          () => undefined,
-        );
+        // What it says meanwhile can be of the source before.
+        const own = {};
+        replacing.current = own;
+        const replaced = () => {
+          if (replacing.current !== own) return;
+          replacing.current = null;
+          go(before);
+          ready.current = before.status === "readyToPlay";
+        };
+        before.replaceAsync(source).then(replaced, () => undefined);
         return;
       }
       // With its source at once: an empty one clears itself a moment later.
@@ -219,6 +228,7 @@ export function PhonePlayer({
       one.addListener(
         "sourceLoad",
         mine(() => {
+          if (replacing.current !== null) return;
           ready.current = true;
           read();
         }),

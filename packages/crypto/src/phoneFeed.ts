@@ -129,6 +129,7 @@ export function feedPhone(
       const next = choice.next(0, box());
       if (next === version) return;
       version = next;
+      for (const { leave } of loads.values()) leave.abort();
       serve();
     };
 

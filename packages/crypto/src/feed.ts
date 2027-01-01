@@ -349,6 +349,7 @@ function attachSource(
       if (stale) {
         stale = false;
         short.clear();
+        given.clear();
         buffer.remove(0, Number.POSITIVE_INFINITY);
         await next(buffer, ["updateend"], stop.signal);
         if (signal.aborted) return;
@@ -383,6 +384,7 @@ function attachSource(
       await putBest(0, 0, leave.signal).finally(() => clearTimeout(patience));
       if (stop.signal.aborted) return;
       isIn = !leave.signal.aborted;
+      leave.abort();
     }
     // A playlist counts from 0 and the media from a time of its own, which
     // only the first segment tells.
@@ -404,8 +406,9 @@ function attachSource(
     const chosen = () => {
       const wanted = quality();
       choice.choose(wanted);
+      // After the end it plays from the start again.
       const isOther = ({ place, end }: Piece) =>
-        end > element.currentTime && (given.get(place) ?? wanted) !== wanted;
+        (element.ended || end > element.currentTime) && (given.get(place) ?? wanted) !== wanted;
       stale = typeof wanted === "number" && pieces.some(isOther);
     };
     element.addEventListener(CHOSEN, chosen, { signal: stop.signal });

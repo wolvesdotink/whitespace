@@ -451,6 +451,14 @@ test("somebody chooses a version while it plays, which takes the place of what i
   await long.getByRole("slider").fill("45");
   await expect.poll(() => widthOf(long)).toBe(160);
 
+  // Chosen after the end, it plays from the start.
+  await long.getByRole("slider").fill("55");
+  await expect.poll(async () => (await media(long)).ended).toBe(true);
+  await menu.click();
+  await choices.last().click();
+  await button(long, "recording.play").click();
+  await expect.poll(() => widthOf(long)).toBe(64);
+
   // The other one has one version, so there is nothing to choose.
   await button(video, "recording.play").click();
   await expect(button(video, "recording.soundOff")).toBeVisible();
