@@ -62,6 +62,7 @@ import OrganisationProjectsScreen from "../app/organisation-projects/[organisati
 import OrganisationReportsScreen from "../app/organisation-reports/[organisation]";
 import OwnComputersScreen from "../app/own-computers";
 import PhotoComputerRoute from "../app/photo-computer";
+import PictureQualityScreen from "../app/picture-quality";
 import PlaceRoute from "../app/place/[area]";
 import CountryRoute from "../app/places/[country]";
 import PlacesRoute from "../app/places/index";
@@ -122,6 +123,7 @@ export const ROUTES = {
   "device-content/[device]": DeviceContentScreen,
   "add-device": AddDeviceRoute,
   "own-computers": OwnComputersScreen,
+  "picture-quality": PictureQualityScreen,
   "photo-computer": PhotoComputerRoute,
   "u/[handle]": AccountPageScreen,
   "supporters/[account]": SupportersScreen,

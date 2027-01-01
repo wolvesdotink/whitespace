@@ -3,6 +3,7 @@ import { LinkRow, Panel, PillButton, Text } from "@whitespace/ui";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { useIntl } from "react-intl";
+import { QualityRow } from "../account/Quality";
 import { ReadersRow } from "../account/Readers";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { REQUESTS_PATH } from "../collaborations/routes";
@@ -228,6 +229,9 @@ function SignedInDevice({
         <Text>{say(wayBackOf(state))}</Text>
         {!state.phraseDue && !needsOnboarding(state) && <Text>{say("account.phraseSeen")}</Text>}
       </Panel>
+      <RowSection title={say("quality.accountTitle")}>
+        <QualityRow disabled={busy} />
+      </RowSection>
       <RowSection title={say("account.privacyTitle")}>
         <ReadersRow disabled={busy} />
         <LinkRow

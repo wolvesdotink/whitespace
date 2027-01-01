@@ -23,6 +23,12 @@ it.each([
   expect(filesFor(image, width)[0]?.original).toBe(expected);
 });
 
+it("takes half the pixels for who spares data, and the original for who wants the best", () => {
+  const image = { ...photo("c", 1), versions: [version(1440, 1440), version(720, 720)] };
+  expect(filesFor(image, 1440, "sparing")[0]?.original).toBe("720");
+  expect(filesFor(image, 300, "best").map(({ original }) => original)).toEqual(["c"]);
+});
+
 it("keeps the original for a panorama version that is too low for the frame", () => {
   // The frame shows a panorama whole in width and cut in height.
   const flat = { ...photo("c", 1), versions: [version(1440, 480)] };

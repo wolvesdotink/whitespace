@@ -67,6 +67,7 @@ import type {
   Voice,
   WhitespaceCrypto,
 } from "@whitespace/crypto";
+import type { Wish } from "@whitespace/crypto/feed";
 import {
   type LoadObject,
   type RecordingFailure,
@@ -1266,6 +1267,8 @@ export interface AccountApi extends BlocksApi {
   feedSeenStorage(): AccountValue<number>;
   /** From whose own computers this device always loads photos (`state/nodeChoices.ts`). */
   nodeStorage(): AccountValue<readonly string[]>;
+  /** How good photos and videos look on this device (`state/quality.ts`). */
+  qualityStorage(): AccountValue<Wish>;
   /** Where this device keeps the account's own stories (`state/storyArchive.ts`). It writes nothing once the session ended. */
   archiveStore(): SecretStore;
   /** Draws a photo this device holds, where the platform shows images. */
@@ -1720,6 +1723,7 @@ export class SessionController {
     this.#ready?.seen.clear(account);
     this.#ready?.feedSeen.clear(account);
     this.#ready?.nodes.clear(account);
+    this.#ready?.quality.clear(account);
     this.#ready?.dismissed.clear(account);
     this.#ready?.knownPasskeys.clear(account);
     this.#ready?.knownAddress.clear(account);
@@ -4758,6 +4762,7 @@ export class SessionController {
         ),
       feedSeenStorage: () => whileLive(env.feedSeen.of(account)),
       nodeStorage: () => whileLive(env.nodes.of(account)),
+      qualityStorage: () => whileLive(env.quality.of(account)),
       archiveStore: () => this.#whileSignedIn(env.archive, async () => live() && (await stored())),
       decodeImage: env.decodeImage,
       saveFile: env.saveFile,

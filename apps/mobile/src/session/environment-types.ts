@@ -5,6 +5,7 @@
 import type { FetchFunction } from "@whitespace/api-client";
 import type * as Core from "@whitespace/crypto";
 import type { MessageStore, SecretStore } from "@whitespace/crypto";
+import type { Wish } from "@whitespace/crypto/feed";
 import type { Passkeys } from "@whitespace/crypto/passkey";
 import type { Takeover } from "../devices/takeover";
 import type { KnownAddress } from "../email/known";
@@ -182,6 +183,8 @@ export type SessionEnvironment =
       readonly feedSeen: DeviceValue<number>;
       /** From whose own computers the signed-in account always loads photos on this device. */
       readonly nodes: DeviceValue<readonly string[]>;
+      /** How good photos and videos look for the signed-in account on this device. */
+      readonly quality: DeviceValue<Wish>;
       /** The device keys whose sign-in the person dismissed on this device. */
       readonly dismissed: DeviceValue<readonly string[]>;
       /** The passkeys of the signed-in account that the person knows of on this device. */

@@ -19,6 +19,7 @@ import { webPush } from "../push/webPush";
 import { RECORDINGS_OFFERED, VIDEO_STORIES_OFFERED } from "../recordings/offered";
 import { removeCopies, webRecordings } from "../recordings/webRecordings";
 import { storedNodes } from "../state/nodeChoices";
+import { storedQuality } from "../state/quality";
 import { storedOpened } from "../stories/opened";
 import { buildHubSettings, buildWebUrl, readHubConfig } from "./config";
 import type { OneTab, SessionChannel, SessionEnvironment } from "./environment-types";
@@ -58,6 +59,7 @@ export function defaultEnvironment(): SessionEnvironment {
     seen: storedSeen(storage),
     feedSeen: storedFeedSeen(storage),
     nodes: storedNodes(storage),
+    quality: storedQuality(storage),
     dismissed: storedDismissed(storage),
     knownPasskeys: storedKnown(storage),
     knownAddress: storedAddress(storage),

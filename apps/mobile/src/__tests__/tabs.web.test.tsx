@@ -19,6 +19,7 @@ import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { storedNodes } from "../state/nodeChoices";
+import { storedQuality } from "../state/quality";
 import { storedOpened } from "../stories/opened";
 import { ROUTES } from "../testing/routes";
 
@@ -260,6 +261,7 @@ describe("the cover while the session loads", () => {
       seen: storedSeen(undefined),
       feedSeen: storedFeedSeen(undefined),
       nodes: storedNodes(undefined),
+      quality: storedQuality(undefined),
       dismissed: storedDismissed(undefined),
       knownPasskeys: storedKnown(undefined),
       knownAddress: storedAddress(undefined),

@@ -74,14 +74,20 @@ export function usePreview(store: ImageStore, image: PostImage): string | null {
 
 /**
  * The file of `image` to load for a frame at most `maxHeight` tall: the
- * smallest that fills it on this screen, or a larger one that is there already.
+ * smallest that fills it on this screen and is as good as the person wishes, or a
+ * larger one that is there already.
  */
 export function useFile(store: ImageStore, image: PostImage, maxHeight: number): PostImage {
   const window = useWindowDimensions();
   const { layout } = useTheme();
   const frame = Math.min(window.width, layout.maxContentWidth, maxHeight * image.ratio);
   const width = frame * PixelRatio.get();
-  const files = useMemo(() => filesFor(image, width), [image, width]);
+  const wish = useSyncExternalStore(
+    store.quality.subscribe,
+    store.quality.inForce,
+    store.quality.inForce,
+  );
+  const files = useMemo(() => filesFor(image, width, wish), [image, width, wish]);
   const place = () => files.findIndex((file) => store.stateOf(file).kind === "shown");
   return files[useSyncExternalStore(store.subscribe, place, place)] ?? files[0] ?? image;
 }

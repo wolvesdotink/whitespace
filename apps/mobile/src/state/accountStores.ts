@@ -56,6 +56,7 @@ import { type Page, PagedList, type PageReader } from "./pagedList";
 import { PartDrafts } from "./partDrafts";
 import { picturesFor } from "./pictures";
 import { ProjectLists } from "./projectLists";
+import { QualityChoice } from "./quality";
 import { SeenStore } from "./seen";
 import { StoryArchive } from "./storyArchive";
 import {
@@ -154,6 +155,8 @@ export type AccountStores = {
   readonly loadPicture: LoadPicture;
   /** From whose own computers the images may come. The account screen takes an answer back. */
   readonly nodes: NodeChoices;
+  /** How good photos and videos look on this device. The image store has the same one. */
+  readonly quality: QualityChoice;
   /** The followed accounts with a live story, above the feed. */
   readonly storyRow: StoryRowStore;
   /** The own live stories, the first preview of that row. */
@@ -319,8 +322,10 @@ export function storesFor(api: AccountApi): AccountStores {
     },
   );
   const nodes = new NodeChoices(api.account, api.nodeStorage());
+  const quality = new QualityChoice(api.qualityStorage());
   const images = new ImageStore(api.readImage, {
     nodes,
+    quality,
     relay: api.relayImage,
     preview: api.readPreview,
   });
@@ -372,6 +377,7 @@ export function storesFor(api: AccountApi): AccountStores {
     images,
     loadPicture: pictureLoader(images, api.decodeImage),
     nodes,
+    quality,
     storyRow,
     ownStories,
     opened,
