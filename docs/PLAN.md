@@ -17,7 +17,7 @@ These are rules the code enforces, and each one has a test, apart from the parts
 7. **Open source.** All of it, under AGPL-3.0, from the first commit.
 8. **Pluggable.** A new feature is a new module. It does not edit existing ones.
 9. **Mobile first.** The phone app is the product. We design every screen for a phone held in one hand, and test it there before anywhere else. The web build exists and must keep working, but it never holds a mobile feature back.
-10. **A small footprint.** Whitespace runs only on renewable energy, see "Hosting", and uses little of it. A file is sent when somebody is about to see it, in the smallest version that looks right at that size, and in the best one to who asks for it. Work is done once, on the device of whoever uploads where that saves energy overall. People see what their account stores and sends. A test of `infra/` holds the locations of the servers. A review holds the rest: it asks what a change costs in bytes, in computing time and in battery, and whether less would do.
+10. **A small footprint.** Whitespace runs only on renewable energy, see "Hosting", and uses little of it. A file is sent when somebody is about to see it, in the smallest version that looks right at that size, and in the best one to who asks for it. Work is done once, on the device of whoever uploads where that saves energy overall. People see what their account stores and sends, and about how much electricity the storage and all servers take. A test of `infra/` holds the locations of the servers. A review holds the rest: it asks what a change costs in bytes, in computing time and in battery, and whether less would do.
 11. **No tech giant behind it.** No large technology company, from the United States or anywhere else, owns, pays for or hosts Whitespace, and none gets what people write, show or read. Where a phone or a payment leaves no way around one, it learns as little as possible, and the person can do without that part. "Services of others" lists them all. A review holds this list: a new service comes only with a row there, and one from Europe or one we run ourselves comes first.
 
 ## Architecture
@@ -306,8 +306,8 @@ A `costs` module with two parts.
 
 What users see:
 
-- A public page, in the app and on the web, with one row per month: total cost, breakdown by category, revenue from commissions, support given to the platform, the difference, cost per active account, and the share of accounts with a storage node of their own. How much media comes from such nodes nobody can measure, since a viewer's app fetches it there directly. It names where the platform runs, see "Hosting".
-- A personal "Your footprint" screen: storage used, data served, and the estimated monthly cost of the account, from its storage and traffic and what the operator pays for each. It shows what connecting a storage provider would take off the platform's bill.
+- A public page, in the app and on the web, with one row per month: total cost, breakdown by category, revenue from commissions, support given to the platform, the difference, cost per active account, and the share of accounts with a storage node of their own. How much media comes from such nodes nobody can measure, since a viewer's app fetches it there directly. It names where the platform runs, see "Hosting", and says about how much electricity its servers take.
+- A personal "Your footprint" screen: storage used, data served, and the estimated monthly cost of the account, from its storage and traffic and what the operator pays for each. It shows what connecting a storage provider would take off the platform's bill, and about how much electricity the storage takes. For traffic it gives no electricity, because no figure for it holds up, see [decision 0019](decisions/0019-electricity.md).
 - The same numbers through a public API endpoint.
 
 ### Commission at cost
