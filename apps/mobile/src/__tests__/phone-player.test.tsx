@@ -28,6 +28,7 @@ class MockPlayer {
   muted = false;
   status = "loading";
   released = false;
+  bufferOptions = {};
   sources: { uri: string }[];
   #heard = new Map<string, () => void>();
   constructor(source: { uri: string }) {
@@ -70,14 +71,20 @@ const feeds: {
   failed: Parameters<typeof feedPhone>[3];
   from: () => number;
   box: () => object;
+  quality: unknown;
+  open: () => Promise<unknown>;
   gaveUp: jest.Mock;
   detach: jest.Mock;
+  choose: jest.Mock;
 }[] = [];
 beforeEach(() => {
   mockPlayers.length = 0;
   feeds.length = 0;
-  jest.mocked(feedPhone).mockImplementation((_, { from, box }, play, failed) => {
-    const feed = { play, failed, from, box, gaveUp: jest.fn(), detach: jest.fn() };
+  jest.mocked(feedPhone).mockImplementation((read, { from, box, quality }, play, failed) => {
+    const feed = {
+      ...{ play, failed, from, box, quality, open: () => read(new AbortController().signal) },
+      ...{ gaveUp: jest.fn(), detach: jest.fn(), choose: jest.fn() },
+    };
     feeds.push(feed);
     return feed;
   });
@@ -148,6 +155,40 @@ it("loads nothing before a press, waits for bytes, and says where it is", async 
   await press("recording.pause");
   expect(player?.playing).toBe(false);
   expect(button("recording.play")).toBeOnTheScreen();
+});
+
+it("takes the quality of the settings, and another one for the video on screen", async () => {
+  const { api } = memoryApi();
+  const { images, quality } = storesFor(api);
+  quality.choose("sparing");
+  const version = (lines: number) =>
+    ({ width: lines, height: lines * 2 }) as Extract<
+      RecordingRead,
+      { kind: "ready" }
+    >["versions"][0];
+  const ready = {
+    ...{ kind: "ready", versions: [version(360), version(1080)], peaks: null },
+    load: async () => ({ ok: false, reason: "not_served", attempts: [] }),
+  } as const satisfies RecordingRead;
+  const open = { account: "a".repeat(32), read: async () => ready };
+  const index = () => <Page recordings={[{ ...recording("video"), open }]} store={images} />;
+  await renderScreens(api, { index }, "/");
+  const player = await plays();
+  expect(feeds[0]?.quality).toBe("sparing");
+  expect(player.bufferOptions).toEqual({ preferredForwardBufferDuration: 6 });
+  await act(async () => void (await feeds[0]?.open()));
+  const pill = (name: string) => screen.queryByRole("button", { name });
+  expect(pill("1080p")).toBeNull();
+  await press("recording.quality");
+  await fireEvent.press(screen.getByRole("button", { name: "1080p" }));
+  expect(feeds[0]?.choose).toHaveBeenLastCalledWith(1080);
+  expect(pill("1080p")).toBeNull();
+  await act(async () => feeds[0]?.play("http://127.0.0.1:1/s/other", 0.5));
+  expect(player.bufferOptions).toEqual({});
+
+  await press("recording.quality");
+  await fireEvent.press(screen.getByRole("button", { name: en["quality.sparing"] }));
+  expect(feeds[0]?.choose).toHaveBeenLastCalledWith("sparing");
 });
 
 it("begins again at the same place when the system's player gave up", async () => {

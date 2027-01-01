@@ -1,6 +1,7 @@
 // The player of a post: a video or a recording in the page. What shows and
 // plays it is `media.tsx` in a browser and `media.native.tsx` on a phone.
 
+import { type Feed, linesOf } from "@whitespace/crypto/feed";
 import type { MessageId } from "@whitespace/i18n";
 import { Photo } from "@whitespace/ui";
 import type { PlayerProps } from "@whitespace/ui/player";
@@ -12,6 +13,7 @@ import { NodeQuestion } from "../page/NodeQuestion";
 import { PostPhoto, usePhotoMaxHeight, Wanted } from "../page/PostImages";
 import { UnsupportedCard } from "../page/UnsupportedCard";
 import type { ImageState, ImageStore } from "../state/images";
+import { QUALITY_NAMES } from "../state/quality";
 import { attachKept } from "./kept";
 import { attach, PLAYS, Player } from "./media";
 import type { PostRecording } from "./read";
@@ -79,6 +81,13 @@ function Playing({
   /** Why the image store let the last play ask no node, if that ended it, and whether the hub's relay failed. */
   const [refused, setRefused] = useState<Refused | null>(null);
   const [peaks, setPeaks] = useState<Uint8Array | null>(null);
+  const { subscribe, inForce } = store.quality;
+  const wish = useSyncExternalStore(subscribe, inForce, inForce);
+  /** The lines of each version, the most first, once it was read. */
+  const [offered, setOffered] = useState<readonly number[]>([]);
+  /** The lines that somebody chose for this video alone. */
+  const [lines, setLines] = useState<number | null>(null);
+  const feed = useRef<Feed | null>(null);
   const question =
     typeof open !== "string" && "account" in open && refused?.state.kind === "asks"
       ? { account: open.account, provider: refused.state.provider }
@@ -104,7 +113,7 @@ function Playing({
       near={near}
       attach={(element, from, begins, failed) => {
         setRefused(null);
-        const play = (address: string) => attach(element, address, from, begins, failed);
+        const play = (address: string) => attach(element, address, from, begins, failed).detach;
         if (typeof open === "string") return play(open);
         if ("file" in open) return attachKept(open.file, play, () => failed("unreachable"));
         let last: Refused | null = null;
@@ -116,17 +125,23 @@ function Playing({
           if (reason === "removed") onRemoved?.();
           failed(why?.state.kind === "asks" ? null : reason);
         };
-        return attach(
+        const fed = attach(
           element,
           async (signal) => {
             const read = await open.read(signal, way);
-            if (read.kind === "ready") setPeaks(read.peaks);
+            if (read.kind === "ready") {
+              setPeaks(read.peaks);
+              setOffered([...new Set(read.versions.map(linesOf))].sort((a, b) => b - a));
+            }
             return read;
           },
           from,
           begins,
           (reason) => heard(reason, reason === "unreachable" ? last : null),
+          lines ?? inForce(),
         );
+        feed.current = fed;
+        return fed.detach;
       }}
       {...(question !== null &&
         asking && {
@@ -201,6 +216,26 @@ function Playing({
               );
             }
       }
+      {...(video &&
+        drive === undefined &&
+        offered.length > 1 && {
+          quality: {
+            label: say("recording.quality"),
+            choices: [
+              { key: wish, label: say(QUALITY_NAMES[wish]) },
+              ...offered.map((one) => ({
+                key: String(one),
+                label: say("recording.lines", { lines: String(one) }),
+              })),
+            ],
+            chosen: String(lines ?? wish),
+            onChoose: (key) => {
+              const chosen = key === wish ? null : Number(key);
+              setLines(chosen);
+              feed.current?.choose(chosen ?? wish);
+            },
+          },
+        })}
       {...(onMoment !== undefined && {
         moment: { label: say("recording.choosePicture"), onPress: onMoment },
       })}

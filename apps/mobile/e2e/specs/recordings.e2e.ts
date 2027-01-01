@@ -392,14 +392,69 @@ test("a jump while the browser has no room for a change of version plays on ther
   expect(await widthOf(long)).toBe(160);
 });
 
-test("a browser that spares data plays on with the smallest version", async ({ page, stack }) => {
+test("a browser that spares data loads the next piece and no more ahead", async ({
+  page,
+  stack,
+}) => {
   await page.addInitScript(() =>
     Object.defineProperty(navigator, "connection", { value: { saveData: true } }),
   );
   const { fetched } = await openRecordings(page, stack, true);
   const [, , long] = playersOf(page);
   await playFirst(long);
-  await expect.poll(() => piecesOf(fetched)).toContainEqual({ width: 64, piece: 1 });
+  // The third piece is due at 6 seconds, when a feed that looks further ahead has the sixth.
+  await expect.poll(() => at(long)).toBeGreaterThan(6.5);
+  await expect.poll(() => piecesOf(fetched).map(({ piece }) => piece)).toContain(2);
+  const pieces = piecesOf(fetched).map(({ piece }) => piece);
+  expect(Math.max(...pieces)).toBe(2);
+});
+
+test("somebody chooses a version while it plays, which takes the place of what is loaded, and goes back @desktop", async ({
+  page,
+  stack,
+  shoot,
+}) => {
+  const { fetched } = await openRecordings(page, stack, true);
+  const [video, , long] = playersOf(page);
+  await playFirst(long);
+  await expect.poll(() => piecesOf(fetched)).toContainEqual({ width: 160, piece: 3 });
+  const menu = button(long, "recording.quality");
+  const group = long.getByRole("group", { name: text("recording.quality") });
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  // The controls may have left the picture, and focus brings them back.
+  await menu.focus();
+  await menu.click();
+  const choices = group.getByRole("button");
+  await expect(choices).toHaveCount(5);
+  await expect(choices.first()).toHaveText(text("quality.automatic"));
+  await expect(choices.first()).toHaveAttribute("aria-pressed", "true");
+  await shoot(page, "recording-quality");
+  await expectNoHorizontalOverflow(page, "the qualities of a video");
+  await expectAccessible(page, "the qualities of a video");
+  await walkScreen(page, "the qualities of a video");
+
+  // The fewest lines stand last.
+  await choices.last().click();
+  await expect(group).toBeHidden();
+  await expect(menu).toBeFocused();
+  await expect.poll(() => widthOf(long)).toBe(64);
+  await expect.poll(() => piecesOf(fetched)).toContainEqual({ width: 64, piece: 3 });
+  expect((await media(long)).paused).toBe(false);
+
+  await page.keyboard.press("Enter");
+  await expect(choices.last()).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(group).toBeHidden();
+  await expect(menu).toBeFocused();
+  await page.keyboard.press("Enter");
+  await choices.first().click();
+  await long.getByRole("slider").fill("45");
+  await expect.poll(() => widthOf(long)).toBe(160);
+
+  // The other one has one version, so there is nothing to choose.
+  await button(video, "recording.play").click();
+  await expect(button(video, "recording.soundOff")).toBeVisible();
+  await expect(button(video, "recording.quality")).toHaveCount(0);
 });
 
 test("a browser that fails at a change of version plays on with the smallest, at the speed and from the place chosen", async ({

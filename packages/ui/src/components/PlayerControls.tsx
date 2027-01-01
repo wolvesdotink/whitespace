@@ -15,6 +15,7 @@ import { Platform, type Pressable, ScrollView, View } from "react-native";
 import { SurfaceProvider, useSurface } from "../theme/surface";
 import { type Theme, useTheme } from "../theme/ThemeProvider";
 import { through } from "../theme/through";
+import { webElement } from "../web";
 import { IconButton } from "./IconButton";
 import { Notice } from "./Notice";
 import { PillButton } from "./PillButton";
@@ -78,6 +79,44 @@ function clock(seconds: number): string {
 export const timeOf = (words: PlayerWords, { at, length }: Pick<PlayerNow, "at" | "length">) =>
   words.at(clock(at), clock(length));
 
+/** The qualities that somebody can choose from for the video on screen, already translated. */
+export type PlayerQuality = {
+  readonly label: string;
+  readonly choices: readonly { readonly key: string; readonly label: string }[];
+  readonly chosen: string;
+  readonly onChoose: (key: string) => void;
+};
+
+type QualityMenu = PlayerQuality & {
+  readonly open: boolean;
+  readonly onOpen: () => void;
+  readonly close: () => void;
+  readonly button: Ref<ComponentRef<typeof Pressable>>;
+};
+
+/** The menu of `quality`, closed until its button is pressed. A choice closes it. */
+export function useQualityMenu(quality: PlayerQuality | undefined): QualityMenu | undefined {
+  const [open, setOpen] = useState(false);
+  const button = useRef<ComponentRef<typeof Pressable>>(null);
+  if (quality === undefined) return undefined;
+  const close = () => {
+    setOpen(false);
+    // The pill that held focus goes.
+    webElement(button.current)?.focus();
+  };
+  return {
+    ...quality,
+    open,
+    onOpen: () => setOpen(!open),
+    close,
+    button,
+    onChoose: (key) => {
+      quality.onChoose(key);
+      close();
+    },
+  };
+}
+
 export type PlayerControlsProps = {
   words: PlayerWords;
   /** Whether it has moving pictures, and no sound alone. */
@@ -104,6 +143,7 @@ export type PlayerControlsProps = {
   onRetry: () => void;
   onMute: () => void;
   onFull: () => void;
+  quality?: QualityMenu;
   /** Offers the picture on screen for a choice, and hears its position in seconds. */
   moment?: { readonly label: string; readonly onPress: (seconds: number) => void };
   /** More buttons, below the others. */
@@ -126,12 +166,12 @@ export function PlayerControls({
   row?: boolean;
 }) {
   const theme = useTheme();
-  const { video, title, now, full = false, moment, children } = controls;
+  const { video, title, now, full = false, moment, quality, children } = controls;
   const told = !row && tellsOnPicture(controls) ? null : toldOf(controls);
   const chooses = moment !== undefined && now !== null && !full;
-  if (told === null && !row && !chooses && (children === undefined || children === false)) {
-    return null;
-  }
+  const menu = told === null && now !== null && quality?.open === true ? quality : null;
+  const more = menu !== null || chooses || (children !== undefined && children !== false);
+  if (told === null && !row && !more) return null;
   return (
     <View
       style={{
@@ -141,6 +181,23 @@ export function PlayerControls({
     >
       {(told !== null || video) && title !== undefined && <Text variant="label">{title}</Text>}
       {told ?? (row && (video ? <Row {...controls} /> : <SoundRows {...controls} />))}
+      {menu !== null && (
+        <View
+          role="group"
+          aria-label={menu.label}
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}
+        >
+          {menu.choices.map(({ key, label }) => (
+            <PillButton
+              key={key}
+              label={label}
+              variant={key === menu.chosen ? "primary" : "soft"}
+              active={key === menu.chosen}
+              onPress={() => menu.onChoose(key)}
+            />
+          ))}
+        </View>
+      )}
       {children}
       {chooses && (
         <View style={{ flexDirection: "row" }}>
@@ -173,12 +230,16 @@ function toldOf({ words, failure, instead, button, onRetry }: PlayerControlsProp
 const tellsOnPicture = ({ driven = false, failure }: PlayerControlsProps) =>
   driven && failure !== "removed";
 
-/** The lowest picture that holds its controls, in points: on a narrow page they take three lines. */
+/** The lowest picture that holds its controls, in points: one line at its foot and the quality at its top. */
 const LEAST_PICTURE = 160;
+/** Below this width they take up to three lines, which need a picture of `LEAST_NARROW`. */
+const ONE_LINE = 280;
+const LEAST_NARROW = 216;
 
 /** Whether a video of `width` holds its controls. Under a lower one they stand below. Until it is measured, it does. */
 export const holdsControls = (width: number, ratio: number, maxHeight: number) =>
-  width === 0 || Math.min(width / ratio, maxHeight) >= LEAST_PICTURE;
+  width === 0 ||
+  Math.min(width / ratio, maxHeight) >= (width < ONE_LINE ? LEAST_NARROW : LEAST_PICTURE);
 
 /** How much of the foot of a picture its controls take, in points. */
 export const pictureRoom = ({ space, touch }: Theme) => touch.min + 2 * space.xs + space.sm;
@@ -215,34 +276,40 @@ export function PictureControls({ quiet, ...controls }: PlayerControlsProps & { 
       </View>
     );
   }
-  const rests = controls.now === null;
+  const { now, quality } = controls;
+  const capsule = {
+    padding: theme.space.xs,
+    borderRadius: theme.radius.card,
+    backgroundColor: theme.colors.glassTint,
+  };
   return (
     <View
       style={[
         {
           position: "absolute",
+          top: theme.space.sm,
           bottom: theme.space.sm,
           left: theme.space.sm,
           right: theme.space.sm,
-          flexDirection: "row",
+          // In the order of the keyboard the row comes first.
+          flexDirection: "column-reverse",
+          justifyContent: "space-between",
           opacity: quiet ? 0 : 1,
           ...(Platform.OS === "web" && { transition: "opacity 200ms" }),
         },
         quiet ? { pointerEvents: "none" } : through,
       ]}
     >
-      <View
-        style={{
-          ...(!rests && { flex: 1 }),
-          padding: theme.space.xs,
-          borderRadius: theme.radius.card,
-          backgroundColor: theme.colors.glassTint,
-        }}
-      >
-        <SurfaceProvider surface="ink">
+      <SurfaceProvider surface="ink">
+        <View style={[capsule, now === null && { alignSelf: "flex-start" }]}>
           <Row {...controls} on />
-        </SurfaceProvider>
-      </View>
+        </View>
+        {quality !== undefined && now !== null && (
+          <View style={[capsule, { alignSelf: "flex-end" }]}>
+            <QualityButton menu={quality} />
+          </View>
+        )}
+      </SurfaceProvider>
     </View>
   );
 }
@@ -289,6 +356,7 @@ function Row({
   onToggle,
   onMute,
   onFull,
+  quality,
   on = false,
 }: PlayerControlsProps & { on?: boolean }) {
   const theme = useTheme();
@@ -335,6 +403,8 @@ function Row({
             label={now.muted ? words.soundOn : words.soundOff}
             onPress={onMute}
           />
+          {/* On a picture it has the corner above: the row is full at 360 points. */}
+          {quality !== undefined && !on && <QualityButton menu={quality} />}
           {video && !driven && (
             <IconButton
               icon={full ? "fullScreenExit" : "fullScreen"}
@@ -345,6 +415,18 @@ function Row({
         </>
       )}
     </View>
+  );
+}
+
+function QualityButton({ menu }: { menu: QualityMenu }) {
+  return (
+    <IconButton
+      ref={menu.button}
+      icon="settings"
+      label={menu.label}
+      expanded={menu.open}
+      onPress={menu.onOpen}
+    />
   );
 }
 

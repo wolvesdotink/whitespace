@@ -25,9 +25,11 @@ import {
   type PlayerControlsProps,
   type PlayerFailure,
   type PlayerNow,
+  type PlayerQuality,
   type PlayerWords,
   pictureRoom,
   timeOf,
+  useQualityMenu,
   useQuiet,
 } from "./PlayerControls";
 
@@ -102,6 +104,8 @@ export type PlayerProps = {
   muted?: boolean;
   /** Offers the picture on screen for a choice, and hears its position in seconds. */
   moment?: { readonly label: string; readonly onPress: (seconds: number) => void };
+  /** Offers other qualities of what plays. Left out, there is only one. */
+  quality?: PlayerQuality;
   /**
    * Hands the player to a screen that decides when it plays and has the
    * button for it. It then starts without a press, so it has to be `muted`,
@@ -144,6 +148,7 @@ export function Player({
   removed = false,
   muted = false,
   moment,
+  quality,
   drive,
   testID,
 }: PlayerProps) {
@@ -253,6 +258,7 @@ export function Player({
     media.pause();
     media.currentTime = Math.max(begin.current ?? 0, media.currentTime + by * PICTURE);
   };
+  const menu = useQualityMenu(quality);
   const controls: PlayerControlsProps = {
     words,
     video,
@@ -309,6 +315,7 @@ export function Player({
         }}
       />
     ),
+    ...(menu !== undefined && { quality: menu }),
     ...(moment !== undefined && {
       moment: {
         label: moment.label,
@@ -326,6 +333,7 @@ export function Player({
   const { quiet, wake } = useQuiet(
     onPicture && !driven && now?.paused === false && !now.waiting,
     () => {
+      if (menu?.open === true) return true;
       const active = document.activeElement;
       return active?.matches(":focus-visible") === true && box.current?.contains(active) === true;
     },
@@ -343,6 +351,9 @@ export function Player({
       onPointerMove={wake}
       onPointerDown={wake}
       onFocus={wake}
+      onKeyDown={({ key }) => {
+        if (key === "Escape" && menu?.open === true) menu.close();
+      }}
       style={{
         display: "flex",
         flexDirection: "column",
