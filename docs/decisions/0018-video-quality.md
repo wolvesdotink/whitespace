@@ -1,6 +1,6 @@
 # 0018: How good videos look, and what they weigh
 
-Status: proposed, 2027-01-01. The owner asked for the best quality for whoever wants it, good-looking videos at few bytes for everybody else, and work on people's own devices where that saves energy. Changes section 2 of [0008](0008-transcoding-service.md). Applies to `packages/crypto`, `apps/mobile` and, from step 2 on, `bins/ws-transcode` and `crates/modules/media`. Step 1 is built.
+Status: proposed, 2027-01-01. The owner asked for the best quality for whoever wants it, good-looking videos at few bytes for everybody else, and work on people's own devices where that saves energy. It carries out principle 10 of the [plan](../PLAN.md) for videos. Changes section 2 of [0008](0008-transcoding-service.md). Applies to `packages/crypto`, `apps/mobile` and, from step 2 on, `bins/ws-transcode` and `crates/modules/media`. Step 1 is built.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source in the last days of 2026, **[?]** assumed and not checked. Everything else is a decision or follows from the marked facts.
 
@@ -17,7 +17,7 @@ Marks: **[M]** measured for this document, **[R]** read in the linked source in 
 
 ### Bytes and computing
 
-Three clips of 5 seconds (people crossing a square, a marathon, a close-up) from the [Xiph collection](https://media.xiph.org/video/derf/), 1080p at 25 to 30 pictures a second. Each was first written as a phone would upload it, H.264 at 10 Mbit/s, and then made into 720 lines. VMAF compares the result, enlarged to 1080p, with the clip before that. Each encoder ran at three qualities, and the table compares at equal VMAF.
+Three clips of 5 seconds (`pedestrian_area`, `crowd_run` with a marathon, `life` with a close-up) from the [Xiph collection](https://media.xiph.org/video/derf/), 1080p at 25 to 30 pictures a second. Each was first written as a phone would upload it, H.264 at 10 Mbit/s, and then made into 720 lines. VMAF compares the result, enlarged to 1080p, with the clip before that. Each encoder ran at three qualities, and the table compares at equal VMAF.
 
 | Encoder, 720 lines | Bytes against today's, per clip | On average | CPU time against today's, decoding included |
 |---|---|---|---|
@@ -55,7 +55,7 @@ Rejected: HEVC as the second format, since AV1 saves more with less computing an
 
 ## 2. The best quality
 
-What a better original brings on a 4K screen, by the VMAF model for 4K, and what it takes. Two clips from a 4K camera (a marathon, trees from the air), one second each at 50 pictures a second, H.264.
+What a better original brings on a 4K screen, by the VMAF model for 4K, and what it takes. Two clips from a 4K camera (`crowd_run`, and `in_to_tree` with trees from the air), one second each at 50 pictures a second, H.264.
 
 | Original | VMAF | Traffic, a minute watched | Kept, a minute published | The same a month | Fits into 10 GiB |
 |---|---|---|---|---|---|
