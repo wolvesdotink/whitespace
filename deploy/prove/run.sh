@@ -532,6 +532,13 @@ done
 on hub timeout 2 bash -c "</dev/tcp/$net.5/8090"
 fails on box timeout 2 bash -c "</dev/tcp/$net.5/8090"
 renditions() { on database runuser -u postgres -- psql -qAtv ON_ERROR_STOP=1 whitespace -c "$1"; }
+for _ in $(seq 60); do
+  avif=$(renditions "SELECT count(*) FROM media.manifest_objects WHERE role = 2 AND media_type = 4")
+  [ "$avif" != 2 ] || break
+  sleep 1
+done
+[ "$avif" = 2 ]
+say "the poster of the video has its two smaller versions as AVIF, from a process without a network"
 # Waits until no server took a video that the hub wants to convert.
 put_off() { for _ in $(seq 60); do [ "$(renditions "SELECT min(postponed) > 0 FROM media.renditions WHERE state = 'working'")" != t ] || return 0; sleep 1; done; return 1; }
 # ws-transcode takes no job unless it is process 1 of a namespace. Whether this

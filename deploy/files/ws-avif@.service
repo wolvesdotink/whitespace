@@ -1,0 +1,59 @@
+# One picture, for one connection to ws-avif.socket: libaom's own program, from
+# Ubuntu's package aom-tools, reads it as YUV4MPEG2 and writes an AV1 stream. It
+# is C and sees pixels that a stranger chose, so it reaches nothing but its
+# connection.
+[Unit]
+Description=Whitespace photo encoding
+# Each has a name of its own, so failed ones would pile up. The hub logs each
+# photo that got a JPEG instead.
+CollectMode=inactive-or-failed
+
+[Service]
+DynamicUser=yes
+# Speed 6, tune iq and level 26: docs/decisions/0017-modern-photo-formats.md
+# says what each was chosen from. One thread, so that a photo never takes more
+# than one core from the hub.
+ExecStart=/usr/bin/aomenc --quiet --disable-warning-prompt \
+  --obu --limit=1 --passes=1 --threads=1 \
+  --allintra --cpu-used=6 --tune=iq --end-usage=q --cq-level=26 -o - -
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# systemd would log a start and an end for each.
+LogLevelMax=notice
+# As long as the hub waits for it.
+RuntimeMaxSec=60
+# The larger version takes 43 MB.
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=16
+LimitFSIZE=0
+LimitCORE=0
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+InaccessiblePaths=-/etc/whitespace -/srv
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+PrivateDevices=yes
+PrivateTmp=yes
+PrivateIPC=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# io_uring opens sockets past RestrictAddressFamilies.
+SystemCallFilter=~@aio
