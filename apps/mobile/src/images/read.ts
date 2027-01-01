@@ -40,7 +40,7 @@ export type PostImage = {
   readonly addresses: ProviderAddresses;
   /** Whether a decision took it off the platform for good. Nothing is fetched then. */
   readonly removed?: boolean;
-  /** Smaller JPEGs of it that the hub made and signed, kept where the original is. */
+  /** Smaller versions of it that this device can draw, which the hub made and signed, kept where the original is. */
   readonly versions?: readonly ImageVersion[];
   /** For a smaller version: the image it stands for, which is read if the version cannot be had. */
   readonly whole?: PostImage;
@@ -115,6 +115,9 @@ export type ReadImageDeps = {
   readonly hintsFit: (hints: HubHints, width: number, height: number) => boolean;
 };
 
+/** The type of a smaller version that no original has: the hub writes it and does not scan it. */
+const AVIF = "image/avif";
+
 /** Whether another try may show the image. */
 export function canRetry(failure: ImageFailure): boolean {
   return failure === "unreachable" || failure === "not_relayed";
@@ -144,7 +147,8 @@ async function readFile(
 ): Promise<ImageRead> {
   if (image.removed) return failed("removed");
   const { mediaType } = image;
-  if (mediaType === null || !deps.types.includes(mediaType)) return failed("format");
+  const types = image.whole === undefined ? deps.types : [...deps.types, AVIF];
+  if (mediaType === null || !types.includes(mediaType)) return failed("format");
   if (deps.decode === undefined) return failed("platform");
   // No provider to ask: no try can find where the image is kept.
   if (image.locations.length === 0 && image.open === undefined) return failed("unlisted");

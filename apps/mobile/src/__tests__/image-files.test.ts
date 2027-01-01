@@ -3,12 +3,12 @@
 import { filesFor } from "../images/versions";
 import { photo } from "../testing/memoryApi";
 
-const version = (width: number, height: number) =>
+const version = (width: number, height: number, mediaType = 4) =>
   ({
     original: "c",
     contentId: `${width}`,
     size: 9,
-    mediaType: 1,
+    mediaType,
     width,
     height,
     locations: [],
@@ -21,6 +21,12 @@ it.each([
 ])("takes the smallest version for a frame: %s", (_, width, expected) => {
   const image = { ...photo("c", 1), versions: [version(1440, 1440), version(720, 720)] };
   expect(filesFor(image, width)[0]?.original).toBe(expected);
+});
+
+it("gives each file its own type", () => {
+  const image = { ...photo("c", 1), versions: [version(1440, 1440, 1), version(720, 720)] };
+  const types = filesFor(image, 1).map(({ mediaType }) => mediaType);
+  expect(types).toEqual(["image/avif", "image/jpeg", image.mediaType]);
 });
 
 it("keeps the original for a panorama version that is too low for the frame", () => {

@@ -3,7 +3,7 @@
 // an address that fails to decode is revoked at once, and a decoded one
 // lives until its owner releases it, once.
 
-import { webDecoder } from "@whitespace/crypto/web-decoder";
+import { webDecoder, webDrawsAvif } from "@whitespace/crypto/web-decoder";
 
 const made: Blob[] = [];
 const revoked: string[] = [];
@@ -59,4 +59,12 @@ it("revokes the address once on release, however often it is released", async ()
   image?.release();
   image?.release();
   expect(revoked).toEqual(["blob:test/1"]);
+});
+
+it("says whether the browser draws AVIF, and keeps nothing of the question", async () => {
+  expect(await webDrawsAvif()).toBe(true);
+  decodes = false;
+  expect(await webDrawsAvif()).toBe(false);
+  expect(made.map(({ type }) => type)).toEqual(["image/avif", "image/avif"]);
+  expect(revoked).toEqual(["blob:test/1", "blob:test/2"]);
 });

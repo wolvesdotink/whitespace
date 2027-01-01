@@ -34,6 +34,8 @@ function statedSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
       return jpegSize(bytes);
     case "image/webp":
       return webpSize(bytes);
+    case "image/avif":
+      return avifSize(bytes);
     default:
       return null;
   }
@@ -104,6 +106,40 @@ function jpegSize(bytes: Uint8Array): HeaderSize | null {
       return { width: data.getUint16(at + 7), height: data.getUint16(at + 5) };
     }
     at += 2 + length;
+  }
+  return null;
+}
+
+/**
+ * The boxes of a still picture as the hub writes them: `ftyp`, then `meta`
+ * with the size in `iprp`, `ipco` and `ispe`. Each step into or over a box
+ * moves on by at least 8 bytes, so the loop ends within the length of the bytes.
+ */
+function avifSize(bytes: Uint8Array): HeaderSize | null {
+  if (!ascii(bytes, 4, "ftypavif")) return null;
+  const data = view(bytes);
+  // The boxes on the way, with what stands before the first box in each.
+  const way: [name: string, skip: number][] = [
+    ["meta", 4],
+    ["iprp", 0],
+    ["ipco", 0],
+  ];
+  let at = 0;
+  while (at + 20 <= bytes.length) {
+    if (ascii(bytes, at + 4, "ispe")) {
+      return way.length > 0
+        ? null
+        : { width: data.getUint32(at + 12), height: data.getUint32(at + 16) };
+    }
+    const size = data.getUint32(at);
+    const [next] = way;
+    if (next !== undefined && ascii(bytes, at + 4, next[0])) {
+      at += 8 + next[1];
+      way.shift();
+    } else {
+      if (size < 8) return null;
+      at += size;
+    }
   }
   return null;
 }

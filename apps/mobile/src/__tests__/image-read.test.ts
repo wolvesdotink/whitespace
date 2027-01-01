@@ -4,6 +4,7 @@
 
 import { type DownloadAttempt, type DownloadResult, hintsFit } from "@whitespace/crypto";
 import { png } from "@whitespace/crypto/test-png";
+import { SMALLEST_AVIF } from "@whitespace/crypto/web-decoder";
 import {
   canRetry,
   type DecodedImage,
@@ -75,10 +76,11 @@ it("says that the hub's hints fit only where they state the decoded size", async
 
 it("shows a smaller version behind the same blur, and the original where the version cannot be had", async () => {
   const whole: PostImage = { ...photo("c1"), mediaType: "image/png" };
-  const version = { ...whole, original: "v1", whole };
+  const version = { ...whole, original: "v1", mediaType: "image/avif", whole };
+  const AVIF = Uint8Array.from(Buffer.from(SMALLEST_AVIF, "base64"));
   // The hints state 800 by 1000.
   const sized = async () => ({ ...decoded(), width: 577, height: 720 });
-  const small = setup({ ok: true, bytes: PNG, mediaType: "image/png" }, sized);
+  const small = setup({ ok: true, bytes: AVIF, mediaType: null }, sized);
   expect(await small.run(version)).toMatchObject({ kind: "shown", hintsFit: true });
   const { run, download } = setup(notServed("hash_mismatch"));
   download.mockResolvedValueOnce(notServed("hash_mismatch"));

@@ -6,7 +6,12 @@
 
 import type { FetchFunction } from "@whitespace/api-client";
 import * as core from "@whitespace/crypto";
-import { type DownloadResult, loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
+import {
+  type DownloadResult,
+  loadCrypto,
+  type ViewerState,
+  type WhitespaceCrypto,
+} from "@whitespace/crypto";
 import recordings from "@whitespace/crypto/test-recordings-fixture";
 import type { ImageDecoder, PostImage } from "../images/read";
 import type { AccountApi } from "../session/controller";
@@ -83,6 +88,7 @@ async function signedIn(
   own: string,
   replaced: Partial<typeof core> = {},
   fetchOf: (hub: ReturnType<typeof fakeHub>) => FetchFunction = (hub) => hub.fetch,
+  drawsAvif?: () => Promise<boolean>,
 ) {
   const device = newDevice();
   const hub = fakeHub(crypto, SIGNED_AT, { accounts: [own] });
@@ -98,7 +104,11 @@ async function signedIn(
     },
   );
   if (environment.kind !== "available") throw new Error("the environment is unavailable");
-  const controller = await startedController({ ...environment, decodeImage });
+  const controller = await startedController({
+    ...environment,
+    decodeImage,
+    ...(drawsAvif !== undefined && { drawsAvif }),
+  });
   await controller.create();
   if (own === AUTHOR) {
     const viewer = crypto.createViewerState(HUB_ROOT_KEY, () => core.unixSeconds(SIGNED_AT));
@@ -164,32 +174,46 @@ it("says of an image that a reversal left off the platform that it was taken dow
   expect(await shown(api, gone)).toEqual({ kind: "failed", failure: "removed" });
 });
 
-it("gives a photo the smaller versions the hub signed, and none for an answer that does not decode", async () => {
-  const { hub, api } = await signedIn(OTHER);
-  const page = signedPage();
-  const { post } = recordings;
-  const b64 = (hex: string) => core.toBase64Url(core.fromHex(hex));
-  const view = {
-    post: b64(post.post),
-    post_id: post.post_id,
-    publication: b64(post.record),
-    manifest: b64(post.manifest),
-    display_hints: [],
-    delisted: [],
-  };
-  const answers = [[b64(recordings.of_poster)], ["!"]];
-  const posts = answers.map((image_versions) => ({ ...view, image_versions }));
-  const directory = { ...page.directory, key_standings: [b64(post.standing)] };
-  hub.pages.set(AUTHOR, { ...page, posts, directory });
-  const read = await api.readPostsOf(AUTHOR, null);
-  if (!read.ok) throw new Error(read.problem.kind);
-  const widths = read.value.posts.map((one) => {
-    const part = one.kind === "text" ? one.parts.find(({ kind }) => kind === "recording") : null;
-    const picture = part?.kind === "recording" ? part.recording.picture : null;
-    return typeof picture === "string" ? null : picture?.versions?.map(({ width }) => width);
-  });
-  expect(widths).toEqual([[240, 120], []]);
-});
+it.each([
+  ["", undefined, 1, [240, 120]],
+  [" as AVIF where the device draws it", true, 4, [240, 120]],
+  [" but no AVIF where the device cannot draw it", false, 4, []],
+])(
+  "gives a photo the smaller versions the hub signed%s, and none for an answer that does not decode",
+  async (_, draws, mediaType, expected) => {
+    const { verifyImageVersions } = core.ViewerState.prototype;
+    const verify = jest.spyOn(core.ViewerState.prototype, "verifyImageVersions");
+    verify.mockImplementation(function (this: ViewerState, ...given) {
+      return verifyImageVersions.apply(this, given).map((one) => ({ ...one, mediaType }));
+    });
+    const drawsAvif = draws === undefined ? undefined : async () => draws;
+    const { hub, api } = await signedIn(OTHER, {}, undefined, drawsAvif);
+    const page = signedPage();
+    const { post } = recordings;
+    const b64 = (hex: string) => core.toBase64Url(core.fromHex(hex));
+    const view = {
+      post: b64(post.post),
+      post_id: post.post_id,
+      publication: b64(post.record),
+      manifest: b64(post.manifest),
+      display_hints: [],
+      delisted: [],
+    };
+    const answers = [[b64(recordings.of_poster)], ["!"]];
+    const posts = answers.map((image_versions) => ({ ...view, image_versions }));
+    const directory = { ...page.directory, key_standings: [b64(post.standing)] };
+    hub.pages.set(AUTHOR, { ...page, posts, directory });
+    const read = await api.readPostsOf(AUTHOR, null);
+    if (!read.ok) throw new Error(read.problem.kind);
+    const widths = read.value.posts.map((one) => {
+      const part = one.kind === "text" ? one.parts.find(({ kind }) => kind === "recording") : null;
+      const picture = part?.kind === "recording" ? part.recording.picture : null;
+      return typeof picture === "string" ? null : picture?.versions?.map(({ width }) => width);
+    });
+    verify.mockRestore();
+    expect(widths).toEqual([expected, []]);
+  },
+);
 
 it("plays a draft of a part after another read of it, and says of a draft whether it could check that", async () => {
   const stored = new Map(

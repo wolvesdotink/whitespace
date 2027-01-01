@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { HUB_IMAGE_MAX_PIXELS, headerSize, withinScanLimit } from "../src/imageHeader.ts";
+import { SMALLEST_AVIF } from "../src/webDecoder.ts";
 import { png } from "./png.ts";
 
 function bytes(...parts: (number[] | string)[]): Uint8Array {
@@ -52,7 +53,16 @@ const lossless = (w: number, h: number) => {
 const extended = (w: number, h: number) =>
   webp("VP8X", [0, 0, 0, 0, ...u24le(w - 1), ...u24le(h - 1)]);
 
+const avif = Uint8Array.from(Buffer.from(SMALLEST_AVIF, "base64"));
+/** The same file with the four bytes at `at` after the name of `box` changed. */
+function changed(box: string, at: number, value: number): Uint8Array {
+  const file = Uint8Array.from(avif);
+  new DataView(file.buffer).setUint32(Buffer.from(file).indexOf(box) + at, value);
+  return file;
+}
+
 it.each([
+  ["an AVIF of the hub", avif, "image/avif", { width: 8, height: 8 }],
   ["a PNG", png(16, 9, 1), "image/png", { width: 16, height: 9 }],
   ["a baseline JPEG", jpeg(1200, 675), "image/jpeg", { width: 1200, height: 675 }],
   ["a progressive JPEG", jpeg(800, 1000, 0xc2), "image/jpeg", { width: 800, height: 1000 }],
@@ -68,7 +78,15 @@ it.each([
   ["JPEG bytes signed as PNG", jpeg(16, 9), "image/png"],
   ["WebP bytes signed as JPEG", lossy(16, 9), "image/jpeg"],
   ["PNG bytes signed as WebP", png(16, 9, 1), "image/webp"],
-  ["a type the hub does not scan", png(16, 9, 1), "image/avif"],
+  ["a type that no image here has", png(16, 9, 1), "image/heic"],
+  ["PNG bytes signed as AVIF", png(16, 9, 1), "image/avif"],
+  [
+    "an AVIF cut off in its size",
+    avif.slice(0, Buffer.from(avif).indexOf("ispe") + 12),
+    "image/avif",
+  ],
+  ["an AVIF with a width of 0", changed("ispe", 8, 0), "image/avif"],
+  ["an AVIF with a box of length 0", changed("hdlr", -4, 0), "image/avif"],
   [
     "a JPEG that starts its scan before any frame",
     bytes([0xff, 0xd8, 0xff, 0xda, 0, 2]),
