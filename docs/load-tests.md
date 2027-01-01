@@ -98,6 +98,8 @@ No request reads a whole table of profiles, posts, follows, likes, comments, not
 4. **The search reads the 1000 newest profiles first**, whatever it looks for. This does not grow with the hub.
 5. **The draw of Explore reads every post of the last day**, once an hour: 1046 pages at 4000 posts a day in the thin fill, and fewer with real signatures, which it does not read. This grows with the posts of a day, not with the table.
 
+6. **A feed fetched about 50 posts for each that it showed**, one batch of every followed account. **Changed since this measurement:** it reads the numbers of the posts from an index, and a page takes 41 percent fewer pages in all. [Performance](performance.md) has the numbers.
+
 ## Play people
 
 Copy the tool and `bins/ws-load/server.sh` to the hub's server. On the database's server, `load.sh` says what `server.sh` needs to know, because `ssh` passes no settings on:

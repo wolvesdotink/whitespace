@@ -207,6 +207,14 @@ on box touch /deaf
 node client.mjs publish
 node client.mjs check anna ben
 say "two sign-ups, each with a post and a photo, and a reviewed comment, through the proxy"
+# How the answer to $2 of the host $1 is packed for a browser.
+packed() {
+  curl -s -o /dev/null --cacert "$work/ca.crt" --resolve "$1.example.org:443:$HUB_IP" -H 'Accept-Encoding: gzip, deflate, br, zstd' \
+    -w '%header{content-encoding}' "https://$1.example.org$2"
+}
+script=$(on hub sh -c 'grep -o "/_expo/static/js/web/[^\"]*" /opt/whitespace/current/app/index.html')
+[ "$(packed app "$script") $(packed app /) $(packed hub /posts/explore)" = "br br gzip" ]
+say "the web app arrives as the release packed it, and the hub's answers arrive packed"
 fails on database systemctl start whitespace-cases
 on box rm /deaf
 # The alert, and how often it has arrived after another run. systemd refuses
