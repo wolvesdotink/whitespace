@@ -1,6 +1,6 @@
 # 0008: The service that converts videos
 
-Status: proposed, 2026-12-23. The decision document that step 19 of [0004](0004-video-and-audio.md) asks for. Applies to `crates/ws-video`, `crates/modules/media`, a new crate and a new program, `deploy/` and `infra/`. Steps 2 to 10 are built.
+Status: proposed, 2026-12-23. The decision document that step 19 of [0004](0004-video-and-audio.md) asks for. Applies to `crates/ws-video`, `crates/modules/media`, a new crate and a new program, `deploy/` and `infra/`. Steps 2 to 10 are built. [0018](0018-video-quality.md) decides on other formats, on what the device makes, and on the rate of each version.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the marked facts.
 
