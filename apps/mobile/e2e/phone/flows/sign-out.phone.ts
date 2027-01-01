@@ -16,6 +16,7 @@ test("signing out takes the account off the phone", async ({ phone }) => {
   expect(await kept(phone)).toContain("account");
   await phone.run("sign-out");
   await phone.run("open-new");
-  // The two keys of the store, which is empty now, wrapped by Android's.
-  expect(await kept(phone)).toEqual(["journal", ".key-device", ".key-root"]);
+  // The key of the store, which is empty now, wrapped by Android's. The other
+  // one is made when it has to seal a key to an account, and none is here.
+  expect(await kept(phone)).toEqual(["journal", ".key-device"]);
 });
