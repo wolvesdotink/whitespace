@@ -249,26 +249,32 @@ it("reads who may ask once somebody opens that, and saves a choice at once", asy
   expect(memory.count("PUT /collaborations/requests-from nobody")).toBe(1);
 });
 
-it("saves and says a choice that somebody pressed before the hub said who may ask", async () => {
-  const memory = hub();
-  let answer = (_: { ok: true; value: string }) => {};
-  const held = new Promise<{ ok: true; value: string }>((resolve) => {
-    answer = resolve;
-  });
-  memory.queue("readRequestsFrom", held);
-  await open(memory);
-  await press(en["collaborations.from.open"]);
-  await press(en["collaborations.from.everyone"]);
-  // One request at a time: the choice waits.
-  expect(memory.count("PUT")).toBe(0);
-  answer({ ok: true, value: "verified_organisations" });
-  const now = await screen.findByTestId("requests-from-now");
-  expect(now).toHaveTextContent(en["collaborations.fromNow.everyone"]);
-  expect(memory.count("PUT /collaborations/requests-from everyone")).toBe(1);
-  expect(screen.getByTestId("announcements", { includeHiddenElements: true })).toHaveTextContent(
-    en["collaborations.fromNow.everyone"],
-  );
-});
+it.each([
+  ["everyone", 1],
+  ["verified_organisations", 0],
+] as const)(
+  "says %s, pressed before the hub said who may ask, and saves it unless it holds",
+  async (wanted, saves) => {
+    const memory = hub();
+    let answer = (_: { ok: true; value: string }) => {};
+    const held = new Promise<{ ok: true; value: string }>((resolve) => {
+      answer = resolve;
+    });
+    memory.queue("readRequestsFrom", held);
+    await open(memory);
+    await press(en["collaborations.from.open"]);
+    await press(en[`collaborations.from.${wanted}`]);
+    // One request at a time: the choice waits.
+    expect(memory.count("PUT")).toBe(0);
+    answer({ ok: true, value: "verified_organisations" });
+    const now = await screen.findByTestId("requests-from-now");
+    expect(now).toHaveTextContent(en[`collaborations.fromNow.${wanted}`]);
+    expect(memory.count("PUT")).toBe(saves);
+    expect(screen.getByTestId("announcements", { includeHiddenElements: true })).toHaveTextContent(
+      en[`collaborations.fromNow.${wanted}`],
+    );
+  },
+);
 
 it("says that a change of who may ask failed, and shows what still holds", async () => {
   const memory = hub();

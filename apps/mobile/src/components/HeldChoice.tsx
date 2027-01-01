@@ -27,7 +27,7 @@ type Running<T> = { readonly wanted: T | null; next: T | null };
  * without an answer they ask, and until they know, no choice is on. One
  * request runs at a time: two saves could reach the hub in another order
  * than their answers come back. So a press while the buttons ask waits for
- * the answer, and is saved then.
+ * the answer, and is saved then if the hub holds another one.
  */
 export function HeldChoice<T extends string>({
   api,
@@ -53,7 +53,7 @@ export function HeldChoice<T extends string>({
   const run = useCallback(
     async (wanted: T | null) => {
       if (request.current !== null) {
-        if (request.current.wanted === null) request.current.next = wanted;
+        if (wanted !== null && request.current.wanted === null) request.current.next = wanted;
         return;
       }
       const own: Running<T> = { wanted, next: null };
@@ -66,11 +66,11 @@ export function HeldChoice<T extends string>({
       request.current = null;
       const now = answer.ok ? answer.value : null;
       setHeld(now);
-      if (own.next !== null) return run(own.next);
+      if (own.next !== null && own.next !== now) return run(own.next);
       setRunning(null);
       if (!asked.ok && (now === null || now !== wanted)) {
         setFailed({ problem: asked.problem, wanted });
-      } else if (wanted !== null) {
+      } else if (wanted !== null || own.next !== null) {
         const said = setting.choices.find(({ value }) => value === now);
         if (said !== undefined) storesFor(api).announcer.say(said.holds);
       }
