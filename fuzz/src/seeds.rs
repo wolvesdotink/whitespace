@@ -154,5 +154,6 @@ fn main() {
             .map(|photo| [&[0u8][..], &photo[..]].concat())
             .collect(),
     );
+    write("avif", files("ws-imaging/tests/fixtures", &["obu"]));
     write("mls", Scene::new().inputs());
 }

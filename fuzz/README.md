@@ -4,6 +4,7 @@
 
 | Target | What it reads |
 | --- | --- |
+| `avif` | What the AV1 encoder in its own process answers, by `ws-imaging` |
 | `backup` | The key, the index and the parts of a message backup, and the messages in it, by `ws-protocol` |
 | `directory` | Hub key certificates, key standings, root key statements, provider entries, stored revocations and sealed exports, by `ws-protocol` |
 | `identity` | Device and MLS key certificates, revocations, sign-outs, deletions, receiving keys, root key changes, key shares, openers and the requests for them, approval codes, the sign-in with an opener at a dishonest hub, signed requests and query strings, by `ws-protocol` |

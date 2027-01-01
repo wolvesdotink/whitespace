@@ -44,8 +44,9 @@
 //!
 //! # Smaller versions
 //!
-//! [`MediaProcessor::renditions`] makes a JPEG of 1440 and one of 720 pixels
-//! on the longer side from the JPEG of a photo.
+//! [`MediaProcessor::renditions`] scales the JPEG of a photo to 1440 and to 720
+//! pixels on the longer side. A [`Picture`] of it becomes a JPEG here, or an
+//! AVIF with what an AV1 encoder in another process writes.
 //!
 //! # Determinism
 //!
@@ -77,6 +78,7 @@
 )]
 #![forbid(unsafe_code)]
 
+mod avif;
 mod baseline;
 mod edges;
 mod entropy;
@@ -103,6 +105,7 @@ pub use error::{DeriveError, PersonalMetadata, Refusal};
 pub use hints::DisplayHints;
 pub use info::{Colour, ColourModel, ImageInfo, Metadata, Orientation};
 pub use limits::{Limit, Limits};
+pub use rendition::Picture;
 pub use types::ImageType;
 
 use raster::{Frame, Working};
@@ -123,7 +126,7 @@ pub const PREVIEW_MAX_BYTES: usize = 64 * 1024;
 /// screens of 2 pixels and of 1 pixel to a point, and the original serves 3.
 pub const RENDITION_SIDES: [u32; 2] = [1440, 720];
 
-/// The JPEG quality of a smaller version, 1 to 100.
+/// The quality of a smaller version that is a JPEG, 1 to 100.
 pub const RENDITION_QUALITY: u8 = 80;
 
 /// What derive returns for an accepted image.
@@ -155,10 +158,12 @@ pub struct Preview {
     pub bytes: Vec<u8>,
 }
 
-/// A smaller version of a photo: a baseline JPEG of the photo as shown, with
-/// its ICC profile and no other metadata.
+/// A smaller version of a photo: the photo as shown, with its ICC profile and
+/// no other metadata.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rendition {
+    /// Its media type, AVIF or JPEG.
+    pub image_type: ImageType,
     /// Width in pixels.
     pub width: u32,
     /// Height in pixels.
@@ -183,10 +188,9 @@ pub trait MediaProcessor: Send + Sync {
     fn derive(&self, bytes: &[u8], declared: ImageType) -> Result<Derived, DeriveError>;
 
     /// Does what [`inspect`](MediaProcessor::inspect) does with a JPEG and
-    /// makes its smaller versions, the largest first: one for each of
-    /// [`RENDITION_SIDES`] that the photo exceeds, unless it would have as many
-    /// bytes as the photo or more.
-    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Rendition>, DeriveError>;
+    /// scales it for its smaller versions, the largest first: one for each of
+    /// [`RENDITION_SIDES`] that the photo exceeds.
+    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Picture>, DeriveError>;
 }
 
 /// The [`MediaProcessor`] on pure Rust decoders: our own baseline JPEG
@@ -279,10 +283,10 @@ impl MediaProcessor for RustProcessor {
         })
     }
 
-    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Rendition>, DeriveError> {
+    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Picture>, DeriveError> {
         let mut made = Ok(Vec::new());
         self.run(jpeg, ImageType::Jpeg, &mut |frame, orientation| {
-            made = rendition::all(frame, orientation, jpeg.len());
+            made = rendition::all(frame, orientation);
         })?;
         made
     }

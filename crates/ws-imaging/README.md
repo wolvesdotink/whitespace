@@ -10,13 +10,13 @@ The crate has no I/O and no state. Every call is synchronous. A 12-megapixel pho
 pub trait MediaProcessor: Send + Sync {
     fn inspect(&self, bytes: &[u8], declared: ImageType) -> Result<ImageInfo, Refusal>;
     fn derive(&self, bytes: &[u8], declared: ImageType) -> Result<Derived, DeriveError>;
-    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Rendition>, DeriveError>;
+    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Picture>, DeriveError>;
 }
 ```
 
 - `inspect` checks that the bytes are a well-formed image of the declared type, within the limits, without metadata the hub refuses. It decodes every frame to do so. `ImageInfo` gives the stored size, the EXIF orientation and the shown size, alpha, the frame count, the colour model, bit depth and whether there is an ICC profile, and which accepted metadata is present.
 - `derive` does the same and returns the display hints, the preview and the fingerprints.
-- `renditions` does the same with a JPEG and returns its smaller versions, see "Smaller versions". The media module calls it after the post is out.
+- `renditions` does the same with a JPEG and returns it scaled down for its smaller versions, see "Smaller versions". The media module calls it after the post is out.
 
 `RustProcessor` implements it on pure Rust decoders. [Decision record 0003](../../docs/decisions/0003-image-library.md) says why, and what would make us change. `ImageType` mirrors the image codes of storage section 7.1, so the crate does not depend on `ws-protocol`.
 
@@ -403,15 +403,20 @@ A list of known pictures does not get the picture but its PDQ hash: 256 bits tha
 
 ## Smaller versions
 
-A photo of a post is up to 2160 pixels tall, and a phone in a feed shows fewer. `renditions` makes two JPEGs at quality 80, with 1440 and 720 pixels on the longer side: the app shows a photo at most 720 points tall, so these are the screens of 2 pixels and of 1 pixel to a point, and the original serves 3. It leaves out a version that would not have fewer pixels and fewer bytes than the photo, so there can be none.
+A photo of a post is up to 2160 pixels tall, and a phone in a feed shows fewer. `renditions` scales it to 1440 and 720 pixels on the longer side: the app shows a photo at most 720 points tall, so these are the screens of 2 pixels and of 1 pixel to a point, and the original serves 3. It leaves out a size that the photo does not exceed, so there can be none.
+
+Each comes as a `Picture`, which becomes a file in one of two ways. The caller has an encoder that this crate does not hold turn `for_av1` into an AV1 stream, and `avif` writes the file around it; [decision 0017](../../docs/decisions/0017-modern-photo-formats.md) says which encoder and why. Or `jpeg` writes a JPEG at quality 80 here.
+
+- **What the encoder answers** comes from C code that saw a stranger's pixels, so `avif` reads it as a stranger's: one whole still picture of this size, 8 bits, 4:2:0, full range. It does not decode it.
+- **A photo in shades of grey** gives nothing for the encoder, since its ICC profile does not fit a picture in colour.
 
 - **As shown**: the EXIF orientation is in the pixels, and the version has none.
 - **Colour**: the pixels keep their colour space, and the photo's ICC profile is copied byte for byte, so a viewer applies it as to the photo. The walk checked it. No other metadata is copied.
 - **Scaling** takes the mean of the area each pixel covers, in integers. The preview's boxes of whole pixels would mix one and two pixels in turn at these sizes and break thin lines.
-- **What it writes** is what this crate accepts: baseline, one interleaved scan, 4:2:0. The encoder's optimised Huffman tables would save a few percent, but with them it writes a scan for each component, which the crate refuses.
+- **A JPEG it writes** is what this crate accepts: baseline, one interleaved scan, 4:2:0. The encoder's optimised Huffman tables would save a few percent, but with them it writes a scan for each component, which the crate refuses.
 - **Memory**: beyond the decoded photo, two rows of sums, the scaled pixels and the encoder's samples of them. The `max_decoded_bytes` estimate leaves this out.
 
-Measured on 2026-12-23 in a release build, on a computer busy with other work, so the times are the best of 42 runs. The pictures are two photos and a drawing, cropped and written at quality 90 as the app does, and one of the photos larger. The time includes decoding.
+Measured on 2026-12-23 in a release build, on a computer busy with other work, so the times are the best of 42 runs. The pictures are two photos and a drawing, cropped and written at quality 90 as the app does, and one of the photos larger. The time includes decoding. The files are the JPEGs.
 
 | Picture | Original | 1440 pixels | 720 pixels | Time for both |
 |---|---|---|---|---|
@@ -461,7 +466,7 @@ These are choices the owner may want different. Each names the alternative we re
 
 24. **A state no input reaches is a defect of the crate, not a panic, not a default and not a verdict.** `Refusal::Defect`, code `defect`, stands for it: a JPEG the decoder cannot finish after its walk accepted it; a missing component, buffer or row in the decoder, or rows of another length than its plan; a decoded frame of another length than its size; a PNG chunk the walk accepted that does not fit the file; and `miniz_oxide` reading or writing past its buffers. The caller answers it as an internal error, logs the detail and keeps no verdict, as it would for a panic. In `derive`, scaling or hints that meet such a state give `DeriveError::Preview`, which plays the same part there. Before, debug builds panicked through `debug_assert!`, release builds passed the decoder's own reason on, skipped the missing row or read a short chunk as empty, and scaling and the hints indexed and called `expect`, which panic. The tests and the fuzz target check that no input gets `Defect`. Rejected: keeping the assertions behind an exception to the lints, which panics in the builds the tests run and checks nothing in release; silent defaults, which can show a wrong picture; and `malformed` with a reason of its own, which a caller stores as a verdict on an image the crate failed to judge.
 25. **The decoder checks its arithmetic, and is at most about 5% slower than before the panic lints.** Against the code before them (a5e80c9), on the thirteen kinds of file under "Time", it is from 29.6% faster (8192 by 8192 at 4:4:4, DC terms only) to 5.4% slower (8192 by 8192 at 4:4:4, AC terms at 30%, 30.4 MB); the kinds with many AC terms are 3 to 5% slower, and the largest accepted JPEG, noise at 4:4:4, 1.1% slower. The checks cost nothing where the compiler sees the ranges of their operands: the 16-bit inputs of the inverse DCT, whose arithmetic is inlined into it; upsampler values of 16 bits in 32-bit sums; colour terms of 32 bits in 64-bit sums; a Huffman peek of 9 bits into a table of 512 entries; and a longer code, looked up in an array of exactly the seven lengths from 10 to 16 bits. The rewrite's first versions were slower: the compiler kept checks it could not see through, a block store divided once per row, the colour loop compiled worse inside the decoder's emit than in a function of its own, and the loop over the longer code lengths zipped three tables of 17 entries and skipped the first ten, which made a file of only long AC codes 27.3% slower. Each was removed without an exception to the lints. Rejected: `wrapping_*` or `Wrapping`, which libjpeg-turbo's C routine does not do and which would hide a broken bound; an exception per line, or the type in `arithmetic-side-effects-allowed` of `clippy.toml`, which turns the lint off for the code that most needs it.
-26. **Smaller versions are JPEG.** `jpeg-encoder` forbids unsafe code, has no dependency and is fast, every app shows its output, and its files are small enough (see the numbers under "Smaller versions"). Rejected: WebP with `image-webp`, whose lossy encoder uses one prediction mode and always the strongest smoothing, fine for a preview but not for a photo; AVIF, seconds of work for each photo in Rust; and versions made by the author's app, which could show something else than the original a moderator sees. A later format makes all versions anew.
+26. **Smaller versions are AVIF, encoded elsewhere, or JPEG.** [Decision 0017](../../docs/decisions/0017-modern-photo-formats.md) has the numbers and what was rejected. This crate keeps the arithmetic and the file, and no encoder in C. `jpeg-encoder` writes the JPEG of a hub without the other one: it forbids unsafe code and has no dependency. Rejected: `avif-serialize` for the file, which cannot hold an ICC profile.
 27. **The fingerprint is our own code, in every `derive`.** It takes small images this crate made and no bytes from strangers. Rejected: `pdqhash`, without a release since 2022 and with an old `image` crate behind it; `yume-pdq`, SIMD and graphics code by one author; `pdq-rs`, which binds the C++. Rejected too: a switch, or a method of its own that decodes the picture a second time.
 28. **Edges are cut by one colour, in one step, and by what people see of it.** Rejected: comparing the stored levels, since a transparent edge may hold any colours and would hide its picture; 8 levels alone, which misses 59 of the 144, since a strip of 3 in 100 already spoils the hash; 32 levels alone, which eats dark photos inside black bars; and cutting on until nothing plain is left, which takes the sky with the bars.
 
@@ -497,5 +502,5 @@ This software is based in part on the work of the Independent JPEG Group. `jpeg-
 - **AVIF and HEIC decoding.** No memory-safe AV1 or HEVC decoder is mature enough for untrusted input. HEVC also carries patent licensing questions.
 - **Process isolation of the decoder.** The decoders run in the caller's process, so a decoder bug that escapes the limits takes the worker with it. A separate process with a seccomp sandbox and memory limits would contain it, and would also make a C decoder for AVIF and HEIC acceptable.
 - **Reading WebP bitstreams to their end.** Slack inside them passes. Closing it needs our own pass over the VP8 and VP8L bitstreams, or a decoder that reports how far it read.
-- **Smaller versions in WebP or AVIF**, and of a photo that is no JPEG: see decision 26.
+- **Smaller versions of a photo that is no JPEG.** The app sends none.
 - **Colour management**, see decisions 9 and 20.

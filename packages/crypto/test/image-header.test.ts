@@ -5,7 +5,13 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { HUB_IMAGE_MAX_PIXELS, headerSize, withinScanLimit } from "../src/imageHeader.ts";
+import {
+  HUB_IMAGE_MAX_PIXELS,
+  headerSize,
+  versionSize,
+  withinScanLimit,
+} from "../src/imageHeader.ts";
+import { SMALLEST_AVIF } from "../src/webDecoder.ts";
 import { png } from "./png.ts";
 
 function bytes(...parts: (number[] | string)[]): Uint8Array {
@@ -52,6 +58,14 @@ const lossless = (w: number, h: number) => {
 const extended = (w: number, h: number) =>
   webp("VP8X", [0, 0, 0, 0, ...u24le(w - 1), ...u24le(h - 1)]);
 
+const avif = Uint8Array.from(Buffer.from(SMALLEST_AVIF, "base64"));
+/** The same file with the four bytes at `at` after the name of `box` changed. */
+function changed(box: string, at: number, value: number): Uint8Array {
+  const file = Uint8Array.from(avif);
+  new DataView(file.buffer).setUint32(Buffer.from(file).indexOf(box) + at, value);
+  return file;
+}
+
 it.each([
   ["a PNG", png(16, 9, 1), "image/png", { width: 16, height: 9 }],
   ["a baseline JPEG", jpeg(1200, 675), "image/jpeg", { width: 1200, height: 675 }],
@@ -61,6 +75,12 @@ it.each([
   ["an extended WebP", extended(10922, 6144), "image/webp", { width: 10922, height: 6144 }],
 ])("reads the size of %s", (_, image, type, size) => {
   expect(headerSize(image, type)).toEqual(size);
+  expect(versionSize(image, type)).toEqual(size);
+});
+
+it("reads the size of an AVIF only as a version that the hub made", () => {
+  expect(versionSize(avif, "image/avif")).toEqual({ width: 8, height: 8 });
+  expect(headerSize(avif, "image/avif")).toBeNull();
 });
 
 it.each([
@@ -68,7 +88,16 @@ it.each([
   ["JPEG bytes signed as PNG", jpeg(16, 9), "image/png"],
   ["WebP bytes signed as JPEG", lossy(16, 9), "image/jpeg"],
   ["PNG bytes signed as WebP", png(16, 9, 1), "image/webp"],
-  ["a type the hub does not scan", png(16, 9, 1), "image/avif"],
+  ["a type that no image here has", png(16, 9, 1), "image/heic"],
+  ["PNG bytes signed as AVIF", png(16, 9, 1), "image/avif"],
+  [
+    "an AVIF cut off in its size",
+    avif.slice(0, Buffer.from(avif).indexOf("ispe") + 12),
+    "image/avif",
+  ],
+  ["an AVIF with a width of 0", changed("ispe", 8, 0), "image/avif"],
+  ["an AVIF with a box of length 0", changed("hdlr", -4, 0), "image/avif"],
+  ["an AVIF whose size stands outside its box", changed("ipco", -4, 12), "image/avif"],
   [
     "a JPEG that starts its scan before any frame",
     bytes([0xff, 0xd8, 0xff, 0xda, 0, 2]),
@@ -91,7 +120,7 @@ it.each([
   ["a JPEG that states a height of 0", jpeg(16, 0), "image/jpeg"],
   ["a lossy WebP that states a width of 0", lossy(0, 9), "image/webp"],
 ])("refuses %s", (_, image, type) => {
-  expect(headerSize(image, type)).toBeNull();
+  expect(versionSize(image, type)).toBeNull();
 });
 
 it.each([
@@ -100,10 +129,11 @@ it.each([
   ["image/webp", lossy(720, 1280)],
   ["image/webp", lossless(300, 400)],
   ["image/webp", extended(300, 400)],
+  ["image/avif", avif],
 ])("never throws on any prefix of %s", (type, image) => {
   for (let length = 0; length <= image.length; length++) {
-    const size = headerSize(image.subarray(0, length), type);
-    if (size !== null) expect(size).toEqual(headerSize(image, type));
+    const size = versionSize(image.subarray(0, length), type);
+    if (size !== null) expect(size).toEqual(versionSize(image, type));
   }
 });
 
@@ -118,13 +148,14 @@ it("never throws on bytes a stranger chose", () => {
     [0xff, 0xd8],
     [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
     [...bytes("RIFF")],
+    [...avif.subarray(0, 60)],
   ];
   for (let round = 0; round < 3000; round++) {
     const start = starts[round % starts.length] ?? [];
     const tail = Array.from({ length: round % 97 }, next);
     const image = Uint8Array.from([...start, ...tail]);
-    for (const type of ["image/png", "image/jpeg", "image/webp"]) {
-      expect(() => headerSize(image, type)).not.toThrow();
+    for (const type of ["image/png", "image/jpeg", "image/webp", "image/avif"]) {
+      expect(() => versionSize(image, type)).not.toThrow();
     }
   }
 });

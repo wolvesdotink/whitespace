@@ -12,6 +12,7 @@
 //! | `WS_HUB_FRANKING_KEY` | required | The secret key that tags encrypted messages, 64 lowercase hex digits. See [`Config::franking_keys`] |
 //! | `WS_HUB_RETIRED_FRANKING_KEYS` | unset | The franking keys before it, separated by commas. Secret. See [`Config::franking_keys`] |
 //! | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | The storage providers the directory answers for. See [`Config::providers`] |
+//! | `WS_AVIF_SOCKET` | unset: smaller versions of photos are JPEG | The Unix socket of the process that encodes AVIF. See [`Config::avif`] |
 //! | `WS_FETCH_SOCKET` | unset: the hub fetches itself | The Unix socket of the fetch process. See [`Config::egress`] |
 //! | `WS_API_LEGAL_TEXTS_DIR` | required | The folder with the operator's legal texts, or `none`. See [`Config::legal_texts`] |
 //! | `WS_API_SIGN_UP` | `invited` | Who can create an account: `everybody`, `invited` or `nobody`. See [`Config::sign_up`] |
@@ -80,7 +81,7 @@ use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, SymmetricKey, 
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
 use ws_fetch::Egress;
 use ws_identity::{EmailKey, SignUp};
-use ws_media::{GrantKey, Transcoders};
+use ws_media::{AvifEncoder, GrantKey, Transcoders};
 use ws_protocol::identity::Audience;
 use ws_protocol::{KeyId, ProviderId, UnixTime, check_base_url};
 use ws_shield::Shield;
@@ -580,6 +581,10 @@ pub struct Config {
     /// addresses strangers name, see [`ws_fetch`]. Unset: this process does,
     /// and nothing but its own check keeps it off the private network.
     pub egress: Egress,
+    /// `WS_AVIF_SOCKET`: the socket of the process that encodes the smaller
+    /// versions of photos as AVIF, see [`AvifEncoder`]. Unset: this process
+    /// makes them JPEG, which takes about half as many bytes again.
+    pub avif: Option<AvifEncoder>,
     /// `WS_API_LEGAL_TEXTS_DIR`: the operator's legal texts, see
     /// [`ws_app::legal`]. `none`: this hub publishes none. An operator writes
     /// that word, so nobody opens a hub to people by forgetting the texts.
@@ -767,6 +772,9 @@ impl Config {
             egress: vars
                 .get("WS_FETCH_SOCKET")
                 .map_or(Egress::Own, |path| Egress::Process(path.into())),
+            avif: vars
+                .get("WS_AVIF_SOCKET")
+                .map(|path| AvifEncoder::new(path.into())),
             legal_texts,
             sign_up: sign_up(vars)?,
             video_stories: video_stories(vars)?,

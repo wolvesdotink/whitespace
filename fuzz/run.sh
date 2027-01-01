@@ -13,7 +13,7 @@ cat Cargo.lock fuzz/libfuzzer.lock >fuzz/Cargo.lock
 export RUSTC_BOOTSTRAP=1
 cargo run -q --manifest-path fuzz/Cargo.toml --bin seeds -- fuzz/corpus
 targets=("${@:2}")
-((${#targets[@]})) || targets=(backup directory identity image mls post qr storage video)
+((${#targets[@]})) || targets=(avif backup directory identity image mls post qr storage video)
 # The released cargo-fuzz builds for musl unless told otherwise, and the
 # sanitizer cannot be linked statically.
 host=$(rustc -vV | sed -n 's/^host: //p')

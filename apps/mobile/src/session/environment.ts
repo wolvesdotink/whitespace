@@ -2,7 +2,7 @@
 // IndexedDB for the keys and the hub named by the build.
 
 import { browserPasskeys, type Passkeys, passkeyHost } from "@whitespace/crypto/passkey";
-import { webDecoder } from "@whitespace/crypto/web-decoder";
+import { webDecoder, webDrawsAvif } from "@whitespace/crypto/web-decoder";
 import { download } from "@whitespace/ui";
 import { storedDismissed } from "../devices/devices";
 import { storedTakeover } from "../devices/takeover";
@@ -74,6 +74,7 @@ export function defaultEnvironment(): SessionEnvironment {
       saveFile: download,
       pickSmallFile: webPickSmallFile,
       decodeImage: webDecoder,
+      drawsAvif: webDrawsAvif,
       pickPhotos: webPickPhotos,
       camera: webCamera,
       encodePhoto: webPhotoEncoder,

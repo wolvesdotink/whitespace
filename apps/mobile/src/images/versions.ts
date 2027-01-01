@@ -3,6 +3,15 @@
 
 import type { PostImage } from "./read";
 
+/**
+ * The MIME types of smaller versions by their media type code (section 7.1).
+ * The hub makes an AVIF, or a JPEG where it has no encoder for that.
+ */
+export const VERSION_TYPES: Readonly<Record<number, string>> = {
+  1: "image/jpeg",
+  4: "image/avif",
+};
+
 /** How much smaller than its frame a version may be. Nobody sees a twentieth. */
 const SHORT = 1.05;
 
@@ -18,6 +27,12 @@ export function filesFor(image: PostImage, width: number): readonly PostImage[] 
   );
   const files = enough
     .sort((a, b) => a.width - b.width)
-    .map(({ contentId, size }) => ({ ...whole, original: contentId, size, whole: image }));
+    .map(({ contentId, size, mediaType }) => ({
+      ...whole,
+      original: contentId,
+      size,
+      mediaType: VERSION_TYPES[mediaType] ?? null,
+      whole: image,
+    }));
   return [...files, image];
 }
