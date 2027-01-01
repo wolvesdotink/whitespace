@@ -36,6 +36,12 @@ const LANTERN = "e".repeat(32);
 const REQUEST = "1".repeat(32);
 const SENT = Date.UTC(2027, 0, 15) / 1000;
 
+// The last day of the terms is the day after, and new terms do not take one that is over.
+beforeEach(() => {
+  jest.spyOn(Date, "now").mockReturnValue(SENT * 1000);
+});
+afterAll(() => jest.restoreAllMocks());
+
 /** The own account has `role` in the Harbour Museum. Lantern Film is somebody else's. */
 function hub(role: Role = "admin", world: Partial<World> = {}, pageSize = 20) {
   const page = (name: string, member: string, role: Role) => ({
