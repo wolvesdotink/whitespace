@@ -174,10 +174,22 @@ export type UnitPrices = {
   readonly digits: number;
 };
 
+/** The least and the most that an amount can be, where nobody measures it. */
+export type Range = { readonly low: number; readonly high: number };
+
+/** How much electricity the operator says the platform takes. */
+export type Electricity = {
+  /** What all rented servers take at any moment, with disks, backups and cooling. */
+  readonly serversWatts: Range;
+  /** What keeping 10^12 bytes for 30 days takes, with every copy and the cooling. */
+  readonly storedTbMonthWattHours: Range;
+};
+
 /** What the operator states beside the ledger, the same on every page. Null where it states nothing. */
 export type Stated = {
   readonly hosting: Hosting | null;
   readonly prices: UnitPrices | null;
+  readonly electricity: Electricity | null;
 };
 
 /** One page of months, newest first. */
@@ -269,12 +281,16 @@ export function parseCostPage(wire: Wire, before: string | null = null): CostPag
   const runs = wire.hosting ?? null;
   const hosting = runs === null ? null : parseHosting(runs);
   if (runs !== null && hosting === null) return null;
+  const takes = wire.electricity ?? null;
+  const electricity = takes === null ? null : parseElectricity(takes);
+  if (takes !== null && electricity === null) return null;
   if (currency === null || digits === null) {
     // An empty ledger has no currency, and so no month and no next page.
     if (currency !== null || digits !== null || wire.months.length > 0 || next !== null) {
       return null;
     }
-    return { ledger: "empty", months: [], next: null, commission: null, hosting, prices: null };
+    const none = { months: [], next: null, commission: null, prices: null };
+    return { ledger: "empty", ...none, hosting, electricity };
   }
   if (!CURRENCY.test(currency) || !Number.isInteger(digits) || digits < 0 || digits > MAX_DIGITS) {
     return null;
@@ -302,7 +318,7 @@ export function parseCostPage(wire: Wire, before: string | null = null): CostPag
   const units = wire.prices ?? null;
   const prices = units === null ? null : parsePrices(units, currency, digits);
   if (units !== null && prices === null) return null;
-  return { ledger: "open", months, next, commission, hosting, prices };
+  return { ledger: "open", months, next, commission, hosting, prices, electricity };
 }
 
 function parseHosting(wire: NonNullable<Wire["hosting"]>): Hosting | null {
@@ -311,6 +327,18 @@ function parseHosting(wire: NonNullable<Wire["hosting"]>): Hosting | null {
   // The page links to it: no other scheme may run on a press.
   if (typeof energyStatement !== "string" || !energyStatement.startsWith("https://")) return null;
   return { provider, energyStatement };
+}
+
+function parseElectricity(wire: NonNullable<Wire["electricity"]>): Electricity | null {
+  const range = (raw: typeof wire.servers_watts): Range | null => {
+    if (!isObject(raw)) return null;
+    const { low, high } = raw;
+    if (typeof low !== "number" || typeof high !== "number") return null;
+    return low > 0 && low <= high ? { low, high } : null;
+  };
+  const serversWatts = range(wire.servers_watts);
+  const storedTbMonthWattHours = range(wire.stored_tb_month_watt_hours);
+  return serversWatts && storedTbMonthWattHours && { serversWatts, storedTbMonthWattHours };
 }
 
 function parsePrices(

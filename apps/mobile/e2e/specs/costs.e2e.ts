@@ -204,6 +204,7 @@ test("anyone reads the costs from the welcome screen, opens a month and loads ea
     "href",
     "https://hosting.example/energy",
   );
+  await expect(page.getByTestId("cost-electricity")).toContainText("about 5 to 40 watts");
 
   // Newest first: October 2025 with its total, and the month nobody entered
   // named as left out.
@@ -256,6 +257,9 @@ test.describe("in German", () => {
     await expect(
       page.getByRole("heading", { name: text("costs.title", undefined, de), level: 1 }),
     ).toBeVisible();
+    const electricity = page.getByTestId("cost-electricity");
+    await electricity.getByRole("button", { name: text("electricity.how", undefined, de) }).click();
+    await expect(electricity.getByText(text("costs.electricityCo2", undefined, de))).toBeVisible();
     const october = month(page, "2025-10");
     await expect(
       october.getByRole("heading", { level: 2, name: "Oktober 2025 5.353,40 €" }),
@@ -282,6 +286,8 @@ test.describe("in German", () => {
       await fontSize(september.getByTestId("cost-name").first()),
     );
     await expectNoHorizontalOverflow(page, "costs in German at 180");
+    await electricity.scrollIntoViewIfNeeded();
+    await shoot(page, "electricity at 180");
     await showEarlier(page, text("costs.loadMore", undefined, de));
     await shootCosts(page, shoot, "costs at 180");
     await page.setViewportSize({ width: 360, height: 780 });

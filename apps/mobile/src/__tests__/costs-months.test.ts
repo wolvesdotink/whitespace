@@ -119,9 +119,15 @@ describe("an answer of the hub", () => {
   });
 
   it("reads what the operator states: the provider of an empty ledger too, and prices to their last digit", () => {
-    const { hosting } = STATED;
+    const { hosting, electricity } = STATED;
     const runs = { provider: "Example Hosting", energyStatement: "https://hosting.example/energy" };
-    expect(parseCostPage({ ...EMPTY_LEDGER, hosting })?.hosting).toEqual(runs);
+    expect(parseCostPage({ ...EMPTY_LEDGER, hosting, electricity })).toMatchObject({
+      hosting: runs,
+      electricity: {
+        serversWatts: { low: 5, high: 40 },
+        storedTbMonthWattHours: { low: 1000, high: 10_000 },
+      },
+    });
     const eur = (minor: bigint, digits: number) => ({ minor, currency: "EUR", digits });
     expect(parseCostPage({ ...page([]), ...STATED })).toMatchObject({
       hosting: runs,
@@ -222,6 +228,10 @@ describe("an answer of the hub", () => {
       { ...page([]), hosting: { ...STATED.hosting, energy_statement: "javascript:alert(1)" } },
     ],
     ["a price with an exponent", { ...page([]), prices: { ...STATED.prices, served_gb: "1e3" } }],
+    [
+      "a range of electricity that falls",
+      { ...page([]), electricity: { ...STATED.electricity, servers_watts: { low: 40, high: 5 } } },
+    ],
     ["a next page that is no month", page([november()], "November")],
     ["a next page of an empty ledger", { ...EMPTY_LEDGER, next_before: "2026-11" }],
   ])("refuses %s", (_, wire) => {

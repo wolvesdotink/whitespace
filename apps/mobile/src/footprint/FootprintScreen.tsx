@@ -4,7 +4,9 @@ import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import type { FocusTarget } from "../components/focus";
+import { Opener } from "../components/Opener";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { formatLampTime, formatWattHours, monthlyWattHours } from "../costs/electricity";
 import { formatDay, formatMoney } from "../costs/format";
 import type { CostStore } from "../costs/store";
 import { OWN_COMPUTER_OPEN } from "../node/open";
@@ -85,6 +87,7 @@ export function FootprintScreen({
           </Text>
           <Text tone="muted">{intl.formatMessage({ id: "footprint.summaryUpdates" })}</Text>
           <Estimate costs={costs} {...summary.usage} />
+          <StorageElectricity costs={costs} {...summary.usage} />
         </Panel>
       )}
       {(first.kind === "idle" || first.kind === "loading") && (
@@ -192,6 +195,58 @@ function Estimate({
 }
 
 /**
+ * How much electricity the storage of the days shown takes in a month, as a
+ * range, where the operator states one: `Estimate` reads it with the prices.
+ * It says why there is no number for what was sent: nobody could stand
+ * behind one, and being read a lot is nothing to answer for.
+ */
+function StorageElectricity({
+  costs,
+  byteSeconds,
+  days,
+}: {
+  costs: CostStore;
+  byteSeconds: bigint;
+  days: number;
+}) {
+  const intl = useIntl();
+  const { electricity } = useSnapshot(costs);
+  if (electricity === null) return null;
+  const perTb = electricity.storedTbMonthWattHours;
+  const takes = monthlyWattHours(byteSeconds, days, perTb);
+  // Below one watt-hour, 12 minutes of the lamp, digits would say more than anybody knows.
+  const little = takes.high < 1;
+  // Watt-hours for a terabyte are thousandths of one for a gigabyte.
+  const perGb = formatWattHours(intl, { low: perTb.low / 1000, high: perTb.high / 1000 });
+  return (
+    <>
+      <Text>
+        {little
+          ? intl.formatMessage({ id: "footprint.electricityLittle" })
+          : intl.formatMessage(
+              { id: "footprint.electricity" },
+              { range: formatWattHours(intl, takes) },
+            )}
+      </Text>
+      <Text>
+        {intl.formatMessage(
+          { id: little ? "footprint.electricityLampLittle" : "footprint.electricityLamp" },
+          { time: formatLampTime(intl, takes) },
+        )}
+      </Text>
+      <Text tone="muted">{intl.formatMessage({ id: "footprint.electricitySent" })}</Text>
+      <Opener label={intl.formatMessage({ id: "electricity.how" })}>
+        <Text tone="muted">
+          {intl.formatMessage({ id: "footprint.electricityHow" }, { perGb })}
+        </Text>
+        <Text tone="muted">{intl.formatMessage({ id: "footprint.electricityWhySent" })}</Text>
+        <Text tone="muted">{intl.formatMessage({ id: "footprint.electricityLeftOut" })}</Text>
+      </Opener>
+    </>
+  );
+}
+
+/**
  * That the numbers leave out what lies on the computer the person or the
  * organisation chose, if one is connected: the hub meters its own storage only.
  */
@@ -255,7 +310,12 @@ const DayRow = memo(function DayRow({
       <Panel gap="sm">
         <Text variant="label">{label}</Text>
         <View
-          style={{ flexDirection: "row", justifyContent: "space-between", gap: theme.space.md }}
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            justifyContent: "space-between",
+            columnGap: theme.space.md,
+          }}
         >
           <Text>{intl.formatMessage({ id: "footprint.stored" }, { size: stored })}</Text>
           <Text>{intl.formatMessage({ id: "footprint.served" }, { size: served })}</Text>

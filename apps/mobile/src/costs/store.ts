@@ -45,6 +45,7 @@ const INITIAL: CostSnapshot = {
   commission: null,
   hosting: null,
   prices: null,
+  electricity: null,
   more: { kind: "end" },
   refreshing: false,
 };
@@ -115,13 +116,14 @@ export class CostStore {
     const answer = await this.#page(null, fresh);
     if (walk !== this.#walk) return;
     if (answer.ok) {
-      const { ledger, months, next, commission, hosting, prices } = answer.value;
+      const { ledger, months, next, commission, hosting, prices, electricity } = answer.value;
       this.#set({
         first: { kind: "ready", ledger },
         months,
         commission,
         hosting,
         prices,
+        electricity,
         more: next === null ? { kind: "end" } : { kind: "idle", before: next },
         refreshing: false,
       });

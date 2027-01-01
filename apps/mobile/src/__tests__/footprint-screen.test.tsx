@@ -5,7 +5,7 @@ import { CostStore } from "../costs/store";
 import { FootprintScreen } from "../footprint/FootprintScreen";
 import { parseUsagePage, usageReader } from "../footprint/store";
 import type { Problem } from "../session/problems";
-import { page } from "../testing/costs";
+import { page, STATED } from "../testing/costs";
 import { memoryApi, OWN_NODE } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
@@ -32,12 +32,15 @@ const wire = (day: string, gigabytes: number, served: string) => ({
 const DECEMBER_15 = wire("2026-12-15", 1, "52428800");
 const DECEMBER_10 = wire("2026-12-10", 0.5, "10000000");
 
-/** The public costs of a hub whose operator states `prices`, or that gives the problem. */
-const costs = (prices: typeof PRICES | Problem | null) =>
+/** The public costs of a hub whose operator states `prices` and `electricity`, or that gives the problem. */
+const costs = (
+  prices: typeof PRICES | Problem | null,
+  electricity: typeof STATED.electricity | null = null,
+) =>
   new CostStore(async (before) =>
     prices !== null && "kind" in prices
       ? { ok: false, problem: prices }
-      : readCostPage({ ...page([]), prices }, before),
+      : readCostPage({ ...page([]), prices, electricity }, before),
   );
 const PRICES = { stored_gb_month: "4", served_gb: "1.009" };
 
@@ -46,6 +49,7 @@ async function renderFootprint(
   answers: (ReturnType<typeof wire>[] | Problem)[],
   locale: "en" | "de" = "en",
   prices: Parameters<typeof costs>[0] = PRICES,
+  electricity: Parameters<typeof costs>[1] = null,
 ) {
   const read = async (before: string | null) => {
     const answer = answers.shift() ?? [];
@@ -57,7 +61,11 @@ async function renderFootprint(
   const memory = memoryApi();
   memory.queue("readNode", { ok: true, value: OWN_NODE });
   const index = () => (
-    <FootprintScreen read={read} readNode={memory.api.readNode} costs={costs(prices)} />
+    <FootprintScreen
+      read={read}
+      readNode={memory.api.readNode}
+      costs={costs(prices, electricity)}
+    />
   );
   await renderScreens(memory.api, { index }, "/", { locale });
   return memory;
@@ -129,6 +137,33 @@ it.each([
   await renderFootprint([[DECEMBER_15]], "en", prices);
   expect(await screen.findByText(words)).toBeOnTheScreen();
   expect(screen.queryByText(/Estimated cost/)).toBeNull();
+});
+
+it("gives the electricity of the storage as a range and none for what was sent, and says why on a press", async () => {
+  await renderFootprint([[DECEMBER_15]], "en", null, STATED.electricity);
+  expect(
+    await screen.findByText(/^Electricity for this storage: about 1 to 10.Wh a month$/),
+  ).toBeOnTheScreen();
+  expect(
+    screen.getByText("An LED lamp of 5 watts takes as much in 12 minutes to 2 hours."),
+  ).toBeOnTheScreen();
+  expect(screen.getByText(en["footprint.electricitySent"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["footprint.electricityWhySent"])).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: en["electricity.how"] }));
+  expect(screen.getByText(/puts that at 1 to 10.Wh a month for each GB/)).toBeOnTheScreen();
+  expect(screen.getByText(en["footprint.electricityWhySent"])).toBeOnTheScreen();
+  expect(screen.getByText(en["footprint.electricityLeftOut"])).toBeOnTheScreen();
+});
+
+it("says in German that a little storage takes less than a watt-hour, and nothing where no electricity is stated", async () => {
+  const little = [[wire("2026-12-15", 0.05, "0")]];
+  await renderFootprint([...little], "de", PRICES, STATED.electricity);
+  expect(await screen.findByText(de["footprint.electricityLittle"])).toBeOnTheScreen();
+  expect(screen.getByText(de["footprint.electricityLampLittle"])).toBeOnTheScreen();
+  await screen.unmount();
+  await renderFootprint([...little], "de");
+  expect(await screen.findByText(/^Geschätzte Kosten/)).toBeOnTheScreen();
+  expect(screen.queryByText(/Strom/)).toBeNull();
 });
 
 it("says in German what the days hold", async () => {
