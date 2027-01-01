@@ -75,6 +75,16 @@
 	# For this machine alone, see "Rate limits" in the README.
 	@probes path /healthz /readyz
 	respond @probes 404
+	# An answer is mostly keys and signatures in base64, which takes a third
+	# more than they do: see docs/performance.md. No other page can make the app
+	# sign a request, and there are no cookies, so nobody can guess a secret from
+	# how well an answer packs (BREACH). Level 6 saves 27 percent of a page of
+	# posts; levels 1 and 5 and Caddy's zstd save 6 to 15, as they look for
+	# repeats and find none.
+	encode {
+		gzip 6
+		match header Content-Type application/json*
+	}
 	# Caddy drops an X-Forwarded-For the client sent and writes the address
 	# it saw: one hop, as WS_API_TRUSTED_PROXY_HOPS=1 says.
 	reverse_proxy 127.0.0.1:8080 {
