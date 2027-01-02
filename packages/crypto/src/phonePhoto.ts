@@ -42,15 +42,17 @@ export async function encodePhoto(
   try {
     encoding = native.PhotoEncoding.start(pixels, width, height, profile ?? new Uint8Array());
     for (;;) {
-      const file = encoding.take();
-      if (file !== undefined) return { kind: "encoded", file };
       await new Promise((resolve) => setTimeout(resolve, LOOK));
       if (signal?.aborted) return { kind: "aborted" };
+      const file = encoding.take();
+      if (file !== undefined) return { kind: "encoded", file };
     }
   } catch (error) {
     const text = native.Failure.hasInner(error) ? String(error.inner) : "";
     return { kind: "failed", code: isErrorCode(text) ? text : "unexpected" };
   } finally {
-    encoding?.stop();
+    // Stops it too, and frees what it holds without waiting for Hermes to collect
+    // it. The threads of the encoder keep what they still need.
+    encoding?.uniffiDestroy();
   }
 }

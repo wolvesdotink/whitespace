@@ -49,6 +49,12 @@ fn what_the_hub_would_refuse_is_refused_before_it_is_encoded() {
 #[cfg(not(ws_libaom))]
 #[test]
 fn a_library_without_the_encoder_says_so() {
+    // Whoever names the encoder wants the tests below.
+    let named = std::env::var_os("WS_LIBAOM_DIR");
+    assert_eq!(
+        named, None,
+        "WS_LIBAOM_DIR is set, and the encoder is not built in"
+    );
     let code = ErrorCode::MediaTypeNotSupported.to_string();
     assert_eq!(refusal(photo(4, 4), (4, 4), 0), code);
 }
@@ -87,10 +93,15 @@ mod encoded {
     }
 
     fn encode(pixels: Vec<u8>, width: u32, height: u32, profile: &[u8]) -> Vec<u8> {
-        let encoding = PhotoEncoding::start(pixels, width, height, profile.to_vec()).unwrap();
+        let encoding = PhotoEncoding::start(pixels, width, height, profile.to_vec());
+        file_of(&encoding.unwrap())
+    }
+
+    fn file_of(encoding: &PhotoEncoding) -> Vec<u8> {
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if let Some(file) = encoding.take().unwrap() {
+                assert_eq!(encoding.take().unwrap(), None, "it comes once");
                 return file;
             }
             assert!(Instant::now() < deadline, "no end after two minutes");
@@ -136,5 +147,16 @@ mod encoded {
             let mean = apart as f64 / wanted.len() as f64;
             assert!(mean < 2.0, "{case}: {mean} steps of 255 apart");
         }
+    }
+
+    #[test]
+    fn a_photo_stopped_behind_another_gives_no_file() {
+        let large = PhotoEncoding::start(photo(1200, 900), 1200, 900, vec![]).unwrap();
+        let waits = PhotoEncoding::start(photo(8, 8), 8, 8, vec![]).unwrap();
+        waits.stop();
+        file_of(&large);
+        // By the end of another one, its turn is over too.
+        encode(photo(640, 480), 640, 480, &[]);
+        assert_eq!(waits.take().unwrap(), None);
     }
 }

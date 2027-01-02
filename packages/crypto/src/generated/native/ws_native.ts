@@ -953,9 +953,9 @@ private constructor(pointer: UniffiHandle) {
 
     
 /**
- * Lets nobody wait for it: a photo that has not begun never does. One in
- * the encoder goes on to its end, as libaom has no way to break it off,
- * and is then dropped.
+ * Frees its pixels, if it has not begun, and then it never does, or its
+ * file. One in the encoder goes on to its end, as libaom has no way to
+ * break it off, and is then dropped.
  */
     stop(): void {uniffiCaller.rustCall(
             /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_native_fn_method_photoencoding_stop(
@@ -968,7 +968,8 @@ private constructor(pointer: UniffiHandle) {
     
 /**
  * The file, once it is done, and `None` until then. It gives the file away,
- * so after that it is `None` again. `unexpected` if the encoder failed.
+ * so after that it is `None` again, as after a stop. `unexpected` if the
+ * encoder failed.
  */
     take(): Uint8Array | undefined /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
@@ -1407,10 +1408,10 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_native_checksum_constructor_photoencoding_start() !== 50605) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_constructor_photoencoding_start");
     }
-    if (nativeModule().uniffi_ws_native_checksum_method_photoencoding_stop() !== 30791) {
+    if (nativeModule().uniffi_ws_native_checksum_method_photoencoding_stop() !== 34611) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_method_photoencoding_stop");
     }
-    if (nativeModule().uniffi_ws_native_checksum_method_photoencoding_take() !== 52174) {
+    if (nativeModule().uniffi_ws_native_checksum_method_photoencoding_take() !== 11354) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_method_photoencoding_take");
     }
     if (nativeModule().uniffi_ws_native_checksum_constructor_pieceserver_open() !== 11775) {

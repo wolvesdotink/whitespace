@@ -7,9 +7,9 @@
 //! answer in another form. Why this encoder and these settings:
 //! `docs/decisions/0017-modern-photo-formats.md`, section 5.
 
+use std::mem;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use ws_ffi::ErrorCode;
@@ -29,10 +29,16 @@ type Ended = core::result::Result<Vec<u8>, ErrorCode>;
 #[derive(uniffi::Object)]
 pub struct PhotoEncoding(Arc<Shared>);
 
-#[derive(Default)]
-struct Shared {
-    stopped: AtomicBool,
-    ended: Mutex<Option<Ended>>,
+/// Where a photo is, shared with the thread that encodes it.
+struct Shared(Mutex<Step>);
+
+enum Step {
+    /// It has its pixels until its turn comes.
+    Waits(Vec<u8>),
+    Runs,
+    Ended(Ended),
+    /// It was stopped, or its end was taken.
+    Over,
 }
 
 #[uniffi::export]
@@ -58,29 +64,39 @@ impl PhotoEncoding {
         if !cfg!(ws_libaom) {
             return Err(ErrorCode::MediaTypeNotSupported.into());
         }
-        let shared = Arc::<Shared>::default();
+        let shared = Arc::new(Shared(Mutex::new(Step::Waits(pixels))));
         let encoding = Arc::new(Self(Arc::clone(&shared)));
         let work = move || {
-            let work = || shared.encode(pixels, width, height, &profile);
+            let _turn = ENCODER.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(pixels) = shared.begin() else { return };
+            let work = || encode(pixels, width, height, &profile);
             // The app waits for an end, also after a mistake here.
             let ended = catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(ErrorCode::Unexpected));
-            *shared.ended() = Some(ended);
+            shared.end(ended);
         };
         thread::Builder::new().spawn(work).map_err(failed)?;
         Ok(encoding)
     }
 
     /// The file, once it is done, and `None` until then. It gives the file away,
-    /// so after that it is `None` again. `unexpected` if the encoder failed.
+    /// so after that it is `None` again, as after a stop. `unexpected` if the
+    /// encoder failed.
     pub fn take(&self) -> Result<Option<Vec<u8>>> {
-        Ok(self.0.ended().take().transpose()?)
+        let mut step = self.0.step();
+        match mem::replace(&mut *step, Step::Over) {
+            Step::Ended(ended) => Ok(Some(ended?)),
+            other => {
+                *step = other;
+                Ok(None)
+            }
+        }
     }
 
-    /// Lets nobody wait for it: a photo that has not begun never does. One in
-    /// the encoder goes on to its end, as libaom has no way to break it off,
-    /// and is then dropped.
+    /// Frees its pixels, if it has not begun, and then it never does, or its
+    /// file. One in the encoder goes on to its end, as libaom has no way to
+    /// break it off, and is then dropped.
     pub fn stop(&self) {
-        self.0.stopped.store(true, Ordering::Relaxed);
+        *self.0.step() = Step::Over;
     }
 }
 
@@ -91,20 +107,34 @@ impl Drop for PhotoEncoding {
 }
 
 impl Shared {
-    fn ended(&self) -> std::sync::MutexGuard<'_, Option<Ended>> {
-        self.ended.lock().unwrap_or_else(PoisonError::into_inner)
+    fn step(&self) -> MutexGuard<'_, Step> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn encode(&self, pixels: Vec<u8>, width: u32, height: u32, profile: &[u8]) -> Ended {
-        let _turn = ENCODER.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.stopped.load(Ordering::Relaxed) {
-            return Err(ErrorCode::Unexpected);
-        }
-        let planes = ws_avif::planes(width, height, pixels.as_chunks().0);
-        drop(pixels);
-        let threads = thread::available_parallelism().map_or(1, |cores| cores.get().min(4));
-        let stream = crate::libaom::encode(&planes, width, height, threads);
-        let file = stream.and_then(|stream| ws_avif::file(&stream, width, height, profile));
-        file.ok_or(ErrorCode::Unexpected)
+    /// The pixels, unless it was stopped.
+    fn begin(&self) -> Option<Vec<u8>> {
+        let mut step = self.step();
+        let Step::Waits(pixels) = &mut *step else {
+            return None;
+        };
+        let pixels = mem::take(pixels);
+        *step = Step::Runs;
+        Some(pixels)
     }
+
+    fn end(&self, ended: Ended) {
+        let mut step = self.step();
+        if matches!(*step, Step::Runs) {
+            *step = Step::Ended(ended);
+        }
+    }
+}
+
+fn encode(pixels: Vec<u8>, width: u32, height: u32, profile: &[u8]) -> Ended {
+    let planes = ws_avif::planes(width, height, pixels.as_chunks().0);
+    drop(pixels);
+    let threads = thread::available_parallelism().map_or(1, |cores| cores.get().min(4));
+    let stream = crate::libaom::encode(&planes, width, height, threads);
+    let file = stream.and_then(|stream| ws_avif::file(&stream, width, height, profile));
+    file.ok_or(ErrorCode::Unexpected)
 }

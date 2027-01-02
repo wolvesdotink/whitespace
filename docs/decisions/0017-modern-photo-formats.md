@@ -197,7 +197,7 @@ A fault in the encoder meets only the photo that the person chose, on that perso
 - **libaom 3.15.3, the encoder alone,** with the settings that were measured above: all-intra, `tune=iq`, speed 8, level 15, 4:2:0, 8 bits, full range. The twelve photos come out at 553 KB on average, as above [M].
 - **The file comes from the same Rust as the hub's.** `crates/ws-avif` writes it and reads it, and both use it. The hub's image crates stay out of the phone.
 - **One photo at a time**, on threads of its own, at most four, at the priority of background work. On iOS only the first thread is known to have it: those that libaom starts get the default class [?].
-- **Stopping is cheap, not instant.** A photo that waits never begins. libaom cannot break off a picture, so one that runs goes on to its end, and nobody gets it.
+- **Stopping is cheap, not instant.** A photo that waits never begins, and its pixels are freed at once. libaom cannot break off a picture, so one that runs goes on to its end, and its file is dropped.
 - **C sees no file**, only pixels whose number Rust has checked. There is one `unsafe` call, in `src/libaom.rs`. libaom's settings are a structure of 900 bytes, so a C function of our own fills it.
 - **A build without the encoder says so:** it answers `media_type_not_supported`, and a fault answers `unexpected`. A developer's computer builds without it and needs no new tool. A build for a phone without it fails.
 
