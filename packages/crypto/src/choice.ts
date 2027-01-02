@@ -39,7 +39,7 @@ export function mostLines(screen: Size, coarse: boolean): number {
 /**
  * Chooses for one playing, as `quality` says:
  *
- * - `automatic` starts with the first of `versions` and goes up to the best
+ * - `automatic` starts with the one of the fewest bytes and goes up to the best
  *   one that the line carries and the box can show. One of more than `lines`
  *   plays only if it is the first.
  * - `sparing` does the same up to the smallest one that still looks right.
@@ -59,6 +59,8 @@ export function choiceOf(versions: Versions, quality: Quality, lines: number) {
   /** As `most`, below what once proved too much for the line. */
   let limit = Number.POSITIVE_INFINITY;
   let now = versions[0];
+  /** The one of the fewest bytes among those on offer, which need not be the smallest picture. */
+  let lightest = versions[0];
   /** Those with no more than `highest` lines, up to the first that fills `box`. */
   const filling = (box: Size, highest: number) => {
     // The picture fits into the box, so it fills one side of it.
@@ -89,10 +91,14 @@ export function choiceOf(versions: Versions, quality: Quality, lines: number) {
         return now;
       }
       const offered = shown(box);
+      lightest = offered.reduce(
+        (least, one) => (one.bandwidth < least.bandwidth ? one : least),
+        offered[0] ?? left[0],
+      );
       const best = () =>
-        offered.findLast((one) => one.bandwidth <= Math.min(most, limit)) ?? left[0];
+        offered.findLast((one) => one.bandwidth <= Math.min(most, limit)) ?? lightest;
       // Before the first piece nothing is known of the line.
-      if (rate > 0 && best().bandwidth > rate && best() !== left[0] && ahead < ENOUGH) {
+      if (rate > 0 && best().bandwidth > rate && best() !== lightest && ahead < ENOUGH) {
         limit = best().bandwidth - 1;
         most = rate * SHARE;
       } else most = Math.max(most, rate * SHARE);
@@ -107,7 +113,7 @@ export function choiceOf(versions: Versions, quality: Quality, lines: number) {
     },
     /** Hears that a piece is late. Answers whether a smaller one can take its place. */
     late(): boolean {
-      if (now === left[0] || typeof wanted === "number") return false;
+      if (now === lightest || typeof wanted === "number") return false;
       limit = now.bandwidth - 1;
       // Until a piece arrives, nobody knows what the line still carries.
       [most, rate] = [0, 0];
