@@ -1,12 +1,10 @@
-# The WebAssembly module of packages/crypto, base64 in one line. Diffs of it
-# say nothing; CI checks that it matches a rebuild.
-packages/crypto/src/generated/wasm.ts -diff linguist-generated
+# The WebAssembly modules of packages/crypto; CI checks that they match a rebuild.
+packages/crypto/src/generated/ws_ffi.wasm linguist-generated
+packages/crypto/src/generated/messenger.wasm linguist-generated
+packages/crypto/src/generated/photo.wasm linguist-generated
 packages/crypto/src/generated/ws_ffi.js linguist-generated
 packages/crypto/src/generated/ws_ffi.d.ts linguist-generated
 # Written by scripts/*notices.mjs; CI checks that they are current.
 packages/ui/licenses/generated/*.json -diff linguist-generated
-packages/crypto/src/generated/messengerWasm.ts -diff linguist-generated
 packages/crypto/src/generated/messenger.js linguist-generated
 packages/crypto/src/generated/messenger.d.ts linguist-generated
-# The encoder of photos for the web; CI checks that it matches a rebuild.
-packages/crypto/src/generated/photo.wasm linguist-generated

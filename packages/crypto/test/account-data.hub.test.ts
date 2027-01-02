@@ -4,13 +4,11 @@
 
 import { randomBytes } from "node:crypto";
 import { createApiClient, type Signer } from "@whitespace/api-client";
-import { wasmHex } from "../src/generated/wasm.ts";
 import * as glue from "../src/generated/ws_ffi.js";
 import {
   type CreateAccountResult,
   createAccount,
   type ExportRequest,
-  fromHex,
   loadCrypto,
   loadRootKey,
   MemorySecretStore,
@@ -21,6 +19,7 @@ import {
   type UnixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
+import { coreModule } from "../src/modules.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
 
 let hub: TestHub | undefined;
@@ -88,7 +87,7 @@ async function exportFor(
 async function inCoreMemory(needle: Uint8Array): Promise<number> {
   // The module is loaded already, so this hands back its exports and does
   // not compile the module again.
-  const loaded = await glue.default({ module_or_path: fromHex(wasmHex) });
+  const loaded = await glue.default({ module_or_path: await coreModule() });
   const memory = new Uint8Array(loaded.memory.buffer);
   let count = 0;
   for (

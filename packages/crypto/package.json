@@ -6,6 +6,9 @@
   "license": "AGPL-3.0-only",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
+  "browser": {
+    "./src/modules.ts": "./src/modules.web.ts"
+  },
   "react-native": {
     "./src/load.ts": "./src/load.native.ts",
     "./src/loadMessenger.ts": "./src/loadMessenger.native.ts"

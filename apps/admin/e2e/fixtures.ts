@@ -368,8 +368,8 @@ export const test = base.extend<{ people: boolean }, { admin: Admin }>({
             url: server.url,
             hubUrl: hub.url,
             hubRootKey: rootKey,
-            coreChunk: "",
-            messengerChunk: "",
+            coreFile: "",
+            messengerFile: "",
             stop: async () => {},
           };
           /** The id of the open case about the content that `named` accepts. */

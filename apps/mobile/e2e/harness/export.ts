@@ -13,19 +13,13 @@ export interface WebBuild {
   /** The folder `expo export` wrote. */
   readonly dir: string;
   /**
-   * The path the page loads the client core chunk from, such as
-   * `/_expo/static/js/web/index-<hash>.js`.
+   * The path the page loads the client core's module from, which ends in
+   * `/ws_ffi.<hash>.wasm`.
    */
-  readonly coreChunk: string;
+  readonly coreFile: string;
   /** The same for the messenger, which the page loads with the first look at messages. */
-  readonly messengerChunk: string;
+  readonly messengerFile: string;
 }
-
-/** The hex of `\0asm` and the version 1, which start each inlined WebAssembly module. */
-const WASM_MAGIC = "0061736d01000000";
-
-/** A function of the client core's module, which only its glue names. */
-const CORE_FUNCTION = "rootkey_generate";
 
 export interface BuildOptions {
   /** The hub's root key, base64url. */
@@ -103,19 +97,17 @@ export async function buildExport({
         "Delete that folder and node_modules/.cache in apps/mobile, then run the suite again.",
     );
   }
-  // The messenger is a chunk of its own, so that no visit loads it for nothing.
-  const modules = texts.filter(({ text }) => text.includes(WASM_MAGIC));
-  const core = modules.filter(({ text }) => text.includes(CORE_FUNCTION));
-  const messenger = modules.filter((module) => !core.includes(module));
-  if (core.length !== 1 || messenger.length !== 1 || !core[0] || !messenger[0]) {
-    throw new Error(
-      `Expected one chunk with the client core and one with the messenger in ${dir}, ` +
-        `found ${core.length} and ${messenger.length}. ` +
-        "If the core moved, update CORE_FUNCTION in e2e/harness/export.ts.",
-    );
-  }
-  const path = ({ name }: { name: string }) => `/_expo/static/js/web/${name}`;
-  return { dir, coreChunk: path(core[0]), messengerChunk: path(messenger[0]) };
+  return { dir, coreFile: moduleIn(dir, "ws_ffi"), messengerFile: moduleIn(dir, "messenger") };
+}
+
+/** The path of the module `name` of `packages/crypto` in the build, under the name with its hash. */
+function moduleIn(dir: string, name: string): string {
+  const folder = "assets/__packages/crypto/src/generated";
+  const files = readdirSync(join(dir, folder)).filter((file) =>
+    new RegExp(`^${name}\\.[0-9a-f]{32}\\.wasm$`).test(file),
+  );
+  if (files.length !== 1) throw new Error(`${dir} holds ${files.length} files for ${name}.wasm`);
+  return `/${folder}/${files[0]}`;
 }
 
 const SCRIPTS = join("_expo", "static", "js", "web");

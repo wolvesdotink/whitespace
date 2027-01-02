@@ -17,9 +17,8 @@ test("a client core that arrives after 15 seconds lifts the cover, says so, and 
   const start = new Date("2026-01-01T00:00:00Z");
   await page.clock.install({ time: start });
   await page.clock.pauseAt(start);
-  const core = await holdCore(page, stack.coreChunk);
-  // The page asks for the core before it draws, so its `load` waits for it too.
-  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const core = await holdCore(page, stack.coreFile);
+  await page.goto("/");
   const cover = page.getByTestId("session-loading");
   await expect(cover).toBeAttached();
   expect(core.requested()).toBe(true);
