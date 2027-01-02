@@ -114,6 +114,9 @@ const OTHER_WORKFLOWS = new Set([
   ".github/workflows/phone-flows.yml",
 ]);
 
+/** Integration tests of Rust that the job `client-hub` runs, with the encoder of photos. */
+const CLIENT_E2E_TESTS = ["crates/ws-native/tests/photo.rs"];
+
 function matches(path, list) {
   return list.some((entry) => (entry.endsWith("/") ? path.startsWith(entry) : path === entry));
 }
@@ -172,7 +175,7 @@ export function reachesClientE2e(path) {
     return false;
   }
   if (path.startsWith("docs/") || isPlainMarkdown(path)) return false;
-  if (isRustIntegrationTest(path)) return false;
+  if (isRustIntegrationTest(path)) return matches(path, CLIENT_E2E_TESTS);
   return true;
 }
 

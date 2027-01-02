@@ -3,7 +3,8 @@ name: Android
 # Builds the Android development build, so a change that breaks native code
 # is caught before it merges. It takes far longer than most checks, so it runs
 # only for a change that can reach the native build. The lists below are those
-# of ios.yml, which says why each folder is left out and when it must come back.
+# of ios.yml, which says why each folder is left out and when it must come back,
+# and the one test of a crate that runs here alone.
 on:
   pull_request:
     paths:
@@ -33,6 +34,7 @@ on:
       - crates/ws-video/**
       - crates/ws-avif/**
       - "!crates/*/tests/**"
+      - crates/ws-native/tests/photo.rs
       - "!crates/**/*.md"
       - Cargo.toml
       - Cargo.lock
@@ -70,6 +72,7 @@ on:
       - crates/ws-video/**
       - crates/ws-avif/**
       - "!crates/*/tests/**"
+      - crates/ws-native/tests/photo.rs
       - "!crates/**/*.md"
       - Cargo.toml
       - Cargo.lock
