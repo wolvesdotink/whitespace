@@ -44,7 +44,7 @@
 //!
 //! # Smaller versions
 //!
-//! [`MediaProcessor::renditions`] scales the JPEG of a photo to 1440 and to 720
+//! [`MediaProcessor::renditions`] scales a photo to 1440 and to 720
 //! pixels on the longer side. A [`Picture`] of it becomes a JPEG here, or an
 //! AVIF with what an AV1 encoder in another process writes.
 //!
@@ -107,6 +107,8 @@ pub use info::{Colour, ColourModel, ImageInfo, Metadata, Orientation};
 pub use limits::{Limit, Limits};
 pub use rendition::Picture;
 pub use types::ImageType;
+
+use std::sync::Arc;
 
 use raster::{Frame, Working};
 use types::Sniff;
@@ -187,24 +189,48 @@ pub trait MediaProcessor: Send + Sync {
     /// display hints, the preview and the fingerprints from the first frame.
     fn derive(&self, bytes: &[u8], declared: ImageType) -> Result<Derived, DeriveError>;
 
-    /// Does what [`inspect`](MediaProcessor::inspect) does with a JPEG and
-    /// scales it for its smaller versions, the largest first: one for each of
-    /// [`RENDITION_SIDES`] that the photo exceeds.
-    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Picture>, DeriveError>;
+    /// Does what [`inspect`](MediaProcessor::inspect) does with a JPEG or an
+    /// AVIF and scales it for its smaller versions, the largest first: one for
+    /// each of [`RENDITION_SIDES`] that the photo exceeds.
+    fn renditions(&self, photo: &[u8], declared: ImageType) -> Result<Vec<Picture>, DeriveError>;
+}
+
+/// What decodes AV1. This crate holds no such decoder: one in C belongs into a
+/// process of its own.
+pub trait Av1Decoder: std::fmt::Debug + Send + Sync {
+    /// The three planes of the one picture in `stream`, 8 bits at 4:2:0, one
+    /// after the other without padding: at most `most` bytes, which is what the
+    /// stream says that it holds. Synchronous.
+    ///
+    /// # Errors
+    ///
+    /// Whatever kept it from an answer. An answer of another length counts as
+    /// none.
+    fn decode(&self, stream: &[u8], most: usize) -> std::io::Result<Vec<u8>>;
 }
 
 /// The [`MediaProcessor`] on pure Rust decoders: our own baseline JPEG
-/// decoder, png and image-webp. It decodes JPEG, PNG and WebP, and refuses AVIF and HEIC with
+/// decoder, png and image-webp. It decodes JPEG, PNG and WebP, and AVIF with an
+/// [`Av1Decoder`]. HEIC, and AVIF without one, it refuses with
 /// [`Refusal::UnsupportedType`].
 #[derive(Clone, Debug, Default)]
 pub struct RustProcessor {
     limits: Limits,
+    av1: Option<Arc<dyn Av1Decoder>>,
 }
 
 impl RustProcessor {
     /// A processor with these limits.
     pub const fn new(limits: Limits) -> Self {
-        Self { limits }
+        Self { limits, av1: None }
+    }
+
+    /// The same processor, which also takes AVIF, in the one form that this
+    /// crate writes, and has `decoder` decode it.
+    #[must_use]
+    pub fn with_av1(mut self, decoder: Arc<dyn Av1Decoder>) -> Self {
+        self.av1 = Some(decoder);
+        self
     }
 
     /// The limits of this processor.
@@ -241,7 +267,11 @@ impl RustProcessor {
             ImageType::Jpeg => jpeg::decode(bytes, &self.limits, sink),
             ImageType::Png => png::decode(bytes, &self.limits, sink),
             ImageType::Webp => webp::decode(bytes, &self.limits, sink),
-            ImageType::Avif | ImageType::Heic => Err(Refusal::UnsupportedType(declared)),
+            ImageType::Avif => match &self.av1 {
+                Some(av1) => avif::decode(bytes, &self.limits, &**av1, sink),
+                None => Err(Refusal::UnsupportedType(declared)),
+            },
+            ImageType::Heic => Err(Refusal::UnsupportedType(declared)),
         }
     }
 }
@@ -283,9 +313,9 @@ impl MediaProcessor for RustProcessor {
         })
     }
 
-    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Picture>, DeriveError> {
+    fn renditions(&self, photo: &[u8], declared: ImageType) -> Result<Vec<Picture>, DeriveError> {
         let mut made = Ok(Vec::new());
-        self.run(jpeg, ImageType::Jpeg, &mut |frame, orientation| {
+        self.run(photo, declared, &mut |frame, orientation| {
             made = rendition::all(frame, orientation);
         })?;
         made

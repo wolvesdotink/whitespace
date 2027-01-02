@@ -7,8 +7,8 @@ use crate::{ImageType, Limit};
 /// [`Refusal::code`] gives a stable code for each variant. Callers may show
 /// it to the creator and match on it. The text of `Display` and the detail
 /// of [`Refusal::Malformed`] and [`Refusal::Defect`] are for people and
-/// logs, and may change. Every variant but [`Refusal::Defect`] is a verdict
-/// on the image.
+/// logs, and may change. Every variant but [`Refusal::Defect`] and
+/// [`Refusal::NotDecoded`] is a verdict on the image.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Refusal {
@@ -21,7 +21,8 @@ pub enum Refusal {
         /// The type the bytes start like, or `None` for no image type.
         found: Option<ImageType>,
     },
-    /// A type this crate cannot decode yet. See the crate README.
+    /// A type this crate cannot decode: HEIC, and AVIF without an
+    /// [`Av1Decoder`](crate::Av1Decoder).
     #[error("{0} cannot be decoded yet")]
     UnsupportedType(ImageType),
     /// An input above one of the [`Limits`](crate::Limits).
@@ -47,6 +48,12 @@ pub enum Refusal {
     /// the hub does not read.
     #[error("the image carries personal metadata: {}", .0.name())]
     PersonalMetadata(PersonalMetadata),
+    /// The [`Av1Decoder`](crate::Av1Decoder) gave no picture of the size that
+    /// the file states. No verdict: a broken stream ends so, and so does a
+    /// decoder that somebody stopped or that had no room. A caller should keep
+    /// nothing and say that another try may go through.
+    #[error("the image was not decoded")]
+    NotDecoded,
     /// A state no input should reach, such as a JPEG the decoder cannot
     /// finish after its walk accepted it. This is a defect of this crate,
     /// not a fault of the image, and no verdict on it: a caller should
@@ -69,6 +76,7 @@ impl Refusal {
             Self::UnsupportedOrientation => "unsupported_orientation",
             Self::LocationMetadata => "location_metadata",
             Self::PersonalMetadata(_) => "personal_metadata",
+            Self::NotDecoded => "not_decoded",
             Self::Defect(_) => "defect",
         }
     }

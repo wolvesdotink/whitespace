@@ -1,9 +1,19 @@
-//! AVIF without an AV1 encoder: what one reads, and the file around what one
-//! wrote. The encoder is C and runs in a process of its own, see
-//! `docs/decisions/0017-modern-photo-formats.md`. So its answer is read here as
-//! bytes from a stranger: whole, of the kind and the size that was asked for.
+//! AVIF without an AV1 encoder or decoder: what each reads, what it answers,
+//! and the file around the stream between them. Both are C and run in processes
+//! of their own, see `docs/decisions/0017-modern-photo-formats.md`. So their
+//! answers are read here as bytes from a stranger: whole, of the kind and the
+//! size that was asked for.
 
-use crate::raster::div_round;
+use crate::raster::{Frame, Layout, div_round};
+use crate::{
+    Av1Decoder, Colour, ColourModel, ImageInfo, ImageType, Limit, Limits, Metadata, Orientation,
+    Refusal, icc,
+};
+
+/// The longer side of an AVIF that the hub takes, in pixels: the longest that
+/// the app writes (`PUBLISH_LONG_SIDE` in `apps/mobile/src/photos/plan.ts`). It
+/// bounds what the decoder needs, 120 MB, far below what a stream can name.
+pub(crate) const MAX_SIDE: u32 = 2160;
 
 /// What one in the fixed-point arithmetic of the colours stands for.
 const ONE: u64 = 1 << 16;
@@ -61,6 +71,138 @@ fn chroma(own: u64, others: [(u64, u64); 2], count: u64) -> u8 {
     div_round(sum, weighted(count, ONE))
 }
 
+/// Decodes the AVIF `bytes` with `av1` and hands the picture to `sink`.
+pub(crate) fn decode(
+    bytes: &[u8],
+    limits: &Limits,
+    av1: &dyn Av1Decoder,
+    sink: &mut dyn FnMut(&Frame<'_>, Orientation),
+) -> Result<ImageInfo, Refusal> {
+    let still = Still::read(bytes).ok_or(Refusal::Malformed(
+        "an AVIF in another form than this crate writes",
+    ))?;
+    let Still { width, height, .. } = still;
+    if width.max(height) > MAX_SIDE {
+        return Err(Refusal::OverLimit(if width > MAX_SIDE {
+            Limit::Width
+        } else {
+            Limit::Height
+        }));
+    }
+    let count = crate::limits::pixels(width, height);
+    // The planes that come back, two bytes a pixel at most, and the pixels.
+    limits
+        .check_frame(width, height, count.saturating_mul(5))
+        .map_err(Refusal::OverLimit)?;
+    if !still.profile.is_empty() {
+        limits.check_metadata(still.profile.len() as u64)?;
+        icc::check(still.profile)?;
+    }
+
+    let size = |side: u32| usize::try_from(side).map_err(|_| Refusal::OverLimit(Limit::Pixels));
+    let (across, down) = (size(width)?, size(height)?);
+    let colour = across.div_ceil(2).saturating_mul(down.div_ceil(2));
+    let whole = colour.saturating_mul(2);
+    let whole = whole.saturating_add(across.saturating_mul(down));
+    // A decoder takes a stream with the delimiter that a file leaves out.
+    let stream = [&[0x12, 0], still.stream].concat();
+    let planes = av1.decode(&stream, whole).ok();
+    let planes = planes.filter(|planes| planes.len() == whole);
+    let planes = planes.ok_or(Refusal::NotDecoded)?;
+    let pixels = pixels(&planes, across, down).ok_or(Refusal::NotDecoded)?;
+    let frame = Frame::new(width, height, Layout::Rgb, &pixels)?.with_profile(still.profile);
+    sink(&frame, Orientation::Normal);
+    Ok(ImageInfo {
+        image_type: ImageType::Avif,
+        width,
+        height,
+        orientation: Orientation::Normal,
+        has_alpha: false,
+        frames: 1,
+        colour: Colour {
+            model: ColourModel::Rgb,
+            bit_depth: 8,
+            icc_profile: !still.profile.is_empty(),
+        },
+        metadata: Metadata::default(),
+    })
+}
+
+/// The pixels, red, green and blue, of the planes of a picture with sides of
+/// `across` and `down`: a byte of brightness for each, then twice a colour for
+/// each four. The inverse of [`picture`].
+fn pixels(planes: &[u8], across: usize, down: usize) -> Option<Vec<u8>> {
+    let narrow = across.div_ceil(2);
+    let (bright, colours) = planes.split_at_checked(across.checked_mul(down)?)?;
+    let (blues, reds) = colours.split_at_checked(narrow.checked_mul(down.div_ceil(2))?)?;
+    let mut out = crate::allocate(bright.len().checked_mul(3)?).ok()?;
+    let mut places = out.as_chunks_mut::<3>().0.iter_mut();
+    for y in 0..down {
+        let row = bright.get(y.checked_mul(across)?..)?.get(..across)?;
+        let from = (y / 2).checked_mul(narrow)?;
+        let blues = blues.get(from..)?.iter().flat_map(|blue| [blue; 2]);
+        let reds = reds.get(from..)?.iter().flat_map(|red| [red; 2]);
+        // The places come last: after the end of a row, `zip` takes none of the
+        // next.
+        let row = row.iter().zip(blues).zip(reds).zip(places.by_ref());
+        for (((&bright, &blue), &red), place) in row {
+            let middle = |colour: u8| i32::from(colour).saturating_sub(128);
+            let (blue, red) = (middle(blue), middle(red));
+            // BT.601 in parts of 65536, as libjpeg has it.
+            let of = |from_blue: i32, from_red: i32| {
+                let added = blue.saturating_mul(from_blue);
+                let added = added.saturating_add(red.saturating_mul(from_red));
+                let added = added.saturating_add(1 << 15) >> 16;
+                let sum = i32::from(bright).saturating_add(added).clamp(0, 255);
+                u8::try_from(sum).unwrap_or(u8::MAX)
+            };
+            *place = [of(0, 91_881), of(-22_554, -46_802), of(116_130, 0)];
+        }
+    }
+    Some(out)
+}
+
+/// What a file of [`file`] holds.
+struct Still<'a> {
+    width: u32,
+    height: u32,
+    stream: &'a [u8],
+    profile: &'a [u8],
+}
+
+impl<'a> Still<'a> {
+    /// The picture in `bytes`, if they are to the byte what [`file`] writes of
+    /// it. So a file has no place for a second picture, an animation, a grid,
+    /// Exif, XMP or anything that this crate does not know: where to look for
+    /// the picture is all that is read here, and the comparison does the rest.
+    fn read(bytes: &'a [u8]) -> Option<Self> {
+        // The kind of the file comes first and always takes 32 bytes.
+        let boxes = bytes.get(32..)?;
+        let size = usize::try_from(u32::from_be_bytes(*boxes.first_chunk()?)).ok()?;
+        let (meta, data) = boxes.split_at_checked(size)?;
+        let stream = data.get(8..)?;
+        let (sequence, _) = unit(stream, 1)?;
+        let Sequence { width, height, .. } = Sequence::read(sequence)?;
+        let plain = file(stream, width, height, &[])?;
+        // A profile adds a box of 12 bytes with it, and a byte that names it.
+        // After it comes the box of the names alone, 24 bytes.
+        let profile = match bytes.len().checked_sub(plain.len())? {
+            0 => &[],
+            more => {
+                let (before, _) = meta.split_last_chunk::<24>()?;
+                before.get(before.len().checked_sub(more.checked_sub(13)?)?..)?
+            }
+        };
+        let same = file(stream, width, height, profile)? == bytes;
+        same.then_some(Self {
+            width,
+            height,
+            stream,
+            profile,
+        })
+    }
+}
+
 /// The AVIF file of the still picture `av1`, a stream as an encoder writes it,
 /// with the ICC profile `profile`, if it is not empty. None unless the stream
 /// is one whole picture of `width` by `height` pixels in the form of
@@ -73,11 +215,14 @@ pub(crate) fn file(av1: &[u8], width: u32, height: u32, profile: &[u8]) -> Optio
     if !rest.is_empty() {
         return None;
     }
-    let level = level(sequence, width, height)?;
+    let sequence = Sequence::read(sequence)?;
+    if (sequence.width, sequence.height) != (width, height) {
+        return None;
+    }
 
     let sides = [&[0; 4], &width.to_be_bytes()[..], &height.to_be_bytes()].concat();
     // Version 1, profile 0, 8 bits, one colour for each four pixels.
-    let config = [0x81, level, 0b0000_1100, 0];
+    let config = [0x81, sequence.level, 0b0000_1100, 0];
     // The primaries and the curve of sRGB, or "see the profile".
     let (primaries, curve) = if profile.is_empty() { (1, 13) } else { (2, 2) };
     let colours = [b"nclx", &[0, primaries, 0, curve, 0, 6, 0x80][..]].concat();
@@ -166,35 +311,58 @@ fn unit(stream: &[u8], kind: u8) -> Option<(&[u8], &[u8])> {
     None
 }
 
-/// The level that the sequence header `bytes` states, if it is that of one
-/// still picture of `width` by `height` pixels in the form of [`picture`].
-fn level(bytes: &[u8], width: u32, height: u32) -> Option<u8> {
-    let mut bits = bytes
-        .iter()
-        .flat_map(|byte| (0..8u8).rev().map(move |at| byte >> at & 1));
-    let mut read = |count: u32| {
-        (0..count).try_fold(0u32, |value, _| Some(value << 1 | u32::from(bits.next()?)))
-    };
-    // Profile 0, a still picture, with the short header of one.
-    if read(5)? != 0b00011 {
-        return None;
+/// What the sequence header of a stream states.
+struct Sequence {
+    level: u8,
+    width: u32,
+    height: u32,
+}
+
+impl Sequence {
+    /// The header `bytes`, if it is that of one still picture in the form of
+    /// [`picture`], without grain that a decoder would draw over it, and nothing
+    /// follows it.
+    fn read(bytes: &[u8]) -> Option<Self> {
+        let mut bits = bytes
+            .iter()
+            .flat_map(|byte| (0..8u8).rev().map(move |at| byte >> at & 1));
+        let mut read = |count: u32| {
+            (0..count).try_fold(0u32, |value, _| Some(value << 1 | u32::from(bits.next()?)))
+        };
+        // Profile 0, a still picture, with the short header of one.
+        if read(5)? != 0b00011 {
+            return None;
+        }
+        let level = u8::try_from(read(5)?).ok()?;
+        let (across, down) = (read(4)?.checked_add(1)?, read(4)?.checked_add(1)?);
+        let (width, height) = (read(across)?.checked_add(1)?, read(down)?.checked_add(1)?);
+        // The tools that the picture may use say nothing of its form.
+        read(6)?;
+        // 8 bits and in colour. The encoder names no colours, which the file
+        // does: some of them would mean another form of picture.
+        let (deep, grey, named) = (read(1)?, read(1)?, read(1)?);
+        let (full_range, place) = (read(1)?, read(2)?);
+        // Whether the two colours have steps of their own says nothing either.
+        read(1)?;
+        let (grain, end) = (read(1)?, read(1)?);
+        let form = [deep, grey, named, full_range, place, grain, end];
+        // Up to the next whole byte there are zeros.
+        let filled = bits.by_ref().take(7).all(|bit| bit == 0) && bits.next().is_none();
+        (form == [0, 0, 0, 1, 0, 0, 1] && filled).then_some(Self {
+            level,
+            width,
+            height,
+        })
     }
-    let level = u8::try_from(read(5)?).ok()?;
-    let (across, down) = (read(4)?.checked_add(1)?, read(4)?.checked_add(1)?);
-    let sides = [read(across)?.checked_add(1)?, read(down)?.checked_add(1)?];
-    // The tools that the picture may use say nothing of its form.
-    read(6)?;
-    // 8 bits and in colour. The encoder names no colours, which the file does:
-    // some of them would mean another form of picture.
-    let (deep, grey, named) = (read(1)?, read(1)?, read(1)?);
-    let (full_range, place) = (read(1)?, read(2)?);
-    let form = [deep, grey, named, full_range, place];
-    (sides == [width, height] && form == [0, 0, 0, 1, 0]).then_some(level)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+    use std::sync::Arc;
+
     use super::*;
+    use crate::{DeriveError, MediaProcessor, RustProcessor};
 
     /// What aomenc 3.13.1 writes for a picture of 720 by 108 pixels with the
     /// options of `deploy/files/ws-avif@.service`.
@@ -234,11 +402,136 @@ mod tests {
             assert!(cut.is_none(), "cut after {end} bytes");
         }
         // Bits of the sequence header: profile 1, colours of its own, limited
-        // range, and colours that stand elsewhere between the pixels.
-        for (at, bit) in [(4, 0x20), (9, 0x10), (9, 0x08), (9, 0x04)] {
+        // range, colours that stand elsewhere between the pixels, grain, no
+        // end, and something after the end.
+        for (at, bit) in [
+            (4, 0x20),
+            (9, 0x10),
+            (9, 0x08),
+            (9, 0x04),
+            (10, 0x80),
+            (10, 0x40),
+            (10, 0x01),
+        ] {
             let mut other = STREAM.to_vec();
             other[at] ^= bit;
             assert!(file(&other, 720, 108, &[]).is_none(), "byte {at}");
         }
+        let longer = [&STREAM[..3], &[8], &STREAM[4..11], &[0], &STREAM[11..]].concat();
+        assert!(file(&longer, 720, 108, &[]).is_none(), "a longer header");
+    }
+
+    /// Answers with these planes, as if the stream showed them.
+    #[derive(Debug)]
+    struct Shows(Vec<u8>);
+
+    impl Av1Decoder for Shows {
+        fn decode(&self, stream: &[u8], most: usize) -> io::Result<Vec<u8>> {
+            assert_eq!((stream, most), (STREAM, 720 * 108 * 3 / 2));
+            Ok(self.0.clone())
+        }
+    }
+
+    /// The planes of a picture of 720 by 108 pixels, half red and half blue.
+    fn planes() -> Vec<u8> {
+        let pixels = (0..720 * 108).map(|at| match at % 720 {
+            0..360 => [200, 30, 40],
+            _ => [20, 60, 210],
+        });
+        let made = picture(720, 108, &pixels.collect::<Vec<_>>());
+        made[made.len() - 720 * 108 * 3 / 2..].to_vec()
+    }
+
+    fn hub(planes: Vec<u8>) -> RustProcessor {
+        RustProcessor::default().with_av1(Arc::new(Shows(planes)))
+    }
+
+    fn refusal(hub: &RustProcessor, bytes: &[u8]) -> Option<Refusal> {
+        hub.inspect(bytes, ImageType::Avif).err()
+    }
+
+    /// A profile of no tag, as the check of profiles takes it.
+    fn profile() -> Vec<u8> {
+        let mut profile = vec![0u8; 132];
+        profile[3] = 132;
+        profile[12..16].copy_from_slice(b"mntr");
+        profile[36..40].copy_from_slice(b"acsp");
+        profile
+    }
+
+    #[test]
+    fn a_photo_that_comes_as_avif_is_read_as_any_other() {
+        for profile in [vec![], profile()] {
+            let photo = file(STREAM, 720, 108, &profile).unwrap();
+            let hub = hub(planes());
+            let derived = hub.derive(&photo, ImageType::Avif).unwrap();
+            assert_eq!(derived.info.display_size(), (720, 108));
+            assert_eq!(derived.info.colour.icc_profile, !profile.is_empty());
+            let mut shown = Vec::new();
+            let av1 = Shows(planes());
+            let limits = Limits::DEFAULT;
+            decode(&photo, &limits, &av1, &mut |frame, _| {
+                assert_eq!(frame.profile(), profile);
+                shown = frame.pixels().as_chunks::<3>().0.to_vec();
+            })
+            .unwrap();
+            for (at, expected) in [(0, [200, 30, 40]), (720 * 108 - 1, [20, 60, 210])] {
+                let near = shown[at].iter().zip(expected);
+                let near = near.into_iter().all(|(&is, was)| is.abs_diff(was) < 3);
+                assert!(near, "{:?} is not {expected:?}", shown[at]);
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_file_as_this_crate_writes_it_is_read() {
+        let hub = hub(planes());
+        let photo = file(STREAM, 720, 108, &profile()).unwrap();
+        let before = photo.len() - STREAM.len() + 2;
+        for at in 0..before {
+            let mut other = photo.clone();
+            other[at] ^= 1;
+            // The bytes of the profile have a check of their own.
+            let inside = photo.windows(4).position(|name| name == b"prof").unwrap() + 4;
+            if !(inside..inside + 132).contains(&at) {
+                assert!(refusal(&hub, &other).is_some(), "byte {at}");
+            }
+        }
+        for end in 0..photo.len() {
+            assert!(refusal(&hub, &photo[..end]).is_some(), "cut at {end}");
+        }
+        let place = part(b"Exif", &[b"a place"]).unwrap();
+        assert!(refusal(&hub, &[&photo[..], &place].concat()).is_some());
+        let located = [&photo[..32], &place, &photo[32..]].concat();
+        assert!(refusal(&hub, &located).is_some());
+        let mut bad = profile();
+        bad[12] = 0;
+        let bad = file(STREAM, 720, 108, &bad).unwrap();
+        assert!(refusal(&hub, &bad).is_some(), "a profile of no display");
+    }
+
+    #[test]
+    fn a_decoder_that_gives_no_whole_picture_is_no_verdict() {
+        let photo = file(STREAM, 720, 108, &[]).unwrap();
+        for answer in [vec![], planes()[1..].to_vec()] {
+            assert_eq!(refusal(&hub(answer), &photo), Some(Refusal::NotDecoded));
+        }
+        let without = RustProcessor::default().renditions(&photo, ImageType::Avif);
+        let refused = Refusal::UnsupportedType(ImageType::Avif);
+        assert_eq!(without, Err(DeriveError::Refused(refused)));
+    }
+
+    #[test]
+    fn a_picture_larger_than_the_app_writes_is_not_decoded() {
+        // 2161 by 1 pixels: 12 bits for the width and one for the height.
+        let bits = format!("0001100000{:04b}{:04b}{:012b}0", 11, 0, 2160);
+        let bits = bits + "000000" + "000100" + "001";
+        let bits = format!("{bits:0<48}");
+        let byte = |at: usize| u8::from_str_radix(&bits[at..at + 8], 2).unwrap();
+        let header: Vec<u8> = (0..48).step_by(8).map(byte).collect();
+        let stream = [&[0x0a, 6], &header[..], &[0x32, 1, 0]].concat();
+        let photo = file(&stream, 2161, 1, &[]).unwrap();
+        let wide = Refusal::OverLimit(Limit::Width);
+        assert_eq!(refusal(&hub(vec![]), &photo), Some(wide));
     }
 }

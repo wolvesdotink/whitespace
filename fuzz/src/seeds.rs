@@ -154,6 +154,10 @@ fn main() {
             .map(|photo| [&[0u8][..], &photo[..]].concat())
             .collect(),
     );
-    write("avif", files("ws-imaging/tests/fixtures", &["obu"]));
+    // A stream as the encoder answers it, and the file around it.
+    let mut streams = files("ws-imaging/tests/fixtures", &["obu"]);
+    let file = ws_fuzz::picture().avif(&streams[0]).expect("a stream");
+    streams.push(file.bytes);
+    write("avif", streams);
     write("mls", Scene::new().inputs());
 }

@@ -103,7 +103,9 @@ pub(crate) fn all(
                 jpeg_encoder::ColorType::Rgb,
                 scale::<3>(frame, orientation, side)?,
             ),
-            Layout::GreyAlpha | Layout::Rgba => return Err(failed("a JPEG with an alpha channel")),
+            Layout::GreyAlpha | Layout::Rgba => {
+                return Err(failed("a photo with an alpha channel"));
+            }
         };
         Ok(Picture {
             width,
@@ -261,7 +263,9 @@ mod tests {
     }
 
     fn sizes(bytes: &[u8]) -> Vec<(u32, u32)> {
-        let made = RustProcessor::default().renditions(bytes).unwrap();
+        let made = RustProcessor::default()
+            .renditions(bytes, ImageType::Jpeg)
+            .unwrap();
         made.iter().map(|one| (one.width, one.height)).collect()
     }
 
@@ -284,7 +288,7 @@ mod tests {
         let original = photo(1600, 400, &[(1, turned.to_vec()), (2, piece)]);
 
         let hub = RustProcessor::default();
-        let made = hub.renditions(&original).unwrap();
+        let made = hub.renditions(&original, ImageType::Jpeg).unwrap();
         let made: Vec<Rendition> = made.iter().map(|one| one.jpeg().unwrap()).collect();
         assert_eq!(made.len(), 2);
         for version in &made {
