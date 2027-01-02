@@ -16,6 +16,8 @@ const CLASS_AND_VARIATION = 0xfff;
 /** `IME_FLAG_NO_PERSONALIZED_LEARNING` of `imeOptions`. */
 const NO_PERSONALIZED_LEARNING = 0x1000000;
 const run = promisify(execFile);
+/** Whether the flows drive an iPhone in the simulator of this Mac, and not an Android. */
+const isIPhone = process.env.WS_PHONE === "ios";
 
 /**
  * Maestro starts anew for each step. Its own helper stays on the phone, and
@@ -27,6 +29,14 @@ const maestro = (command: string, ...args: string[]) =>
     env: { ...process.env, JAVA_OPTS: "-XX:TieredStopAtLevel=1 -XX:+UseSerialGC" },
   });
 
+/** What `xcrun simctl` answers about the one simulator that runs. */
+async function simctl(command: string, ...args: string[]): Promise<string> {
+  const { stdout } = await run("xcrun", ["simctl", command, "booted", ...args], {
+    maxBuffer: 64 << 20,
+  });
+  return stdout;
+}
+
 /** What `adb` answers. */
 async function adb(...args: string[]): Promise<string> {
   const { stdout } = await run("adb", args, { maxBuffer: 64 << 20 });
@@ -35,7 +45,12 @@ async function adb(...args: string[]): Promise<string> {
 
 /** A view as `maestro hierarchy` prints it. */
 interface View {
-  readonly attributes?: { readonly text?: string; readonly bounds?: string };
+  readonly attributes?: {
+    readonly text?: string;
+    /** The text of a view on an iPhone, where `text` is what a field holds. */
+    readonly accessibilityText?: string;
+    readonly bounds?: string;
+  };
   readonly children?: readonly View[];
 }
 
@@ -49,12 +64,20 @@ const isMessage = (id: string): id is MessageId => Object.hasOwn(MESSAGES.en, id
 /** `words` as a pattern that matches them alone: Maestro takes every text for a pattern. */
 const exactly = (words: string) => words.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 
+/** An Android. */
 export class Phone {
   private steps = 0;
   /** What the person gave the app so far. */
-  private readonly given: string[] = [];
+  protected readonly given: string[] = [];
 
-  constructor(private readonly info: TestInfo) {}
+  constructor(protected readonly info: TestInfo) {}
+
+  /** Makes the phone as a flow expects it. */
+  async prepare(): Promise<void> {
+    await adb("logcat", "-c");
+    await this.textSize(1);
+    await this.motion(true);
+  }
 
   /**
    * Runs `steps/<name>.yaml`. A name in capitals there stands for one of
@@ -78,21 +101,29 @@ export class Phone {
     this.steps += 1;
     const out = this.info.outputPath(`${this.steps}-${name}`);
     mkdirSync(out, { recursive: true });
-    const film = spawn("adb", ["shell", "screenrecord", "--bit-rate", "2M", "/sdcard/film.mp4"]);
-    const filmed = new Promise((resolve) => film.once("close", resolve));
+    const filmed = this.film(join(out, "film.mp4"));
     try {
       await maestro("test", "--no-ansi", "--test-output-dir", out, ...args, file);
     } catch (error) {
       const said = error instanceof Error && "stdout" in error ? error.stdout : error;
       throw new Error(`The step ${name} failed.\n${said}`);
     } finally {
-      // It writes the end of the film once it is told to stop.
-      await adb("shell", "pkill", "-INT", "screenrecord").catch(() => "");
-      await filmed;
-      await adb("pull", "/sdcard/film.mp4", join(out, "film.mp4")).catch(() => "");
+      await filmed();
     }
     this.given.push(...gives);
     expect(await this.permissions(), `the permissions after ${name}`).toEqual(this.given);
+  }
+
+  /** Films the screen into `file` until the answer is called. */
+  protected film(file: string): () => Promise<void> {
+    const film = spawn("adb", ["shell", "screenrecord", "--bit-rate", "2M", "/sdcard/film.mp4"]);
+    const filmed = new Promise((resolve) => film.once("close", resolve));
+    return async () => {
+      // It writes the end of the film once it is told to stop.
+      await adb("shell", "pkill", "-INT", "screenrecord").catch(() => "");
+      await filmed;
+      await adb("pull", "/sdcard/film.mp4", file).catch(() => "");
+    };
   }
 
   /** Puts `file` among the videos of the phone's camera, as `name`. */
@@ -103,7 +134,7 @@ export class Phone {
   }
 
   /** The permissions that the app holds and that Android asks a person for. */
-  private async permissions(): Promise<string[]> {
+  protected async permissions(): Promise<string[]> {
     const all = await adb("shell", "dumpsys", "package", APP);
     return [...all.matchAll(/^\s+(\S+): granted=true, flags=/gm)].map(([, name = ""]) => name);
   }
@@ -118,7 +149,9 @@ export class Phone {
 
   /** The texts on the screen that are one word in small letters, in order. */
   async words(): Promise<string[]> {
-    const texts = (await this.screen()).map((view) => view.attributes?.text ?? "");
+    const texts = (await this.screen()).map(
+      ({ attributes }) => attributes?.text || (attributes?.accessibilityText ?? ""),
+    );
     return texts.filter((shown) => /^[a-z]+$/.test(shown));
   }
 
@@ -228,8 +261,11 @@ export class Phone {
 
   /** Puts what helps to understand a failure into the report. */
   async explain(): Promise<void> {
-    const log = await adb("logcat", "-d", "-v", "time");
-    await this.info.attach("the phone's log", { body: log, contentType: "text/plain" });
+    await this.info.attach("the phone's log", {
+      body: await this.log(),
+      contentType: "text/plain",
+    });
+    await this.screen();
     const kinds: Record<string, string> = { ".png": "image/png", ".mp4": "video/mp4" };
     const files = readdirSync(this.info.outputDir, { recursive: true, encoding: "utf8" });
     for (const file of files) {
@@ -238,6 +274,52 @@ export class Phone {
       const path = join(this.info.outputDir, file);
       await this.info.attach(basename(file), { path, contentType });
     }
+  }
+
+  protected log(): Promise<string> {
+    return adb("logcat", "-d", "-v", "time");
+  }
+}
+
+/**
+ * An iPhone in the simulator. What a flow asks of the keyboard, the size of the
+ * text or an app that the system ends is for an Android alone, and fails here.
+ */
+class IPhone extends Phone {
+  override async prepare(): Promise<void> {}
+
+  protected override film(file: string): () => Promise<void> {
+    const args = ["simctl", "io", "booted", "recordVideo", "--codec", "h264", "--force", file];
+    const film = spawn("xcrun", args);
+    const filmed = new Promise((resolve) => film.once("close", resolve));
+    return async () => {
+      film.kill("SIGINT");
+      await filmed;
+    };
+  }
+
+  /** iOS does not say what it allows an app. A question that no step answers stops the flow. */
+  protected override async permissions(): Promise<string[]> {
+    return [...this.given];
+  }
+
+  override async type(words: string): Promise<void> {
+    await this.run("type", { WORDS: words });
+  }
+
+  override async process(): Promise<string> {
+    const all = await simctl("spawn", "launchctl", "list");
+    return new RegExp(`^(\\d+)\\s.*UIKitApplication:${APP}\\[`, "m").exec(all)?.[1] ?? "";
+  }
+
+  override async stop(): Promise<void> {
+    // It fails where the app does not run.
+    await simctl("terminate", APP).catch(() => "");
+  }
+
+  protected override log(): Promise<string> {
+    const ofApp = ["--predicate", 'process == "Whitespace"'];
+    return simctl("spawn", "log", "show", "--style", "compact", "--last", "5m", ...ofApp);
   }
 }
 
@@ -248,18 +330,16 @@ export const test = base.extend<{ phone: Phone }, { hub: TestHub }>({
       const hub = await startHub({
         env: { WS_TEST_HUB_ROOT_SEED: seed, WS_TEST_HUB_PORT: `${port}`, WS_TEST_HUB_AVIF: "yes" },
       });
-      // The app finds the hub at the phone's own address.
-      await adb("reverse", `tcp:${port}`, `tcp:${port}`);
+      // The app finds the hub at the phone's own address. A simulator has that of the Mac.
+      if (!isIPhone) await adb("reverse", `tcp:${port}`, `tcp:${port}`);
       await use(hub);
       await hub.stop();
     },
     { scope: "worker", timeout: 120_000 },
   ],
   phone: async ({ hub: _hub }, use, info) => {
-    await adb("logcat", "-c");
-    const phone = new Phone(info);
-    await phone.textSize(1);
-    await phone.motion(true);
+    const phone = isIPhone ? new IPhone(info) : new Phone(info);
+    await phone.prepare();
     await use(phone);
     await phone.stop();
     if (info.status !== info.expectedStatus) await phone.explain();

@@ -5,11 +5,14 @@ import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
 import { outputDir } from "../harness/paths";
 
-const { CI } = process.env;
+const { CI, WS_PHONE } = process.env;
+
+/** The flows that an iPhone can do. README.md says what the others need. */
+const ON_IPHONE = ["sign-up"];
 
 export default defineConfig({
   testDir: "./flows",
-  testMatch: "*.phone.ts",
+  testMatch: WS_PHONE === "ios" ? ON_IPHONE.map((flow) => `${flow}.phone.ts`) : "*.phone.ts",
   outputDir: join(outputDir, "phone", "results"),
   forbidOnly: CI !== undefined && CI !== "",
   // A flow that passes only on a second try is a failure.

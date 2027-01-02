@@ -3,19 +3,24 @@
 # device: in a sheet for a new passkey ("Close sheet" is the space above it), in
 # a small bar for a sign-in. The way back closes both, and the button is on
 # after that. If neither shows, the wait ends and the way back is tried anyway.
+# An iPhone refuses the passkey by itself, since no web server names the app.
 appId: ink.wolves.whitespace
 ---
-- extendedWaitUntil:
-    visible: Close sheet|Sign in another way
-    timeout: 20000
-    optional: true
 - runFlow:
     when:
-      notVisible:
-        text: ${INSTEAD}
-        enabled: true
+      platform: Android
     commands:
-      - back
+      - extendedWaitUntil:
+          visible: Close sheet|Sign in another way
+          timeout: 20000
+          optional: true
+      - runFlow:
+          when:
+            notVisible:
+              text: ${INSTEAD}
+              enabled: true
+          commands:
+            - back
 - extendedWaitUntil:
     visible:
       text: ${INSTEAD}

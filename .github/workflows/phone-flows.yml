@@ -1,13 +1,18 @@
 name: Phone flows
 
-# Drives the Android app on an emulator against a real test hub: what neither
-# Jest nor Chromium can see (apps/mobile/e2e/phone/README.md). Each night and
-# by hand, never on a pull request, and nothing waits for it.
+# Drives the Android app on an emulator and the iOS app in a simulator, each
+# against a real test hub: what neither Jest nor Chromium can see
+# (apps/mobile/e2e/phone/README.md). Each night and by hand, never on a pull
+# request, and nothing waits for it.
 on:
   schedule:
     - cron: "23 2 * * *"
   workflow_dispatch:
     inputs:
+      system:
+        description: The phones to run the flows on
+        type: choice
+        options: [both, android, ios]
       flows:
         description: Only these flows, such as "sign-up sign-in"
         type: string
@@ -21,6 +26,7 @@ concurrency:
 
 jobs:
   android:
+    if: inputs.system != 'ios'
     # Two phones, so that a night takes under 45 minutes, and each part tells
     # its failures.
     strategy:
@@ -81,7 +87,7 @@ jobs:
           key: >-
             phone-flows-app-${{ env.NDK_SHA256 }}-${{ hashFiles(
             'apps/mobile/**', '!apps/mobile/e2e/**', '!apps/mobile/**/__tests__/**', '!apps/mobile/**/*.md',
-            'apps/mobile/e2e/phone/build-android.sh', 'apps/mobile/e2e/phone/hub.json',
+            'apps/mobile/e2e/phone/build.sh', 'apps/mobile/e2e/phone/hub.json',
             'packages/**', '!packages/*/test/**', '!packages/**/*.md',
             'crates/ws-native/**', 'crates/ws-ffi/**', 'crates/ws-crypto/**', 'crates/ws-protocol/**',
             'crates/ws-mls/**', 'crates/ws-qr/**', 'crates/ws-video/**', 'crates/ws-avif/**', '!crates/*/tests/**', '!crates/**/*.md',
@@ -148,7 +154,7 @@ jobs:
         if: steps.app.outputs.cache-hit != 'true'
       - name: Build the app
         if: steps.app.outputs.cache-hit != 'true'
-        run: ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006 apps/mobile/e2e/phone/build-android.sh .
+        run: ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006 apps/mobile/e2e/phone/build.sh android .
       # At once, so that a flow that fails does not cost the app.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.app.outputs.cache-hit != 'true'
@@ -183,5 +189,143 @@ jobs:
           path: |
             apps/mobile/e2e/output/phone
             ${{ runner.temp }}/phone.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  ios:
+    if: inputs.system != 'android'
+    # As in ios.yml, which says why this image, this Xcode and these caches.
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DATABASE_URL: postgres://whitespace@127.0.0.1:5432/whitespace
+      WS_TEST_HUB_BIN: ${{ github.workspace }}/test_hub
+      WS_PHONE: ios
+      EXPO_NO_TELEMETRY: "1"
+      MAESTRO_CLI_NO_ANALYTICS: "true"
+      MAESTRO_DISABLE_UPDATE_CHECK: "true"
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
+      # As above.
+      MAESTRO_VERSION: 2.14.0
+      MAESTRO_SHA256: 8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500
+      IPHONE: com.apple.CoreSimulator.SimDeviceType.iPhone-17
+      IOS: com.apple.CoreSimulator.SimRuntime.iOS-26-5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # It takes minutes to start for the first time, so it does beside the rest.
+      - name: Start the phone
+        run: |
+          xcrun simctl boot "$(xcrun simctl create flows "$IPHONE" "$IOS")"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      # Homebrew compares what it downloads with the checksums of its index, as
+      # apt does for the Android flows. aom brings aomdec.
+      - name: Install Postgres, Maestro and the dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_ANALYTICS: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          brew install --quiet postgresql@19 aom
+          bin=$(brew --prefix postgresql@19)/bin
+          "$bin/initdb" -D "$RUNNER_TEMP/postgres" -U whitespace --auth=trust -E UTF8 --locale=C > /dev/null
+          "$bin/pg_ctl" start -w -D "$RUNNER_TEMP/postgres" -l "$RUNNER_TEMP/postgres.log" \
+            -o "-c listen_addresses=127.0.0.1 -c unix_socket_directories="
+          "$bin/createdb" -h 127.0.0.1 -U whitespace whitespace
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 --retry 4 --retry-all-errors -sSfL -o maestro.zip \
+            "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip"
+          echo "$MAESTRO_SHA256  maestro.zip" | shasum -a 256 --check --strict
+          unzip -q maestro.zip
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+          cd "$GITHUB_WORKSPACE"
+          pnpm install --frozen-lockfile
+      # The hub of an earlier run, if nothing changed that it is made of.
+      - name: Look for the hub
+        id: hub
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test_hub
+          key: >-
+            phone-flows-hub-ios-${{ hashFiles('bins/**', 'crates/**', '!crates/*/tests/**', '!bins/*/tests/**',
+            'docs/comment-guideline.md', 'deploy/files/**', 'apps/mobile/public/robots.txt',
+            'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+      - name: Build the hub
+        if: steps.hub.outputs.cache-hit != 'true'
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+        run: |
+          rustup toolchain install
+          cargo build --locked -p ws-api --example test_hub
+          cp target/debug/examples/test_hub test_hub
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.hub.outputs.cache-hit != 'true'
+        with:
+          path: test_hub
+          key: ${{ steps.hub.outputs.cache-primary-key }}
+      - name: Look for the app
+        id: app
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: Whitespace.app
+          key: >-
+            phone-flows-app-ios-${{ env.DEVELOPER_DIR }}-${{ hashFiles(
+            'apps/mobile/**', '!apps/mobile/e2e/**', '!apps/mobile/**/__tests__/**', '!apps/mobile/**/*.md',
+            'apps/mobile/e2e/phone/build.sh', 'apps/mobile/e2e/phone/hub.json',
+            'packages/**', '!packages/*/test/**', '!packages/**/*.md',
+            'crates/ws-native/**', 'crates/ws-ffi/**', 'crates/ws-crypto/**', 'crates/ws-protocol/**',
+            'crates/ws-mls/**', 'crates/ws-qr/**', 'crates/ws-video/**', 'crates/ws-avif/**', '!crates/*/tests/**', '!crates/**/*.md',
+            'pnpm-lock.yaml', 'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+      # What ios.yml keeps on main.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/whitespace/libaom
+          key: libaom-ios-sim-${{ env.DEVELOPER_DIR }}-${{ hashFiles('crates/ws-native/libaom/build.sh') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/Library/Caches/ReactNative
+          key: ios-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Build the app
+        if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-ios-sim
+          apps/mobile/e2e/phone/build.sh ios .
+      # At once, so that a flow that fails does not cost the app.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          path: Whitespace.app
+          key: ${{ steps.app.outputs.cache-primary-key }}
+      - name: Install the app
+        timeout-minutes: 10
+        run: |
+          xcrun simctl bootstatus booted
+          xcrun simctl install booted Whitespace.app
+      - name: Run the flows
+        timeout-minutes: 30
+        env:
+          FLOWS: ${{ inputs.flows }}
+        # Unquoted, for a list of names.
+        run: pnpm --filter @whitespace/mobile test:phone $FLOWS
+      - name: Keep the report and what failed
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phone-flows-ios
+          path: |
+            apps/mobile/e2e/output/phone
+            xcodebuild.log
+            ${{ runner.temp }}/postgres.log
           if-no-files-found: ignore
           retention-days: 7

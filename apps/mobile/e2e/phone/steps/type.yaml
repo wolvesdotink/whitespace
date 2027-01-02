@@ -1,0 +1,4 @@
+# On an iPhone. Android's shell types faster than Maestro.
+appId: ink.wolves.whitespace
+---
+- inputText: ${WORDS}
