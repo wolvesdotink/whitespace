@@ -53,7 +53,7 @@
   "unavailable.wasmTitle": "This browser cannot hold an account",
   "unavailable.wasmBody": "Your account keys need WebAssembly, which this browser does not run. Try a current version of another browser.",
   "unavailable.oldTitle": "This browser is too old",
-  "unavailable.oldBody": "Whitespace needs Chrome 110, Edge 121, Firefox 115, Safari 16.4 or a newer version. Update this browser, or open Whitespace in another one.",
+  "unavailable.oldBody": "Whitespace needs Chrome 113, Edge 121, Firefox 115, Safari 16.4 or a newer version. Update this browser, or open Whitespace in another one.",
   "unavailable.coreTitle": "The app did not load completely",
   "unavailable.coreBody": "The app could not load a part it needs. Check your connection and try again.",
   "unavailable.coreSlowTitle": "Still loading",

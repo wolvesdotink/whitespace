@@ -152,7 +152,7 @@ The Whitespace app for the web, iOS and Android, built with Expo SDK 58 and expo
 
 | Browser | From version | Why that one |
 |---|---|---|
-| Chrome, and others built on Chromium | 110 | `Array.prototype.toSorted` |
+| Chrome, and others built on Chromium | 113 | The `cancel` event of a file input: before it, closing the file dialog without a choice blocks the photo picker until a reload |
 | Edge | 121 | The first Edge that draws AVIF |
 | Firefox | 115 | `Array.prototype.toSorted` |
 | Safari, on iPhone, iPad and Mac | 16.4 | The first that draws AVIF on every system it runs on |
@@ -161,6 +161,7 @@ The versions come from [MDN](https://github.com/mdn/browser-compat-data) and [ca
 
 - **Older, and the client core cannot start:** Chrome and Edge before 97, Firefox before 102 and Safari before 16. Safari 15 has WebAssembly, but does not know `'wasm-unsafe-eval'` in the content security policy and then refuses to start a module. Such a browser reads that it is too old and which versions work, with no "Try again". Rejected: `'unsafe-eval'` in the policy, which would weaken it for everybody.
 - **In between:** the app starts, and a screen may fail. A photo that came as AVIF shows a sentence in its place.
+- **Supported, with two things missing:** an iPhone plays videos and recordings in a browser from iOS 17.1, which brought `ManagedMediaSource`; before it, the player says that the device cannot. A passkey keeps the key to an account only where the browser has the PRF extension ([decision 0016](../../docs/decisions/0016-sign-in.md), "Who supports PRF"); elsewhere the person goes on with the 24 words or a key file.
 - **Much older ones**, such as Internet Explorer, may not read the scripts at all and show an empty page.
 
 ## Data and who owns it
