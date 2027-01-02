@@ -81,7 +81,7 @@ A case of a kind this version does not know says that this version cannot show w
 
 ### Photos of the reported messages
 
-The photo of a message stands under its text, covered as an image of a post, in a square frame until it shows, since nobody signed a ratio for it. "Show the photo of message 2" loads it through the hub's staff read (`caseMessagePhoto` of the staff client). The hub opens the sealed bytes for that one answer and checks them against what the message says. No scan has seen them, so the page gives a decoder only bytes whose header states a type and a pixel count that the scan of a post would accept (`openPhoto`). When the hub does not hold the photo any more or cannot open it, the frame says so. A shown photo lives in the page's memory and goes from it as an image of a post does, see the next section.
+The photo of a message stands under its text, covered as an image of a post, in a square frame until it shows, since nobody signed a ratio for it. "Show the photo of message 2" loads it through the hub's staff read (`caseMessagePhoto` of the staff client). The hub opens the sealed bytes for that one answer and checks them against what the message says. No scan has seen them, so the page gives a decoder only bytes whose header states a type and a pixel count that the scan of a post would accept (`openPhoto`). Of an AVIF the hub checks the whole file and gives out none in another form than our apps write, and a browser too old to draw one says so and loads nothing. When the hub does not hold the photo any more or cannot open it, the frame says so. A shown photo lives in the page's memory and goes from it as an image of a post does, see the next section.
 
 ### Images of the reported post or story
 
