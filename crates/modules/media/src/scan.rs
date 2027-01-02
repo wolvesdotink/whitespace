@@ -211,14 +211,15 @@ impl fmt::Debug for dyn Scanner {
     }
 }
 
-/// Whether every hub scans originals of `media_type`, and so accepts them in
-/// a manifest. AVIF is not among them: it takes a process that decodes it. The client core keeps the same list
+/// Whether a hub that is set up in full scans originals of `media_type`, and so
+/// accepts them in a manifest. AVIF takes a process that decodes it, without
+/// which [`scanned_type`] has no answer. The client core keeps the same list
 /// (`ws_ffi::HUB_IMAGE_TYPES`) to refuse other types before an upload; a
 /// test in `ws-api` holds the two together.
 pub const fn scans(media_type: MediaType) -> bool {
     matches!(
         media_type,
-        MediaType::Jpeg | MediaType::Png | MediaType::Webp
+        MediaType::Jpeg | MediaType::Png | MediaType::Webp | MediaType::Avif
     )
 }
 
@@ -708,9 +709,9 @@ mod tests {
                 _ => None,
             };
             assert_eq!(scanned_type(media_type, &plain), expected, "{code}");
-            assert_eq!(scans(media_type), expected.is_some(), "{code}");
             let expected = expected.or((code == 4).then_some(ImageType::Avif));
             assert_eq!(scanned_type(media_type, &decoding), expected, "{code}");
+            assert_eq!(scans(media_type), expected.is_some(), "{code}");
         }
     }
 

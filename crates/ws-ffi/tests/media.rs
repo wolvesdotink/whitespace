@@ -116,7 +116,7 @@ fn only_media_types_the_hub_scans_pass() {
         (1, None),
         (2, None),
         (3, None),
-        (4, fault(ErrorCode::MediaTypeNotSupported, Some(1))),
+        (4, None),
         (5, fault(ErrorCode::MediaTypeNotSupported, Some(1))),
         (16, fault(ErrorCode::MediaMismatch, Some(1))),
         (999, fault(ErrorCode::UnknownMediaType, Some(1))),
@@ -125,7 +125,7 @@ fn only_media_types_the_hub_scans_pass() {
         let checked = check_post_draft(&with_image(|i| i.media_type = media_type));
         assert_eq!(checked, expected, "{media_type}");
     }
-    assert_eq!(ws_ffi::HUB_IMAGE_TYPES, [1, 2, 3]);
+    assert_eq!(ws_ffi::HUB_IMAGE_TYPES, [1, 2, 3, 4]);
 }
 
 #[test]
@@ -231,7 +231,7 @@ fn the_faults_of_one_image_come_in_order() {
             ErrorCode::UnknownMediaType,
         ),
         (|i| i.media_type = 16, ErrorCode::MediaMismatch),
-        (|i| i.media_type = 4, ErrorCode::MediaTypeNotSupported),
+        (|i| i.media_type = 5, ErrorCode::MediaTypeNotSupported),
         (|i| i.aspect_ratio = 7, ErrorCode::InvalidInput),
         (|i| i.width = 8000, ErrorCode::AspectMismatch),
         (|_| {}, ErrorCode::OverLimit),

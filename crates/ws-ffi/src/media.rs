@@ -22,11 +22,12 @@ use ws_protocol::{
 
 use crate::error::{ClientError, ErrorCode, Result};
 
-/// The image media types the hub's scan reads: JPEG, PNG and WebP, by
+/// The image media types the hub's scan reads: JPEG, PNG, WebP and AVIF, by
 /// their codes of storage section 6.3. The hub refuses a manifest with any
-/// other original with `media_type_not_supported`. A test in `ws-api`
+/// other original with `media_type_not_supported`, and one with an AVIF too
+/// where it is not set up to decode it. A test in `ws-api`
 /// holds this list to the media module's.
-pub const HUB_IMAGE_TYPES: [u16; 3] = [1, 2, 3];
+pub const HUB_IMAGE_TYPES: [u16; 4] = [1, 2, 3, 4];
 
 /// The most bytes of an original the hub's scan reads: 64 MiB. The scan
 /// refuses a larger one with `image_over_limit` after its upload, so the
