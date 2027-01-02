@@ -17,11 +17,9 @@ test("a photo from the camera becomes a post, also when Android ended the app", 
   await phone.run("open-camera");
   const before = await phone.process();
   await phone.ended();
-  const encoded = phone.encodedPhoto();
-  await phone.run("late-photo");
+  await Promise.all([phone.encodedPhoto(), phone.run("late-photo")]);
   expect(await phone.process(), "the app is a new process").not.toBe(before);
 
-  await encoded;
   await phone.run("post-photo");
 
   // The hub took it, and it takes no AVIF with anything beside the picture.
