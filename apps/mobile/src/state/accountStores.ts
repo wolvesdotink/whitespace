@@ -469,13 +469,13 @@ export function authorOf(post: Post): string | null {
   return post.kind === "unverified" ? null : post.author;
 }
 
-/** How many lookups of profiles, or of public pages, run at once for one page. */
+/** How many lookups of public pages run at once for one page. */
 export const LOOKUPS_AT_ONCE = 4;
 
 /**
  * A list of posts by many authors, each with the profile of its author. An
  * author the list already shows keeps the profile it has; the others are
- * read once per page, a few at a time. With `blocks` it leaves out the
+ * read once per page, all together. With `blocks` it leaves out the
  * posts of blocked accounts.
  */
 export function entryList<M = undefined>(
@@ -539,8 +539,8 @@ export function useLeaveOut<T extends { readonly id: string }, M>(
 
 /** Who reads what names an account. */
 export type NameReader =
-  | Pick<AccountApi, "account" | "readProfileOf" | "organisations">
-  | Pick<VisitorApi, "account" | "readProfileOf">;
+  | Pick<AccountApi, "account" | "readProfileOf" | "readProfilesOf" | "organisations">
+  | Pick<VisitorApi, "account" | "readProfileOf" | "readProfilesOf">;
 
 /**
  * Reads what names `account`: its profile, or the public page of an
@@ -553,10 +553,17 @@ export async function readByline(
   organisations = VOICES_OFFERED,
 ): Promise<Outcome<Byline>> {
   const profile = await api.readProfileOf(account);
-  if (!profile.ok) return profile;
-  if (profile.value !== null) {
-    return { ok: true, value: { kind: "profile", profile: profile.value } };
-  }
+  return profile.ok ? bylineWith(api, account, profile.value, organisations) : profile;
+}
+
+/** `readByline` once the hub said which `profile` `account` has, if any. */
+async function bylineWith(
+  api: NameReader,
+  account: string,
+  profile: PublicProfile | null,
+  organisations: boolean,
+): Promise<Outcome<Byline>> {
+  if (profile !== null) return { ok: true, value: { kind: "profile", profile } };
   if (!organisations || api.account === null) return { ok: true, value: { kind: "none" } };
   const page = await api.organisations.readFound(account);
   if (page.ok) {
@@ -568,7 +575,7 @@ export async function readByline(
 
 /**
  * The line that names each of `accounts`: as `known` has it, unless that
- * is `unknown`, or as `readByline` answers, a few read at once.
+ * is `unknown`, or as `readByline` answers, with all profiles in one request.
  */
 export async function bylinesOf(
   api: NameReader,
@@ -577,10 +584,13 @@ export async function bylinesOf(
   organisations = VOICES_OFFERED,
 ): Promise<Map<string, Byline>> {
   const bylines = new Map([...known].filter(([, byline]) => byline.kind !== "unknown"));
-  const missing = new Set(accounts.filter((account) => !bylines.has(account)));
-  await inBatches([...missing], LOOKUPS_AT_ONCE, async (account) => {
-    const read = await readByline(api, account, organisations);
-    bylines.set(account, read.ok ? read.value : { kind: "unknown" });
+  const missing = [...new Set(accounts.filter((account) => !bylines.has(account)))];
+  const profiles = await api.readProfilesOf(missing);
+  await inBatches(missing, LOOKUPS_AT_ONCE, async (account) => {
+    const profile = profiles.get(account);
+    const read =
+      profile === undefined ? null : await bylineWith(api, account, profile, organisations);
+    bylines.set(account, read?.ok ? read.value : { kind: "unknown" });
   });
   return bylines;
 }

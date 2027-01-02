@@ -405,6 +405,19 @@ export type World = {
   keptOut: Set<string>;
 };
 
+/** What `read` answers about each of `accounts`, without those it fails for. */
+async function readEach(
+  accounts: readonly string[],
+  read: AccountApi["readProfileOf"],
+): Promise<Map<string, PublicProfile | null>> {
+  const answers = new Map<string, PublicProfile | null>();
+  for (const account of accounts) {
+    const answer = await read(account);
+    if (answer.ok) answers.set(account, answer.value);
+  }
+  return answers;
+}
+
 export function profileOf(
   account: string,
   handle: string,
@@ -1340,12 +1353,15 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       return { ok: true, value: state.profiles.get(account) ?? null };
     },
+    // As one read for each, so that a test can queue and count them by account.
+    readProfilesOf: (accounts) => readEach(accounts, api.readProfileOf),
     unsigned: {
       account: null,
       readProfileOf: async (account) => {
         requests.push(`unsigned GET /profiles/by-account/${account}`);
         return { ok: true, value: state.profiles.get(account) ?? null };
       },
+      readProfilesOf: (accounts) => readEach(accounts, api.unsigned.readProfileOf),
     },
     readDeleted: async (account) => {
       requests.push(`GET /identity/accounts/${account}/deletion`);

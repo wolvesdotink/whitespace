@@ -273,6 +273,18 @@ export function fakeHub(
         return answer(201, { report_id: "3".repeat(32), received_at: now });
       case "GET /moderation/statements":
         return answer(200, { statements: [], comment_statements: [], next_cursor: null });
+      case "GET /profiles/by-account": {
+        const pass = new Headers(init.headers).get("Whitespace-Reading-Pass");
+        const asked = searchParams.getAll("account");
+        const shut = asked.filter((id) => profiles.has(id) && closed.has(id) && pass !== "pass");
+        const open = asked.filter((id) => !shut.includes(id));
+        const shown = open.flatMap((id) => profiles.get(id) ?? []);
+        return answer(200, {
+          profiles: shown.map(publicView),
+          not_found: open.filter((id) => !profiles.has(id)),
+          sign_in_required: shut,
+        });
+      }
       case "GET /profiles/by-account/{account}": {
         const profile = profiles.get(named);
         const pass = new Headers(init.headers).get("Whitespace-Reading-Pass");

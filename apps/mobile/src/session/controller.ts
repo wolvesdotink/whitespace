@@ -5,6 +5,7 @@
 import {
   type ApiClient,
   type ApiError,
+  accountLists,
   type components,
   createApiClient,
   type FetchFunction,
@@ -955,8 +956,13 @@ export interface AccountApi extends BlocksApi {
   readProfileByHandle(handle: string): Promise<Outcome<PublicProfile | null>>;
   /** The profile of this account, or `null` if the hub serves none. */
   readProfileOf(account: string): Promise<Outcome<PublicProfile | null>>;
+  /**
+   * What `readProfileOf` answers about each of `accounts`, read together. One
+   * whose profile could not be read is missing.
+   */
+  readProfilesOf(accounts: readonly string[]): Promise<ReadonlyMap<string, PublicProfile | null>>;
   /** The same as somebody without an account reads it: this device signs nothing for it. */
-  readonly unsigned: Pick<VisitorApi, "account" | "readProfileOf">;
+  readonly unsigned: Pick<VisitorApi, "account" | "readProfileOf" | "readProfilesOf">;
   /** Whether the hub deleted this account. */
   readDeleted(account: string): Promise<Outcome<boolean>>;
   /** Whether this account follows `account`. */
@@ -1498,6 +1504,7 @@ export type VisitorApi = Pick<
   AccountApi,
   | "readProfileByHandle"
   | "readProfileOf"
+  | "readProfilesOf"
   | "readDeleted"
   | "readPostsOf"
   | "readCameBack"
@@ -3185,6 +3192,28 @@ export class SessionController {
         }
         return { ok: false, problem: problemOf(answer.error) };
       };
+    const readProfilesFrom =
+      (client: ApiClient): AccountApi["readProfilesOf"] =>
+      async (accounts) => {
+        const read = new Map<string, PublicProfile | null>();
+        for (const id of accounts) if (!isAccountId(id)) read.set(id, null);
+        const lists = accountLists([...new Set(accounts)].filter(isAccountId));
+        const readList = async (list: string[]) => {
+          const answer = await client.get("/profiles/by-account", { query: { account: list } });
+          if (!answer.ok) return;
+          const { profiles, not_found } = answer.data;
+          // An answer of another shape names nobody.
+          if (!Array.isArray(profiles) || !Array.isArray(not_found)) return;
+          for (const profile of profiles) {
+            // One that is not of this list names nobody, and the others stay.
+            const account = list.find((id) => checkedProfile(profile, { account: id }).ok);
+            if (account !== undefined) read.set(account, profile);
+          }
+          for (const id of not_found) if (list.includes(id)) read.set(id, null);
+        };
+        await Promise.all(lists.map(readList));
+        return read;
+      };
     /** The root key that `from` opens and which passkey that was, or this device's own key for `null`. The caller disposes of it. */
     const openKey = async (
       from: KeyFrom | null,
@@ -4134,7 +4163,12 @@ export class SessionController {
         return { ok: false, problem: problemOf(answer.error) };
       },
       readProfileOf: readProfileFrom(hub),
-      unsigned: { account: null, readProfileOf: readProfileFrom(this.#unsigned(env)) },
+      readProfilesOf: readProfilesFrom(hub),
+      unsigned: {
+        account: null,
+        readProfileOf: readProfileFrom(this.#unsigned(env)),
+        readProfilesOf: readProfilesFrom(this.#unsigned(env)),
+      },
       readDeleted: async (other) => {
         if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
         const answer = await hub.get("/identity/accounts/{account}/deletion", {

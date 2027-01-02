@@ -299,6 +299,8 @@ test("a follower opens an account's new story from the row above the feed, and t
       "GET /social/blocks?limit=100",
       "GET /social/story-likes",
       "PUT /social/story-likes/{story}",
+      // The story row's names, and the viewer's.
+      "GET /profiles/by-account?account={account}",
       "GET /profiles/by-account/{account}",
       "GET /stories/by-account/{account}",
       // With each first page of the feed, whatever was opened.
