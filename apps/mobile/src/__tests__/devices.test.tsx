@@ -533,6 +533,82 @@ it("follows the browser's settings when the app comes to the front", async () =>
   expect(screen.getAllByRole("button", { name: en["push.turnOn"] })).not.toHaveLength(0);
 });
 
+it("says who learns what of each way on Android, and what a distributor is where none is", async () => {
+  const name = "Distributor";
+  let ways = [{ id: "", name: "" }];
+  const api: AccountApi = {
+    ...memoryApi().api,
+    readPush: async () => ({
+      ok: true,
+      value: { kinds: ["google", "unified_push"], news: { when: "off" }, messages: false },
+    }),
+    push: {
+      ...NO_PUSH,
+      kind: "google",
+      permission: async () => "default",
+      choice: { ways: async () => ways, picked: () => "", pick: async () => {} },
+    },
+  };
+  await renderScreens(api, {
+    index: () => <AccountNotices api={api} onShown={() => {}} onStopped={onStopped} />,
+  });
+  const control = within(await screen.findByTestId("push-control"));
+  expect(await control.findByText(en["push.googleLearns"])).toBeOnTheScreen();
+  expect(control.getByText(en["push.noDistributor"])).toBeOnTheScreen();
+  ways = [{ id: "org.example.distributor", name }, ...ways];
+  await toFront();
+  expect(screen.queryByText(en["push.noDistributor"])).toBeNull();
+  expect(
+    screen.getByText(new RegExp(`^Whoever runs the server of ${name} learns`)),
+  ).toBeOnTheScreen();
+  for (const label of [`Turn on through ${name}`, en["push.turnOnGoogle"]]) {
+    expect(screen.getAllByRole("button", { name: label })).not.toHaveLength(0);
+  }
+});
+
+it("leads to another way on Android, or to none, after one that did not work", async () => {
+  const picked = [""];
+  const api: AccountApi = {
+    ...memoryApi().api,
+    readPush: async () => ({
+      ok: true,
+      value: {
+        kinds: ["google", "unified_push"],
+        application_server_key: "key",
+        news: { when: "off" },
+        messages: false,
+      },
+    }),
+    registerPush: async () => ({ ok: true, value: false }),
+    push: {
+      ...NO_PUSH,
+      permission: async () => "granted",
+      ask: async () => true,
+      subscribe: async () => "address",
+      choice: {
+        ways: async () => [
+          { id: "org.example.distributor", name: "Distributor" },
+          { id: "", name: "" },
+        ],
+        picked: () => picked.at(-1) ?? "",
+        pick: async (way) => {
+          picked.push(way);
+        },
+      },
+    },
+  };
+  const { push } = storesFor(api);
+  const words = { title: "", body: "", opens: "/inbox" } as const;
+  await push.check({ signIn: words, news: words });
+  await renderScreens(api, { index: () => <PushControl push={push} /> });
+  await fireEvent.press(await screen.findByRole("button", { name: /through Distributor$/ }));
+  expect(await screen.findByText(en["push.refused"])).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["push.turnOnGoogle"] }));
+  expect(picked).toEqual(["", "org.example.distributor", ""]);
+  await fireEvent.press(await screen.findByRole("button", { name: en["push.later"] }));
+  expect(await screen.findByText(en["push.offPick"])).toBeOnTheScreen();
+});
+
 it.each([
   ["a closed account leads to the decision", "account_closed", "statements.link"],
   ["a failed request offers another try", "server", "common.tryAgain"],

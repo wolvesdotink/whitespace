@@ -11,6 +11,7 @@ pub use ws_process::config::*;
 use std::num::NonZeroU32;
 
 use ws_core::{AppState, MAX_REVIEWS_AT_ONCE};
+pub use ws_fetch::Egress;
 use ws_identity::{AppUrl, EmailKey, MailsPerDay};
 use ws_mail::Smtp;
 pub use ws_moderation::ContactRetention;
@@ -81,11 +82,23 @@ pub fn contact_retention(vars: &Vars<'_>) -> Result<ContactRetention, ConfigErro
     Ok(ContactRetention::from_days(days).unwrap_or_default())
 }
 
+/// `WS_FETCH_SOCKET`: the socket of the process that fetches from the
+/// addresses strangers name (`ws-fetch`), or this process itself without it.
+pub fn egress(vars: &Vars<'_>) -> Egress {
+    vars.get("WS_FETCH_SOCKET")
+        .map_or(Egress::Own, |path| Egress::Process(path.into()))
+}
+
 /// The senders of pushes this hub has settings for, each on its own. The
 /// worker sends with them. The API server checks addresses with them, and
 /// refuses a device of a kind without one.
 #[derive(Debug)]
-pub struct PushSenders(Option<WebPush>, Option<ApplePush>, Option<GooglePush>);
+pub struct PushSenders {
+    web: Option<WebPush>,
+    distributors: Option<WebPush>,
+    apple: Option<ApplePush>,
+    google: Option<GooglePush>,
+}
 
 impl PushSenders {
     /// Reads the settings of every sender.
@@ -101,25 +114,30 @@ impl PushSenders {
         };
         let apple = ApplePush::from_vars(|var| vars.get(var)).map_err(refused)?;
         let google = GooglePush::from_vars(|var| vars.get(var)).map_err(refused)?;
-        Ok(Self(web_push(vars)?, apple, google))
+        let (web, distributors) = web_push(vars)?.unzip();
+        Ok(Self {
+            web,
+            distributors,
+            apple,
+            google,
+        })
     }
 
     /// Adds the senders to `state`, and logs which there are.
     pub fn install(self, mut state: AppState) -> AppState {
-        let (browsers, iphones, androids) = (self.0.is_some(), self.1.is_some(), self.2.is_some());
         tracing::info!(
-            browsers,
-            iphones,
-            androids,
+            browsers_and_distributors = self.web.is_some(),
+            iphones = self.apple.is_some(),
+            androids = self.google.is_some(),
             "which devices this hub can wake"
         );
-        if let Some(web) = self.0 {
-            state = state.with_push_provider(web);
+        for sender in [self.web, self.distributors].into_iter().flatten() {
+            state = state.with_push_provider(sender);
         }
-        if let Some(apple) = self.1 {
+        if let Some(apple) = self.apple {
             state = state.with_push_provider(apple);
         }
-        if let Some(google) = self.2 {
+        if let Some(google) = self.google {
             state = state.with_push_provider(google);
         }
         state
@@ -207,16 +225,16 @@ pub(crate) fn is_host(text: &str) -> bool {
 
 const A_MILLION: NonZeroU32 = NonZeroU32::MIN.saturating_add(999_999);
 
-/// The sender of web pushes with the key and the contact that
-/// `WS_WEB_PUSH_KEY` and `WS_WEB_PUSH_CONTACT` name, or `None` without
-/// either.
+/// The senders of web pushes to browsers and to distributors, with the key
+/// and the contact that `WS_WEB_PUSH_KEY` and `WS_WEB_PUSH_CONTACT` name, or
+/// `None` without either. The second sends over [`egress`].
 ///
 /// # Errors
 ///
 /// If one is set without the other, the key is not 64 lowercase hex digits
 /// of a private key of P-256, or the contact is not a `mailto:` or
 /// `https://` address. No error quotes the key.
-fn web_push(vars: &Vars<'_>) -> Result<Option<WebPush>, ConfigError> {
+fn web_push(vars: &Vars<'_>) -> Result<Option<(WebPush, WebPush)>, ConfigError> {
     let refused = |var, reason: &str| ConfigError {
         var,
         reason: reason.to_owned(),
@@ -237,7 +255,13 @@ fn web_push(vars: &Vars<'_>) -> Result<Option<WebPush>, ConfigError> {
     let key = ws_core::parse_hex(key.as_bytes())
         .map(Zeroizing::new)
         .ok_or_else(|| refused(WEB_PUSH_KEY, "is not 64 lowercase hex digits"))?;
-    WebPush::new(&key, &contact).map(Some).map_err(|err| {
+    let senders = || {
+        Ok((
+            WebPush::new(&key, &contact)?,
+            WebPush::for_distributors(&key, &contact, egress(vars))?,
+        ))
+    };
+    senders().map(Some).map_err(|err| {
         let var = match err {
             ws_web_push::InvalidSetting::Key => WEB_PUSH_KEY,
             ws_web_push::InvalidSetting::Contact => WEB_PUSH_CONTACT,

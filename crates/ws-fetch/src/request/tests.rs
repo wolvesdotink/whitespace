@@ -198,13 +198,13 @@ async fn a_node_gets_one_plain_request_and_its_answer_comes_back() {
     assert_eq!(answer.content_type.unwrap(), "c/d");
 }
 
-/// The endpoint goes out as the service gave it, and the request states that
-/// it has no body.
+/// The endpoint goes out as the service gave it, and the request states how
+/// long its body is, also if it has none.
 #[tokio::test(start_paused = true)]
-async fn a_push_is_a_post_without_a_body_to_a_global_address() {
+async fn a_push_is_a_post_to_a_global_address() {
     let service = check_address("https://push.example.com").unwrap();
     let headers = [("TTL", "60")];
-    let request = build_push(&service, "/w/?token=a%2bb", &headers).unwrap();
+    let request = build_push(&service, "/w/?token=a%2bb", &headers, Bytes::new()).unwrap();
     let response = "HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n";
     let deadline = after(Duration::from_secs(20));
     let (answer, asked, _service) = exchange_of(request, 0, deadline, response).await;
@@ -219,8 +219,15 @@ async fn a_push_is_a_post_without_a_body_to_a_global_address() {
         addrs: Some(vec!["10.0.0.1".parse().unwrap()]),
         ..Fake::default()
     });
+    let body = Bytes::from_static(b"body");
+    let request = build_push(&service, "/w", &[], body).unwrap();
+    assert_eq!(request.headers()["content-length"], "4");
+    assert_eq!(request.into_body().left(), 4);
+
     let fetcher = fetcher(&inside);
-    let refused = fetcher.push(&service, "/w", &[], 0, deadline).await;
+    let refused = fetcher
+        .push(&service, "/w", &[], Bytes::new(), 0, deadline)
+        .await;
     assert_eq!(refused.unwrap_err(), FetchError::AddressNotGlobal);
     assert_eq!(inside.tried.load(SeqCst), 0);
 }

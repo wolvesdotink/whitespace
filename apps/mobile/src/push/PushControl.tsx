@@ -5,7 +5,7 @@ import { useIntl } from "react-intl";
 import { Linking, Platform, View } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useSnapshot } from "../state/accountStores";
-import type { PushStore, PushTexts } from "./push";
+import { GOOGLE, type PushStore, type PushTexts } from "./push";
 
 /** The words of the notification: each pair is true for everything that an account it is for is told of. */
 export function usePushTexts(): PushTexts {
@@ -37,6 +37,7 @@ const STATES = {
   no_key: { says: "push.noKey", press: null },
   denied: { says: "push.denied", press: null },
   refused: { says: "push.refused", press: { what: "check", label: "common.tryAgain" } },
+  ended: { says: "push.ended", press: { what: "turn_on", label: "push.turnOn" } },
   failed: { says: null, press: null },
 } as const;
 
@@ -45,8 +46,12 @@ export function PushControl({ push, offer = false }: { push: PushStore; offer?: 
   const intl = useIntl();
   const theme = useTheme();
   const texts = usePushTexts();
-  const { state, busy } = useSnapshot(push);
-  const { says, press } = STATES[state.kind];
+  const { state, busy, ways } = useSnapshot(push);
+  // Where the person picks the way, the buttons of the ways take the place of the one.
+  const picks = ways !== null && ["off", "unsupported", "ended", "refused"].includes(state.kind);
+  const failed = state.kind === "ended" || state.kind === "refused";
+  const says = picks && !failed ? "push.offPick" : STATES[state.kind].says;
+  const press = picks ? null : STATES[state.kind].press;
   const button = (label: MessageId, what: Parameters<PushStore["press"]>[0]) => (
     <PillButton
       label={intl.formatMessage({ id: label })}
@@ -67,6 +72,28 @@ export function PushControl({ push, offer = false }: { push: PushStore; offer?: 
         />
       )}
       {says !== null && <Text aria-live="polite">{intl.formatMessage({ id: says })}</Text>}
+      {picks &&
+        ways.map(({ id, name }) => (
+          <View key={id} style={{ gap: theme.space.sm, alignItems: "flex-start" }}>
+            <Text>
+              {id === GOOGLE
+                ? intl.formatMessage({ id: "push.googleLearns" })
+                : intl.formatMessage({ id: "push.distributorLearns" }, { name })}
+            </Text>
+            <PillButton
+              label={
+                id === GOOGLE
+                  ? intl.formatMessage({ id: "push.turnOnGoogle" })
+                  : intl.formatMessage({ id: "push.turnOnDistributor" }, { name })
+              }
+              onPress={() => void push.press("turn_on", texts, id)}
+              disabled={busy}
+            />
+          </View>
+        ))}
+      {picks && ways.every(({ id }) => id === GOOGLE) && (
+        <Text>{intl.formatMessage({ id: "push.noDistributor" })}</Text>
+      )}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
         {press !== null && button(press.label, press.what)}
         {/* The phone asks no second time: only its settings can change it. */}
@@ -76,7 +103,8 @@ export function PushControl({ push, offer = false }: { push: PushStore; offer?: 
             onPress={() => void Linking.openSettings()}
           />
         )}
-        {offer && button("push.later", "turn_off")}
+        {/* A way that did not work would be tried again at each start. */}
+        {(offer || (picks && state.kind === "refused")) && button("push.later", "turn_off")}
       </View>
     </View>
   );

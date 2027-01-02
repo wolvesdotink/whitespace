@@ -14,6 +14,7 @@ import expo.modules.interfaces.permissions.PermissionsStatus
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.lang.ref.WeakReference
@@ -21,11 +22,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * An Android phone's side of a push, for `src/push/nativePush.ts`: the
- * permission, the Firebase installation id, and that a notification was
- * pressed.
+ * permission, the ways a push can take, the Firebase installation id or the
+ * address of a distributor, and that a notification was pressed.
  */
 class PushModule : Module() {
   private val waiting = mutableListOf<Promise>()
+  private var linking: Promise? = null
 
   override fun definition() = ModuleDefinition {
     Name("WhitespacePush")
@@ -35,7 +37,7 @@ class PushModule : Module() {
 
     AsyncFunction("permission") { promise: Promise ->
       when {
-        !takesPushes() -> promise.resolve("unsupported")
+        picked().isEmpty() && ways().isEmpty() -> promise.resolve("unsupported")
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || granted() ->
           promise.resolve(if (shows()) "granted" else "denied")
         else -> permissions.getPermissions({ answers ->
@@ -55,18 +57,40 @@ class PushModule : Module() {
       }
     }
 
+    AsyncFunction("ways") { ways() }
+
+    Function("picked") { picked() }
+
+    AsyncFunction("pick") { way: String, promise: Promise ->
+      // What still waits asked the way before.
+      for (asked in take()) asked.reject(CodedException("another way", null))
+      UnifiedPush.pick(context, way)
+      if (way.isEmpty()) return@AsyncFunction promise.resolve(null)
+      linking = promise
+      // Some have nothing to show.
+      runCatching { appContext.throwingActivity.startActivityForResult(UnifiedPush.link(way), LINK) }
+        .onFailure { linked() }
+      // On the main thread, like the answer below: both touch `linking`.
+    }.runOnQueue(Queues.MAIN)
+
+    OnActivityResult { _, answer -> if (answer.requestCode == LINK) linked() }
+
+    AsyncFunction("registerAtDistributor") { key: String, title: String, body: String, promise: Promise ->
+      openChannel()
+      synchronized(waiting) { waiting.add(promise) }
+      UnifiedPush.register(context, key, title, body)
+    }
+
     // Firebase hands the id to `onRegistered` each time, also when nothing changed.
     AsyncFunction("register") { promise: Promise ->
-      // Again each time, so that its name follows the person's language.
-      val high = NotificationManagerCompat.IMPORTANCE_HIGH
-      val channel = NotificationChannelCompat.Builder(CHANNEL, high)
-        .setName(context.getString(R.string.push_channel))
-      manager.createNotificationChannel(channel.build())
+      openChannel()
       synchronized(waiting) { waiting.add(promise) }
       FirebaseApp.initializeApp(context)
       registration(context).createNewFile()
       FirebaseMessaging.getInstance().register().addOnFailureListener { error ->
-        for (asked in take()) asked.reject(CodedException(error.message, error))
+        // What waits by now may have asked a distributor.
+        val waits = synchronized(waiting) { waiting.remove(promise) }
+        if (waits) promise.reject(CodedException(error.message, error))
       }
     }
 
@@ -74,6 +98,7 @@ class PushModule : Module() {
       pressed.set(false)
       for (asked in take()) asked.reject(CodedException("ended", null))
       manager.cancelAll()
+      UnifiedPush.end(context)
       // Firebase notes each day on which it starts, so not without need.
       if (!registration(context).exists() || !takesPushes()) return@AsyncFunction promise.resolve(null)
       FirebaseApp.initializeApp(context)
@@ -88,11 +113,43 @@ class PushModule : Module() {
     Function("takePress") { pressed.getAndSet(false) }
   }
 
-  /** Called on Firebase's thread. */
+  /** Called on Firebase's thread, and on the main one for a distributor. */
   internal fun registered(id: String) {
     val asked = take()
     if (asked.isEmpty()) sendEvent("changed")
     for (promise in asked) promise.resolve(id)
+  }
+
+  /** The distributor has no address now, but may have given out `known` before. */
+  internal fun noAnswer(known: String?) {
+    for (promise in take()) {
+      if (known != null) promise.resolve(known) else promise.reject(CodedException("no address", null))
+    }
+  }
+
+  /** The distributor ended the registration. */
+  internal fun ended() {
+    noAnswer(null)
+    sendEvent("changed")
+  }
+
+  private fun picked() = UnifiedPush.picked(context)
+
+  /** Google's way has no id and no name: the app has words of its own for it. */
+  private fun ways() = UnifiedPush.distributors(context) +
+    if (takesPushes()) listOf(mapOf("id" to "", "name" to "")) else emptyList()
+
+  /** Again each time, so that its name follows the person's language. */
+  private fun openChannel() {
+    val high = NotificationManagerCompat.IMPORTANCE_HIGH
+    val channel = NotificationChannelCompat.Builder(CHANNEL, high)
+      .setName(context.getString(R.string.push_channel))
+    manager.createNotificationChannel(channel.build())
+  }
+
+  private fun linked() {
+    linking?.resolve(null)
+    linking = null
   }
 
   private fun take() = synchronized(waiting) { waiting.toList().also { waiting.clear() } }
@@ -118,6 +175,9 @@ class PushModule : Module() {
     NotificationManagerCompat.IMPORTANCE_NONE
 
   internal companion object {
+    /** What the link of a distributor answers to. */
+    private const val LINK = 4711
+
     @Volatile private var service = WeakReference<PushModule>(null)
 
     /** The module of the running app, if there is one. */

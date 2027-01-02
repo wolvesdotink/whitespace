@@ -188,7 +188,7 @@ say "an empty volume is formatted, a damaged or a foreign one is not"
 
 both ""
 # What the operator reads of ws-api and of ws-worker.
-web_push() { [ "$(grep -c "\"browsers\":$1" "$work/hub.log")" = 2 ]; }
+web_push() { [ "$(grep -c "\"browsers_and_distributors\":$1" "$work/hub.log")" = 2 ]; }
 web_push false
 say "installed on two new servers"
 # The files that let phones open links, each with its status, type and encoding.
@@ -400,9 +400,9 @@ for inside in "$net.4/443" "$net.2/5432" 127.0.0.1/8080; do
   [[ $(opens ws-fetch "$inside") = *'No route to host'* ]]
 done
 [[ $(opens ws-fetch 127.0.0.53/53) = *'Connection refused'* ]]
-# The whole way, asked as ws-api asks, until the far server speaks no TLS.
+# The whole way, asked as ws-api and ws-worker ask, until the far server speaks no TLS.
 fetched() {
-  on hub runuser -u ws-api -- python3 - "$1" <<'EOF'
+  on hub runuser -u "$1" -- python3 - "$2" <<'EOF'
 import json, socket, struct, sys
 ask = json.dumps({"Fetch": {"name": sys.argv[1], "method": "GET", "target": "/", "headers": [], "max_body": 9, "time_ms": 9000}}).encode()
 hub = socket.socket(socket.AF_UNIX)
@@ -412,9 +412,11 @@ answer = hub.makefile("rb")
 print(json.loads(answer.read(*struct.unpack(">I", answer.read(4))))["Err"])
 EOF
 }
-[ "$(fetched far.example.net)" = Tls ]
-[ "$(fetched near.example.net)" = AddressNotGlobal ]
-on hub systemctl show -P Environment ws@api | grep -q WS_FETCH_SOCKET=/run/ws-fetch.sock
+for process in api worker; do
+  [ "$(fetched "ws-$process" far.example.net)" = Tls ]
+  [ "$(fetched "ws-$process" near.example.net)" = AddressNotGlobal ]
+  on hub systemctl show -P Environment "ws@$process" | grep -q WS_FETCH_SOCKET=/run/ws-fetch.sock
+done
 say "a fetch reaches a server outside; the system refuses it the private network, the database and the hub itself"
 
 on hub systemctl stop ws@api

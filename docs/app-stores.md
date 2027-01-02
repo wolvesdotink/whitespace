@@ -74,8 +74,8 @@ Collected means for Apple that it reaches the hub and stays there longer than th
 | Email address of the account, optional, on a server that takes addresses. The app asks for none on any other | Contact info: email address | Personal info: email address |
 | Legal notice of an organisation or a person, optional | Contact info: physical address, other contact info | Personal info: address |
 | Account id, handle, public keys, the ids and names of the account's passkeys and key files | Identifiers: user ID | Personal info: user IDs |
-| The push address, once the person turned notifications on | Identifiers: device ID | Device or other IDs |
-| To Google alone, on Android, while notifications are on: the app's version and up to 30 days on which it was opened, from Firebase | Not on an iPhone | App activity: app interactions |
+| The push address, once the person turned notifications on: at Apple, at Google or, on Android, from the distributor that they picked | Identifiers: device ID | Device or other IDs |
+| To Google alone, on Android, while notifications are on and come through Google: the app's version and up to 30 days on which it was opened, from Firebase | Not on an iPhone | App activity: app interactions |
 | To Google alone, on Android 13 and below: that the app asks for a passkey, with its host and the handle. The system there leaves that to Google Play services | Not on an iPhone | Personal info: user IDs |
 | Photos of posts and stories | User content: photos or videos | Photos and videos: photos |
 | Videos and sound of posts, in a build with `EXPO_PUBLIC_RECORDINGS=on` | User content: photos or videos, audio data | Photos and videos: videos. Audio: voice or sound recordings, music files |
@@ -87,7 +87,7 @@ Collected means for Apple that it reaches the hub and stays there longer than th
 - **Not collected:** location (the app removes it from photos), the phone's address book, health, payments in this version, browsing, diagnostics.
 - **Google, encrypted in transit:** yes. **Deletion can be asked for:** yes, in the app and on the web.
 - **Google, shared with others:** no, for the operator's own servers and for the companies that work on its behalf. **Owner:** confirm it for the real setup: a photo can come from a storage node that another person runs, which then sees the reader's network address, and the comment review has to run on the operator's servers.
-- **What Google's libraries would report by themselves:** which of their calls the app makes, how long each takes and how it ends, to Google Play services. The app turns that off before each use of a passkey (`reportNothing` in [the passkey module](../apps/mobile/modules/passkey/README.md)). No library that came with passkeys has a sender of its own or an address of Google for figures. Those that Firebase brings start only with the notifications.
+- **What Google's libraries would report by themselves:** which of their calls the app makes, how long each takes and how it ends, to Google Play services. The app turns that off before each use of a passkey (`reportNothing` in [the passkey module](../apps/mobile/modules/passkey/README.md)). No library that came with passkeys has a sender of its own or an address of Google for figures. Those that Firebase brings start only with the notifications, and not with those through a distributor.
 - **A phone below Android 14 without Google's services** has no passkeys. The app gets the answer `unsupported`, and the screen that asks for a passkey says so and offers the 24 words instead. It must not end the app: try it on such a phone before a release.
 - **Network addresses:** the hub counts requests per address in memory and does not store it. **Owner:** what the hosting company logs.
 - The privacy statement at `/legal-texts/privacy` has to say the same. [What the operator must write](legal-texts.md) lists its contents.

@@ -3,11 +3,13 @@
 // or changed between two checks.
 
 import {
+  GOOGLE,
   type News,
   type PushPlatform,
   type PushState,
   PushStore,
   type PushTexts,
+  type PushWay,
 } from "../push/push";
 import { webPush } from "../push/webPush";
 import type { AccountApi, Outcome } from "../session/controller";
@@ -22,7 +24,7 @@ const LOST = { ok: false, problem: { kind: "unreachable" } } as const;
 type Target = Parameters<AccountApi["registerPush"]>[0];
 
 /** One device and its hub. A test changes them as time does between two checks. */
-function world(kind: Target["kind"] = "web") {
+function world(kind: Target["kind"] = "web", ways?: PushWay[]) {
   const { api: base } = memoryApi();
   const w = {
     permission: "default" as Awaited<ReturnType<PushPlatform["permission"]>>,
@@ -35,7 +37,12 @@ function world(kind: Target["kind"] = "web") {
     subscription: null as string | null,
     fresh: ["https://push.example/1", "https://push.example/2"],
     key: "key" as string | null,
-    kinds: ["web", "apple", "google"],
+    kinds: ["web", "apple", "google", "unified_push"],
+    /** The ways of an Android phone, and the picked one. */
+    ways: ways ?? [],
+    picked: GOOGLE,
+    /** The hub's key that a subscription was made for. */
+    signed: null as string | null,
     target: null as string | null,
     taken: null as Target | null,
     takes: true,
@@ -52,16 +59,29 @@ function world(kind: Target["kind"] = "web") {
     w.lost = null;
     return LOST;
   };
+  const kindNow = () => (ways === undefined || w.picked === GOOGLE ? kind : "unified_push");
   const push: PushPlatform = {
-    kind,
+    get kind() {
+      return kindNow();
+    },
+    ...(ways && {
+      choice: {
+        ways: async () => w.ways,
+        picked: () => w.picked,
+        pick: async (way: string) => {
+          w.picked = way;
+        },
+      },
+    }),
     permission: async () => w.permission,
     ask: async () => {
       w.asked += 1;
       if (w.permission !== "unsupported") w.permission = w.answer;
       return w.permission === "granted";
     },
-    subscribe: async (_, words) => {
+    subscribe: async (key, words) => {
       if (w.serviceDown) throw new Error("push service not available");
+      w.signed = key;
       [w.title, w.opens] = [words.title, words.opens];
       w.subscription ??= w.fresh.shift() ?? "";
       return w.subscription;
@@ -79,7 +99,7 @@ function world(kind: Target["kind"] = "web") {
       answer("readPush", {
         kinds: w.kinds,
         application_server_key: w.key,
-        registered: w.target === null ? null : kind,
+        registered: w.target === null ? null : kindNow(),
         news: w.news,
         messages: w.messages,
       }),
@@ -181,6 +201,113 @@ it.each([
   w.kinds = ["web"];
   expect(kind(await start())).toBe("no_key");
   expect([w.target, w.subscription]).toEqual([null, null]);
+});
+
+const WAYS = [
+  { id: "org.example.distributor", name: "Distributor" },
+  { id: GOOGLE, name: "" },
+];
+
+it("registers an Android phone only through the way that the person picked", async () => {
+  const { w, start } = world("google", WAYS);
+  const store = await start();
+  expect(store.getSnapshot()).toMatchObject({ state: { kind: "off" }, ways: WAYS });
+  expect([w.subscription, w.target]).toEqual([null, null]);
+  await store.press("turn_on", TEXTS, "org.example.distributor");
+  expect([kind(store), w.signed]).toEqual(["on", "key"]);
+  expect(w.taken).toEqual({ kind: "unified_push", endpoint: "https://push.example/1" });
+});
+
+it.each<[string, (w: ReturnType<typeof world>["w"]) => void]>([
+  ["its app is gone", (w) => (w.ways = WAYS.slice(1))],
+  ["it ended the registration", (w) => (w.picked = "ended")],
+  ["the hub heard that its address is gone", (w) => (w.target = null)],
+])("says that the picked distributor ended when %s, and registers nowhere", async (_, end) => {
+  const { w, start } = world("google", WAYS);
+  await (await start()).press("turn_on", TEXTS, "org.example.distributor");
+  end(w);
+  // Each start of the app says so, until the person chooses.
+  for (const store of [await start(), await start()]) {
+    expect(store.getSnapshot()).toMatchObject({ state: { kind: "ended" }, offered: true });
+    expect([w.subscription, w.target]).toEqual([null, null]);
+  }
+  const store = await start();
+  await store.press("turn_on", TEXTS, GOOGLE);
+  expect([kind(store), w.taken?.kind]).toEqual(["on", "google"]);
+});
+
+it("offers the push to a phone that has no way yet, where the hub sends to distributors", async () => {
+  const { w, start } = world("google", []);
+  w.permission = "unsupported";
+  const offer = { state: { kind: "off" }, offered: true, ways: [] };
+  expect((await start()).getSnapshot()).toMatchObject(offer);
+  w.kinds = ["google"];
+  expect(kind(await start())).toBe("unsupported");
+});
+
+it.each([
+  ["turned off", "off"],
+  ["on", "ended"],
+] as const)("leads to Google when the hub gives up a distributor that is %s", async (was, then) => {
+  const { w, start } = world("google", WAYS);
+  const first = await start();
+  await first.press("turn_on", TEXTS, "org.example.distributor");
+  if (was === "turned off") await first.press("turn_off", TEXTS);
+  [w.kinds, w.key] = [["google"], null];
+  const store = await start();
+  expect([kind(store), w.target]).toEqual([then, null]);
+  await store.press("turn_on", TEXTS);
+  expect([kind(store), w.taken?.kind]).toEqual(["on", "google"]);
+});
+
+it.each<[string, PushWay[], Target["kind"][], PushState["kind"], PushState["kind"]]>([
+  ["Google, which the phone has not", WAYS.slice(0, 1), ["google"], "unsupported", "unsupported"],
+  ["nothing", WAYS, [], "no_key", "no_key"],
+  ["Google, which the phone has", WAYS, ["google"], "ended", "denied"],
+])(
+  "says what is left where the hub sends through %s alone",
+  async (_, ways, kinds, then, denied) => {
+    const { w, start } = world("google", ways);
+    await (await start()).press("turn_on", TEXTS, "org.example.distributor");
+    [w.kinds, w.key] = [kinds, null];
+    w.permission = "denied";
+    expect(kind(await start())).toBe(denied);
+    w.permission = "granted";
+    const store = await start();
+    expect(store.getSnapshot()).toMatchObject({ state: { kind: then }, offered: then === "ended" });
+    expect([w.target, w.subscription]).toEqual([null, null]);
+  },
+);
+
+it("says that Google's way ended when the hub sends through distributors alone", async () => {
+  const { w, start } = world("google", WAYS);
+  await (await start()).press("turn_on", TEXTS, GOOGLE);
+  w.kinds = ["web", "unified_push"];
+  expect((await start()).getSnapshot()).toMatchObject({
+    state: { kind: "ended" },
+    ways: WAYS.slice(0, 1),
+  });
+});
+
+it.each([
+  ["a distributor", "org.example.distributor", "ended"],
+  ["Google", GOOGLE, "unsupported"],
+])("leads to the phone's settings before another way when %s is gone", async (_, way, then) => {
+  const { w, start } = world("google", WAYS);
+  await (await start()).press("turn_on", TEXTS, way);
+  [w.ways, w.permission] = [WAYS.filter(({ id }) => id !== way), "denied"];
+  expect(kind(await start())).toBe("denied");
+  w.permission = "granted";
+  expect(kind(await start())).toBe(then);
+});
+
+it("keeps what the person wants while Google's services are away for a moment", async () => {
+  const { w, start } = world("google", WAYS);
+  await (await start()).press("turn_on", TEXTS, GOOGLE);
+  w.ways = WAYS.slice(0, 1);
+  expect(kind(await start())).toBe("unsupported");
+  w.ways = WAYS;
+  expect(kind(await start())).toBe("on");
 });
 
 it("ends the target and the subscription when turned off, also after a lost answer", async () => {

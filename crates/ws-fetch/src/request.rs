@@ -303,6 +303,7 @@ fn build_push(
     address: &CheckedAddress,
     target: &str,
     headers: &[(&str, &str)],
+    body: Bytes,
 ) -> Result<Request<Pieces>, FetchError> {
     if !target.starts_with('/') {
         return Err(FetchError::InvalidRequest);
@@ -313,12 +314,12 @@ fn build_push(
         .header(header::HOST, address.name())
         .header(header::ACCEPT_ENCODING, "identity")
         .header(header::CONNECTION, "close")
-        .header(header::CONTENT_LENGTH, 0);
+        .header(header::CONTENT_LENGTH, body.len());
     for (name, value) in headers {
         builder = builder.header(*name, *value);
     }
     builder
-        .body(Pieces::whole(Bytes::new())?)
+        .body(Pieces::whole(body)?)
         .map_err(|_| FetchError::InvalidRequest)
 }
 
@@ -433,8 +434,8 @@ impl Fetcher {
             .await
     }
 
-    /// Sends a `POST` without a body to `target` at the push service
-    /// `address`, under the same rules, and reads the answer. `target` is
+    /// Sends a `POST` with `body` to `target` at the push service `address`,
+    /// under the same rules, and reads the answer. `target` is
     /// the path and query of the endpoint as the service gave it: RFC 8030
     /// leaves its form to the service, so the path syntax of a node does
     /// not hold for it.
@@ -447,10 +448,11 @@ impl Fetcher {
         address: &CheckedAddress,
         target: &str,
         headers: &[(&str, &str)],
+        body: Bytes,
         max_body: usize,
         total_deadline: Instant,
     ) -> Result<Answer, FetchError> {
-        let request = build_push(address, target, headers)?;
+        let request = build_push(address, target, headers, body)?;
         self.send(address, request, max_body, total_deadline).await
     }
 

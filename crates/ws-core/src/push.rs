@@ -23,11 +23,14 @@ pub enum PushKind {
     /// Firebase Cloud Messaging, for the app on an Android phone. The
     /// address is the Firebase installation id.
     Google,
+    /// A distributor that the person picked on an Android phone, by
+    /// UnifiedPush. The address is an `https` endpoint at any server.
+    UnifiedPush,
 }
 
 impl PushKind {
     /// Every kind.
-    pub const ALL: [Self; 3] = [Self::Web, Self::Apple, Self::Google];
+    pub const ALL: [Self; 4] = [Self::Web, Self::Apple, Self::Google, Self::UnifiedPush];
 
     /// The stable name the hub stores.
     pub const fn code(self) -> &'static str {
@@ -35,6 +38,7 @@ impl PushKind {
             Self::Web => "web",
             Self::Apple => "apple",
             Self::Google => "google",
+            Self::UnifiedPush => "unified_push",
         }
     }
 
@@ -90,15 +94,16 @@ pub trait PushProvider: Any + Send + Sync + 'static {
 
     /// The public key a client must name to its push service to get an
     /// address this provider can use, if the kind has one: for
-    /// [`PushKind::Web`] the application server key of RFC 8292, in
-    /// base64url.
+    /// [`PushKind::Web`] and [`PushKind::UnifiedPush`] the application server
+    /// key of RFC 8292, in base64url.
     fn public_key(&self) -> Option<&str>;
 
     /// Whether the hub may send to `address`, which a client chose.
     fn accepts(&self, address: &str) -> bool;
 
     /// Wakes the device at `address`, which shows `text`. A browser has its
-    /// own texts, so its push carries none.
+    /// own texts, and so has an app that a distributor woke, so their pushes
+    /// carry none.
     fn wake<'a>(&'a self, address: &'a str, text: PushText) -> WakeFuture<'a>;
 }
 

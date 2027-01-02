@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
 use ws_core::{
-    AppState, CancellationToken, CheckoutId, Mail, MailFuture, MailSender, ModuleRegistry,
+    AppState, CancellationToken, CheckoutId, Mail, MailFuture, MailSender, ModuleRegistry, PushKind,
 };
 use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
 use ws_identity::{AppUrl, EmailKey};
@@ -307,7 +307,9 @@ async fn every_owner_hears_of_another_bank_on_each_device_and_by_mail(pool: PgPo
     }
     hub.till.work(0).await;
     run_outbox(&pool).await;
-    ws_notifications::wake_due(&hub.worker).await.unwrap();
+    ws_notifications::wake_due(&hub.worker, &[PushKind::Web])
+        .await
+        .unwrap();
     assert_eq!(hub.pushes.0.load(Ordering::Relaxed), 2);
     let list = "/notifications/mine";
     let of_org_bank = json!({"kind": "organisation_payout_bank_changed", "organisation": id(org)});

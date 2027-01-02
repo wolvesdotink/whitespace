@@ -12836,6 +12836,14 @@ export interface components {
             installation_id: string;
             /** @enum {string} */
             kind: "google";
+        } | {
+            /**
+             * @description The `https` address that the distributor gave the app, asked for
+             *     with the `application_server_key` of this hub.
+             */
+            endpoint: string;
+            /** @enum {string} */
+            kind: "unified_push";
         };
         /** @description The key to which others encrypt an organisation's keys for a device. */
         NewReceivingKey: {
@@ -15055,11 +15063,14 @@ export interface components {
          */
         PushSettings: {
             /**
-             * @description The key a browser needs for its subscription, in base64url without
-             *     padding, or null when the hub does not take `web`.
+             * @description The key a browser or a distributor needs for its subscription, in
+             *     base64url without padding, or null when the hub takes neither.
              */
             application_server_key?: string | null;
-            /** @description The kinds of target the hub takes, `web`, `apple` and `google`, or none. */
+            /**
+             * @description The kinds of target the hub takes, `web`, `apple`, `google` and
+             *     `unified_push`, or none.
+             */
             kinds: string[];
             /** @description Whether they are woken when somebody writes to the account. */
             messages: boolean;

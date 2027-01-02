@@ -134,7 +134,7 @@ How this plays out:
 - Creators sign their posts and media manifests, so neither the hub nor a storage node can alter them unnoticed.
 - TLS prefers ML-KEM key exchange: Caddy in front of the hub, and rustls in our own programs.
 
-What stays classical, because we do not control it: public TLS certificates, Stripe, Apple and Google push services, app store signing. Push messages carry a wake-up signal and no content. Code served to a browser, the web build and the admin app included, is only as trustworthy as the TLS that serves it, so a signing key in a browser depends on TLS. See "Staff and roles".
+What stays classical, because we do not control it: public TLS certificates, Stripe, the push services of Apple, Google, browsers and distributors, app store signing. Push messages carry a wake-up signal and no content. Code served to a browser, the web build and the admin app included, is only as trustworthy as the TLS that serves it, so a signing key in a browser depends on TLS. See "Staff and roles".
 
 How somebody gets into their account, by [decision 0016](decisions/0016-sign-in.md) of 2026-12-28:
 
@@ -186,7 +186,8 @@ What the platform cannot do alone, by principle 11. Mail, payments, pushes and t
 | Hetzner | Germany | Servers, storage and backups: everything the hub holds, messages only encrypted | Any provider that documents renewable energy |
 | A mail provider, not chosen yet | To be from the EU | The emails of the hub: addresses and the texts of the mails. Also the mailbox for authorities | No emails, and no way back by mail. The mailbox has to exist before the public launch |
 | Stripe | United States, with a company in Ireland | Payments and payouts: who pays whom and how much, and who a recipient is | No money. Before the first live payment the owner compares it with providers from Europe, such as Mollie and Adyen |
-| Apple, Google, Mozilla and Microsoft | United States | Push to phones and browsers: that a device was woken and when, and never what happened or who wrote. Apple and Google also see whether an account asked for news or messages, and on Android Google learns the version of the app and the days on which it was opened, see [the phone apps in the stores](app-stores.md) | Pushes stay off, and everything shows in the app. A push for Android without Google is open |
+| Apple, Google, Mozilla and Microsoft | United States | Push to phones and browsers: that a device was woken and when, and never what happened or who wrote. Apple and Google also see whether an account asked for news or messages, and on Android Google learns the version of the app and the days on which it was opened, see [the phone apps in the stores](app-stores.md) | On an Android phone a distributor of the person's choice, see the next row. Elsewhere pushes stay off, and everything shows in the app |
+| A distributor for Android, an app that the person picks | The person's choice | Push to an Android phone without Google, through UnifiedPush: that the phone was woken, when and by which hub. The hub learns the address of the distributor's server, which can name a person who runs their own, see [decision 0020](decisions/0020-android-push-without-google.md) | Google's way, or pushes stay off |
 | The app stores of Apple and Google | United States | Who installed the app | The web app |
 | Passkeys of Apple, Google or a password manager | The person's choice | Keeps the passkey, encrypted. On Android 13 and below Google learns the host and the handle | A security key, a key file or the recovery phrase |
 | Shield, of the Canadian Centre for Child Protection | Canada | Fingerprints of uploaded pictures, to find known pictures of child abuse, see [decision 0010](decisions/0010-known-images.md) | No comparison with a list |

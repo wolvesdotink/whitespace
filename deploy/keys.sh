@@ -78,9 +78,9 @@ pack)
   # part of a setting would keep the hub from starting, so it stops here.
   push=
   if ! has web-push.key; then
-    echo "off: web push. This makes its key: keys.sh web-push $dir"
+    echo "off: pushes to browsers and through distributors. This makes their key: keys.sh web-push $dir"
   elif [ -z "${WS_WEB_PUSH_CONTACT:-}" ]; then
-    echo "off: web push. The site file has no WS_WEB_PUSH_CONTACT"
+    echo "off: pushes to browsers and through distributors. The site file has no WS_WEB_PUSH_CONTACT"
   else
     push="WS_WEB_PUSH_KEY=$(secret web-push.key)"$'\n'"WS_WEB_PUSH_CONTACT=$WS_WEB_PUSH_CONTACT"
   fi
@@ -96,7 +96,7 @@ pack)
   if has google.json; then
     push+=$'\n'"WS_GOOGLE_PUSH_SERVICE_ACCOUNT=$(base64 -w0 "$dir/secrets/google.json")"
   else
-    echo "off: pushes to Android phones. $dir/secrets/google.json is missing or empty"
+    echo "off: pushes to Android phones through Google. $dir/secrets/google.json is missing or empty"
   fi
   pay=
   if has stripe.key; then

@@ -48790,6 +48790,26 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "The app on an Android phone, through a distributor that the person\npicked.",
+            "required": [
+              "endpoint",
+              "kind"
+            ],
+            "properties": {
+              "endpoint": {
+                "type": "string",
+                "description": "The `https` address that the distributor gave the app, asked for\nwith the `application_server_key` of this hub."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "unified_push"
+                ]
+              }
+            }
           }
         ],
         "description": "Where the push service of the caller's device reaches it. `kind` names\nthe service."
@@ -52755,14 +52775,14 @@
               "string",
               "null"
             ],
-            "description": "The key a browser needs for its subscription, in base64url without\npadding, or null when the hub does not take `web`."
+            "description": "The key a browser or a distributor needs for its subscription, in\nbase64url without padding, or null when the hub takes neither."
           },
           "kinds": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "The kinds of target the hub takes, `web`, `apple` and `google`, or none."
+            "description": "The kinds of target the hub takes, `web`, `apple`, `google` and\n`unified_push`, or none."
           },
           "messages": {
             "type": "boolean",
