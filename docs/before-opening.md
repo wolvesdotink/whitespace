@@ -62,7 +62,7 @@ The tests run in Chromium, on emulators and on simulators. Nobody has tried thes
     Then add a device with "Add a device", once with the code of the new device and once with "This device has no camera", between two phones and between a phone and a computer. Also between Safari and Firefox, with a yes and with a no to the question for the camera.
 28. **Photos:** post pictures from the phone's own camera, several at once, on an old phone too. Post one in Safari on the iPhone. On the old Android phone and on the iPhone, [measure how long the smaller file takes](decisions/0017-modern-photo-formats.md#measure-it-on-a-phone), ten minutes each.
 29. **Reading:** the feed, stories with taps and swipes, a comment with the keyboard open, large text, dark mode, the edges around the camera and the clock.
-30. **Pushes:** a sign-in on another device, with the app closed. On both phones, and in Chrome, Firefox and Safari.
+30. **Pushes:** a sign-in on another device, with the app closed. On both phones, and in Chrome, Firefox and Safari. On Android once through Google and once through a distributor from a shop without Google: then uninstall the distributor, and the app has to say that the notifications ended.
 31. **Links:** a link in a message opens the app, and a link that leaves the app comes back.
 32. **The web app on the home screen of an iPhone:** the strip under the clock, choosing a photo, downloading the export.
 33. **Screen readers:** VoiceOver and TalkBack through sign-up, feed, post, comment and report.
