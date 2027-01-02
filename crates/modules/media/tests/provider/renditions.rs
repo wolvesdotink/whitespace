@@ -205,6 +205,15 @@ async fn a_posted_video_gets_its_smaller_versions(pool: PgPool) {
         assert_eq!(event[whose][0]["kind"], "transcode_milliseconds");
     }
 
+    // What an older recipe made is as good.
+    let older = "UPDATE media.renditions SET recipe = 'h264 r1'";
+    world.sql(older).await;
+    // After a recipe was taken back and came again, two of them are finished.
+    let second = "INSERT INTO media.renditions (original, recipe, state, tries, free_at,
+                  object_ids, object_sizes, object_roles)
+                  SELECT original, 'h264 r0', state, tries, free_at,
+                  object_ids, object_sizes, object_roles FROM media.renditions";
+    world.sql(second).await;
     let wren = world.site.creator(account(2), 2).await;
     let theirs = world.post(&wren, &bytes, START).await;
     assert_eq!(world.derived(&wren, &theirs).await, objects);

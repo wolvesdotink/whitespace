@@ -23,7 +23,7 @@ fn job(size: usize) -> Job {
     let asked = |height: u32| Asked {
         width: height * 16 / 9,
         height,
-        average_bps: 1_100_000,
+        crf: 23,
         max_bps: 1_650_000,
     };
     Job {
@@ -283,7 +283,7 @@ fn an_address_is_http_with_a_host_and_a_port() {
 fn the_bytes_on_the_wire_stay_the_same() {
     let mut job = job(25);
     job.renditions.pop();
-    let line = r#"{"size":25,"renditions":[{"width":1280,"height":720,"average_bps":1100000,"max_bps":1650000}],"cuts":[6000000]}"#;
+    let line = r#"{"size":25,"renditions":[{"width":1280,"height":720,"crf":23,"max_bps":1650000}],"cuts":[6000000]}"#;
     assert_eq!(job.to_line().unwrap(), format!("{line}\n").as_bytes());
     let newer = line.replace("\"size\"", "\"codec\":\"av1\",\"size\"");
     assert_eq!(Job::from_line(newer.as_bytes()), None);

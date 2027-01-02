@@ -179,7 +179,7 @@ The path after the post or the story is that of a storage provider, so for the a
 **For the owner to confirm:**
 
 - **The relay as the default, without a question.** The viewer is told that a photo lies elsewhere only where they open it alone, and that a photo, a video or a sound does only where it does not load.
-- **The cost.** The hub pays for each view, as for a hosted photo. The 20 TB a month that a server includes are about 6.7 million views of a photo of 3 MB, shared with everything else it sends. A minute of video is about 4 MB in the smallest version and 20 MB in the largest smaller one, so the same traffic is about 5 million or 1 million minutes. The author's footprint shows the traffic, and nobody is charged for it.
+- **The cost.** The hub pays for each view, as for a hosted photo. The 20 TB a month that a server includes are about 6.7 million views of a photo of 3 MB, shared with everything else it sends. A minute of video is about 4 MB in the smallest version and 16 MB in the largest smaller one, so the same traffic is about 5 million or 1.2 million minutes. The author's footprint shows the traffic, and nobody is charged for it.
 - **Files of private nodes pass through our computers,** in memory and readable by the hub. It has read each of them once already, to scan it.
 - **For legal review:** whether passing a file on, instead of naming its address, changes the platform's duties for it. A removal ends the relay at once, apart from a photo or a piece already on its way, which no node guarantees.
 

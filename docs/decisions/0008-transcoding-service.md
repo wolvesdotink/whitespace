@@ -24,9 +24,11 @@ Seconds until the first picture, from the sizes alone, without the time to conne
 |---|---|---|---|---|---|---|---|
 | Original at 25 Mbit/s | 18.8 MB | **150** | **75** | **30** | **15** | 3.0 | 188 MB |
 | Original at 10 Mbit/s | 7.5 MB | **60** | **30** | **12** | 6.0 | 1.2 | 75 MB |
-| 720p at 2.5 Mbit/s | 2.0 MB | **16** | **7.9** | 3.2 | 1.6 | 0.3 | 20 MB |
-| 480p at 1.1 Mbit/s | 0.9 MB | **7.4** | 3.7 | 1.5 | 0.7 | 0.1 | 9 MB |
-| 360p at 0.5 Mbit/s | 0.5 MB | 3.8 | 1.9 | 0.8 | 0.4 | 0.1 | 5 MB |
+| 720p at 2.0 Mbit/s | 1.6 MB | **13** | **6.5** | 2.6 | 1.3 | 0.3 | 16 MB |
+| 480p at 1.0 Mbit/s | 0.9 MB | **6.9** | 3.5 | 1.4 | 0.7 | 0.1 | 9 MB |
+| 360p at 0.5 Mbit/s | 0.5 MB | 3.7 | 1.9 | 0.7 | 0.4 | 0.1 | 5 MB |
+
+The smaller ones hold a quality, so these are averages over many videos ([0018](0018-video-quality.md#bits-where-the-picture-needs-them)). A calm video takes a fraction of them. A hard one takes up to the highest rate, and its first segment up to 3.8, 1.7 and 0.8 MB.
 
 - **On a slow line** a video starts after half a minute and then stops every few seconds. In practice it does not play.
 - **On an old phone** it may not play at all. Android promises 1080p only on a screen with that many lines, at 30 pictures a second and 20 Mbit/s. What every Android phone with H.264 must play is Main profile, level 3.1, up to 720p at 30 ([Android 16 compatibility definition](https://source.android.com/docs/compatibility/16/android-16-cdd), section 5.3.4) [R].
@@ -59,24 +61,25 @@ One thing helps every operator and costs nothing: step 5 of 0004 should ask the 
 |---|---|---|
 | Server in Helsinki | 1 `cpx22` (2 cores, 4 GB): 16.99 euros, 6 percent busy | 1 `cpx32` (4 cores, 8 GB): 30.49 euros, 29 percent busy |
 | The same in Nuremberg | 19.99 euros | 35.99 euros |
-| Storage the renditions add in each month, at 0.0572 euros a GB | 50 GB: 2.90 euros | 504 GB: 28.80 euros |
+| Storage the renditions add in each month, at 0.0572 euros a GB | 44 GB: 2.50 euros | 442 GB: 25.30 euros |
 | For comparison: what the videos add without the service | 225 GB: 12.90 euros | 2,250 GB: 128.70 euros |
 
-- **The servers stay cheap, the storage does not.** Every month adds its line to the month before, as long as people keep their videos. The service adds 22 percent to what a video takes anyway. In return a viewer's minute falls from 75 MB to 5 to 20.
+- **The servers stay cheap, the storage does not.** Every month adds its line to the month before, as long as people keep their videos. The service adds 20 percent to what a video takes anyway. In return a viewer's minute falls from 75 MB to 5 to 16.
 - A single `cpx22` reaches its limit at about nine times the start. Ten times that limit, 4,300 minutes a day, needs five `cpx32`: 152.45 euros.
 - `cpx12` (1 core, 2 GB, 9.99 euros) would do for the start, but a video of ten minutes would hold up all others for more than half an hour. Hetzner's cheaper line (`cx33`, 4 cores, 8.99 euros) showed "not available" on that day, and its [page](https://www.hetzner.com/cloud/cost-optimized) says that it is limited.
 - **The defaults of `infra/` need a look before any `apply`:** that day the price page listed `cpx22` and `cpx32` in Nuremberg and Helsinki, and not in Falkenstein (`fsn1`), where `infra/variables.tf` puts the hub and the database.
 
 ## 2. What it makes
 
-| Rendition | Shorter side | Average, highest | Pictures a second | Codec |
+| Rendition | Shorter side | Quality (`crf`), highest rate | Pictures a second | Codec |
 |---|---|---|---|---|
 | Original (the hub, as today) | as uploaded | as uploaded | as uploaded | as uploaded |
-| Large | 720 | 2.5, 3.75 Mbit/s | at most 30 | H.264 Main, level 3.1 at most |
-| Middle | 480 | 1.1, 1.65 Mbit/s | at most 30 | the same |
-| Small | 360 | 0.5, 0.75 Mbit/s | at most 30 | the same |
+| Large | 720 | 24, 3.75 Mbit/s | at most 30 | H.264 Main, level 3.1 at most |
+| Middle | 480 | 24, 1.65 Mbit/s | at most 30 | the same |
+| Small | 360 | 26, 0.75 Mbit/s | at most 30 | the same |
 
-- **The highest rate** is x264's `maxrate`, with a buffer of two seconds of it.
+- **The quality** is x264's `crf`, where a lower number looks better. It replaced one average rate for every video: 2.5, 1.1 and 0.5 Mbit/s. Why, and what other values gave: [0018](0018-video-quality.md#bits-where-the-picture-needs-them).
+- **The highest rate** is x264's `maxrate`, with a buffer of two seconds of it. Where a video would need more, its quality gives way.
 - **A rendition is made only if it helps:** its shorter side is below the original's, or equal to it at a highest rate below the original's average. A video that is small already gets fewer or none.
 - **The original stays in the list**, so a good line gets what the creator uploaded, on a phone up to 720p, and one rendition is always free of anything the service did. Rejected: a new 1080p at 5 Mbit/s in its place. It saves storage, and gives that up.
 - **H.264 Main.** Every phone must play it, see section 1, and `ws-video` reads it. Rejected: High, which Android does not promise; HEVC, which most browsers play only with a hardware decoder; AV1, which iPhones before the 15 Pro do not play (0004) and which would have to come in addition.
@@ -97,7 +100,7 @@ One thing helps every operator and costs nothing: step 5 of 0004 should ask the 
 
 0004 sketched jobs with an id whose state the hub asks for, and an object fetched at a time. This document replaces both: the connection is the job, and the hub alone knows which jobs there are.
 
-1. The hub opens a connection to a server's private address, port 8090, and sends `POST /jobs` over HTTP/1.1. The body is one line of JSON and then the original. The line names the original's size, the renditions (width, height, average and highest rate) and the times of the cuts. It names no account, post or content id. The hub holds the original back until step 2.
+1. The hub opens a connection to a server's private address, port 8090, and sends `POST /jobs` over HTTP/1.1. The body is one line of JSON and then the original. The line names the original's size, the renditions (width, height, quality and highest rate) and the times of the cuts. It names no account, post or content id. The hub holds the original back until step 2.
 2. systemd starts a process for this connection (`Accept=yes`). It answers `200` once it has read the line, before it reads the video, or `400` if something the hub decides is not what it was made for. What follows from the file, such as a size, never gives a `400`: that is no try, and the video would come back for ever.
 3. The answer is a row of frames, each a kind and a length: `working`, sent every 10 seconds; `rendition` with its number and its MP4, in the order asked for; `failed` with one code of a closed set; `done`.
 4. The connection ends, and with it the process and its files.
@@ -162,7 +165,7 @@ The hub cannot see that pictures are false. What limits the damage: the original
 
 ## 4. How it runs
 
-**Order and state.** One table of the media module, `media.renditions`, has a row for each original and recipe that a claim came to: working, done or stopped, the tries, and the objects made. A video without a post yet has one with no try. No row means that nothing was tried. So the queue is a question to the database: which original of a live manifest has a good scan and no finished row? Newest first, one at a time for each account, and accounts with fewer conversions in the last hour before others. Counted are the videos that are still there, for everybody who posted them, so whoever deletes each video after its conversion is not held back; the limit on posts bounds that. Rejected: counting turns apart from the videos, a record of what a person did with videos they deleted. The recipe is a name such as `h264 r1` and changes with the table of section 2.
+**Order and state.** One table of the media module, `media.renditions`, has a row for each original and recipe that a claim came to: working, done or stopped, the tries, and the objects made. A video without a post yet has one with no try. No row means that nothing was tried. So the queue is a question to the database: which original of a live manifest has a good scan and no finished row? Newest first, one at a time for each account, and accounts with fewer conversions in the last hour before others. Counted are the videos that are still there, for everybody who posted them, so whoever deletes each video after its conversion is not held back; the limit on posts bounds that. Rejected: counting turns apart from the videos, a record of what a person did with videos they deleted. The recipe is a name such as `h264 r2` and changes with the table of section 2. A finished video keeps what an older recipe made, and its row says which one.
 
 - A video posted while the service is away, or before an operator had one, is converted later, with nothing to repair.
 - Under too much load new videos come first, and old ones wait. Rejected: oldest first, where a story would be over before its turn.

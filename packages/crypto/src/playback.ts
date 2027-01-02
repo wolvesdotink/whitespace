@@ -34,7 +34,7 @@ export interface Playback {
 export type Versions = readonly [Playback, ...Playback[]];
 
 export type PlaybackResult =
-  /** The versions that may play, the one of the fewest bytes first, with the same times in all. */
+  /** The versions that may play, the smallest picture first and the original last, with the same times in all. */
   | { readonly kind: "ready"; readonly versions: Versions }
   /** A playlist did not arrive, or not as the hub signed it. */
   | { readonly kind: "failed"; readonly result: Extract<DownloadResult, { ok: false }> }
@@ -186,7 +186,9 @@ export async function readPlayback(
   const times = read.slice(-1).map(timesOf);
   const [first, ...others] = read
     .filter((version) => times.includes(timesOf(version)))
-    .sort((a, b) => a.bandwidth - b.bandwidth);
+    // By the picture and not by the bytes: a hard video can take more in 720 lines than its
+    // original does. Of two with as many lines the original stays the last.
+    .sort((a, b) => Math.min(a.width, a.height) - Math.min(b.width, b.height));
   if (first !== undefined) return { kind: "ready", versions: [first, ...others] };
   for (const { result } of loaded) if (!result.ok) return { kind: "failed", result };
   return { kind: "rejected" };

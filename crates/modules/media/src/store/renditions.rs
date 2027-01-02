@@ -23,9 +23,14 @@ use ws_protocol::limits::UPLOAD_HOLD_SECS;
 
 use super::*;
 
-/// What is made of a video now. Another table of renditions is another
-/// recipe, under which every video is converted anew.
-pub(crate) const RECIPE: &str = "h264 r1";
+/// What is made of a video now, which its row names. Other sizes, rates or
+/// qualities are another recipe, and a migration gives it to the jobs under
+/// way. A finished video keeps what an older one made: to convert it anew,
+/// delete its row.
+///
+/// `h264 r1` held an average rate, `h264 r2` holds a quality
+/// (`docs/decisions/0018-video-quality.md`).
+pub(crate) const RECIPE: &str = "h264 r2";
 
 /// Orders the claims of all processes, "mdrn" in ASCII.
 const CLAIM_LOCK: i64 = 0x6d64_726e;
@@ -62,13 +67,13 @@ macro_rules! live {
 
 /// The condition for a manifest `$m` with the lease `$l` whose original the
 /// hub still has, at the hub clock `$2`: one at a node goes with its upload
-/// hold, `$3` seconds after the upload at the latest.
+/// hold, `$1` seconds after the upload at the latest.
 macro_rules! at_hand {
     ($m:literal, $l:literal) => {
         concat!(
             "(",
             $m,
-            ".received_at > $2 - $3 OR NOT EXISTS (SELECT 1 FROM media.delist_feeds f
+            ".received_at > $2 - $1 OR NOT EXISTS (SELECT 1 FROM media.delist_feeds f
               WHERE f.provider_id = ",
             $l,
             ".provider_id))"
@@ -221,7 +226,7 @@ async fn next(
         " AND ",
         at_hand!("m", "l"),
         "  AND NOT EXISTS (SELECT 1 FROM media.renditions r
-                           WHERE r.original = o.content_id AND r.recipe = $1
+                           WHERE r.original = o.content_id
                              AND (r.state <> 'working' OR r.free_at > now()))
            AND NOT EXISTS (SELECT 1 FROM media.renditions busy
                            WHERE busy.account = m.account AND busy.claim IS NOT NULL
@@ -242,9 +247,8 @@ async fn next(
         ") ORDER BY coalesce(taken.jobs, 0), m.received_at DESC, o.content_id LIMIT 1
            FOR SHARE OF m, l"
     ))
-    .bind(RECIPE)
-    .bind(db_time(now)?)
     .bind(i64::try_from(UPLOAD_HOLD_SECS).unwrap_or(i64::MAX))
+    .bind(db_time(now)?)
     .fetch_optional(conn)
     .await?;
     row.map(|(original, account, received_at)| {
@@ -406,16 +410,19 @@ pub(crate) async fn accounts_with(
     rows.iter().map(|id| text::account_from_db(id)).collect()
 }
 
-/// What the finished job of the video `original` stored, or nothing.
+/// What the finished job of the video `original` stored, or nothing. Of two
+/// recipes that finished, as after one that was taken back, it is one job's.
 pub(super) async fn finished(
     pool: &PgPool,
     original: &ContentId,
 ) -> Result<Vec<ObjectEntry>, Failure> {
     let rows = sqlx::query_as(
-        "SELECT o.id, o.size, o.role FROM media.renditions,
-                UNNEST(object_ids, object_sizes, object_roles)
-                WITH ORDINALITY AS o (id, size, role, n)
-         WHERE original = $1 AND recipe = $2 ORDER BY o.n",
+        "SELECT o.id, o.size, o.role
+         FROM (SELECT * FROM media.renditions WHERE original = $1 AND state = 'done'
+               ORDER BY recipe = $2 DESC, recipe DESC LIMIT 1) one,
+              UNNEST(one.object_ids, one.object_sizes, one.object_roles)
+              WITH ORDINALITY AS o (id, size, role, n)
+         ORDER BY o.n",
     )
     .bind(&original.to_bytes()[..])
     .bind(RECIPE)
@@ -427,13 +434,10 @@ pub(super) async fn finished(
 /// Lets the video `original` be converted again, since the provider no longer
 /// holds what its finished job stored.
 pub(super) async fn forget(pool: &PgPool, original: &ContentId) -> Result<(), Failure> {
-    sqlx::query(
-        "DELETE FROM media.renditions WHERE original = $1 AND recipe = $2 AND state = 'done'",
-    )
-    .bind(&original.to_bytes()[..])
-    .bind(RECIPE)
-    .execute(pool)
-    .await?;
+    sqlx::query("DELETE FROM media.renditions WHERE original = $1 AND state = 'done'")
+        .bind(&original.to_bytes()[..])
+        .execute(pool)
+        .await?;
     Ok(())
 }
 

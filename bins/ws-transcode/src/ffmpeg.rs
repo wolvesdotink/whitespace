@@ -69,12 +69,12 @@ pub(crate) fn convert(
 /// asked for and nothing else of the original.
 fn output(asked: &Asked, cuts: &str) -> String {
     let (width, height) = (asked.width, asked.height);
-    let (average, highest) = (asked.average_bps, asked.max_bps);
+    let (crf, highest) = (asked.crf, asked.max_bps);
     let buffer = highest.saturating_mul(2); // two seconds, as ws-video judges it
     format!(
         "-map 0:v:0 -map_metadata -1 -map_chapters -1 {ENCODER} -force_key_frames 0{cuts} \
          -vf setpts=PTS-STARTPTS,fps='min(30,source_fps)',scale={width}:{height}:reset_sar=1 \
-         -b:v {average} -maxrate {highest} -bufsize {buffer} -f mp4"
+         -crf {crf} -maxrate {highest} -bufsize {buffer} -f mp4"
     )
 }
 

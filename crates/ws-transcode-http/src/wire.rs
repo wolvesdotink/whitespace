@@ -33,9 +33,11 @@ pub struct Asked {
     pub width: u32,
     /// The height in pixels.
     pub height: u32,
-    /// The average bit rate.
-    pub average_bps: u64,
-    /// The highest bit rate, with a buffer of two seconds of it.
+    /// The quality that x264 holds (`crf`): a lower number looks better and
+    /// takes more bytes.
+    pub crf: u8,
+    /// The bit rate above which the quality gives way, with a buffer of two
+    /// seconds of it.
     pub max_bps: u64,
 }
 

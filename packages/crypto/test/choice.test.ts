@@ -104,6 +104,15 @@ test("the best quality begins with the original, also on a phone, and gives way 
   expect([late.late(), late.next(0, card).height]).toEqual([true, 360]);
 });
 
+test("a slow line gets the version of the fewest bytes, also where a smaller picture takes more", () => {
+  const thin: Versions = [version(640, 360, 0.85e6), version(854, 480, 0.5e6)];
+  expect(choiceOf(thin, "automatic", desk.height).next(0, desk).height).toBe(480);
+  const choice = choiceOf(thin, "best", desk.height);
+  expect(choice.next(0, desk).height).toBe(480);
+  expect(choice.late()).toBe(false);
+  expect(after(choice, 0.3, 5)).toBe(480);
+});
+
 test("a version that somebody chose stays on a slow line, and a wish after it knows the line", () => {
   const choice = choiceOf(versions, "automatic", 720);
   expect(after(choice, 60, 30, card)).toBe(480);

@@ -416,6 +416,11 @@ impl Module for Media {
                 "known pictures inside plain edges",
                 include_str!("../migrations/0028_known_pictures_in_edges.sql"),
             ),
+            Migration::new(
+                29,
+                "smaller versions of videos that hold a quality",
+                include_str!("../migrations/0029_rendition_quality.sql"),
+            ),
         ]
     }
 

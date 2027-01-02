@@ -49,11 +49,13 @@ pub const CONVERSION_POLL_SECS: u64 = 10;
 /// How long a job may take, longer than the longest a server gets.
 const MAX_JOB: Duration = Duration::from_secs(3 * 3600);
 
-/// What the hub asks for: the shorter side, the average and the highest rate.
-const SIZES: [(u32, u64, u64); 3] = [
-    (720, 2_500_000, 3_750_000),
-    (480, 1_100_000, 1_650_000),
-    (360, 500_000, 750_000),
+/// What the hub asks for: the shorter side, the quality (`crf` of x264) and
+/// the highest rate. `docs/decisions/0018-video-quality.md`, section 4, says
+/// what other values gave. Whoever changes them changes `RECIPE` of the store.
+const SIZES: [(u32, u8, u64); 3] = [
+    (720, 24, 3_750_000),
+    (480, 24, 1_650_000),
+    (360, 26, 750_000),
 ];
 
 /// The most blocks of 16 by 16 pixels in a picture of H.264 at level 3.1.
@@ -193,7 +195,7 @@ fn sizes((width, height): (u32, u32), average_bitrate_bps: u64) -> Vec<Asked> {
     if long > MAX_DIMENSION {
         return Vec::new();
     }
-    let asked = |&(side, average_bps, max_bps): &(u32, u64, u64)| {
+    let asked = |&(side, crf, max_bps): &(u32, u8, u64)| {
         if side > short || side == short && max_bps >= average_bitrate_bps {
             return None;
         }
@@ -209,7 +211,7 @@ fn sizes((width, height): (u32, u32), average_bitrate_bps: u64) -> Vec<Asked> {
         Some(Asked {
             width,
             height,
-            average_bps,
+            crf,
             max_bps,
         })
     };
