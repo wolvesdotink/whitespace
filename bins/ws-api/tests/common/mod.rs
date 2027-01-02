@@ -307,10 +307,11 @@ pub async fn while_under_way<A, B>(
     let lock = sqlx::AssertSqlSafe(format!("LOCK TABLE {table} IN EXCLUSIVE MODE"));
     let locked = sqlx::query(lock).execute(&mut *held).await;
     locked.unwrap_or_else(|err| panic!("{err}"));
-    let second = async {
-        lock_waiters(pool, 1).await;
-        second.await
-    };
+    let mut first = std::pin::pin!(first);
+    tokio::select! {
+        _ = &mut first => panic!("the first ended before its write to {table}"),
+        () = lock_waiters(pool, 1) => {}
+    }
     let release = async {
         lock_waiters(pool, 2).await;
         held.commit().await.unwrap_or_else(|err| panic!("{err}"));
