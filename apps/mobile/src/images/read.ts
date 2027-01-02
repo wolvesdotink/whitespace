@@ -156,7 +156,7 @@ async function readFile(
   if (image.removed) return failed("removed");
   const { mediaType } = image;
   // No hub has seen the photo of a private message.
-  const types = image.open === undefined ? [...deps.types, AVIF] : deps.types;
+  const types = image.open === undefined ? deps.types : deps.types.filter((type) => type !== AVIF);
   if (mediaType === null || !types.includes(mediaType)) return failed("format");
   if (deps.decode === undefined) return failed("platform");
   if ((await deps.decode.draws?.(mediaType)) === false) return failed("old_browser");

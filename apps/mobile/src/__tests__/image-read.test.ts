@@ -18,7 +18,7 @@ import { filesFor } from "../images/versions";
 import { keptImages } from "../stories/localPicture";
 import { photo } from "../testing/memoryApi";
 
-const TYPES = ["image/jpeg", "image/png", "image/webp"];
+const TYPES = ["image/jpeg", "image/png", "image/webp", "image/avif"];
 const PNG = png(16, 20, 3);
 /** The start of a JPEG of 16 by 20 pixels, which is all the app reads before the decoder. */
 const JPEG = Uint8Array.from(Buffer.from("ffd8ffc00011080014001003012200021101031101ffda", "hex"));
