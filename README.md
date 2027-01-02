@@ -209,7 +209,7 @@ We use [FormatJS](https://formatjs.github.io/) through `react-intl`:
 - Message ids are typed. `packages/i18n` registers the keys of the English files with react-intl, so a typo in an id fails `pnpm typecheck`.
 - It is actively maintained. It adds about 15 KB gzipped to the bundle, and the native plural rules polyfill about 10 KB more.
 
-Messages live in `packages/i18n/messages/<locale>.json`, one file per locale. The few that the phone itself shows, such as the text of a push while the app is closed, live in `packages/i18n/messages/phone/<locale>.json`: the native projects are built from them, so a change there starts the Android and iOS builds, and a change of any other message does not. `@whitespace/i18n` puts both together, and a key stands in one of them. Rejected: one file per locale for all, which started both builds for every new sentence. The design system in `packages/ui` holds no text: screens pass it strings that are already translated.
+Messages live in `packages/i18n/messages/<locale>.json`, one file per locale. The few that the phone itself shows, such as the text of a push while the app is closed, live in `packages/i18n/messages/phone/<locale>.json`: the native projects are built from them, so a change there starts the Android and iOS builds, and a change of any other message does not. The few that the app needs when it has no others, after a drawing error or when its words did not arrive, live in `packages/i18n/messages/start/<locale>.json`. `packages/i18n/src/<locale>.ts` puts the three together, and a key stands in one of them. The phone apps hold every language. The web app loads the one it shows (`apps/mobile/src/i18n/words.ts`) and holds those of `start` in each, so its sources take no values from `@whitespace/i18n`, only types: `first-visit.e2e.ts` holds its size. Rejected: one file per locale for all, which started both builds for every new sentence. The design system in `packages/ui` holds no text: screens pass it strings that are already translated.
 
 ### Add a string
 
@@ -219,20 +219,20 @@ Messages live in `packages/i18n/messages/<locale>.json`, one file per locale. Th
 
 Use ICU syntax for anything that changes with a number: `{count, plural, one {# post} other {# posts}}`. Never build sentences by joining strings in code.
 
-Format prices with `formatCurrency(intl, amount, currency)` from `@whitespace/i18n`. It always takes the currency, because a price on Whitespace always carries its own currency.
+Format prices with `formatCurrency(intl, amount, currency)` from `@whitespace/i18n/money`. It always takes the currency, because a price on Whitespace always carries its own currency.
 
 The tests fail when the message files do not have the same keys, when a message is not valid ICU, when a translation uses other placeholders than the English text or uses one in another way, such as a date as plain text, or when a component in `apps/mobile/src`, `apps/admin/src` or `packages/ui/src` contains text outside the translation layer. The admin app's messages live in `packages/i18n/messages/admin` and load through `@whitespace/i18n/admin`, so the app people post with does not ship them.
 
 ### Add a language
 
-1. Add `packages/i18n/messages/<code>.json` and `packages/i18n/messages/phone/<code>.json` with every key translated. Ship a language only when it is fully translated.
-2. Add the code to `SUPPORTED_LOCALES` and `MESSAGES` in `packages/i18n/src/index.ts`.
+1. Add `<code>.json` to `packages/i18n/messages` and to its folders `phone`, `start` and `admin`, with every key translated, and `packages/i18n/src/<code>.ts` with its entry in `packages/i18n/package.json`. Ship a language only when it is fully translated.
+2. Add the code to `SUPPORTED_LOCALES` in `packages/i18n/src/locale.ts`. The type check then names each list that lacks it.
 3. Import its plural rules in `apps/mobile/src/i18n/intl-polyfills.native.ts`.
 4. Add the code to `supportedLocales` for iOS and Android in the `expo-localization` plugin in `apps/mobile/app.json`.
 
 For a right-to-left language such as Arabic or Hebrew, also:
 
-5. Check that its language code is in `RTL_LANGUAGES` in `packages/i18n/src/index.ts`. The app then lays out right to left whenever it shows that language.
+5. Check that its language code is in `RTL_LANGUAGES` in `packages/i18n/src/locale.ts`. The app then lays out right to left whenever it shows that language.
 6. Set `supportsRTL` to `true` in the `expo-localization` plugin in `app.json`, so native views such as alerts and navigation gestures also flip. It is `false` while we ship no right-to-left language.
 7. Use `start` and `end` instead of `left` and `right` in styles, and check every screen in the new language.
 

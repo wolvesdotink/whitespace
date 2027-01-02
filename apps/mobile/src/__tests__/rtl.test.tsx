@@ -21,6 +21,10 @@ jest.mock("@whitespace/i18n", () => {
   );
   return { ...actual, MESSAGES: { ...actual.MESSAGES, "ar-XB": pseudo } };
 });
+jest.mock("@whitespace/i18n/locale", () => {
+  const actual = jest.requireActual("@whitespace/i18n/locale");
+  return { ...actual, SUPPORTED_LOCALES: [...actual.SUPPORTED_LOCALES, "ar-XB"] };
+});
 
 // The types describe the web module, which has no events.
 const nativeModule = ExpoLocalization as unknown as {

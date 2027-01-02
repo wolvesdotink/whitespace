@@ -1,4 +1,4 @@
-import { formatCurrency } from "@whitespace/i18n";
+import { formatCurrency } from "@whitespace/i18n/money";
 import type { IntlShape } from "react-intl";
 
 /**

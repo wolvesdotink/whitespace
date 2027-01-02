@@ -1,5 +1,4 @@
 {
-  "apps/mobile/src/i18n/I18nProvider.tsx": 1,
   "apps/mobile/src/testing/fakeHub.ts": 3,
   "apps/mobile/src/testing/memoryApi.ts": 1,
   "apps/mobile/src/testing/nodeFetch.ts": 1,

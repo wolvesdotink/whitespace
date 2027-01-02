@@ -19,6 +19,7 @@ function catalogsIn(folder: string): Record<string, Record<string, string>> {
 const apps = {
   app: catalogsIn(dir),
   phone: catalogsIn(join(dir, "phone")),
+  start: catalogsIn(join(dir, "start")),
   "admin app": catalogsIn(join(dir, "admin")),
 };
 
@@ -177,9 +178,9 @@ describe("message files", () => {
     }
   });
 
-  it("has no key both in the app's files and in the phone's", () => {
-    const app = apps.app["en"] ?? {};
-    expect(Object.keys(apps.phone["en"] ?? {}).filter((id) => id in app)).toEqual([]);
+  it("has no key in two of the app's folders", () => {
+    const ids = [apps.app, apps.phone, apps.start].flatMap(({ en }) => Object.keys(en ?? {}));
+    expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
   });
 
   it("reports an argument that changes kind", () => {
