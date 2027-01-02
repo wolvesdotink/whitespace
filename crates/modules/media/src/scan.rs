@@ -255,11 +255,13 @@ impl Verdict {
     /// detail when the answer is no verdict on the object:
     /// [`Refusal::Defect`], and a failure of `derive` that is no refusal,
     /// are defects of the scanner. The caller answers an internal error
-    /// and keeps nothing, as for a panic.
+    /// and keeps nothing, as for a panic. [`Refusal::NotDecoded`] is none
+    /// either, and the caller answers it before it asks here.
     pub(crate) fn of<T>(answer: &Result<T, DeriveError>) -> Result<Self, String> {
         match answer {
             Ok(_) => Ok(Self::Accepted),
             Err(DeriveError::Refused(Refusal::Defect(detail))) => Err((*detail).to_owned()),
+            Err(DeriveError::Refused(refusal @ Refusal::NotDecoded)) => Err(refusal.to_string()),
             Err(DeriveError::Refused(refusal)) => Ok(Self::Refused(refusal_code(refusal))),
             Err(failure) => Err(failure.to_string()),
         }
@@ -321,7 +323,9 @@ pub(crate) const fn detail(code: Code) -> &'static str {
         Code::ScanPending => {
             "The hub has not finished these files. Wait and ask again; upload nothing again."
         }
-        Code::ScanFailed => "The hub could not check these files. Send this once more.",
+        Code::ScanFailed => {
+            "The hub could not check these files. Send this once more, and a photo as JPEG."
+        }
         Code::VideoTooLong => {
             "These files are too long: a video for a post has at most 10 minutes, one for a \
              story 60 seconds."
@@ -364,7 +368,8 @@ const REFUSAL_CODES: [(&str, Code); 9] = [
 ];
 
 /// The problem code for a refusal of the scanner that is a verdict, which
-/// is every one but [`Refusal::Defect`], see [`Verdict::of`]. `Refusal`
+/// is every one but [`Refusal::Defect`] and [`Refusal::NotDecoded`], see
+/// [`Verdict::of`]. `Refusal`
 /// may gain variants: the hub refuses an image for a code it does not
 /// know as malformed, never accepts it, and a test of the codes
 /// `ws-imaging` documents fails until the new code has its row.

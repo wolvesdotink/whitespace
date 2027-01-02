@@ -155,7 +155,7 @@ A fault in the encoder meets only the photo that the person chose, on that perso
 
 ### How the hub takes it
 
-- **The file is read in Rust first, and in one form only:** the one `ws-imaging` writes. The reader finds the picture, its size and the colour profile, writes the file again and compares every byte. So there is one still picture of 8 bits, 4:2:0 and full range, and no grid, animation, second picture, Exif, place or XMP. Rejected: a reader for every AVIF, since nobody has another to send: the app encodes each photo anew.
+- **The file is read in Rust first, and in one form only:** the one `ws-imaging` writes. The reader finds the picture, its size and the colour profile, writes what stands before the picture again and compares every byte. So there is one still picture of 8 bits, 4:2:0 and full range, shown in the size it is stored in, and no grid, animation, second picture, Exif, place or XMP. Rejected: a reader for every AVIF, since nobody has another to send: the app encodes each photo anew.
 - **At most 2160 pixels a side**, the largest the app writes, so nobody has the hub decode 67 million pixels in C.
 - **`aomdec` decodes the stream inside**, in a process for each picture, like the encoder's: `ws-avif-decoder.socket`, no network, no writable file, a user of its own, 256 MB, 15 seconds. The largest takes 0.2 seconds of one core and 55 MB [M]. At most three run at a time.
 - **Its pixels are a photo's pixels:** hints, preview, fingerprints, known pictures and smaller versions come from them as from a JPEG. The hub takes an answer only at the exact length that the size asks for.

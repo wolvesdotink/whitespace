@@ -107,8 +107,8 @@ pub enum Code {
     /// code for an upload of a delisted content id.
     Delisted,
     /// `media_type_not_supported`: an entry has a media type the hub does
-    /// not scan yet, which is every type but JPEG, PNG, WebP, MP4 and audio
-    /// MP4. With
+    /// not scan, which is every type but JPEG, PNG, WebP, MP4, audio MP4 and,
+    /// with a decoder, AVIF. With
     /// `objects`.
     MediaTypeNotSupported,
     /// `image_type_mismatch`: the bytes are not an image of the type the
@@ -170,7 +170,8 @@ pub enum Code {
     /// `objects`.
     ScanPending,
     /// `scan_failed`: the hub gave up a scan of a video that failed again and
-    /// again. The app reports the video once more.
+    /// again, or had no picture decoded of an AVIF. The app reports the video
+    /// once more, and sends the photo as JPEG.
     ScanFailed,
     /// `video_too_long`: longer than a post or a story may hold or the hub reads. The
     /// `video_` codes stand for files of sound too.

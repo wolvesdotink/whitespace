@@ -5,7 +5,12 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { HUB_IMAGE_MAX_PIXELS, headerSize, withinScanLimit } from "../src/imageHeader.ts";
+import {
+  HUB_IMAGE_MAX_PIXELS,
+  headerSize,
+  scannedSize,
+  withinScanLimit,
+} from "../src/imageHeader.ts";
 import { SMALLEST_AVIF } from "../src/webDecoder.ts";
 import { png } from "./png.ts";
 
@@ -61,6 +66,10 @@ function changed(box: string, at: number, value: number): Uint8Array {
   return file;
 }
 
+it("takes an AVIF only where a hub scanned it", () => {
+  expect(headerSize(avif, "image/avif")).toBeNull();
+});
+
 it.each([
   ["a PNG", png(16, 9, 1), "image/png", { width: 16, height: 9 }],
   ["a baseline JPEG", jpeg(1200, 675), "image/jpeg", { width: 1200, height: 675 }],
@@ -70,7 +79,7 @@ it.each([
   ["an AVIF", avif, "image/avif", { width: 8, height: 8 }],
   ["an extended WebP", extended(10922, 6144), "image/webp", { width: 10922, height: 6144 }],
 ])("reads the size of %s", (_, image, type, size) => {
-  expect(headerSize(image, type)).toEqual(size);
+  expect(scannedSize(image, type)).toEqual(size);
 });
 
 it.each([
@@ -111,7 +120,7 @@ it.each([
   ["a JPEG that states a height of 0", jpeg(16, 0), "image/jpeg"],
   ["a lossy WebP that states a width of 0", lossy(0, 9), "image/webp"],
 ])("refuses %s", (_, image, type) => {
-  expect(headerSize(image, type)).toBeNull();
+  expect(scannedSize(image, type)).toBeNull();
 });
 
 it.each([
@@ -123,8 +132,8 @@ it.each([
   ["image/avif", avif],
 ])("never throws on any prefix of %s", (type, image) => {
   for (let length = 0; length <= image.length; length++) {
-    const size = headerSize(image.subarray(0, length), type);
-    if (size !== null) expect(size).toEqual(headerSize(image, type));
+    const size = scannedSize(image.subarray(0, length), type);
+    if (size !== null) expect(size).toEqual(scannedSize(image, type));
   }
 });
 
@@ -146,7 +155,7 @@ it("never throws on bytes a stranger chose", () => {
     const tail = Array.from({ length: round % 97 }, next);
     const image = Uint8Array.from([...start, ...tail]);
     for (const type of ["image/png", "image/jpeg", "image/webp", "image/avif"]) {
-      expect(() => headerSize(image, type)).not.toThrow();
+      expect(() => scannedSize(image, type)).not.toThrow();
     }
   }
 });

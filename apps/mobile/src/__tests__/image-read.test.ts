@@ -95,6 +95,13 @@ it("shows a photo that came as AVIF", async () => {
   expect(await run({ ...photo("c1"), mediaType: "image/avif" })).toMatchObject({ kind: "shown" });
 });
 
+it("fetches no AVIF of a private message, which no hub has scanned", async () => {
+  const { run, download } = setup({ ok: true, bytes: PNG, mediaType: null });
+  const image = { ...photo("c1"), mediaType: "image/avif", open: jest.fn() };
+  expect(await run(image)).toEqual({ kind: "failed", failure: "format" });
+  expect(download).not.toHaveBeenCalled();
+});
+
 it.each<[string, string | null]>([
   ["a type this version does not know", null],
   ["a type the hub does not scan", "image/heic"],

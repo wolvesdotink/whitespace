@@ -25,6 +25,15 @@ export function headerSize(bytes: Uint8Array, mediaType: string): HeaderSize | n
   return positive(statedSize(bytes, mediaType));
 }
 
+/**
+ * As `headerSize`, for an image that a hub scanned or made. Only such a one may
+ * be an AVIF: what a decoder reads of one is checked on the hub, and this reads
+ * only its size. Never for the photo of a private message, which no hub scans.
+ */
+export function scannedSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
+  return mediaType === "image/avif" ? positive(avifSize(bytes)) : headerSize(bytes, mediaType);
+}
+
 const positive = (size: HeaderSize | null): HeaderSize | null =>
   size === null || size.width === 0 || size.height === 0 ? null : size;
 
@@ -36,8 +45,6 @@ function statedSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
       return jpegSize(bytes);
     case "image/webp":
       return webpSize(bytes);
-    case "image/avif":
-      return avifSize(bytes);
     default:
       return null;
   }

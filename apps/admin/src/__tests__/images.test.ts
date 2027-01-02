@@ -264,10 +264,10 @@ test.each<[string, string, () => Promise<Response>, Frame]>([
     failed("unshowable"),
   ],
   [
-    "an AVIF",
+    "an AVIF, which no hub has scanned",
     "image/avif",
     async () => new Response(Buffer.from(SMALLEST_AVIF, "base64")),
-    { kind: "shown", image: decoded },
+    failed("unshowable"),
   ],
   [
     "bytes that are no image of the type its sender gave",
