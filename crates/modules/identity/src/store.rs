@@ -396,6 +396,8 @@ pub(crate) async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres
 /// new value, and the second statement reads the latest committed value.
 /// So a reading is never below a value that was committed before it was
 /// taken.
+///
+/// `identity.accept_request` in the database does the same: change both.
 pub(crate) async fn hub_clock(conn: &mut PgConnection, env: &Env) -> Result<UnixTime, Failure> {
     hub_clock_at_least(conn, env, UnixTime::from_secs(0)).await
 }
@@ -691,6 +693,8 @@ enum KeyState {
 /// The state of `key` at `clock`. A caller that holds the key's lock calls
 /// this in a statement of its own after the statement that took the lock, so
 /// it sees every revocation committed before it got the lock.
+///
+/// `identity.accept_request` in the database does the same: change both.
 async fn key_state(
     conn: &mut PgConnection,
     key: &KeyId,
@@ -798,6 +802,8 @@ fn check_fresh(request: &VerifiedRequest, clock: UnixTime) -> Result<(), Failure
 /// Step 4 of the atomic step of section 11, with the key's lock held and
 /// `clock` read after it was taken: deletes the key's expired replay
 /// records and records the request's nonce, or refuses with `replayed`.
+///
+/// `identity.accept_request` in the database does the same: change both.
 async fn record_nonce(
     conn: &mut PgConnection,
     request: &VerifiedRequest,
@@ -2227,8 +2233,8 @@ pub(crate) async fn accept_request(
     outcome
 }
 
-/// What `identity.accept_request` answers: the outcome, whether the account is
-/// closed and until when it is suspended.
+/// What `identity.accept_request` answers: the outcome and, if it accepted,
+/// whether the account is closed and until when it is suspended.
 type Step = (String, Option<bool>, Option<i64>);
 
 /// Calls `identity.accept_request` with the system time of now. `waited` if the
@@ -2257,12 +2263,12 @@ async fn call_accept_request(
 
 /// The suspension of an accepted request's account, or the refusal.
 fn accepted((outcome, closed, ends_at): Step) -> Result<Option<Suspended>, Failure> {
-    match outcome.as_str() {
-        "accepted" => suspension(closed.unwrap_or(false), ends_at),
-        "expired" => Err(expired()),
-        "revoked" => Err(signer_ended()),
-        "paused" => Err(device_paused()),
-        "replayed" => Err(replayed()),
+    match (outcome.as_str(), closed) {
+        ("accepted", Some(closed)) => suspension(closed, ends_at),
+        ("expired", _) => Err(expired()),
+        ("revoked", _) => Err(signer_ended()),
+        ("paused", _) => Err(device_paused()),
+        ("replayed", _) => Err(replayed()),
         _ => Err(Failure::Internal("an unknown outcome of accept_request")),
     }
 }
@@ -2270,6 +2276,8 @@ fn accepted((outcome, closed, ends_at): Step) -> Result<Option<Suspended>, Failu
 /// Whether `account` is closed, or until when it is suspended, or `None` if
 /// neither is in force at `clock`: of several, the last end counts. Read it
 /// after the lock on a key of the account, which [`suspend`] waits for.
+///
+/// `identity.accept_request` in the database does the same: change both.
 pub(crate) async fn suspended(
     conn: &mut PgConnection,
     account: &AccountId,

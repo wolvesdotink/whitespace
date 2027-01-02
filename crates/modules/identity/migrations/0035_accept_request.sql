@@ -65,9 +65,11 @@ BEGIN
         outcome := CASE WHEN FOUND THEN 'accepted' ELSE 'replayed' END;
     END IF;
 
-    SELECT coalesce(bool_or(s.ends_at IS NULL), false), max(s.ends_at)
-        INTO closed, suspended_until
-        FROM identity.suspensions s
-        WHERE s.account = signer_account AND (s.ends_at IS NULL OR s.ends_at > reading);
+    IF outcome = 'accepted' THEN
+        SELECT coalesce(bool_or(s.ends_at IS NULL), false), max(s.ends_at)
+            INTO closed, suspended_until
+            FROM identity.suspensions s
+            WHERE s.account = signer_account AND (s.ends_at IS NULL OR s.ends_at > reading);
+    END IF;
 END
 $$;

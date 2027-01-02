@@ -216,6 +216,18 @@ async fn a_revocation_committed_while_a_request_waits_for_the_lock_refuses_it(po
 #[sqlx::test(migrations = false)]
 async fn what_commits_just_before_a_request_gets_a_free_lock_counts(pool: PgPool) {
     let hub = Hub::start(pool.clone()).await;
+    what_commits_before_the_lock_counts(&pool, hub).await;
+}
+
+/// The same where the database defaults to `REPEATABLE READ`, at which the
+/// statements of the function would share the snapshot from before the lock.
+#[sqlx::test(migrations = false)]
+async fn what_commits_just_before_the_lock_counts_at_repeatable_read_too(pool: PgPool) {
+    let hub = Hub::start(repeatable_read_pool(&pool).await).await;
+    what_commits_before_the_lock_counts(&pool, hub).await;
+}
+
+async fn what_commits_before_the_lock_counts(pool: &PgPool, hub: Hub) {
     let nonce = [3; 16];
     for (meanwhile, status, code) in [
         (
@@ -292,6 +304,31 @@ async fn a_request_that_expires_while_it_waits_for_its_key_is_refused(pool: PgPo
     hub.wait_for_lock_waiters(1).await;
     hub.clock.set(T0 + 301);
     lock.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    let request = request.await.unwrap_or_else(|err| panic!("{err}"));
+    request.assert_refused(StatusCode::UNAUTHORIZED, "expired");
+    // The refusal stores the time that it acted on.
+    assert_eq!(stored_clock(&pool).await, T0 + 301);
+}
+
+/// A request that waits for the hub clock acts on the time that the other
+/// writer stored, and not on its own.
+#[sqlx::test(migrations = false)]
+async fn a_request_that_waits_for_the_clock_acts_on_the_later_time(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let account = hub.create_account().await;
+    let mut clock = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("UPDATE identity.clock SET value = value + 301")
+        .execute(&mut *clock)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    hub.clock.set(T0 + 1);
+    let request = tokio::spawn({
+        let hub = hub.clone();
+        let request = hub.signed_keys_request(account.id, &account.device, account.id, T0);
+        async move { hub.send(request).await }
+    });
+    hub.wait_for_lock_waiters(1).await;
+    clock.commit().await.unwrap_or_else(|err| panic!("{err}"));
     let request = request.await.unwrap_or_else(|err| panic!("{err}"));
     request.assert_refused(StatusCode::UNAUTHORIZED, "expired");
 }
