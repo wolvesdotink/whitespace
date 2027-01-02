@@ -33,7 +33,7 @@ import type {
 import { addCertificates, checkWithPins, pinAccounts } from "./directory.ts";
 import { checkedHints, type HubHints } from "./download.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
-import { headerSize, withinScanLimit } from "./imageHeader.ts";
+import { scannedSize, withinScanLimit } from "./imageHeader.ts";
 import {
   Author,
   actingFor,
@@ -50,6 +50,7 @@ import {
   registerManifest,
   type UploadRefusalCode,
   type UploadState,
+  unreadPhotos,
 } from "./publish.ts";
 
 /** The structure type of a story's envelope (stories protocol section 5). */
@@ -773,7 +774,7 @@ async function runMedia(
     const ended =
       state.story !== null && clock() >= state.story.createdAt + STORY_LIFETIME - 2 * MAX_SKEW;
     if (isExpired(error) && !ended) return renew();
-    const halt = hubHalt(error, codes);
+    const halt = unreadPhotos(error, originals) ?? hubHalt(error, codes);
     if (halt.kind === "refused" && (state.story === null || provesUnpublished(error, codes))) {
       set({ manifest: null, story: null });
       // The account uploads to another provider now, which does not hold the picture.
@@ -800,7 +801,7 @@ async function runMedia(
   if (state.uploads[picture.contentId]?.step !== "held") {
     const given = await media.bytes(picture.contentId);
     bytes = new Uint8Array(given instanceof Uint8Array ? given : await given.arrayBuffer());
-    const header = headerSize(bytes, picture.mediaType);
+    const header = scannedSize(bytes, picture.mediaType);
     if (header === null) return end(refused("image_malformed", [picture.contentId]));
     if (!withinScanLimit(header)) return end(refused("image_over_limit", [picture.contentId]));
     if (header.width !== picture.width || header.height !== picture.height) {

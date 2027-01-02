@@ -3,6 +3,7 @@
 // crates/ws-imaging/tests/common/mod.rs.
 
 import { deflateSync } from "node:zlib";
+import { SMALLEST_AVIF } from "../src/webDecoder.ts";
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -240,4 +241,23 @@ export function pngClaiming(width: number, height: number): Uint8Array<ArrayBuff
     chunk("IDAT", deflateSync(new Uint8Array(4))),
     chunk("IEND", new Uint8Array()),
   ]);
+}
+
+/**
+ * An AVIF in the form of the hub that says it is `width` by `height`, each at
+ * most 4096, and holds no picture, only `seed`: for what reads just its size.
+ */
+export function avifClaiming(width: number, height: number, seed: number): Uint8Array<ArrayBuffer> {
+  const start = Uint8Array.from(atob(SMALLEST_AVIF), (char) => char.charCodeAt(0));
+  const at = new DataView(start.buffer).getUint32(113);
+  const out = concat([start.subarray(0, at), new Uint8Array(12)]);
+  const view = new DataView(out.buffer);
+  view.setUint32(184, width);
+  view.setUint32(188, height);
+  view.setUint32(at - 8, 20);
+  // A sequence header: ten bits of a still picture, then two lengths and two sides of 12 bits.
+  const bits = (0x060n << 32n) | (0xbbn << 24n) | (BigInt(width - 1) << 12n) | BigInt(height - 1);
+  out.set([0x0a, 6], at);
+  view.setBigUint64(at + 2, (bits << 22n) | BigInt(seed));
+  return out;
 }

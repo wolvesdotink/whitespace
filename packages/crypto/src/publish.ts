@@ -1174,9 +1174,29 @@ async function stamp(
   return "slow";
 }
 
-/** Whether an answer came from the hub's handler or before it: no copy of that request is left. */
+/**
+ * Whether an answer came from the hub's handler or before it: no copy of that
+ * request is left. `scan_failed` is a 503 of the handler, which kept nothing.
+ */
 function answered(error: ApiError): boolean {
-  return error instanceof ApiProblem && error.status < 500;
+  return error instanceof ApiProblem && (error.status < 500 || error.is("scan_failed"));
+}
+
+/**
+ * The refusal of a registration whose AVIF photos the hub could not read, or
+ * `null`. The hub gave no verdict on them (`scan_failed`), so it would take
+ * another try, but their author has each as a JPEG, which needs no second one.
+ */
+export function unreadPhotos(
+  error: ApiError,
+  originals: readonly { readonly contentId: string; readonly mediaType: string }[],
+): Halt<MediaProblemCode> | null {
+  if (!(error instanceof ApiProblem) || !error.is("scan_failed")) return null;
+  const named = error.read().objects ?? [];
+  const photos = originals.filter(
+    ({ contentId, mediaType }) => mediaType === "image/avif" && named.includes(contentId),
+  );
+  return photos.length === 0 ? null : refused("scan_failed", named);
 }
 
 /**
@@ -1301,6 +1321,10 @@ async function giveUp(options: GiveUpOptions, given: PendingManifest): Promise<G
       if (error.is("manifest_deleted") || neverRegisters(error) || isRoleGone(error)) {
         return { kind: "gone" };
       }
+      // The hub kept nothing of this copy. Should it take a late one, no post
+      // names that manifest, and the hub deletes it after seven days. Waiting
+      // for that copy would hold up the post with the JPEG.
+      if (error.is("scan_failed")) return { kind: "gone" };
       if (error.status === 401 || error.status === 429 || error.status >= 500) {
         return { kind: "failed", error };
       }
@@ -2088,6 +2112,8 @@ class Run {
         await this.set({ abandoned: true });
         throw new Stop({ kind: "abandoned" });
       }
+      const unread = unreadPhotos(error, originals(this.pending.blocks));
+      if (unread !== null) this.stop(unread);
       this.failed(error);
     }
   }

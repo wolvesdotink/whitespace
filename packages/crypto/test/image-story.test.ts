@@ -23,7 +23,7 @@ import {
   type WhitespaceCrypto,
 } from "../src/index.ts";
 import { loadFixture } from "./helpers.ts";
-import { png } from "./png.ts";
+import { avifClaiming, png } from "./png.ts";
 import { hubUrl, problem, type Request, World } from "./world.ts";
 
 const START = 1_800_000_000;
@@ -154,6 +154,21 @@ test("a draft the hub would refuse is refused before any request", async () => {
       0,
     ]);
   }
+});
+
+test("a story with an AVIF that the hub could not read goes out once, with the JPEG", async () => {
+  const world = new StoryWorld(START);
+  const file = avifClaiming(9, 16, 1);
+  const avif = { ...draft(file), mediaType: "image/avif" };
+  world.once(REGISTER, () =>
+    problem(503, "scan_failed", { objects: [crypto.contentIdText(file)] }),
+  );
+  const refused = await publish(world, { image: avif, bytes: async () => file });
+  expect(outcome(refused)).toBe("scan_failed");
+  const sent = await publish(world, { resumable: resumable(refused) });
+  expect(outcome(sent)).toBe("published");
+  expect(world.sent(PUBLISH)).toHaveLength(1);
+  expect(world.sent(UPLOAD)).toHaveLength(2);
 });
 
 describe("a video story", () => {
