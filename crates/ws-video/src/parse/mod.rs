@@ -19,7 +19,7 @@ mod track;
 use boxes::{Cursor, Noted, walk_with};
 
 pub(crate) use aac::Sound;
-pub(crate) use avc::{Format, read_avcc};
+pub(crate) use avc::{Format, read_avcc, stated_matrix};
 pub(crate) use boxes::Kind;
 pub(crate) use source::{Source, read_source};
 pub(crate) use tables::Sample;

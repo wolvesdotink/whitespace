@@ -4,7 +4,7 @@ mod mp4;
 
 use mp4::{Node, copied, edited, fixture, places, samples};
 use ws_video::convert::{Encoded, EncodedPicture, Source, SourcePicture, clean_copy, source};
-use ws_video::{Limit, POST_MAX_DURATION_SECS, Refusal, Rotation, inspect};
+use ws_video::{ColourDesc, Limit, POST_MAX_DURATION_SECS, Refusal, Rotation, inspect};
 
 const SECS: u32 = POST_MAX_DURATION_SECS;
 
@@ -111,6 +111,19 @@ fn a_converted_video_has_the_new_pictures_and_the_sound_and_the_turn_of_its_sour
         assert!(copy.at(same) == sound.at(same), "{same}");
     }
     assert!(copy.at("trak:0/tkhd").data[40..76] != good.at("trak:0/tkhd").data[40..76]);
+
+    // An edit that lasts a tenth of a second longer than the pictures do.
+    let longer = edited(&fixture("good.mp4"), |file| {
+        let edit = file.at("trak:0/elst");
+        let lasts = mp4::word(&edit.data, 8);
+        edit.put(8, lasts + 4_410);
+    });
+    let plain = inspect(&copied(&longer).unwrap().0, SECS).unwrap();
+    let copy = converted(&longer, &encoded, &bytes).unwrap();
+    assert_eq!(
+        inspect(&copy, SECS).unwrap().duration_ticks,
+        plain.duration_ticks
+    );
 }
 
 #[test]
@@ -154,4 +167,31 @@ fn a_trim_leaves_no_picture_from_before_it_and_the_second_sound_of_an_iphone_goe
     assert_eq!(converted(&good, &twice, &[]), Err(times));
     let short = Refusal::Malformed("the pictures do not fill their file");
     assert_eq!(converted(&good, &encoded, &[0]), Err(short));
+}
+
+#[test]
+fn a_label_that_the_parameter_set_contradicts_is_refused() {
+    let (encoded, bytes) = encoded();
+    // From Chrome 159, whose parameter set states BT.709. A player goes by that.
+    let chrome = b"\x01\x64\x0c\x28\xff\xe1\0\x14\x67\x64\x0c\x28\xac\x18\xd0\x0f\0\x44\xfc\xb3\x50\x10\x10\x10\x78\x44\x23\x50\x01\0\x04\x68\xce\x3c\x80\xfd\xf8\xf8\0";
+    let labelled = |description: &[u8], [width, height]: [u32; 2], matrix| {
+        let encoded = Encoded {
+            description: description.to_vec(),
+            width,
+            height,
+            colour: Some(ColourDesc {
+                primaries: 1,
+                transfer: 1,
+                matrix,
+                full_range: Some(false),
+            }),
+            ..encoded.clone()
+        };
+        converted(&fixture("good.mp4"), &encoded, &bytes).map(drop)
+    };
+    let silent = &encoded.description;
+    assert_eq!(labelled(silent, [320, 240], 6), Ok(()));
+    assert_eq!(labelled(chrome, [1920, 1080], 1), Ok(()));
+    let two = Refusal::Malformed("the encoder states two matrices");
+    assert_eq!(labelled(chrome, [1920, 1080], 6), Err(two));
 }

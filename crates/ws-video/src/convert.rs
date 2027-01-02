@@ -13,6 +13,7 @@ use crate::copy::{cut, rescale};
 use crate::error::{Limit, Refusal};
 use crate::parse::{
     Codec, Duration, Edit, Medium, Movie, Picture, Sample, Track, read_avcc, read_source,
+    stated_matrix,
 };
 use crate::{ColourDesc, MAX_SEGMENT_BYTES, Rotation, VideoDesc, VideoInput};
 
@@ -166,6 +167,14 @@ pub fn clean_copy(
     }
     let mut format = read_avcc(&encoded.description, (encoded.width, encoded.height))?;
     format.colour = encoded.colour;
+    // 5 and 6 are the same numbers, and 2 leaves the matrix open.
+    let same = |code: u32| if code == 5 { 6 } else { code };
+    let inside = stated_matrix(&format)?.filter(|code| *code != 2);
+    if let (Some(inside), Some(colour)) = (inside, encoded.colour)
+        && same(inside) != same(colour.matrix.into())
+    {
+        return Err(Refusal::Malformed("the encoder states two matrices"));
+    }
     let played = Duration::new(lasts, ticks)?;
     let rotation = pictures.codec.rotation;
     let main = Track {
