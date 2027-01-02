@@ -8,7 +8,7 @@ The phone shows the notification itself while the app is closed, with the two te
 
 An Android phone can also be told of something through a distributor, an app that the person installs and picks ([decision 0020](../../../../docs/decisions/0020-android-push-without-google.md)). `UnifiedPush.kt` speaks [UnifiedPush for Android 3.1.0](https://codeberg.org/UnifiedPush/specifications/src/branch/main/specifications/android.md) without a library:
 
-- `ways` lists the installed distributors and, where the phone and the build have it, Google's way. `pick` notes the chosen one. Nothing registers before a press.
+- `ways` lists the installed distributors and, where the phone and the build have it, Google's way. `pick` notes the chosen one and opens its link activity for a moment, so that Android lets it start its connection. Nothing registers before a press.
 - `registerAtDistributor` sends a secret token and the hub's key to that app alone. The address comes back to `UnifiedPushReceiver`. Any app can call the receiver, so it takes only what names the token.
 - On a push, the app shows the two sentences that it noted when it registered, in the person's language, and does not read what the push holds. Nothing of our code runs between two pushes.
 - A distributor that ends the registration, or is no longer installed, leaves no address. `src/push/push.ts` ends the hub's target and the control says so, until the person picks again.

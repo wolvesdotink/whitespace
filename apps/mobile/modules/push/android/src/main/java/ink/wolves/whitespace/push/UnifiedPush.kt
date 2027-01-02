@@ -6,6 +6,7 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Binder
 import android.os.Build
 import java.util.UUID
@@ -32,6 +33,13 @@ internal object UnifiedPush {
     end(context)
     store(context).edit().putString("distributor", distributor).apply()
   }
+
+  /**
+   * Shows the distributor for a moment. Without that, Android may not let it
+   * open its connection: the registration alone reaches it in the background.
+   */
+  fun link(distributor: String) =
+    Intent(Intent.ACTION_VIEW, Uri.parse("unifiedpush://link")).setPackage(distributor)
 
   /** The installed distributors that are ready, with the names people know them by. */
   fun distributors(context: Context) = context.packageManager.let { apps ->

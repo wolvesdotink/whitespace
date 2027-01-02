@@ -14,6 +14,7 @@ import expo.modules.interfaces.permissions.PermissionsStatus
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.lang.ref.WeakReference
@@ -26,6 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class PushModule : Module() {
   private val waiting = mutableListOf<Promise>()
+  private var linking: Promise? = null
 
   override fun definition() = ModuleDefinition {
     Name("WhitespacePush")
@@ -59,7 +61,17 @@ class PushModule : Module() {
 
     Function("picked") { picked() }
 
-    AsyncFunction("pick") { way: String -> UnifiedPush.pick(context, way) }
+    AsyncFunction("pick") { way: String, promise: Promise ->
+      UnifiedPush.pick(context, way)
+      if (way.isEmpty()) return@AsyncFunction promise.resolve(null)
+      linking = promise
+      // Some have nothing to show.
+      runCatching { appContext.throwingActivity.startActivityForResult(UnifiedPush.link(way), LINK) }
+        .onFailure { linked() }
+      // On the main thread, like the answer below: both touch `linking`.
+    }.runOnQueue(Queues.MAIN)
+
+    OnActivityResult { _, answer -> if (answer.requestCode == LINK) linked() }
 
     AsyncFunction("registerAtDistributor") { key: String, title: String, body: String, promise: Promise ->
       openChannel()
@@ -131,6 +143,11 @@ class PushModule : Module() {
     manager.createNotificationChannel(channel.build())
   }
 
+  private fun linked() {
+    linking?.resolve(null)
+    linking = null
+  }
+
   private fun take() = synchronized(waiting) { waiting.toList().also { waiting.clear() } }
 
   private val context: Context
@@ -154,6 +171,9 @@ class PushModule : Module() {
     NotificationManagerCompat.IMPORTANCE_NONE
 
   internal companion object {
+    /** What the link of a distributor answers to. */
+    private const val LINK = 4711
+
     @Volatile private var service = WeakReference<PushModule>(null)
 
     /** The module of the running app, if there is one. */
