@@ -129,6 +129,14 @@ it("shows the largest version in place of an original that this browser is too o
   expect(download.mock.calls.map(([file]) => file.original)).toEqual(["v1440", "v1440", "v720"]);
 });
 
+it("shows the original in place of a version that this browser is too old to draw", async () => {
+  const { run, download } = setup({ ok: true, bytes: JPEG, mediaType: null }, drawsNoAvif);
+  const whole: PostImage = { ...photo("c1"), mediaType: "image/jpeg" };
+  const version = { ...whole, original: "v720", mediaType: "image/avif", whole };
+  expect(await run(version)).toMatchObject({ kind: "shown" });
+  expect(download.mock.calls.map(([file]) => file.original)).toEqual(["c1"]);
+});
+
 it("says the same of a kept story, whose photo is on this device", async () => {
   const store = keptImages({ photo: async () => PNG }, drawsNoAvif);
   const image = { ...photo("c1"), mediaType: "image/avif" };

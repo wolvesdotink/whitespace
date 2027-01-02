@@ -141,7 +141,7 @@ export async function readImage(
 ): Promise<ImageRead> {
   const read = await readFile(deps, image, signal);
   if (read.kind !== "failed") return read;
-  const other = read.failure === "old_browser" ? largestVersion(image) : image.whole;
+  const other = image.whole ?? (read.failure === "old_browser" ? largestVersion(image) : undefined);
   if (other === undefined) return read;
   const second = await readFile(deps, other, signal);
   // Another try may bring the version, and never an original this browser cannot draw.
