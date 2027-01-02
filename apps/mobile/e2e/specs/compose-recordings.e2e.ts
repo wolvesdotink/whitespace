@@ -93,6 +93,23 @@ test("a picked video gets a picture and a description, and is published once the
   expect(sent).toHaveLength(2);
 });
 
+test("a video larger than 1080p is converted in the browser, and the hub takes it", async ({
+  page,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  await pick(page, "over_dimension.mp4");
+  await expect(words(page)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("compose-recording-converted")).toBeVisible();
+  await words(page).fill("A large test pattern.");
+  await rights(page).click();
+  await postButton(page).click();
+  const timeline = page.getByTestId("own-timeline");
+  await expect(timeline.getByRole("img", { name: "A large test pattern." })).toBeVisible({
+    timeout: 60_000,
+  });
+});
+
 /** Nothing went wrong but the broken line, and the provider's answers that it holds no such file. */
 async function onlyMissing(guard: Guard): Promise<void> {
   const { consoleErrors, foreign, scriptErrors } = await guard.settle();
@@ -186,14 +203,15 @@ test("files the hub refuses are refused before the upload, and a sound needs a t
   const sent = uploads(page);
   const refused = page.getByTestId("compose-refused");
   const cases = [
-    ["hevc.mp4", "compose.recording.refused.codec"],
-    ["over_dimension.mp4", "compose.recording.refused.quality"],
+    // Chromium has no decoder for it, and says so before the work begins.
+    ["hevc.mp4", "compose.recording.refused.codec", "compose.recording.refused.elsewhere"],
     ["he_aac.mp4", "compose.recording.refused.sound"],
     ["make_fixtures.sh", "compose.recording.refused.format"],
   ] as const;
-  for (const [name, id] of cases) {
+  for (const [name, ...ids] of cases) {
     await pick(page, name);
-    await expect(refused).toHaveText(text(id, { name, minutes: 10 }));
+    const sentences = ids.map((id) => text(id, { name, minutes: 10, phone: "yes" }));
+    await expect(refused).toHaveText(sentences.join(" "));
     await expect(page.getByTestId("compose-add-recording")).toBeFocused();
   }
 

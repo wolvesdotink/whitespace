@@ -12,6 +12,7 @@ import { NAMED_LABELS } from "../i18n/namedLabels";
 import { RecordingPlayer, type RecordingPlayerProps } from "../player/RecordingPlayer";
 import type { PostRecording } from "../player/read";
 import {
+  CURED_BY_BROWSER,
   MAX_SECONDS,
   type RecordingRefusal,
   type RecordingUse,
@@ -62,7 +63,11 @@ export function recordingRefusalText(
   }
   const id = (use === "story" && STORY_REFUSALS[refusal]) || REFUSALS[refusal];
   const limits = { minutes: MAX_SECONDS.post / 60, seconds: MAX_SECONDS.story };
-  return intl.formatMessage({ id }, { name, ...limits });
+  const why = intl.formatMessage({ id }, { name, ...limits });
+  if (Platform.OS !== "web" || !CURED_BY_BROWSER.has(refusal)) return why;
+  // The phone apps take no larger file either.
+  const phone = refusal === "too_large" ? "no" : "yes";
+  return `${why} ${intl.formatMessage({ id: "compose.recording.refused.elsewhere" }, { phone })}`;
 }
 
 /** Why the words of a recording keep its post back, or `null`. A sound needs a title. */

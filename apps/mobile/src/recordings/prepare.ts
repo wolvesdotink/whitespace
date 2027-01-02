@@ -77,6 +77,14 @@ export type RecordingRefusal =
   /** The provider lost it, and this device has none: it came with the last draft of a part. */
   | "gone";
 
+/**
+ * What a browser can cure by converting the video. It passes the sound on as it
+ * is. So one of these on the web says that this browser could not convert it.
+ */
+export const CURED_BY_BROWSER: ReadonlySet<RecordingRefusal> = new Set<RecordingRefusal>([
+  ...(["codec", "hdr", "quality", "too_large"] as const),
+]);
+
 /** `no_room` for work that writes as many bytes, which are not those of the picked file. */
 export type NoRoom = { readonly noRoomFor: number };
 

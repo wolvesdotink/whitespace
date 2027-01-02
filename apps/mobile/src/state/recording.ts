@@ -26,7 +26,7 @@ export type DraftRecording = {
   readonly words: string;
   /** Whether the person ticked that they may publish the file. It leaves with the file, and no request carries it. */
   readonly rights: boolean;
-  /** Whether the phone converts the video for the post, or has. */
+  /** Whether this device converts the video for the post, or has. */
   readonly converted: boolean;
   /** The picture beside a sound, with its description as typed; `null` without one, and for a video. */
   readonly cover: (Pick<PreparedPhoto, "uri" | "contentId"> & { readonly altText: string }) | null;

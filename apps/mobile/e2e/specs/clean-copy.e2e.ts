@@ -38,57 +38,92 @@ async function openSources(page: Page, origin: string): Promise<void> {
   await page.goto(`${origin}/clean-copy/`);
 }
 
-type Way = "video" | "sound" | "abort";
+type Way = "video" | "sound" | "convert";
 
-/** Copies the picked file, and says what came of it and what is left on the disk. */
-function copy(page: Page, way: Way) {
-  return page.evaluate(async (way) => {
-    const base = `${location.origin}/clean-copy`;
-    const { loadCrypto }: typeof import("@whitespace/crypto") = await import(`${base}/load.ts`);
-    const { copySound, copyVideo }: typeof import("@whitespace/crypto/clean-copy") = await import(
-      `${base}/cleanCopy.ts`
-    );
-    const source = document.querySelector("input")?.files?.[0];
-    if (source === undefined) throw new Error("no file");
-    const copies = async () => {
+/** Copies or converts the picked file, unless it `stops` in the middle, and says what came of it and what is left on the disk. */
+function copy(page: Page, way: Way, stops = false) {
+  return page.evaluate(
+    async ({ way, stops }) => {
+      const base = `${location.origin}/clean-copy`;
+      const { loadCrypto }: typeof import("@whitespace/crypto") = await import(`${base}/load.ts`);
+      const { convertVideo, copySound, copyVideo }: typeof import("@whitespace/crypto/clean-copy") =
+        await import(`${base}/cleanCopy.ts`);
+      const source = document.querySelector("input")?.files?.[0];
+      if (source === undefined) throw new Error("no file");
+      const copies = async () => {
+        const root = await navigator.storage.getDirectory();
+        const folder = await root.getDirectoryHandle("clean-copies", { create: true });
+        return Array.fromAsync(folder.keys());
+      };
+      // What a tab that closed in the middle of a copy leaves.
       const root = await navigator.storage.getDirectory();
       const folder = await root.getDirectoryHandle("clean-copies", { create: true });
-      return Array.fromAsync(folder.keys());
-    };
-    // What a tab that closed in the middle of a copy leaves.
-    const root = await navigator.storage.getDirectory();
-    const folder = await root.getDirectoryHandle("clean-copies", { create: true });
-    await folder.getFileHandle("left over", { create: true });
+      await folder.getFileHandle("left over", { create: true });
 
-    const crypto = await loadCrypto();
-    const stop = new AbortController();
-    const shares: number[] = [];
-    const onProgress = (share: number) => {
-      shares.push(share);
-      if (way === "abort") stop.abort();
-    };
-    const options = { signal: stop.signal, onProgress };
-    const result =
-      way === "sound"
-        ? await copySound(crypto, source, options)
-        : await copyVideo(crypto, source, 600, options);
-    if (result.kind !== "copied") return { result, left: await copies() };
-    const { file, release, ...facts } = result.copy;
-    // A copy of another tab leaves this one alone.
-    const other = await copySound(crypto, source);
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const during = (await copies()).length;
-    await release();
-    if (other.kind === "copied") await other.copy.release();
-    return {
-      facts,
-      right: crypto.contentIdText(bytes) === facts.contentId && bytes.length === facts.size,
-      named: new TextDecoder("latin1").decode(bytes).includes("udta"),
-      progress: shares.every((share, i) => share >= (shares[i - 1] ?? 0)) && (shares.at(-1) ?? 0),
-      during,
-      left: await copies(),
-    };
-  }, way);
+      const crypto = await loadCrypto();
+      const stop = new AbortController();
+      const shares: number[] = [];
+      const onProgress = (share: number) => {
+        shares.push(share);
+        if (stops) stop.abort();
+      };
+      const options = { signal: stop.signal, onProgress };
+      const result =
+        way === "sound"
+          ? await copySound(crypto, source, options)
+          : way === "convert"
+            ? await convertVideo(crypto, source, 600, () => true, options)
+            : await copyVideo(crypto, source, 600, options);
+      if (result.kind !== "copied") return { result, left: await copies() };
+      const { file, release, ...facts } = result.copy;
+      /** The colours of the first picture, 16 by 9 squares of them. */
+      const colours = async (of: Blob) => {
+        const video = document.createElement("video");
+        const shown = new Promise((resolve) => video.addEventListener("seeked", resolve));
+        video.src = URL.createObjectURL(of);
+        video.currentTime = 0.01;
+        await shown;
+        const [width, height, side] = [1280, 720, 80];
+        const context = new OffscreenCanvas(width, height).getContext("2d");
+        if (context === null) throw new Error("no canvas");
+        context.drawImage(video, 0, 0, width, height);
+        const { data } = context.getImageData(0, 0, width, height);
+        // Averages of squares: single pixels differ at an edge.
+        const sums = new Array<number>((width / side) * (height / side) * 3).fill(0);
+        for (let pixel = 0; pixel < width * height; pixel++) {
+          const row = Math.floor(pixel / width / side);
+          const square = row * (width / side) + Math.floor((pixel % width) / side);
+          for (let of = 0; of < 3; of++) {
+            sums[square * 3 + of] = (sums[square * 3 + of] ?? 0) + (data[pixel * 4 + of] ?? 0);
+          }
+        }
+        return sums.map((sum) => sum / side ** 2);
+      };
+      let changed = 0;
+      if (way === "convert") {
+        const [before, after] = [await colours(source), await colours(file)];
+        before.forEach((value, at) => {
+          changed = Math.max(changed, Math.abs(value - (after[at] ?? 0)));
+        });
+      }
+      // A copy of another tab leaves this one alone.
+      const other = await copySound(crypto, source);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const during = (await copies()).length;
+      await release();
+      if (other.kind === "copied") await other.copy.release();
+      return {
+        facts,
+        right: crypto.contentIdText(bytes) === facts.contentId && bytes.length === facts.size,
+        named: new TextDecoder("latin1").decode(bytes).includes("udta"),
+        progress: shares.every((share, i) => share >= (shares[i - 1] ?? 0)) && (shares.at(-1) ?? 0),
+        during,
+        changed,
+        left: await copies(),
+      };
+    },
+    { way, stops },
+  );
 }
 
 test("a picked video becomes a clean copy on the disk, or says why not", async ({
@@ -105,7 +140,7 @@ test("a picked video becomes a clean copy on the disk, or says why not", async (
   const sound = await copy(page, "sound");
   expect(sound).toMatchObject(done);
   expect(sound.facts).not.toHaveProperty("width");
-  expect(await copy(page, "abort")).toEqual({ result: { kind: "aborted" }, left: [] });
+  expect(await copy(page, "video", true)).toEqual({ result: { kind: "aborted" }, left: [] });
 
   const refused = (code: string) => ({ result: { kind: "refused", code }, left: [] });
   await pick(join(FIXTURES, "hevc.mp4"));
@@ -123,4 +158,24 @@ test("a picked video becomes a clean copy on the disk, or says why not", async (
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test("a video that the hub refuses becomes one that it takes, in its colours, or stays as it is", async ({
+  page,
+  stack,
+}) => {
+  await openSources(page, stack.url);
+  await page.setInputFiles("input", join(FIXTURES, "over_dimension.mp4"));
+  const { changed, ...made } = await copy(page, "convert");
+  expect(made).toMatchObject({
+    ...{ right: true, progress: 1, left: [] },
+    facts: { width: 1920, height: 1080, durationMillis: 1000 },
+  });
+  // The matrix of older pictures in place of that of HD moves the green by 39.
+  expect(changed).toBeLessThan(20);
+  expect(await copy(page, "convert", true)).toEqual({ result: { kind: "aborted" }, left: [] });
+
+  // Chromium has no decoder for it.
+  await page.setInputFiles("input", join(FIXTURES, "hevc.mp4"));
+  expect(await copy(page, "convert")).toEqual({ result: { kind: "unable" }, left: [] });
 });

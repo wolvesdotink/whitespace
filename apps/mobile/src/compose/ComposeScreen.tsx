@@ -864,7 +864,12 @@ export function ComposeScreen({
       : [
           intl.formatMessage(
             { id: "compose.recording.privacy" },
-            { minutes: MAX_SECONDS.post / 60, converts: recordingKit.converts ? "yes" : "no" },
+            {
+              minutes: MAX_SECONDS.post / 60,
+              converts: recordingKit.converts ? "yes" : "no",
+              // A browser makes a larger video smaller. The phones refuse it.
+              limited: recordingKit.converts && Platform.OS === "web" ? "sound" : "both",
+            },
           ),
         ]),
   ];
