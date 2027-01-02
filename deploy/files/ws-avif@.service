@@ -11,8 +11,9 @@ CollectMode=inactive-or-failed
 [Service]
 DynamicUser=yes
 # Speed 6, tune iq and level 26: docs/decisions/0017-modern-photo-formats.md
-# says what each was chosen from. One thread, so that a photo never takes more
-# than one core from the hub.
+# says what each was chosen from. The hub compares the answer within limits that
+# were measured at this level, so measure them again before you change it. One
+# thread, so that a photo never takes more than one core from the hub.
 ExecStart=/usr/bin/aomenc --quiet --disable-warning-prompt \
   --obu --limit=1 --passes=1 --threads=1 \
   --allintra --cpu-used=6 --tune=iq --end-usage=q --cq-level=26 -o - -

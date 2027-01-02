@@ -1,7 +1,7 @@
 # One picture, for one connection to ws-avif-decoder.socket: libaom's own
 # program, from Ubuntu's package aom-tools, reads the AV1 stream of a photo and
-# writes its pixels. It is C and reads what a stranger wrote, so it reaches
-# nothing but its connection. The hub has read the file around the stream.
+# writes its pixels, and does the same with what ws-avif.socket encoded. It is C
+# and reads what a stranger wrote, so it reaches nothing but its connection. The hub has read the file around the stream.
 [Unit]
 Description=Whitespace photo decoding
 # Each has a name of its own, so failed ones would pile up. The hub logs each

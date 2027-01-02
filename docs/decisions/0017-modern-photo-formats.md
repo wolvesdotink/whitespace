@@ -1,6 +1,6 @@
 # 0017: Photos in a modern format
 
-Status: proposed, 1 January 2027. Steps 1 to 3 under "Build steps" are built, and steps 4 and 6, which the hub, the phone apps and the web app share, added on 2 January 2027 (sections 5 and 6). Changes the smaller versions of photos and the image types in [decision 0003](0003-image-library.md). Applies to `crates/ws-imaging`, `crates/ws-avif`, `crates/ws-native`, `crates/ws-photo-web`, `crates/ws-ffi`, `crates/modules/media`, `crates/modules/moderation`, `deploy/` and the app.
+Status: proposed, 1 January 2027. Steps 1 to 3 under "Build steps" are built, and steps 4 to 6, added on 2 January 2027 (sections 3, 5 and 6). Changes the smaller versions of photos and the image types in [decision 0003](0003-image-library.md). Applies to `crates/ws-imaging`, `crates/ws-avif`, `crates/ws-native`, `crates/ws-photo-web`, `crates/ws-ffi`, `crates/modules/media`, `crates/modules/moderation`, `deploy/` and the app.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source on 1 January 2027, in section 5 on 2 January, **[?]** not checked. Everything else is a decision or follows from the marked facts.
 
@@ -34,6 +34,19 @@ Twelve photos, ten from [imagecompression.info](https://imagecompression.info/te
 The column for the original used libaom's default tuning, the other two `tune=iq`, which scores higher at the same size. rav1e, zenav1-svt (a port of SVT-AV1 to Rust) and the browser ran on six to eight of the photos; zenav1-svt did not reach the score on all of them.
 
 **The quality.** At level 26 of 63 the twelve photos score as the JPEG of today does on average: 0.2 points less at 1440 pixels, 0.9 more at 720, on a scale where 70 is "high" and 90 "very high" quality. The worst lost 3.3 points. They take 0.60 and 0.63 of its bytes, 153 and 47 KB. At level 24 no photo lost more than 1.3 points, for 0.69 and 0.72 of the bytes [M]. Rejected: 24. It buys two points for 15 percent more bytes, and no photo falls below 70 at 26.
+
+**One level for every photo.** Since the hub compares each version (section 3), it could also choose a level for each photo, as it does for videos. Measured on the twelve photos at levels 18 to 34, with the likeness of boxes of 8 by 8 pixels as the guide. Against level 26 for all. The two rows that a guide chose take each photo's level from a line fitted to the other eleven photos, and the aim that did best afterwards. [M]
+
+| | Bytes | Worst look | Mean look | More time of the encoder |
+|---|---|---|---|---|
+| 1440 pixels today | 153 KB | 70.1 | 76.6 | |
+| Level from a first encoding of the same size | 0.99 | 73.7 | 75.6 | 0.93 |
+| Level from the version of 720 pixels | 0.94 | 70.1 | 75.2 | none |
+| The best possible levels, with SSIMULACRA2 itself as the guide, for the worst look of today | 0.80 | 70.1 | 72.0 | one encoding for each level |
+| 720 pixels today | 47 KB | 73.3 | 76.4 | |
+| Level from a first encoding of the same size | 0.95 | 72.6 | 75.4 | 0.64 |
+
+Rejected. The worst photo gains clearly only when nearly every photo is encoded twice, far above the half more that we would spend, and at 720 pixels it gains nothing. The level from the smaller version costs no time, but it saves 6 percent only by taking 1.5 points from the mean, about what level 28 for all photos takes, and it leaves the worst photo where it is. Twelve photos are too few to trust a line that close. Look again with more photos.
 
 The computer was busy with other work, so the times are good for comparing and too long in themselves.
 
@@ -72,9 +85,9 @@ It reads no file of a stranger. The hub decodes the photo in Rust, as before, an
 - `ws-avif.socket` starts one process for each picture, as `ws-fetch.socket` does for a fetch. It has a user of its own, no network, no writable file, 256 MB, one minute, and ends with the picture. The unit runs `aomenc` itself, and nothing of ours stands between.
 - **The package comes from Ubuntu** (`aom-tools` 3.13.1, with `libaom3` from the part that Ubuntu maintains), and the servers install its security updates by themselves. Rejected: building it from pinned sources as `deploy/ffmpeg.sh` does. That is right for ffmpeg, of which we need an unusual build with one decoder. Here it would be a build, a licence file and a weekly look for new versions, for nothing we measured.
 - **The hub reads the answer as a stranger's.** It takes at most as many bytes as the original has, and only one whole picture of the size it asked for, with 8 bits, full range and 4:2:0. `ws-imaging` writes the AVIF around it, with the photo's colour profile. The encoder writes no part of that.
-- **What is left:** an encoder that was taken over by the pixels of a photo could return another picture for that one photo. The same holds for the server that converts videos ([decision 0008](0008-transcoding-service.md), section 3), which sees many. Here the process knows one photo and ends with it. Not built yet: decoding each version and comparing it, with the decoder of section 5.
+- **Another picture does not get through.** An encoder that the pixels of a photo took over could return one. So the hub has each version decoded and compares it with what it sent, see "Each version is compared" below. The server that converts videos has no such check ([decision 0008](0008-transcoding-service.md), section 3).
 - **No service stands behind it** (principle 11). libaom comes from the Alliance for Open Media, which Google and other large companies founded. We run its open source ourselves, and nobody learns of a photo.
-- **When it fails**, or `WS_AVIF_SOCKET` is not set, as on a developer's computer, the hub writes that version as the JPEG of before, and logs why. Rejected: trying again later. The photo would show at its full size until then, and a second way through the queue would be needed.
+- **When it fails**, or `WS_AVIF_SOCKET` or `WS_AVIF_DECODER_SOCKET` is not set, as on a developer's computer, the hub writes that version as the JPEG of before, and logs why. Rejected: trying again later. The photo would show at its full size until then, and a second way through the queue would be needed.
 
 | Rejected | Why |
 |---|---|
@@ -84,6 +97,66 @@ It reads no file of a stranger. The hub decodes the photo in Rust, as before, an
 | On the server that converts videos | Most hubs rent none, and photos would wait for it |
 
 **A photo in shades of grey** keeps JPEG versions: its colour profile does not fit a picture in colour. The app never uploads one.
+
+### Each version is compared
+
+The process of section 5 decodes what the encoder wrote. The hub compares its planes with those it sent, before any change of colours, and stores and signs the version only if they show the same picture. **Built**, in `alike` of `crates/ws-imaging/src/avif.rs`.
+
+**The measure.** Each plane is cut into boxes of 8 by 8 values, and every box has to pass:
+
+1. Its mean moved by at most 8 of 255.
+2. The squares of its differences are on average at most 64 and a quarter of the variance of what was sent.
+
+The first finds another shade, the second another pattern. An encoder drops fine detail first, so the second allows more where there is much. Each box counts for itself, so a large picture hides no small swap. It is arithmetic in integers and needs no new dependency.
+
+**How far real encodings stay from the limits.** 274 pictures with the encoder and the level of today: the twelve photos at both sizes, 171 pieces of 16 large pictures at full and half size (also at ISO 1600), and 79 hard cases: noise, text from 7 pixels, lines and checks of 1 to 3 pixels, flat colours, black and white, photos in grey with grain, strips 1 to 33 pixels high or 1 to 7 wide, and colours as in Display P3. All passed. [M]
+
+| The worst box of a picture | Limit | Worst of all | 99 percent of the pictures below | Median |
+|---|---|---|---|---|
+| Mean moved, brightness | 8 | 4.2 | 2.9 | 1.5 |
+| Mean moved, colours | 8 | 2.3 | 1.6 | 1.0 |
+| Squares above a quarter of the variance, brightness | 64 | 35 | 24 | 7 |
+| The same, colours | 64 | 18 | 16 | 5 |
+
+**The limits belong to level 26.** At level 35, 4 of the 24 versions of the twelve photos would fail and become JPEGs. So whoever changes the level measures again.
+
+**What it still finds**, in 60 pictures of 1440 pixels with squares from another photo, or from another place in the same one, put in at random. "Visible" are those that differ by 10 or more, as the root of the mean square. [M]
+
+| Side of the swapped square | Visible ones found | The largest difference that it missed |
+|---|---|---|
+| 4 pixels | 78 percent | 64 |
+| 8 pixels | 96 percent | 33 |
+| 12 pixels | 99.5 percent | 19 |
+| 16 pixels | 99.95 percent | 11 |
+| 24 pixels and more | all | 8 |
+
+One digit in place of another, dark on white: found in 90 percent at 8 pixels of type, 99 at 10, all at 12. Light grey on grey: 44 percent at 10 pixels and all only at 24. A whole other photo laid over faintly: found from 5 percent of it on, a quarter of the time at 3.
+
+**What it costs for one photo**, both versions, mean of the twelve photos on the Ryzen 7 5800X of section 5, busy with other work. [M]
+
+| | Before | Now |
+|---|---|---|
+| Time of a core | 0.97 s | 1.06 s: 73 ms to decode, 18 ms to compare |
+| Memory of the hub for the larger version | 2.3 MB for the planes that it sends | 7 MB, with the planes again and those that come back |
+| Memory in another process | 37 MB for the encoder | After it has ended, 31 MB for the decoder |
+
+It opens no connection to anybody and sends no byte more.
+
+**No answer means no AVIF.** Without a decoder the hub asks no encoder either, and says so when it starts: `AvifEncoder` cannot be made without one. When the decoder fails, that version is a JPEG, with a warning in the log that names no person and no photo.
+
+**When it is busy, the version waits.** The comparison takes one of the two scan slots of the hub, which bound how many pictures are decoded at once. Nobody waits for the version, and the original shows until then. Without the slot, a version could take the last of the three connections from a photo that somebody is posting, and the hub would refuse that one with `scan_failed`.
+
+| Rejected | Why |
+|---|---|
+| Storing the version unchecked when the decoder fails or is missing | Whoever took over the encoder could write a stream that the decoder fails on. Then the check would stop nobody |
+| Trying again later when the decoder fails | As for the encoder above: the JPEG is there now, and a stream that no decoder takes would come back for ever |
+| A hub that does not start with the encoder alone | Without an encoder it makes JPEGs and runs. The same here is enough |
+| One number for the whole picture, such as the mean error or SSIMULACRA2 | A swapped face is a thousandth of it. SSIMULACRA2 also takes a dependency and more time |
+| The fingerprint of [decision 0010](0010-known-images.md) | It is made to find a picture that was changed a little |
+| One limit for the squares without the variance | Grain that an encoder drops needs 272 in our pictures, and with that a pattern of 16 shades up and down would pass in a clear sky |
+| A mean of smaller boxes | It moves by up to 7.4 in ours with 4 by 4 pixels, so the limit would have to rise too |
+
+**What is left:** a change of a few pixels or of a faint shade, as in the tables. And somebody who takes over both processes with one photo: the decoder reads what the encoder wrote, and both are libaom. They would need a fault in each, and a file that holds both pictures.
 
 ## 4. What a viewer gets
 
@@ -402,13 +475,14 @@ A message takes the photo in the size of a post, at most 2160 pixels, so these a
    2. The phone apps have the encoder and send what it makes. **Built**, and not measured on a phone.
    3. The web app encodes it. **Built.**
    4. A sentence in browsers that cannot draw AVIF, before the web app or a phone sends the first one. **Built.**
-5. **Each version compared with its original**, with the decoder of step 4.
+5. **Each version compared with what was encoded**, with the decoder of step 4 (section 3). **Built.**
 6. **Photos in messages**, which only the sender's device can make smaller: with the encoder of step 4 (section 6). **Built.**
 
 ## Not checked
 
 - No real phone has shown one of these files yet. An emulator with Android 12 has: it posted a photo as AVIF to a test hub and drew it from there, and to a hub without the decoder it sent the JPEG by itself [M]. Only the first is in a flow.
 - The set holds few faces, and no test with people was made. SSIMULACRA2 follows such tests well, but it is not one.
+- The comparison of step 5 has run on files of `aomenc` 3.13.1 with the options of the unit, started by hand, and not yet through the two sockets on a server. The proof of a release does that.
 - The energy of a server, a phone and a network is from averages and estimates, not measured.
 - No real phone has run the encoder. Its times come from a computer, and "8 times slower" is an estimate. The code for a phone's processor has run in an emulator only, and that for iOS in CI's build only.
 - `PixelsModule.swift` was written on a computer that cannot compile it. CI compiles it, but nothing runs it: that the colours of a photo in Display P3 stay right on an iPhone has to be seen there. That a phone with a wide screen scales in extended sRGB is read from Expo's source and Apple's documentation. The hub's check takes the profile of Display P3 that Apple made in 2015 [M]; one that a newer iOS writes has not been tried. If the hub refuses it, the JPEG goes out.

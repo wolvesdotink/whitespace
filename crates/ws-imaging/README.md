@@ -406,9 +406,10 @@ A list of known pictures does not get the picture but its PDQ hash: 256 bits tha
 
 A photo of a post is up to 2160 pixels tall, and a phone in a feed shows fewer. `renditions` scales it to 1440 and 720 pixels on the longer side: the app shows a photo at most 720 points tall, so these are the screens of 2 pixels and of 1 pixel to a point, and the original serves 3. It leaves out a size that the photo does not exceed, so there can be none.
 
-Each comes as a `Picture`, which becomes a file in one of two ways. The caller has an encoder that this crate does not hold turn `for_av1` into an AV1 stream, and `avif` has `ws-avif` write the file around it; [decision 0017](../../docs/decisions/0017-modern-photo-formats.md) says which encoder and why. Or `jpeg` writes a JPEG at quality 80 here.
+Each comes as a `Picture`, which becomes a file in one of two ways. The caller has an encoder that this crate does not hold turn `for_av1` into an AV1 stream, and `avif` has `ws-avif` write the file around it and compares what it shows; [decision 0017](../../docs/decisions/0017-modern-photo-formats.md) says which encoder and why. Or `jpeg` writes a JPEG at quality 80 here.
 
-- **What the encoder answers** comes from C code that saw a stranger's pixels, so `avif` reads it as a stranger's: one whole still picture of this size, 8 bits, 4:2:0, full range. It does not decode it.
+- **What the encoder answers** comes from C code that saw a stranger's pixels, so `avif` reads it as a stranger's: one whole still picture of this size, 8 bits, 4:2:0, full range. Then the caller's `Av1Decoder` decodes the stream, and there is a file only if it shows the picture that was sent.
+- **The same picture** means that in each box of 8 by 8 values of each plane the mean moved by at most 8 of 255, and that the squares of the differences are on average at most 64 and a quarter of the variance of what was sent. Decision 0017, section 3, has the measurements behind both limits, and how small a swap they find. They fit the encoder's level of today: measure again before you change it.
 - **A photo in shades of grey** gives nothing for the encoder, since its ICC profile does not fit a picture in colour.
 
 - **As shown**: the EXIF orientation is in the pixels, and the version has none.
