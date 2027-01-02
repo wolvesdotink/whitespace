@@ -37,6 +37,10 @@ use std::num::NonZeroU64;
 /// bounds what the decoder needs, far below what a stream can name.
 pub const MAX_SIDE: u32 = 2160;
 
+/// The most bytes of an ICC profile: `Limits::DEFAULT` of `ws-imaging`, by
+/// which the hub refuses a photo with a larger one.
+pub const MAX_PROFILE: usize = 64 << 10;
+
 /// What one in the fixed-point arithmetic of the colours stands for.
 const ONE: u64 = 1 << 16;
 
@@ -248,12 +252,16 @@ pub fn file(av1: &[u8], width: u32, height: u32, profile: &[u8]) -> Option<Vec<u
 }
 
 /// Whether `bytes` are a file that [`file`] writes, with no side above
-/// [`MAX_SIDE`]. That is all anybody can ask of a photo that nobody decodes
+/// [`MAX_SIDE`] and no profile above [`MAX_PROFILE`]. That is all anybody can ask of a photo that nobody decodes
 /// before its viewer does, such as one that came sealed in a message. What the
 /// picture shows is not read.
 pub fn is_photo(bytes: &[u8]) -> bool {
-    Still::find(bytes)
-        .is_some_and(|still| still.width.max(still.height) <= MAX_SIDE && still.is_all_of(bytes))
+    Still::find(bytes).is_some_and(|still| {
+        // The profile first, since the comparison copies it a few times.
+        still.width.max(still.height) <= MAX_SIDE
+            && still.profile.len() <= MAX_PROFILE
+            && still.is_all_of(bytes)
+    })
 }
 
 /// One box of a file: its size, its name and what it holds.
@@ -443,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn a_photo_is_one_whole_file_of_ours_with_no_side_above_the_limit() {
+    fn a_photo_is_one_whole_file_of_ours_with_no_side_and_no_profile_above_the_limit() {
         let made = file(STREAM, 720, 108, b"a profile").unwrap();
         assert!(is_photo(&made));
         assert!(!is_photo(&[&made[..], &[0]].concat()), "a byte more");
@@ -453,6 +461,9 @@ mod tests {
         assert!(!is_photo(&other), "a byte that means nothing to us");
         let wide = file(&too_wide(), 2161, 108, &[]).unwrap();
         assert!(!is_photo(&wide), "a side above the limit");
+        let profiled = |bytes| is_photo(&file(STREAM, 720, 108, &vec![1; bytes]).unwrap());
+        assert!(profiled(MAX_PROFILE));
+        assert!(!profiled(MAX_PROFILE + 1), "a profile above the limit");
     }
 
     /// The stream with its picture shown in 65,536 by 65,536 pixels, which

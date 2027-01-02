@@ -19,6 +19,7 @@ libfuzzer-sys = "=0.4.13"
 openmls = { version = "=0.10.0-rc.2", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_traits = { version = "=0.7.0-rc.2", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
 serde_json = "1"
+ws-avif = { path = "../crates/ws-avif" }
 # As ws-protocol has it for its tests, whose helpers the targets use.
 ws-crypto = { path = "../crates/ws-crypto", features = ["deterministic-signing"] }
 ws-imaging = { path = "../crates/ws-imaging" }

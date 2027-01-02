@@ -29,8 +29,10 @@ fuzz_target!(|data: &[u8]| {
         let stream = data.strip_prefix(&[0x12, 0]).unwrap_or(data);
         assert!(version.bytes.ends_with(stream));
     }
+    // What a device asks of the photo of a message, which the hub never reads.
+    let is_photo = ws_avif::is_photo(data);
     match READER.inspect(data, ImageType::Avif) {
-        Ok(info) => assert!(info.width.max(info.height) <= 2160 && info.frames == 1),
+        Ok(info) => assert!(is_photo && info.width.max(info.height) <= 2160 && info.frames == 1),
         // No input may reach a defect, and this decoder answers as asked.
         Err(why) => assert!(
             !matches!(why, Refusal::Defect(_) | Refusal::NotDecoded),

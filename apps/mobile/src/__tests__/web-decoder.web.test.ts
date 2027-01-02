@@ -4,6 +4,10 @@
 // lives until its owner releases it, once.
 
 import { webDecoder, webDrawsAvif } from "@whitespace/crypto/web-decoder";
+import { loadPhotoEncoder } from "@whitespace/crypto/web-photo";
+import { webAvifEncoder } from "../photos/webPhotos";
+
+jest.mock("@whitespace/crypto/web-photo", () => ({ loadPhotoEncoder: jest.fn() }));
 
 const made: Blob[] = [];
 const revoked: string[] = [];
@@ -65,6 +69,14 @@ it("says of every other type that the browser draws it, without asking it", asyn
   decodes = false;
   expect(await webDecoder.draws?.("image/jpeg")).toBe(true);
   expect(made).toEqual([]);
+});
+
+it("writes no AVIF and fetches no encoder where the browser would not show the person their own photo", async () => {
+  decodes = false;
+  const crop = () => ({ x: 0, y: 0, width: 1, height: 1, outWidth: 1, outHeight: 1 });
+  const { signal } = new AbortController();
+  expect(await webAvifEncoder(BYTES, "image/png", crop, signal)).toBeNull();
+  expect(loadPhotoEncoder).not.toHaveBeenCalled();
 });
 
 it("asks the browser about AVIF again after a no, which may pass, and never after a yes", async () => {
