@@ -227,7 +227,15 @@ if [ ${#services[@]} -gt 0 ] || has transcoder; then
   target=/opt/whitespace/releases/$(cat "$release/VERSION")
   [ "$release" = "$target" ] || { rm -rf "$target.new" && cp -r "$release" "$target.new" && rm -rf "$target" && mv -T "$target.new" "$target"; }
   install -m 644 "$here/files/ws@.service" /etc/systemd/system/
-  for service in "${services[@]}"; do user "ws-$service"; done
+fi
+if [ ${#services[@]} -gt 0 ]; then
+  # The socket for fetches names both users, also where one of the two runs.
+  for name in ws-{api,worker,fetch}; do user "$name"; done
+  install -m 644 "$here/files/ws-fetch.nft" /opt/whitespace/
+  install -m 644 "$here"/files/ws-fetch{.socket,@.service} /etc/systemd/system/
+  for service in "${services[@]}"; do
+    install -D -m 644 "$here/files/ws-fetch.conf" "/etc/systemd/system/ws@$service.service.d/fetch.conf"
+  done
 fi
 if has hub; then
   [ -z "$HUB_VOLUME" ] || "$here/volume.sh" "$HUB_VOLUME"
@@ -274,10 +282,6 @@ RESTIC_CACHE_DIR=/var/cache/restic
 EOF
   if [ -n "${RESTORE:-}" ]; then "$here/restore.sh" files; fi
   install -d -m 700 -o ws-api -g ws-api /srv/whitespace/files
-  user ws-fetch
-  install -m 644 "$here/files/ws-fetch.nft" /opt/whitespace/
-  install -m 644 "$here"/files/ws-fetch{.socket,@.service} /etc/systemd/system/
-  install -D -m 644 "$here/files/ws-fetch.conf" /etc/systemd/system/ws@api.service.d/fetch.conf # check-allow(email): the name of a unit
   install -m 644 "$here"/files/ws-avif{,-decoder}{.socket,@.service} /etc/systemd/system/
   install -D -m 644 "$here/files/ws-avif.conf" /etc/systemd/system/ws@api.service.d/avif.conf # check-allow(email): the name of a unit
 fi
@@ -301,7 +305,10 @@ if [ ${#services[@]} -gt 0 ]; then
   ! has worker || systemctl stop ws@worker
   ! has hub || systemctl stop ws@ops
   ln -sfn "$target" /opt/whitespace/current
-  ! has hub || { systemctl enable -q ws-{fetch,avif,avif-decoder}.socket; systemctl restart ws-{fetch,avif,avif-decoder}.socket; }
+  sockets=(ws-fetch.socket)
+  ! has hub || sockets+=(ws-avif{,-decoder}.socket)
+  systemctl enable -q "${sockets[@]}"
+  systemctl restart "${sockets[@]}"
   started=$(date +%s)
   for service in "${services[@]}"; do systemctl enable -q "ws@$service"; systemctl restart "ws@$service"; done
 fi

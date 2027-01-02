@@ -1,4 +1,5 @@
-# Where ws-api asks for a fetch from an address that a stranger named.
+# Where ws-api and ws-worker ask for a fetch from an address that a stranger
+# named.
 [Unit]
 Description=Whitespace fetches
 # nftables.service empties every table when it stops, and this socket then
@@ -11,11 +12,12 @@ After=nftables.service
 ExecStartPre=/usr/sbin/nft -f /opt/whitespace/ws-fetch.nft
 ListenStream=/run/ws-fetch.sock
 SocketUser=ws-api
-SocketMode=0600
+SocketGroup=ws-worker
+SocketMode=0660
 Accept=yes
-# Above the slots of the hub's modules, which bound its fetches. A test of
-# ws-api compares the two.
-MaxConnections=328
+# Above the slots of the hub's modules and of the pushes to distributors, which
+# bound the fetches. A test of ws-api compares the two.
+MaxConnections=360
 
 [Install]
 WantedBy=sockets.target
