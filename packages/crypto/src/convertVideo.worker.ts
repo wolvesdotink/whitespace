@@ -17,6 +17,9 @@ import * as glue from "./generated/ws_ffi.js";
 const VIDEO_BITRATE = 8_000_000;
 const PICTURES_PER_SECOND = 60;
 
+/** What the key pictures of a still screen take, however few bytes the source has for it. */
+const MIN_BITRATE = 250_000;
+
 /** How many pictures may wait for the decoder, and for the encoder. Each holds up to 12 MB of memory in 4K. */
 const QUEUE = 8;
 
@@ -75,12 +78,16 @@ async function convert(
   read: (offset: number, length: number) => Uint8Array<ArrayBuffer>,
   file: FileSystemSyncAccessHandle,
 ): Promise<EncodedFile | null> {
-  const { micros, places, sizes, times: shown, keys, codec, hdr } = video;
-  const isBright = hdr || video.deep;
+  const { micros, places, sizes, times: shown, keys, codec, colour } = video;
+  // The codes of PQ and HLG.
+  const isHdr = [16, 18].includes(colour[1] ?? 0);
+  const isBright = isHdr || video.deep;
   if (isBright && !showsHdr()) return null;
   // The picture that is on the screen as the video starts, and all after it.
   const first = shown.reduce((last, time) => (time <= 0 && time > last ? time : last), -Infinity);
-  const wanted = shown.filter((time) => time >= first).length;
+  // One after the end is only there for others that need it.
+  const isShown = (time: number) => time >= first && time < micros;
+  const wanted = shown.filter(isShown).length;
   const rate = wanted / (micros / 1e6);
   // Phones record a little above the round number.
   const thins = rate > PICTURES_PER_SECOND + 1;
@@ -89,7 +96,8 @@ async function convert(
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext("2d", { alpha: false });
   const sourceBits = sizes.reduce((sum, size) => sum + size, 0) * 8;
-  const bitrate = Math.floor(Math.min(VIDEO_BITRATE, (2 * sourceBits) / (micros / 1e6)));
+  const twice = Math.max(MIN_BITRATE, (2 * sourceBits) / (micros / 1e6));
+  const bitrate = Math.floor(Math.min(VIDEO_BITRATE, twice));
   const encoding = await encoderConfig(width, height, bitrate, Math.min(rate, PICTURES_PER_SECOND));
   if (context === null || encoding === null) return null;
   const hardwareAcceleration = await rightDecoder(encoding);
@@ -97,17 +105,20 @@ async function convert(
   const decoding: VideoDecoderConfig = {
     ...{ codec, description: new Uint8Array(video.description), hardwareAcceleration },
     ...{ codedWidth: video.width, codedHeight: video.height },
+    ...coloursBeside(colour),
   };
   if (!(await VideoDecoder.isConfigSupported(decoding)).supported) return null;
   context.imageSmoothingQuality = "high";
 
   const made: Record<"sizes" | "times", number[]> = { sizes: [], times: [] };
-  const inRgb = await matrixOf(encoding, painted(video.width, video.height), hardwareAcceleration);
+  const asDrawn = isBright ? painted(width, height) : painted(video.width, video.height);
+  const inRgb = await matrixOf(encoding, asDrawn, hardwareAcceleration);
   const inYuv = isBright
     ? null
     : await matrixOf(encoding, numbered(video.width, video.height, "bt709"), hardwareAcceleration);
   let matrix: Matrix | null = null;
-  let [written, seen, percent, lastKept, lastKey] = [0, 0, 0, -Infinity, -Infinity];
+  let [written, seen, sent, percent] = [0, 0, 0, 0];
+  let [lastKept, lastKey] = [-Infinity, -Infinity];
   let stated: VideoDecoderConfig | undefined;
   let fault: unknown;
   let wake = () => {};
@@ -133,7 +144,7 @@ async function convert(
       if (stated !== undefined && config !== undefined && !isSame(stated, config)) {
         throw new Error("the encoder changed its parameters");
       }
-      stated ??= config;
+      if (config?.description !== undefined) stated ??= config;
       const bytes = new Uint8Array(chunk.byteLength);
       chunk.copyTo(bytes);
       if (file.write(bytes, { at: written }) !== bytes.length) {
@@ -150,8 +161,8 @@ async function convert(
     }),
   });
   const take = guarded((frame: VideoFrame) => {
-    if (frame.timestamp < first) return;
-    if (hdr && !/^(pq|hlg)$/.test(frame.colorSpace.transfer ?? "")) {
+    if (!isShown(frame.timestamp)) return;
+    if (isHdr && !/^(pq|hlg)$/.test(frame.colorSpace.transfer ?? "")) {
       throw new Error("the decoder does not know the colours");
     }
     seen += 1;
@@ -170,6 +181,7 @@ async function convert(
       const keyFrame = timestamp - lastKey >= KEY_EVERY;
       if (keyFrame) lastKey = timestamp;
       encoder.encode(picture, { keyFrame });
+      sent += 1;
     } finally {
       picture.close();
     }
@@ -208,10 +220,13 @@ async function convert(
     if (decoder.state !== "closed") decoder.close();
     if (encoder.state !== "closed") encoder.close();
   }
-  // No room is for the person to mend. Anything else this browser cannot do.
-  if (isNoRoom(fault)) throw fault;
+  // No room is for the person to mend, and so is a file that is gone. Anything
+  // else this browser cannot do.
+  if (isNamed(fault, "QuotaExceededError")) throw fault;
+  if (isNamed(fault, "NotReadableError")) throw new Error("unreadable");
   const { description, colorSpace } = stated ?? {};
-  if (fault !== undefined || seen !== wanted || description === undefined) return null;
+  const isWhole = seen === wanted && made.sizes.length === sent;
+  if (fault !== undefined || !isWhole || description === undefined) return null;
   return {
     ...{ sourceLength, width, height, description: mended(bytesOf(description)) },
     colour: matrix === "smpte170m" ? Uint16Array.of(1, 1, 6, 0) : coloursOf(colorSpace),
@@ -220,8 +235,8 @@ async function convert(
   };
 }
 
-const isNoRoom = (fault: unknown) =>
-  fault instanceof DOMException && fault.name === "QuotaExceededError";
+const isNamed = (fault: unknown, name: string) =>
+  fault instanceof DOMException && fault.name === name;
 
 /** At most 1920 by 1080 either way round, in the even sides that encoders take. */
 function fitted(width: number, height: number) {
@@ -420,9 +435,11 @@ function showsHdr(): boolean {
     // Chrome passes over colours that do not state their range.
     const fullRange = false;
     const normal = green({ primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange });
-    // @ts-expect-error -- TypeScript's list of colours lacks those of HDR
-    const hlg: VideoColorSpaceInit = { primaries: "bt2020", transfer: "hlg", matrix: "bt2020-ncl" };
-    return green({ ...hlg, fullRange }) < normal / 2;
+    return ["pq", "hlg"].every((transfer) => {
+      // @ts-expect-error -- TypeScript's list of colours lacks those of HDR
+      const hdr: VideoColorSpaceInit = { primaries: "bt2020", transfer, matrix: "bt2020-ncl" };
+      return green({ ...hdr, fullRange }) < normal / 2;
+    });
   } catch {
     return false;
   }
@@ -433,7 +450,7 @@ const PRIMARIES: Readonly<Record<string, number>> = {
   ...{ bt709: 1, bt470bg: 5, smpte170m: 6, bt2020: 9, smpte432: 12 },
 };
 const TRANSFERS: Readonly<Record<string, number>> = {
-  ...{ bt709: 1, smpte170m: 6, linear: 8, "iec61966-2-1": 13 },
+  ...{ bt709: 1, smpte170m: 6, linear: 8, "iec61966-2-1": 13, pq: 16, hlg: 18 },
 };
 const MATRIX_CODES: Readonly<Record<string, number>> = {
   ...{ bt709: 1, bt470bg: 5, smpte170m: 6, "bt2020-ncl": 9 },
@@ -448,6 +465,16 @@ function coloursOf(space: VideoColorSpaceInit | undefined): Uint16Array {
     space?.fullRange ? 1 : 0,
   ].filter((code) => code !== undefined);
   return Uint16Array.from(codes.length === 4 ? codes : []);
+}
+
+/** The colours that a file states beside its pictures, or nothing if one has no name here. */
+function coloursBeside(codes: Uint16Array): { colorSpace?: VideoColorSpaceInit } {
+  const [primaries, transfer, matrix] = [PRIMARIES, TRANSFERS, MATRIX_CODES].map((names, at) =>
+    Object.keys(names).find((name) => names[name] === codes[at]),
+  );
+  if (primaries === undefined || transfer === undefined || matrix === undefined) return {};
+  // @ts-expect-error -- TypeScript's list of colours lacks those of HDR
+  return { colorSpace: { primaries, transfer, matrix, fullRange: codes[3] === 1 } };
 }
 
 const bytesOf = (data: AllowSharedBufferSource) =>

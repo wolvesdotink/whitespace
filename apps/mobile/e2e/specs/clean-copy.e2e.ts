@@ -65,7 +65,8 @@ function copy(page: Page, way: Way, stops = false) {
       const shares: number[] = [];
       const onProgress = (share: number) => {
         shares.push(share);
-        if (stops) stop.abort();
+        // The first of a conversion comes before its work.
+        if (stops && (way !== "convert" || share > 0)) stop.abort();
       };
       const options = { signal: stop.signal, onProgress };
       const result =
@@ -174,6 +175,24 @@ test("a video that the hub refuses becomes one that it takes, in its colours, or
   // The matrix of older pictures in place of that of HD moves the green by 39.
   expect(changed).toBeLessThan(20);
   expect(await copy(page, "convert", true)).toEqual({ result: { kind: "aborted" }, left: [] });
+
+  // Its pictures do not say that they have the colours of older video.
+  await page.setInputFiles("input", join(FIXTURES, "colours_beside.mp4"));
+  const beside = await copy(page, "convert");
+  expect(beside).toMatchObject({ right: true, left: [] });
+  expect(beside.changed).toBeLessThan(20);
+
+  // It ends between two pictures of which the later one comes first in the file,
+  // since the earlier one needs it.
+  const trimmed = readFileSync(join(FIXTURES, "good.mp4"));
+  const lasts = trimmed.indexOf("elst") + 12;
+  trimmed.writeUInt32BE(Math.round(trimmed.readUInt32BE(lasts) * 0.92), lasts);
+  await page.setInputFiles("input", {
+    name: "trimmed.mp4",
+    mimeType: "video/mp4",
+    buffer: trimmed,
+  });
+  expect(await copy(page, "convert")).toMatchObject({ right: true, left: [] });
 
   // Chromium has no decoder for it.
   await page.setInputFiles("input", join(FIXTURES, "hevc.mp4"));

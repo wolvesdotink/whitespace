@@ -1512,6 +1512,10 @@ export class VideoSource {
      */
     readonly codec: string;
     /**
+     * The colours that the file states beside the pictures, as in `EncodedVideo`.
+     */
+    readonly colour: Uint16Array;
+    /**
      * Whether a colour has more than 8 bits.
      */
     readonly deep: boolean;
@@ -1519,10 +1523,6 @@ export class VideoSource {
      * The `description` of a `VideoDecoderConfig`.
      */
     readonly description: Uint8Array;
-    /**
-     * Whether the file says that it has a high dynamic range.
-     */
-    readonly hdr: boolean;
     /**
      * The height, as the width.
      */
@@ -2165,9 +2165,9 @@ export interface InitOutput {
     readonly verifiedtermssignature_signedAt: (a: number) => number;
     readonly videoSource: (a: any, b: number) => [number, number, number];
     readonly videosource_codec: (a: number) => [number, number];
+    readonly videosource_colour: (a: number) => [number, number];
     readonly videosource_deep: (a: number) => number;
     readonly videosource_description: (a: number) => [number, number];
-    readonly videosource_hdr: (a: number) => number;
     readonly videosource_height: (a: number) => number;
     readonly videosource_keys: (a: number) => [number, number];
     readonly videosource_micros: (a: number) => number;

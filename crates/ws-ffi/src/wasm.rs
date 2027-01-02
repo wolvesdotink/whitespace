@@ -530,10 +530,14 @@ impl VideoSource {
         self.0.deep
     }
 
-    /// Whether the file says that it has a high dynamic range.
+    /// The colours that the file states beside the pictures, as in `EncodedVideo`.
     #[wasm_bindgen(getter)]
-    pub fn hdr(&self) -> bool {
-        self.0.hdr
+    pub fn colour(&self) -> Vec<u16> {
+        let codes = self.0.colour.map(|colour| {
+            let full = colour.full_range.unwrap_or_default().into();
+            vec![colour.primaries, colour.transfer, colour.matrix, full]
+        });
+        codes.unwrap_or_default()
     }
 
     /// How long it plays, in microseconds.

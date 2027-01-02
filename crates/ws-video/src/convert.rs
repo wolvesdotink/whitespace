@@ -36,8 +36,9 @@ pub struct Source {
     pub rotation: Rotation,
     /// Whether a colour has more than 8 bits.
     pub deep: bool,
-    /// Whether the file says that it has a high dynamic range.
-    pub hdr: bool,
+    /// The colours that the file states beside the pictures. A decoder needs
+    /// them where the pictures state none.
+    pub colour: Option<ColourDesc>,
     /// How long the video plays, in microseconds.
     pub micros: u64,
     /// The pictures in the order of decoding. The first is a key picture.
@@ -91,12 +92,28 @@ pub fn source(
     let crate::parse::Source {
         timescale,
         mut pictures,
-        ..
+        mut sound,
     } = read_source(input)?;
     cut(&mut pictures, timescale, 0)?;
     let lasts = Duration::new(pictures.edit.lasts, timescale)?;
-    if lasts.exceeds(max_duration_secs) {
-        return Err(Refusal::OverLimit(Limit::Duration));
+    if let Some(sound) = &mut sound {
+        cut(sound, timescale, 1)?;
+    }
+    // The copy keeps these times, so a device hears before the work and not
+    // after it that the hub takes none with them.
+    for edit in [Some(&pictures.edit), sound.as_ref().map(|s| &s.edit)] {
+        let Some(edit) = edit else { continue };
+        let wait = Duration {
+            ticks: edit.wait,
+            timescale,
+        };
+        let ends = Duration::new(edit.wait.saturating_add(edit.lasts), timescale)?;
+        if ends.exceeds(max_duration_secs) {
+            return Err(Refusal::OverLimit(Limit::Duration));
+        }
+        if wait.exceeds(1) || !ends.agrees_with(lasts) {
+            return Err(Refusal::Malformed("the durations disagree"));
+        }
     }
     let start = i64::from(pictures.edit.start);
     let ticks = pictures.played.timescale;
@@ -133,7 +150,7 @@ pub fn source(
         height: codec.height,
         rotation: codec.rotation,
         deep: codec.deep,
-        hdr: codec.colour.is_some_and(ColourDesc::is_hdr),
+        colour: codec.colour,
         micros: rescale(lasts.ticks, timescale, MICROS, false),
         pictures: places,
     })
@@ -205,7 +222,7 @@ fn samples(encoded: &Encoded, mut at: u64, ticks: u32, lasts: u64) -> Result<Vec
     const TIMES: Refusal = Refusal::Malformed("the pictures do not follow each other");
     // Rounded to the nearest tick, which rounding down alone would miss.
     let nearest = |micros: u64| {
-        let twice = rescale(micros, MICROS, ticks.saturating_mul(2), false);
+        let twice = rescale(micros.saturating_mul(2), MICROS, ticks, false);
         i64::try_from(twice.saturating_add(1) / 2).unwrap_or(i64::MAX)
     };
     let mut shown: Vec<_> = encoded.pictures.iter().map(|p| nearest(p.micros)).collect();

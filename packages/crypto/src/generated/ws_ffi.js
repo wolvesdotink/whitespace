@@ -4835,6 +4835,16 @@ export class VideoSource {
         }
     }
     /**
+     * The colours that the file states beside the pictures, as in `EncodedVideo`.
+     * @returns {Uint16Array}
+     */
+    get colour() {
+        const ret = wasm.videosource_colour(this.__wbg_ptr);
+        var v1 = getArrayU16FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 2, 2);
+        return v1;
+    }
+    /**
      * Whether a colour has more than 8 bits.
      * @returns {boolean}
      */
@@ -4851,14 +4861,6 @@ export class VideoSource {
         var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v1;
-    }
-    /**
-     * Whether the file says that it has a high dynamic range.
-     * @returns {boolean}
-     */
-    get hdr() {
-        const ret = wasm.videosource_hdr(this.__wbg_ptr);
-        return ret !== 0;
     }
     /**
      * The height, as the width.

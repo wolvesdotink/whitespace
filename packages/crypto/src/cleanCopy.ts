@@ -110,7 +110,10 @@ export async function convertVideo(
           onProgress?.(answer.share * CONVERTING);
           return null;
         case "shape":
-          return fits(answer.width, answer.height) ? null : { kind: "misfit" };
+          if (!fits(answer.width, answer.height)) return { kind: "misfit" };
+          // The colours are tried before the first share of the work.
+          onProgress?.(0);
+          return null;
         default:
           return answer;
       }

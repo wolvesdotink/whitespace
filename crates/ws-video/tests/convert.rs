@@ -17,8 +17,8 @@ fn a_decoder_learns_what_the_file_holds_in_h264_and_hevc() {
     assert_eq!(read.description[..2], [1, 1]);
     assert_eq!((read.width, read.height), (320, 240));
     assert_eq!(
-        (read.deep, read.hdr, read.micros),
-        (false, false, 1_000_000)
+        (read.deep, read.colour, read.micros),
+        (false, None, 1_000_000)
     );
     let laid = places(&hevc, "trak").into_iter();
     let laid: Vec<_> = laid.map(|p| (p.start as u64, p.len() as u32)).collect();
@@ -33,6 +33,15 @@ fn a_decoder_learns_what_the_file_holds_in_h264_and_hevc() {
     assert!(turned.codec.starts_with("avc1.6400"), "{}", turned.codec);
     assert_eq!((turned.width, turned.height), (240, 320));
     assert_eq!(turned.rotation, Rotation::Cw90);
+
+    let labelled = source(&fixture("colours_beside.mp4"), SECS).unwrap();
+    let older = ColourDesc {
+        primaries: 6,
+        transfer: 6,
+        matrix: 6,
+        full_range: Some(false),
+    };
+    assert_eq!(labelled.colour, Some(older));
 }
 
 #[test]
@@ -56,6 +65,20 @@ fn what_no_browser_converts_rightly_is_refused_or_named() {
         source(&fixture("rendition.mp4"), 9),
         Err(Refusal::OverLimit(Limit::Duration)),
     );
+    // Times that the copy would keep and the hub refuse: the track starts two
+    // seconds after the other one.
+    for track in ["trak:0/elst", "trak:1/elst"] {
+        let late = edited(&fixture("good.mp4"), |file| {
+            let edit = file.at(track);
+            let plays = edit.data.split_off(8);
+            edit.put(4, 2);
+            edit.data
+                .extend([88_200, u32::MAX, 0x1_0000].map(u32::to_be_bytes).concat());
+            edit.data.extend(plays);
+        });
+        let apart = Err(Refusal::Malformed("the durations disagree"));
+        assert_eq!(source(&late, SECS), apart, "{track}");
+    }
 }
 
 /// The pictures of `good.mp4` as an encoder gives them, and their bytes: with

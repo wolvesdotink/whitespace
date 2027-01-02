@@ -76,6 +76,15 @@ ffmpeg -y -f lavfi -i testsrc=duration=1:size=240x320:rate=30 \
   -map_metadata -1 -fflags +bitexact \
   -movflags +faststart "$TMP/rotated.mp4"
 
+# colours_beside.mp4 states its colours, those of older video, in the sample
+# entry alone. The pictures leave them open.
+ffmpeg -y -f lavfi -i smptebars=duration=1:size=320x240:rate=30 \
+  -vf "scale=out_color_matrix=smpte170m:out_range=tv,format=yuv420p,setparams=color_primaries=smpte170m:color_trc=smpte170m:colorspace=smpte170m:range=tv" \
+  -c:v libx264 \
+  -bsf:v h264_metadata=colour_primaries=2:transfer_characteristics=2:matrix_coefficients=2 \
+  -map_metadata -1 -fflags +bitexact \
+  -movflags +faststart+write_colr colours_beside.mp4
+
 # A video for a story, 9:16.
 ffmpeg -y -f lavfi -i testsrc=duration=1:size=180x320:rate=30 \
   -f lavfi -i sine=duration=1:frequency=440:sample_rate=44100 \
