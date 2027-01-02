@@ -1,13 +1,15 @@
 //! What the app asks about the authors of a page costs the hub the same
-//! number of statements, however many authors there are. A test binary of its
-//! own, because it counts the statements that the hub logs.
+//! number of statements, however many authors there are, and what a signature
+//! costs. A test binary of its own, because it counts the statements that the
+//! hub logs.
 
 mod common;
 
 use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use common::devices::{Setup, hex};
 use common::get;
 use sqlx::PgPool;
@@ -30,8 +32,9 @@ impl Write for Statements {
     }
 }
 
-/// How many statements the hub runs for a read of `target`.
-async fn statements(setup: &Setup, target: &str) -> usize {
+/// How many statements the hub runs for `request`, which it answers with
+/// `status`.
+async fn statements(setup: &Setup, request: Request<Body>, status: StatusCode) -> usize {
     let counted = Statements::default();
     let writer = counted.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -39,8 +42,8 @@ async fn statements(setup: &Setup, target: &str) -> usize {
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
-    let answer = setup.send(get(target)).with_subscriber(subscriber).await;
-    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    let answer = setup.send(request).with_subscriber(subscriber).await;
+    assert_eq!(answer.status, status, "{:?}", answer.body);
     *counted.0.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -62,9 +65,24 @@ async fn the_authors_of_a_page_take_as_many_statements_as_one_author(pool: PgPoo
         ("/directory/root-keys", 9),
         ("/profiles/by-account", 4),
     ] {
-        let read = |of: &[String]| format!("{route}?account={}", of.join("&account="));
-        let alone = statements(&setup, &read(one)).await;
-        assert_eq!(statements(&setup, &read(many)).await, alone, "{route}");
+        let read = |of: &[String]| get(&format!("{route}?account={}", of.join("&account=")));
+        let alone = statements(&setup, read(one), StatusCode::OK).await;
+        assert_eq!(
+            statements(&setup, read(many), StatusCode::OK).await,
+            alone,
+            "{route}"
+        );
         assert!((1..=at_most).contains(&alone), "{route}: {alone}");
     }
+}
+
+/// One statement finds the key and one accepts the request. The route refuses
+/// the query before it asks the database anything, so these are all.
+#[sqlx::test(migrations = false)]
+async fn a_signature_takes_two_statements(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let device = setup.device().await;
+    let request = setup.signed(&device, "GET", "/social/me?unknown=1", "");
+    let counted = statements(&setup, request, StatusCode::BAD_REQUEST).await;
+    assert_eq!(counted, 2);
 }
