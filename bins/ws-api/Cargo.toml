@@ -86,6 +86,9 @@ name = "ws_api_tests"
 path = "tests/all.rs"
 
 [[test]]
+name = "authors"
+
+[[test]]
 name = "comment_logs"
 
 [[test]]

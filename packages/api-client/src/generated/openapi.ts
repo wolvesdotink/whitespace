@@ -6355,6 +6355,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/profiles/by-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the profiles of several accounts.
+         * @description Public, no signature. For the authors of a page: each account gets what
+         *     `GET /profiles/by-account/{account}` answers the same reader. The rate
+         *     limit counts the request as one for each account.
+         */
+        get: operations["by_accounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/profiles/by-account/{account}": {
         parameters: {
             query?: never;
@@ -14646,6 +14668,24 @@ export interface components {
              *     on the page of an organisation, and isolate it as a display name.
              */
             title?: string | null;
+        };
+        /**
+         * @description The profiles of the accounts that a request named. Each account is in one of
+         *     the three lists.
+         */
+        ProfilesView: {
+            /**
+             * @description The accounts without a profile to show, for which
+             *     `GET /profiles/by-account/{account}` answers `profile_not_found`.
+             */
+            not_found: string[];
+            /** @description The profiles, in no particular order. */
+            profiles: components["schemas"]["ProfileView"][];
+            /**
+             * @description The accounts that show their profile only to people who are signed in,
+             *     for which it answers `sign_in_required`.
+             */
+            sign_in_required: string[];
         };
         /** @description The membership of a person who accepted an invitation. */
         ProjectAcceptView: {
@@ -34616,6 +34656,58 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    by_accounts: {
+        parameters: {
+            query: {
+                /** @description An account id, 32 lowercase hex digits. Once for each account, 1 to 32, each another one. */
+                account: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What each account shows this reader. */
+            200: {
+                headers: {
+                    /** @description `public, no-cache`, or `no-store` with a reading pass */
+                    "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfilesView"];
+                };
+            };
+            /** @description `malformed`: the query is not a list of 1 to 32 different account ids. */
+            400: {
+                headers: {
+                    /** @description `public, max-age=60`, or `no-store` with a reading pass */
+                    "Cache-Control"?: string;
+                    /** @description `whitespace-reading-pass` */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

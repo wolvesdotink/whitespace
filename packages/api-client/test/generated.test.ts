@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { operationTable } from "../src/generated/operations";
+import { MAX_LISTED_ACCOUNTS } from "../src/lists";
 
 const packageDir = join(__dirname, "..");
 const generatedDir = join(packageDir, "src", "generated");
@@ -110,6 +111,7 @@ describe("generated files", () => {
       "get /posts/highlights/{account}",
       "get /posts/search",
       "get /posts/{post_id}",
+      "get /profiles/by-account",
       "get /profiles/by-account/{account}",
       "get /profiles/search",
       "get /profiles/{handle}",
@@ -130,5 +132,10 @@ describe("generated files", () => {
       "post /payments/webhook",
       "put /identity/approval-boxes/{name}/messages/{number}",
     ]);
+  });
+
+  test("a list of accounts is as long as the hub takes", () => {
+    const [accounts] = spec.paths["/profiles/by-account"].get.parameters;
+    expect(accounts.schema.maxItems).toBe(MAX_LISTED_ACCOUNTS);
   });
 });

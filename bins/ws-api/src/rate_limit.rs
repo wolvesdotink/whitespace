@@ -655,13 +655,18 @@ impl RateLimiter {
         group.map(|(_, id)| self.accounts.hasher.hash_one(id))
     }
 
-    /// Spends one request of `client`'s budget in `class`: of every key
+    /// Spends `cost` requests of `client`'s budget in `class`: of every key
     /// of [`ClientKey::with_groups`], or of none.
     ///
     /// # Errors
     ///
     /// [`RateLimited`] when one of the keys has none left.
-    pub fn admit_client(&self, class: LimitClass, client: ClientKey) -> Result<(), RateLimited> {
+    pub fn admit_client(
+        &self,
+        class: LimitClass,
+        client: ClientKey,
+        cost: u32,
+    ) -> Result<(), RateLimited> {
         let Some(quota) = self.limits.class(class).client else {
             return Ok(());
         };
@@ -672,7 +677,7 @@ impl RateLimiter {
         let now = self.now();
         self.clients
             .lock(&(class, client.widest()))
-            .admit_all(&keys, now)
+            .spend(&keys, now, cost)
             .map_err(|wait| refuse(class, "client", wait))
     }
 
@@ -770,9 +775,17 @@ fn refuse(class: LimitClass, scope: &'static str, wait: u64) -> RateLimited {
     RateLimited::new(Duration::from_nanos(wait))
 }
 
+/// As how many requests `request` counts in `class`. It goes by the raw query,
+/// so no spelling of a list counts as less than the accounts in it.
+fn cost_of(class: LimitClass, request: &Request) -> u32 {
+    let query = request.uri().query().filter(|_| class.counts_accounts());
+    let pairs = query.map_or(1, |query| query.split('&').count());
+    u32::try_from(pairs).unwrap_or(u32::MAX)
+}
+
 /// The middleware: finds the class of the matched route, or
-/// [`LimitClass::Preflight`] for a CORS preflight to a route's path, spends one
-/// request of the client's budget or answers 429, and puts the account
+/// [`LimitClass::Preflight`] for a CORS preflight to a route's path, spends
+/// what the request costs of the client's budget or answers 429, and puts the account
 /// budget of the class, and whether a suspended account may send the
 /// request, into the request for [`ws_core::SignedRequest`].
 pub async fn limit(
@@ -797,7 +810,7 @@ pub async fn limit(
         .get::<ConnectInfo<SocketAddr>>()
         .map(|info| info.0.ip());
     let client = client_key(peer, request.headers(), limiter.limits.trusted_proxy_hops);
-    if let Err(refused) = limiter.admit_client(class, client) {
+    if let Err(refused) = limiter.admit_client(class, client, cost_of(class, &request)) {
         return refused.into_response();
     }
     if limiter.limits.class(class).account.is_some() || limiter.bytes_of(class).is_some() {
@@ -1117,18 +1130,18 @@ mod tests {
         let net64 = |n: u16| ClientKey::of(ip(&format!("2001:db8:7:{n:x}::1")));
         let mut admitted = 0;
         for n in 0..1000 {
-            if limiter.admit_client(class, net64(n)).is_ok() {
+            if limiter.admit_client(class, net64(n), 1).is_ok() {
                 admitted += 1;
             }
         }
         assert_eq!(admitted, 2 * V6_48_FACTOR);
         // The /48's interval: 60 s over 32 requests.
         clock.advance(Duration::from_millis(1875));
-        assert!(limiter.admit_client(class, net64(5000)).is_ok());
-        assert!(limiter.admit_client(class, net64(5001)).is_err());
+        assert!(limiter.admit_client(class, net64(5000), 1).is_ok());
+        assert!(limiter.admit_client(class, net64(5001), 1).is_err());
         // Another /48 has its own budget.
         let other = ClientKey::of(ip("2001:db8:8::1"));
-        assert!(limiter.admit_client(class, other).is_ok());
+        assert!(limiter.admit_client(class, other, 1).is_ok());
     }
 
     #[test]
@@ -1137,18 +1150,18 @@ mod tests {
         let (limiter, _clock) = limiter(one_class(class, quota(1, 60)));
         let in_56 = |n: u8| ClientKey::of(ip(&format!("2001:db8:9:{n:x}::1")));
         for n in 0..4 {
-            assert!(limiter.admit_client(class, in_56(n)).is_ok(), "{n}");
+            assert!(limiter.admit_client(class, in_56(n), 1).is_ok(), "{n}");
         }
         // The /56 is spent. The fifth /64 is refused, and its own /64 and
         // the /48 keep the request.
-        assert!(limiter.admit_client(class, in_56(4)).is_err());
+        assert!(limiter.admit_client(class, in_56(4), 1).is_err());
         for n in 0..12u16 {
             let other_56 = ClientKey::of(ip(&format!("2001:db8:9:{:x}::1", (n + 1) << 8)));
-            assert!(limiter.admit_client(class, other_56).is_ok(), "{n}");
+            assert!(limiter.admit_client(class, other_56, 1).is_ok(), "{n}");
         }
         // 4 + 12 requests spent the /48.
         let last = ClientKey::of(ip("2001:db8:9:ff00::1"));
-        assert!(limiter.admit_client(class, last).is_err());
+        assert!(limiter.admit_client(class, last, 1).is_err());
     }
 
     fn forwarded(values: &[&[u8]]) -> HeaderMap {

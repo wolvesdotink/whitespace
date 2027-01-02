@@ -212,8 +212,9 @@ impl Person {
         Ok(())
     }
 
-    /// Loads what a page of posts shows: the photos, and the root key of each
-    /// author the app does not know: one in ten, for people who used it before.
+    /// Loads what a page of posts shows: the photos, the profiles of its authors,
+    /// and the root key of each author the app does not know: one in ten, for
+    /// people who used it before.
     async fn show(&mut self, world: &World, posts: &[Value]) -> Result<(), Fault> {
         let ids = posts.iter().filter_map(|post| post["post_id"].as_str());
         self.page = ids.map(str::to_owned).collect();
@@ -223,9 +224,16 @@ impl Person {
         let photos = hints.flatten().filter_map(|hint| hint["original"].as_str());
         let photos: Vec<String> = photos.map(str::to_owned).collect();
         self.load("GET a photo", &photos).await?;
+        // A copied post names the account of its template.
+        let authors: BTreeSet<u32> = posts.iter().map(|_| self.somebody(world)).collect();
+        let name = |author: &u32| format!("account={}", hex(world.account(*author).as_bytes()));
+        let accounts: Vec<String> = authors.iter().map(name).collect();
+        if !accounts.is_empty() {
+            let route = "GET /profiles/by-account?{accounts}";
+            self.ask(route, &accounts.join("&"), "").await?;
+        }
         for _ in posts {
             if self.roll() < 0.1 {
-                // A copied post names the account of its template.
                 let author = self.somebody(world);
                 let account = hex(world.account(author).as_bytes());
                 let route = "GET /directory/accounts/{account}/root-key";

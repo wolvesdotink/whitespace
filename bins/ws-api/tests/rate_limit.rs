@@ -104,6 +104,15 @@ async fn public_lookups_are_limited_per_client(pool: PgPool) {
         .send(from("198.51.100.2", get("/profiles/nobody.here")))
         .await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    // A list costs as much as its accounts do alone, and two reads are left.
+    let [one, two, three] = ["01", "02", "03"].map(|id| format!("account={}", id.repeat(16)));
+    let list = |names: &[&str]| get(&format!("/profiles/by-account?{}", names.join("&")));
+    let reply = setup.send(from("198.51.100.2", list(&[&one, &two, &three])));
+    assert_limited(&reply.await, 20);
+    let reply = setup.send(from("198.51.100.2", list(&[&one, &two])));
+    assert_eq!(reply.await.status, StatusCode::OK);
+    let reply = setup.send(from("198.51.100.2", list(&[&one])));
+    assert_limited(&reply.await, 20);
     let reply = setup.send(from("198.51.100.1", get("/healthz"))).await;
     assert_eq!(reply.status, StatusCode::OK);
     // A refused request costs nothing: after the wait it passes.

@@ -659,14 +659,49 @@ pub(crate) async fn by_account(
     reader: &Reader,
     account: &AccountId,
 ) -> Result<Option<Profile>, Failure> {
+    let mut found = by_accounts(pool, standing, reader, std::slice::from_ref(account)).await?;
+    if found.closed.is_empty() {
+        Ok(found.shown.pop())
+    } else {
+        Err(Failure::SignInRequired)
+    }
+}
+
+/// The profiles of several accounts, as one reader gets them.
+#[derive(Debug, Default)]
+pub(crate) struct Found {
+    /// Those the reader gets, in no particular order.
+    pub(crate) shown: Vec<Profile>,
+    /// The accounts that keep their profile for people who are signed in.
+    pub(crate) closed: Vec<AccountId>,
+}
+
+/// The profiles of `accounts`. One without a profile, with a withheld one, and
+/// one that is closed or deleted is in neither list.
+pub(crate) async fn by_accounts(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    reader: &Reader,
+    accounts: &[AccountId],
+) -> Result<Found, Failure> {
     let mut conn = pool.acquire().await?;
-    if is_hidden(&mut conn, standing, account).await? {
-        return Ok(None);
-    }
-    match load_shown(&mut conn, account).await? {
-        Some(profile) => open_to(&mut conn, reader, profile).await.map(Some),
-        None => Ok(None),
-    }
+    let hidden = standing.hidden(&mut conn, accounts).await;
+    let hidden = hidden.map_err(lookup_failure)?;
+    let ids = accounts.iter().filter(|account| !hidden.contains(account));
+    let ids: Vec<&[u8]> = ids.map(|account| &account.as_bytes()[..]).collect();
+    let rows: Vec<ProfileRow> = sqlx::query_as(select_shown!("profiles.account = ANY($1)"))
+        .bind(&ids)
+        .fetch_all(&mut *conn)
+        .await?;
+    let mut shown = rows
+        .into_iter()
+        .map(profile_from_row)
+        .collect::<Result<Vec<_>, _>>()?;
+    let found: Vec<AccountId> = shown.iter().map(|profile| profile.account).collect();
+    let closed = reader.closed_to(&mut conn, &found).await;
+    let closed = closed.map_err(lookup_failure)?;
+    shown.retain(|profile| !closed.contains(&profile.account));
+    Ok(Found { shown, closed })
 }
 
 /// `profile`, or `sign_in_required` if its account keeps it from `reader`.

@@ -2280,6 +2280,15 @@ export const operationTable = {
       }
     }
   },
+  "/profiles/by-account": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/profiles/by-account/{account}": {
     "get": {
       "signed": false,
