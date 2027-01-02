@@ -6,7 +6,7 @@ Marks: **[M]** measured for this document, **[R]** read in the linked source on 
 
 ## Decision
 
-**The hub makes the two smaller versions of a photo as AVIF instead of JPEG.** These are the files that every list of posts loads. Stories keep the original. At the same look they take 40 percent fewer bytes at 1440 pixels and 37 percent fewer at 720 [M]. A device that cannot draw AVIF gets the original, as it does today when a version is missing.
+**The hub makes the two smaller versions of a photo as AVIF instead of JPEG.** These are the files that every list of posts loads. Stories keep the original. At the same look they take 40 percent fewer bytes at 1440 pixels and 37 percent fewer at 720 [M]. A device that cannot draw AVIF gets the original, as it does today when a version is missing, or a sentence where that is an AVIF too (section 5).
 
 **libaom encodes them, in a process of its own.** It is C, so it runs apart from the hub: systemd starts Ubuntu's `aomenc` for each picture, without a network, a file to write or a key in reach. Pixels go in, an AV1 stream comes out, and the hub puts it into a file.
 
@@ -37,13 +37,13 @@ The column for the original used libaom's default tuning, the other two `tune=iq
 
 The computer was busy with other work, so the times are good for comparing and too long in themselves.
 
-**Where AVIF shows:** Android from version 12 by itself ([list](https://developer.android.com/media/platform/supported-formats)), and before that through the decoder that `expo-image` brings; iOS from 16, and we need 16.4; Chrome from 85, Firefox from 93, Safari from 16.4: 96.6 percent of the browsers in use ([list](https://caniuse.com/avif)) [R].
+**Where AVIF shows:** Android from version 12 by itself ([list](https://developer.android.com/media/platform/supported-formats)), and before that through the decoder that `expo-image` brings; iOS from 16, and we need 16.4; Chrome from 85, Firefox from 93, Safari from 16.4: 96.6 percent of the browsers in use ([list](https://caniuse.com/avif)) [R]. 1 percent cannot, and about the rest the list says nothing.
 
 | Rejected | Why |
 |---|---|
 | WebP | Saves nothing at the quality of an upload and less than half of AVIF in the smaller versions. Shows in Safari 16.0 to 16.3 too, which is not worth that |
 | JPEG XL | Chrome draws it again since version 155 ([post](https://developer.chrome.com/blog/jpeg-xl-in-chrome)), Firefox since 158, Safari in part ([list](https://caniuse.com/jpegxl)). Android's system does not [R]. Look again when it does: it packs an existing JPEG a fifth smaller without loss [?] |
-| JPEG versions beside the AVIF ones | For 3 percent of browsers the hub would keep a third more bytes of each photo for ever. They get the original, which is larger and always there |
+| JPEG versions beside the AVIF ones | For 1 percent of browsers the hub would keep a third more bytes of each photo for ever. They get the original, which is larger and always there |
 | AVIF at speed 8 | A third of the time, for 10 percent more bytes in each view and in storage |
 
 ## 2. Who makes them
@@ -88,7 +88,7 @@ It reads no file of a stranger. The hub decodes the photo in Rust, as before, an
 ## 4. What a viewer gets
 
 - The hub signs each version with its media type and pixels, as before. The protocol does not change: a version may have any image type (storage section 9.4), and the hub's own objects count as scanned (section 9.2).
-- The app asks the browser once, at its start, to draw an AVIF of 8 by 8 pixels. If it cannot, the app leaves the AVIF versions out and loads the original. On phones it does not ask.
+- The app asks the browser once, at its start, to draw an AVIF of 8 by 8 pixels. If it cannot, the app leaves the AVIF versions out and loads the original, and if that is an AVIF too, it says that the browser is too old. On phones it does not ask.
 - `filesFor` in `apps/mobile/src/images/versions.ts` chooses the file. A wish to save data goes there.
 - The app and the admin app show an AVIF original like a JPEG, so moderators see what they judge.
 - **Storage** of a photo falls from 1,071 KB to 958 KB, with the same number of files. Storage nodes get no versions, so nothing changes there.
@@ -172,7 +172,23 @@ A fault in the encoder meets only the photo that the person chose, on that perso
 
 ### Who cannot draw AVIF
 
-3.4 percent of browsers, and no phone that the app runs on. They show nothing of such an original, and today's fallback for a missing version is the original. So before the first app sends AVIF, those browsers get **an AV1 decoder as WebAssembly, loaded only there**. It works on the bytes that the author signed, and costs the hub nothing. It is not small enough for this slice. Rejected: a JPEG stored beside each original, which would take more room than the AVIF saves; a JPEG that the hub makes when asked, which is computing for anybody who asks, and bytes that no signature covers.
+**1 percent of browsers**, and no phone that the app runs on. caniuse (17 December 2026) counts 0.97 percent of use in browsers without AVIF, and does not know the browser of another 2.4 percent, which this record first counted among them [R]. In most of them the web app does not run:
+
+| Share of all use | Browsers | The web app |
+|---|---|---|
+| 0.34 percent | Internet Explorer 11, iOS 12, Safari 13 and 14, Chrome 70 to 79 | Does not run: too old for the client core [R] |
+| 0.26 percent | Safari 15 | Does not run: it does not know `'wasm-unsafe-eval'` in our content security policy and refuses WebAssembly [R] |
+| 0.10 percent | QQ 14.9 | [?] |
+| 0.27 percent | Edge 109, 119 and 120, Safari 16.1 to 16.3 | Runs: both apps opened in Chromium 109 and 120 [M] |
+
+**Those 0.27 percent read a sentence in place of the photo:** the browser is too old, update it or use another one. Nothing is fetched, and there is no "try again". The author's description stays. Moderators get the same sentence in the admin app. Where the hub made a JPEG version, people see that. This had to come before the first app sends AVIF, and nothing else has to. [The app's README](../../apps/mobile/README.md#browsers-we-support) lists the browsers we support.
+
+| Rejected | Why |
+|---|---|
+| An AV1 decoder as WebAssembly, fetched only there | It works: `rav1d-safe` 0.8.3, a Rust port of dav1d, builds with our toolchain to 276 KB with brotli, decodes a photo of 2160 pixels in 0.7 to 0.8 seconds on a busy Ryzen 7 5800X with 23 to 28 MB, and gave the same pixels as libaom for four of four photos. With SIMD, which Safari has only from 16.4, 347 KB and 0.3 to 0.5 seconds [M]. But it is about 50 crates without an audit that we know of, four of its versions from December were withdrawn [R], and somebody would look after it for 0.27 percent of browsers. Newer versions of the same browsers draw AVIF |
+| `rav1d` 1.1.0, `dav1d` or libaom for that | The first does not build for `wasm32-unknown-unknown` [M]. The other two need a C toolchain for WebAssembly |
+| A JPEG beside each original | Takes more room than the AVIF saves |
+| A JPEG that the hub makes when asked | Computing for anybody who asks, and bytes that no signature covers |
 
 ### The next slice: the phone apps
 
@@ -194,7 +210,7 @@ Posters of videos, covers of recordings and photos in messages stay JPEG in that
    1. The hub takes it. **Built.**
    2. The phone apps encode it. Described in section 5.
    3. The web app encodes it.
-   4. A decoder for browsers that cannot draw AVIF, before the web app or a phone sends the first one.
+   4. A sentence in browsers that cannot draw AVIF, before the web app or a phone sends the first one. **Built.**
 5. **Each version compared with its original**, with the decoder of step 4.
 6. **Photos in messages**, which only the sender's device can make smaller: with the encoder of step 4.
 
