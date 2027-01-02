@@ -121,7 +121,7 @@ function jpegSize(bytes: Uint8Array): HeaderSize | null {
 
 /**
  * A still picture in the one form that the hub takes and writes
- * (`crates/ws-imaging/src/avif.rs`), where everything up to the size has a
+ * (`crates/ws-avif/src/lib.rs`), where everything up to the size has a
  * fixed place. A decoder goes by the size in the AV1 stream and not by the one
  * of the file, so both must be the same.
  */

@@ -12,6 +12,9 @@ module=apps/mobile/modules/vault
 target=${CARGO_TARGET_DIR:-target}
 
 build() {
+  # The encoder of photos, which cargo links from there.
+  WS_LIBAOM_DIR=$(crates/ws-native/libaom/build.sh build "$1")
+  export WS_LIBAOM_DIR
   # As packages/crypto/scripts/build-wasm.sh: no path of this machine in the
   # library.
   RUSTFLAGS="--remap-path-prefix=$PWD=. --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo ${2:-}" \
@@ -54,6 +57,8 @@ case "${1:-}" in
     for triple in ${ANDROID_TARGETS:-aarch64-linux-android}; do
       # 24 is React Native's lowest Android version.
       linker=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/"$triple"24-clang)
+      # For the C file of ws-native.
+      export "CC_${triple//-/_}=$linker" "AR_${triple//-/_}=$(dirname "$linker")/llvm-ar"
       export "CARGO_TARGET_$(echo "$triple" | tr a-z- A-Z_)_LINKER=$linker"
       # Phones with memory pages of 16 KB load nothing aligned to less, and
       # Google Play refuses it.

@@ -33,12 +33,13 @@ crates/
   ws-protocol     storage, identity and posts protocols: manifests, grants, device certificates, signed requests, posts
   ws-mls          MLS with the pure post-quantum suite
   ws-imaging      image inspection, display hints, previews, fingerprints and smaller versions (the package ws-media is the media module)
+  ws-avif         the AVIF file of a photo, for the hub and the phone app
   ws-video        MP4 and QuickTime: inspection, clean copies, pieces for streaming
   ws-qr           The QR code between two devices: drawing it, and reading it in a picture
   ws-storage      StorageBackend trait and the filesystem backend
   ws-s3           the backend for S3-compatible object storage
   ws-ffi          the client core behind one interface: WebAssembly for the web
-  ws-native       the same core as a library for iOS and Android, through UniFFI
+  ws-native       the same core as a library for iOS and Android, through UniFFI, with libaom for photos
   ws-fetch        the guarded fetcher for addresses that strangers name
   ...             one crate for each service outside: reviewer, transcoder, hosting provider, payment provider, push, list of known pictures
   modules/

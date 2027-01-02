@@ -31,10 +31,11 @@ crates/       Rust library crates
   ws-app      Module list; passes on the process setup of ws-process under its old names
   ws-process  Process setup the binaries share: settings, logging, the database pool, shutdown signals, version and host
   ws-ffi      Client core behind one interface for bindings: account keys, signed requests, posts, post verification, clean copies of video and sound
-  ws-native   The library of the phone app: the interface of ws-ffi through UniFFI, the device's sealed storage, and the clean copy of a video on its disk
+  ws-native   The library of the phone app: the interface of ws-ffi through UniFFI, the device's sealed storage, the clean copy of a video on its disk, and the encoder of its photos
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      MLS with the pure post-quantum suite through OpenMLS: signer, leaf and commit checks, a group as the hub sees it, the conversations of a device
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
+  ws-avif     The AVIF file around the stream of an AV1 encoder, as the phone app and the hub write it and the hub reads it
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints, previews, fingerprints and smaller versions
   ws-video    Reads untrusted MP4 and QuickTime files for the hub and the client core, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
   ws-qr       Draws the QR code between two devices and finds it in a camera's picture, for the client core
@@ -164,7 +165,7 @@ scripts/build-native.sh android  # needs ANDROID_NDK_HOME
 npx expo run:android             # needs the Android SDK
 ```
 
-`build-native.sh` needs the Rust targets of the platform: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android`.
+`build-native.sh` needs the Rust targets of the platform: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android`. It also needs `cmake`, `make` and `perl`, with which `crates/ws-native/libaom/build.sh` builds the encoder of photos, once for each version and target. No other build needs them: without `WS_LIBAOM_DIR`, `ws-native` has no encoder and says so.
 
 These commands generate `ios/` and `android/` in `apps/mobile`. Both folders are ignored by git, because `expo prebuild` recreates them from `app.json`.
 

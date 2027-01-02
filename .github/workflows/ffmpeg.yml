@@ -2,7 +2,8 @@ name: ffmpeg
 
 # Fails when a newer ffmpeg or x264 is out than the ones deploy/ffmpeg.sh pins:
 # the one place where C code reads the videos of strangers, and no package
-# manager tells us of its fixes. GitHub writes to whoever changed the schedule
+# manager tells us of its fixes. The same for the libaom in the phone app, which
+# sees only the person's own photos. GitHub writes to whoever changed the schedule
 # last. In a public repository without activity for 60 days it turns the
 # schedule off, and somebody has to turn it on again. Rejected: a fix for the
 # branch we ship alone, since no list says when a branch gets no more of them.
@@ -23,3 +24,5 @@ jobs:
         with:
           persist-credentials: false
       - run: deploy/ffmpeg.sh outdated
+      - if: ${{ !cancelled() }}
+        run: crates/ws-native/libaom/build.sh outdated

@@ -1,6 +1,8 @@
 //! Smaller versions of a photo, from the pixels as shown, so without an
 //! orientation, and with the photo's ICC profile.
 
+use ws_avif::div_round;
+
 use crate::raster::{self, Frame, Layout};
 use crate::{
     DeriveError, ImageType, Orientation, RENDITION_QUALITY, RENDITION_SIDES, Rendition, avif,
@@ -70,7 +72,7 @@ impl Picture {
     /// [`DeriveError::Rendition`] if `av1` is not one whole picture of this
     /// size. What it shows is not compared.
     pub fn avif(&self, av1: &[u8]) -> Result<Rendition, DeriveError> {
-        let bytes = avif::file(av1, self.width, self.height, &self.profile);
+        let bytes = ws_avif::file(av1, self.width, self.height, &self.profile);
         let bytes = bytes.ok_or_else(|| failed("the encoder wrote no picture of this size"))?;
         Ok(self.version(ImageType::Avif, bytes))
     }
@@ -210,7 +212,7 @@ fn scale<const N: usize>(
                 .ok_or_else(unreached)?;
             let at = size(sy)?.saturating_mul(line).saturating_add(size(sx)?);
             let place = out.as_chunks_mut::<N>().0.get_mut(at);
-            *place.ok_or_else(unreached)? = sums.map(|sum| raster::div_round(sum, area));
+            *place.ok_or_else(unreached)? = sums.map(|sum| div_round(sum, area));
         }
         y = y.saturating_add(1);
         down.clone_from(&empty);

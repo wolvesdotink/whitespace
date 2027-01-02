@@ -1,7 +1,7 @@
 //! Decoded pixels and the small working image the hints and the preview
 //! come from.
 
-use std::num::NonZeroU64;
+use ws_avif::div_round;
 
 use crate::{DeriveError, Orientation};
 
@@ -290,16 +290,6 @@ fn scale<const N: usize>(
         height: th,
         pixels,
     })
-}
-
-/// `n / d` rounded to the nearest integer, at most 255, and 0 for `d` 0.
-/// The sums it divides stay far below `u64::MAX`, so the addition does not
-/// saturate.
-pub(crate) fn div_round(n: u64, d: u64) -> u8 {
-    let Some(divisor) = NonZeroU64::new(d) else {
-        return 0;
-    };
-    u8::try_from(n.saturating_add(d / 2) / divisor).unwrap_or(u8::MAX)
 }
 
 /// Puts the image over an opaque background colour.

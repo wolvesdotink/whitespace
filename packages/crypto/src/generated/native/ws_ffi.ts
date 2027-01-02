@@ -9140,9 +9140,9 @@ private constructor(pointer: UniffiHandle) {
  *
  * # Errors
  *
- * [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) and
- * [`OverLimit`](ErrorCode::OverLimit) by the limits of a post, so that
- * every receiver loads and shows it.
+ * [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) for another
+ * type than JPEG, PNG and WebP, and [`OverLimit`](ErrorCode::OverLimit) by
+ * the limit of a post, so that every receiver loads and shows it.
  */
     enclose(mediaType: string, photo: Uint8Array): Uint8Array /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
@@ -11000,7 +11000,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_devices() !== 5134) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_devices");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_enclose() !== 39564) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_enclose() !== 48922) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_enclose");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_encrypt() !== 60168) {

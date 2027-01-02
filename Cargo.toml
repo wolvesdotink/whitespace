@@ -40,6 +40,8 @@ base64 = "0.22.1"
 # "pure" keeps BLAKE3 free of C code, so cross-target builds need no C
 # compiler. See docs/decisions/0001-crypto-library.md.
 blake3 = { version = "1.8.9", default-features = false, features = ["std", "pure", "zeroize"] }
+# Compiles the one C file of ws-native, which calls libaom. Already in the tree.
+cc = "1.14.0"
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
 futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.4.4"
@@ -118,6 +120,7 @@ uuid = { version = "1.29.3", features = ["serde", "v7"] }
 # Exact: the wasm-bindgen CLI that builds packages/crypto must match it.
 wasm-bindgen = "=0.2.130"
 ws-app = { path = "crates/ws-app" }
+ws-avif = { path = "crates/ws-avif" }
 ws-core = { path = "crates/ws-core" }
 ws-costs = { path = "crates/modules/costs" }
 # Without default features, so no crate turns on ML-KEM-768 (see

@@ -160,7 +160,7 @@ export function readContent<T>(
       addresses: ofCase ? async () => [origin] : directoryAddresses(client, viewer),
       origin,
       decode: webDecoder,
-      types: [...crypto.hubImageTypes(), "image/avif"],
+      types: crypto.hubImageTypes(),
     } satisfies Parameters<typeof openImage>[0];
     const open: Open = (image, signal) => openImage(deps, image, signal);
     const answer = await read({ viewer, client, open, signal: abort.signal });

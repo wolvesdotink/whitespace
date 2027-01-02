@@ -115,6 +115,7 @@ test("js, client-e2e and release gates skip unaffected paths and fail open", () 
   assert.equal(reachesClientE2e("docs/PLAN.md"), false);
   assert.equal(reachesClientE2e("deploy/setup.sh"), false);
   assert.equal(reachesClientE2e("crates/modules/posts/tests/posts.rs"), false);
+  assert.equal(reachesClientE2e("crates/ws-native/tests/photo.rs"), true);
   assert.equal(reachesClientE2e("bins/ws-api/src/main.rs"), true);
   assert.equal(reachesClientE2e("apps/mobile/src/index.ts"), true);
   assert.equal(reachesClientE2e("crates/ws-video/tests/fixtures/good.mp4"), true);

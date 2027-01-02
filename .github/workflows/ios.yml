@@ -45,6 +45,7 @@ on:
       - crates/ws-mls/**
       - crates/ws-qr/**
       - crates/ws-video/**
+      - crates/ws-avif/**
       - "!crates/*/tests/**"
       - "!crates/**/*.md"
       - Cargo.toml
@@ -81,6 +82,7 @@ on:
       - crates/ws-mls/**
       - crates/ws-qr/**
       - crates/ws-video/**
+      - crates/ws-avif/**
       - "!crates/*/tests/**"
       - "!crates/**/*.md"
       - Cargo.toml
@@ -159,6 +161,30 @@ jobs:
         with:
           # See "Test speed in CI" in CONTRIBUTING.md.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Its folders are named after what they are built from, so one that is out
+      # of date is only not used.
+      - name: Cache libaom
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/whitespace/libaom
+          key: libaom-ios-sim-${{ env.DEVELOPER_DIR }}-${{ hashFiles('crates/ws-native/libaom/build.sh') }}
+      # A step of its own, so that its fault has a name. The next one finds it.
+      # Every object in it must be for the simulator, which is platform 7, and for
+      # the deployment target of the app.
+      - name: Build libaom, the encoder of photos
+        run: |
+          cmake --version
+          folder=$(crates/ws-native/libaom/build.sh build aarch64-apple-ios-sim)
+          lipo -info "$folder/libaom.a"
+          otool -l "$folder/libaom.a" > "$RUNNER_TEMP/libaom.txt"
+          found=$(awk '$1 == "platform" || $1 == "minos" { print $1, tolower($2) }' "$RUNNER_TEMP/libaom.txt" | sort -u)
+          # A newer otool may write the name of the platform.
+          found=${found/iossimulator/7}
+          wanted=$(printf 'minos 16.4\nplatform 7')
+          if [ "$found" != "$wanted" ]; then
+            echo "::error::libaom is for" $found "and not for" $wanted
+            exit 1
+          fi
       - name: Build the native client core
         run: apps/mobile/scripts/build-native.sh ios
         env:

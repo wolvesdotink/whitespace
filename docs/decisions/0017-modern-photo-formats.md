@@ -1,6 +1,6 @@
 # 0017: Photos in a modern format
 
-Status: proposed, 1 January 2027. Steps 1 to 3 under "Build steps" are built, and the hub's part of step 4, added on 2 January 2027 (section 5). Changes the smaller versions of photos and the image types in [decision 0003](0003-image-library.md). Applies to `crates/ws-imaging`, `crates/modules/media`, `deploy/` and the app.
+Status: proposed, 1 January 2027. Steps 1 to 3 under "Build steps" are built, and of step 4 the hub's part and the encoder of the phone apps, added on 2 January 2027 (section 5). Changes the smaller versions of photos and the image types in [decision 0003](0003-image-library.md). Applies to `crates/ws-imaging`, `crates/ws-avif`, `crates/ws-native`, `crates/modules/media`, `deploy/` and the app.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source on 1 January 2027, in section 5 on 2 January, **[?]** not checked. Everything else is a decision or follows from the marked facts.
 
@@ -113,7 +113,7 @@ The browser and rav1e ran on one of the photos only.
 
 **With one fixed level** the app needs no search. Speed 8 at level 15 gives 553 KB, 0.73 of the bytes of all twelve; the look falls by 0.26 points on average and 1.2 at worst, and no file is larger than its JPEG. Speed 9 at level 14 gives 603 KB, 0.80 of the bytes, with the look unchanged on average and 0.7 points less at worst. [M]
 
-**What the encoder adds:** 1.4 to 1.8 MB to the download of a phone app, 3.7 MB installed. To the web 0.70 MB with brotli, in a file of its own, built for size with SIMD, about as fast as the build for speed. It takes 101 MB of memory while it works. [M]
+**What the encoder adds:** 1.8 MB to the download of a phone app, 3.7 MB installed, measured on the library for Android on arm64. To the web 0.70 MB with brotli, in a file of its own, built for size with SIMD, about as fast as the build for speed. It takes 101 MB of memory while it works. [M]
 
 ### The energy
 
@@ -190,16 +190,53 @@ A fault in the encoder meets only the photo that the person chose, on that perso
 | A JPEG beside each original | Takes more room than the AVIF saves |
 | A JPEG that the hub makes when asked | Computing for anybody who asks, and bytes that no signature covers |
 
-### The next slice: the phone apps
+### The encoder in the phone apps
 
-1. **The encoder.** `crates/ws-native` builds libaom, the encoder alone (`CONFIG_AV1_DECODER=0`), from pinned sources for the targets that `android.yml` and `ios.yml` build, with its licence in the notices. One function takes RGB pixels, width, height and an ICC profile and returns a file. It uses `all-intra`, `tune=iq`, `cpu-used=8`, `cq-level=15`, one pass, 4:2:0, 8 bits, full range, the BT.601 matrix, `full_still_picture_hdr=0` and no film grain. At most four threads, at the priority of background work.
-2. **The file** comes from the same Rust as the hub's: `picture` and `file` of `crates/ws-imaging/src/avif.rs`, which move to a crate that both can use. Anything else the hub refuses. A test encodes a photo and has `RustProcessor` with a decoder read it.
-3. **The client core** knows which types the hub takes: `HUB_IMAGE_TYPES` in `crates/ws-ffi/src/media.rs` gets code 4, and so does the hub's `scans`, which a test ties to it. This changes `packages/crypto/src/generated`.
-4. **The app** makes the JPEG as today and shows it. Then it starts the AVIF from the same pixels. When the person posts, the AVIF goes if it is done and smaller, and the JPEG otherwise. Leaving the composer stops the encoder. Nobody waits for it, so there is nothing to show.
-5. **The way back.** On `media_type_not_supported`, `image_malformed` or `scan_failed` for an AVIF, the app signs and sends the JPEG of the same photo, and sends JPEG until it starts again. It must do that by itself: today `scan_failed` sends the same file again.
-6. **To measure first**, on an old Android phone and an iPhone: the time, the heat after ten photos, and that both show the file.
+`crates/ws-native` holds it, and `encodePhoto` of `@whitespace/crypto/phone-photo` calls it: RGB pixels, width, height and an ICC profile go in, and the file the hub takes comes out. No screen calls it yet.
 
-Posters of videos, covers of recordings and photos in messages stay JPEG in that slice.
+- **libaom 3.15.3, the encoder alone,** with the settings that were measured above: all-intra, `tune=iq`, speed 8, level 15, 4:2:0, 8 bits, full range. The twelve photos come out at 553 KB on average, as above [M].
+- **The file comes from the same Rust as the hub's.** `crates/ws-avif` writes it and reads it, and both use it. The hub's image crates stay out of the phone.
+- **One photo at a time**, on threads of its own, at most four, at the priority of background work. On iOS only the first thread is known to have it: those that libaom starts get the default class [?].
+- **Stopping is cheap, not instant.** A photo that waits never begins, and its pixels are freed at once. libaom cannot break off a picture, so one that runs goes on to its end, and its file is dropped.
+- **C sees no file**, only pixels whose number Rust has checked. There is one `unsafe` call, in `src/libaom.rs`. libaom's settings are a structure of 900 bytes, so a C function of our own fills it.
+- **A build without the encoder says so:** it answers `media_type_not_supported`, and a fault answers `unexpected`. A developer's computer builds without it and needs no new tool. A build for a phone without it fails.
+
+| One photo of 2160 pixels | One thread | Four threads |
+|---|---|---|
+| Time until it is done, three photos | 0.5 to 2.4 s | 0.25 to 1.2 s |
+| Time of a core, the same photos | 0.4 to 1.2 s | 0.5 to 1.2 s |
+| Memory for the encoder | 60 to 63 MB | 60 to 78 MB |
+| Memory for the pixels beside it | 15 MB | 15 MB |
+
+Measured on the Ryzen 7 5800X of above with libaom's assembly, while it was busy with other work, so the waits are too long in themselves. [M]
+
+| | Before | With the encoder |
+|---|---|---|
+| The library for Android on arm64, stripped | 7.07 MB | 10.76 MB |
+| The same, packed as in the download | 3.10 MB | 4.88 MB |
+
+ARM's code for SVE is 0.03 MB of that, packed, so it stays: libaom chooses it only on a processor that has it. [M]
+
+| Rejected | Why |
+|---|---|
+| The sources of libaom in this repository | 6.6 MB packed, and we change none of it. They are fetched, and compared with a checksum |
+| A crate that wraps libaom | It picks the version and the options for us |
+| The settings written out as a Rust structure | A newer libaom may change its order, and no compiler would say so |
+| Assembly on x86_64 | Only the emulator and a developer's computer have that processor. It would ask everybody for `nasm` |
+| A function that is missing in a build without the encoder | The binding must be the same in every build. So the code says it |
+| Several photos at once | Each takes four threads and about 90 MB |
+
+### The next slice: the apps send it
+
+1. **Measure first**, on an old Android phone and an iPhone: the time, the heat after ten photos, and that both show the file. If the old phone takes longer than people write, speed 9 at level 14 is the next choice.
+2. **The pixels.** `nativePhotoEncoder` in `apps/mobile/src/photos/nativePhotos.ts` makes the JPEG from the bitmap `copy`. The same bitmap has to give its pixels before it is released. `expo-image-manipulator` gives only files, so `apps/mobile/modules/vault` gets a function, in Kotlin beside `WhiteModule.kt` and in Swift: red, green and blue of each pixel, width, height and the ICC profile, which is empty for sRGB. Android draws the bitmap in sRGB first if it is in another colour space, so its profile is always empty. They are 10 to 14 MB, copied to JavaScript and to Rust once each: measure that too.
+3. **The draft.** `EncodedPhoto` and `PreparedPhoto` in `photos/prepare.ts` get a second, optional file: content id, size, bytes and `image/avif`. The JPEG is made and shown first. Then `state/draft.ts` and `state/storyDraft.ts` start `encodePhoto` with an `AbortSignal`, and removing the photo, another crop or leaving the composer aborts it. The pixels go once it has ended.
+4. **The choice** is made once, when the person posts and before anything is signed: the AVIF if it is done and smaller, else the JPEG. Nobody waits for it, so there is nothing to show. An upload that began keeps its file, also after a restart.
+5. **The way back.** On `media_type_not_supported`, `image_malformed` or `scan_failed` for an AVIF, the app signs the post again with the JPEG and sends that, and sends JPEG until it starts again. It must do so by itself: today `scan_failed` sends the same file again (`packages/crypto/src/publish.ts` and `stories.ts`, and the words in `compose/refusals.ts`). The content id changes, so the whole post is signed again.
+6. **A draft that comes back** (`state/lastDraft.ts`) takes only a JPEG today. It must take an AVIF original too, with its own media type and bytes.
+7. **What must stand before the first app sends one:** the sentence in browsers that cannot draw AVIF, step 4.4 below.
+
+Posters of videos, covers of recordings and photos in messages stay JPEG in that slice. They go through the same `nativePhotoEncoder`, so only posts and stories ask it for the pixels.
 
 ## Build steps
 
@@ -208,7 +245,7 @@ Posters of videos, covers of recordings and photos in messages stay JPEG in that
 3. The app shows AVIF where the device can, on the web and on phones. **Built.**
 4. **The upload as AVIF** (section 5), in slices:
    1. The hub takes it. **Built.**
-   2. The phone apps encode it. Described in section 5.
+   2. The phone apps have the encoder. **Built**, and not called yet. Then they send what it makes: described in section 5.
    3. The web app encodes it.
    4. A sentence in browsers that cannot draw AVIF, before the web app or a phone sends the first one. **Built.**
 5. **Each version compared with its original**, with the decoder of step 4.
@@ -219,5 +256,5 @@ Posters of videos, covers of recordings and photos in messages stay JPEG in that
 - No real phone has shown one of these files yet. That phones can is read, not seen.
 - The set holds few faces, and no test with people was made. SSIMULACRA2 follows such tests well, but it is not one.
 - The energy of a server, a phone and a network is from averages and estimates, not measured.
-- No phone has run the encoder. Its times come from a computer, and "8 times slower" is an estimate.
+- No phone has run the encoder. Its times come from a computer, and "8 times slower" is an estimate. The code for a phone's processor has run in an emulator only, and that for iOS has not been compiled before CI does it.
 - The encoder of iOS, and what Safari answers to `toBlob`.

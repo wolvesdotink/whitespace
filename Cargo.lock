@@ -4791,6 +4791,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-avif"
+version = "0.1.0"
+
+[[package]]
 name = "ws-collaborations"
 version = "0.1.0"
 dependencies = [
@@ -5029,6 +5033,7 @@ dependencies = [
  "png",
  "proptest",
  "thiserror",
+ "ws-avif",
 ]
 
 [[package]]
@@ -5155,11 +5160,14 @@ dependencies = [
 name = "ws-native"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "jni",
  "subtle",
  "uniffi",
+ "ws-avif",
  "ws-crypto",
  "ws-ffi",
+ "ws-imaging",
  "zeroize",
 ]
 

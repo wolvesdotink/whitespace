@@ -13,6 +13,7 @@ import {
 } from "../src/account.ts";
 import { deviceStore } from "../src/deviceStore.ts";
 import { PieceServer } from "../src/generated/native/index";
+import { scannedSize } from "../src/imageHeader.ts";
 import {
   CryptoError,
   discardPendingAccount,
@@ -23,6 +24,7 @@ import {
   readAccountRecord,
 } from "../src/index.ts";
 import { getRandomValues } from "../src/nativeModule.ts";
+import { encodePhoto } from "../src/phonePhoto.ts";
 import { change, forgetWayBack, withKept } from "../src/wayBackStore.ts";
 import { hexOf, loadFixture } from "./helpers.ts";
 import { handRootKey, unlock } from "./nodePlayer.ts";
@@ -372,4 +374,28 @@ test("the app hears what the player asks the piece server for, and brings it", a
   expect(new Uint8Array(await (await player).arrayBuffer())).toEqual(piece);
   server.close();
   expect(server.wanted()).toBeUndefined();
+});
+
+test("a photo comes back as an AVIF, or with the reason why not", async () => {
+  const [width, height] = [90, 61];
+  const pixels = Uint8Array.from({ length: width * height * 3 }, (_, at) => (at * 7) % 251);
+  const photo = { pixels, width, height };
+  // crates/ws-native/tests/photo.rs reads the picture. A library that was built
+  // without the encoder says so.
+  const made = await encodePhoto(photo);
+  if (process.env["WS_LIBAOM_DIR"] === undefined) {
+    expect(made).toEqual({ kind: "failed", code: "media_type_not_supported" });
+  } else {
+    expect(made.kind === "encoded" && scannedSize(made.file, "image/avif")).toEqual(
+      expect.objectContaining({ width, height }),
+    );
+  }
+  expect(await encodePhoto({ ...photo, width: 2161 })).toEqual({
+    kind: "failed",
+    code: "over_limit",
+  });
+  const gone = new AbortController();
+  const waiting = encodePhoto(photo, gone.signal);
+  gone.abort();
+  expect((await waiting).kind).toBe(made.kind === "encoded" ? "aborted" : "failed");
 });

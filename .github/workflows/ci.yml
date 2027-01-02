@@ -649,6 +649,20 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Cache libaom
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/whitespace/libaom
+          key: libaom-${{ runner.os }}-${{ hashFiles('crates/ws-native/libaom/build.sh') }}
+      # WS_LIBAOM_DIR has cargo link it into every later build of ws-native.
+      - name: Build libaom, the encoder of photos, and install its decoder
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends aom-tools
+          folder=$(crates/ws-native/libaom/build.sh build x86_64-unknown-linux-gnu)
+          echo "WS_LIBAOM_DIR=$folder" >> "$GITHUB_ENV"
+      - name: Test the encoder of photos
+        run: cargo test --locked -p ws-native --test photo
       - name: Build the test hub, the storage node and the native test library
         run: |
           cargo build --locked -p ws-api --example test_hub

@@ -906,6 +906,168 @@ const uniffiTypeFailureObjectFactory: UniffiObjectFactory<FailureLike> = (() => 
 const FfiConverterTypeFailure = new FfiConverterObject(uniffiTypeFailureObjectFactory);
 const FfiConverterTypeFailure__as_error = new FfiConverterObjectAsError("Failure", FfiConverterTypeFailure);
 
+export type PhotoEncodingLike = PhotoEncoding;
+
+
+/**
+ * A photo on its way to an AVIF, on threads of its own at low priority.
+ */
+export class PhotoEncoding extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "PhotoEncoding";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypePhotoEncodingObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * Begins with `pixels`, three bytes for red, green and blue each, row by
+ * row, and their ICC profile, empty for sRGB. It waits for the photos that
+ * began before.
+ *
+ * The codes of a refusal: `over_limit` for a side above 2160 pixels or a
+ * profile above 64 KiB, `invalid_input` for pixels that do not fit the
+ * sides, and `media_type_not_supported` from a library that was built
+ * without the encoder, as on a developer's computer.
+ */
+    static start(pixels: Uint8Array, width: number, height: number, profile: Uint8Array): PhotoEncodingLike /*throws*/ {
+    return FfiConverterTypePhotoEncoding.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeFailure__as_error.lift.bind(FfiConverterTypeFailure__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_constructor_photoencoding_start(
+        FfiConverterUint8Array.lower(pixels, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt32.lower(width, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt32.lower(height, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(profile, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * Frees its pixels, if it has not begun, and then it never does, or its
+ * file. One in the encoder goes on to its end, as libaom has no way to
+ * break it off, and is then dropped.
+ */
+    stop(): void {uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_native_fn_method_photoencoding_stop(
+                uniffiTypePhotoEncodingObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * The file, once it is done, and `None` until then. It gives the file away,
+ * so after that it is `None` again, as after a stop. `unexpected` if the
+ * encoder failed.
+ */
+    take(): Uint8Array | undefined /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeFailure__as_error.lift.bind(FfiConverterTypeFailure__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_method_photoencoding_take(
+                uniffiTypePhotoEncodingObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalBytes.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypePhotoEncodingObjectFactory.pointer(this);
+            uniffiTypePhotoEncodingObjectFactory.freePointer(pointer);
+            uniffiTypePhotoEncodingObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is PhotoEncoding {
+        return uniffiTypePhotoEncodingObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypePhotoEncodingObjectFactory: UniffiObjectFactory<PhotoEncodingLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypePhotoEncodingObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): PhotoEncodingLike {
+        const instance = Object.create(PhotoEncoding.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "PhotoEncoding";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: PhotoEncodingLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: PhotoEncodingLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_native_fn_clone_photoencoding(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_native_fn_free_photoencoding(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is PhotoEncodingLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "PhotoEncoding";
+    },
+}})();
+const FfiConverterTypePhotoEncoding = new FfiConverterObject(uniffiTypePhotoEncodingObjectFactory);
+
 export type PieceServerLike = PieceServer;
 
 
@@ -1243,6 +1405,15 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_native_checksum_method_cleancopy_state() !== 45482) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_method_cleancopy_state");
     }
+    if (nativeModule().uniffi_ws_native_checksum_constructor_photoencoding_start() !== 50605) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_constructor_photoencoding_start");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_method_photoencoding_stop() !== 34611) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_method_photoencoding_stop");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_method_photoencoding_take() !== 11354) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_method_photoencoding_take");
+    }
     if (nativeModule().uniffi_ws_native_checksum_constructor_pieceserver_open() !== 11775) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_constructor_pieceserver_open");
     }
@@ -1271,6 +1442,7 @@ export default Object.freeze({
     FfiConverterTypeCopyState,
     FfiConverterTypeFailure,
     FfiConverterTypeFailure__as_error,
+    FfiConverterTypePhotoEncoding,
     FfiConverterTypePhraseReading,
     FfiConverterTypePieceServer,
   }
