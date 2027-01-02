@@ -935,7 +935,9 @@ pub(super) async fn get_case_messages(
 /// the reported message holds, for this answer alone, and keeps no opened
 /// copy. Only the hub's own storage is asked, never a place the sender names.
 /// The bytes are those the message names, and no scan has seen them: the
-/// caller checks that they are an image of the type the message gives. The
+/// caller checks that they are an image of the type the message gives. Of an
+/// AVIF the hub has checked that it holds one still picture in the form that
+/// its apps write, and nothing else. The
 /// staff log holds an entry `case_read` of this opening of the case before it
 /// answers.
 #[utoipa::path(
@@ -952,7 +954,7 @@ pub(super) async fn get_case_messages(
         (status = 400, description = "`malformed`: the case id or the message id does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`case_not_found`: no case has this id. `messages_not_found`: the case names no messages. `image_not_found`: the case has no such message with a photo, or the hub does not hold the photo, delisted it or cannot open it with what the message says.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `messages_not_found`: the case names no messages. `image_not_found`: the case has no such message with a photo, or the hub does not hold the photo, delisted it or cannot open it with what the message says, or it is an AVIF in another form than the apps write.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn get_case_message_photo(
@@ -974,12 +976,15 @@ pub(super) async fn get_case_message_photo(
     )
     .await?;
     let named = messages.into_iter().find(|one| one.id == message_id);
-    let held = named.and_then(|one| one.photo?.held);
+    let named = named.and_then(|one| one.photo);
+    let held = named.and_then(|photo| Some((photo.held?, photo.media_type)));
     let photo = match held {
-        Some(held) => {
+        Some((held, media_type)) => {
             let attachments = wired(state.message_attachments(), "the app has no attachments")?;
             let sealed = attachments.sealed_for_case(&state, held.object, held.sealed_size());
-            sealed.await?.and_then(|sealed| held.open(&sealed))
+            sealed
+                .await?
+                .and_then(|sealed| held.open(&sealed, media_type))
         }
         None => None,
     };

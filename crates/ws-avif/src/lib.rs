@@ -1,8 +1,9 @@
 //! The AVIF file of a photo, without an AV1 encoder or decoder: the picture as
 //! an encoder takes it, and the file around the stream that it answers with.
 //!
-//! The apps and the hub write their files with this crate, and the hub
-//! takes no other form, see `docs/decisions/0017-modern-photo-formats.md`. What
+//! The apps and the hub write their files with this crate, and neither the hub
+//! nor a device that gets one in a private message takes another form, see
+//! `docs/decisions/0017-modern-photo-formats.md`. What
 //! an encoder answers is read here as bytes from a stranger: one whole picture,
 //! of the kind and the size that was asked for.
 
@@ -246,6 +247,15 @@ pub fn file(av1: &[u8], width: u32, height: u32, profile: &[u8]) -> Option<Vec<u
     Some([&still.before()?, stream].concat())
 }
 
+/// Whether `bytes` are a file that [`file`] writes, with no side above
+/// [`MAX_SIDE`]. That is all anybody can ask of a photo that nobody decodes
+/// before its viewer does, such as one that came sealed in a message. What the
+/// picture shows is not read.
+pub fn is_photo(bytes: &[u8]) -> bool {
+    Still::find(bytes)
+        .is_some_and(|still| still.width.max(still.height) <= MAX_SIDE && still.is_all_of(bytes))
+}
+
 /// One box of a file: its size, its name and what it holds.
 fn part(name: &[u8; 4], holds: &[&[u8]]) -> Option<Vec<u8>> {
     let holds = holds.concat();
@@ -411,6 +421,38 @@ mod tests {
             file(&padded, 720, 108, &[]).is_none(),
             "a size in two bytes"
         );
+    }
+
+    /// The stream with a header that says it is 2,161 pixels wide.
+    fn too_wide() -> Vec<u8> {
+        let (sequence, rest) = unit(&STREAM[2..], 1).unwrap();
+        let mut bits: Vec<u8> = bits(sequence).collect();
+        // After ten bits, how many the two sides take, less one. The width follows.
+        let across = bits[10..14].iter().fold(0, |n, &bit| n << 1 | bit);
+        let at = 18 + usize::from(across) + 1;
+        bits.splice(18..at, (0..12).rev().map(|bit| (2160 >> bit & 1) as u8));
+        bits[10..14].copy_from_slice(&[1, 0, 1, 1]);
+        let end = bits.iter().rposition(|&bit| bit == 1).unwrap() + 1;
+        bits.truncate(end);
+        bits.resize(end.next_multiple_of(8), 0);
+        let bytes = bits.as_chunks::<8>().0.iter();
+        let bytes: Vec<u8> = bytes
+            .map(|bits| bits.iter().fold(0, |byte, bit| byte << 1 | bit))
+            .collect();
+        [&[0x0a, bytes.len() as u8], &bytes[..], rest].concat()
+    }
+
+    #[test]
+    fn a_photo_is_one_whole_file_of_ours_with_no_side_above_the_limit() {
+        let made = file(STREAM, 720, 108, b"a profile").unwrap();
+        assert!(is_photo(&made));
+        assert!(!is_photo(&[&made[..], &[0]].concat()), "a byte more");
+        let mut other = made.clone();
+        other[made.windows(4).position(|name| name == b"pict").unwrap() + 4] = 1;
+        assert!(Still::find(&other).is_some());
+        assert!(!is_photo(&other), "a byte that means nothing to us");
+        let wide = file(&too_wide(), 2161, 108, &[]).unwrap();
+        assert!(!is_photo(&wide), "a side above the limit");
     }
 
     /// The stream with its picture shown in 65,536 by 65,536 pixels, which

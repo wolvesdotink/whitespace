@@ -16,7 +16,7 @@ crate-type = ["rlib", "cdylib"]
 [features]
 # `Messenger`. In a WebAssembly build it takes the place of everything else:
 # packages/crypto builds one module without it and one with it.
-messenger = ["dep:serde", "dep:serde_json", "dep:ws-mls"]
+messenger = ["dep:serde", "dep:serde_json", "dep:ws-avif", "dep:ws-mls"]
 
 [dependencies]
 base64.workspace = true
@@ -29,6 +29,7 @@ zeroize.workspace = true
 # The conversations of a device, for the feature `messenger`.
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+ws-avif = { workspace = true, optional = true }
 ws-mls = { path = "../ws-mls", optional = true }
 # The native binding, for crates/ws-native alone (see its lib.rs).
 uniffi = { workspace = true, optional = true }

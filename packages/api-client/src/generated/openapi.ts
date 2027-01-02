@@ -3455,7 +3455,9 @@ export interface paths {
          *     the reported message holds, for this answer alone, and keeps no opened
          *     copy. Only the hub's own storage is asked, never a place the sender names.
          *     The bytes are those the message names, and no scan has seen them: the
-         *     caller checks that they are an image of the type the message gives. The
+         *     caller checks that they are an image of the type the message gives. Of an
+         *     AVIF the hub has checked that it holds one still picture in the form that
+         *     its apps write, and nothing else. The
          *     staff log holds an entry `case_read` of this opening of the case before it
          *     answers.
          */
@@ -26401,7 +26403,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_not_found`: no case has this id. `messages_not_found`: the case names no messages. `image_not_found`: the case has no such message with a photo, or the hub does not hold the photo, delisted it or cannot open it with what the message says. */
+            /** @description `case_not_found`: no case has this id. `messages_not_found`: the case names no messages. `image_not_found`: the case has no such message with a photo, or the hub does not hold the photo, delisted it or cannot open it with what the message says, or it is an AVIF in another form than the apps write. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
