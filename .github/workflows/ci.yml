@@ -342,6 +342,13 @@ jobs:
         run: |
           PATH="$HOME/wasm-bindgen/bin:$PATH" packages/crypto/scripts/build-wasm.sh
           git diff --exit-code -- packages/crypto/src/generated
+      # The same for the encoder of photos. It fetches libaom and the WASI SDK,
+      # 200 MB, each compared with its checksum. No cache: it takes a minute.
+      - name: Rebuild the encoder of photos for the web and compare it with the committed one
+        if: ${{ !cancelled() }}
+        run: |
+          packages/crypto/scripts/build-photo-wasm.sh
+          git diff --exit-code -- packages/crypto/src/generated
 
   # Phones run libcrux's NEON code on aarch64. The proofs do not cover it,
   # so the known-answer and property tests run on a native arm64 runner,
@@ -453,6 +460,8 @@ jobs:
             else
               pnpm exec playwright install --with-deps chromium-headless-shell
             fi
+            # The decoder of a test hub that takes photos as AVIF.
+            sudo apt-get install -y -qq --no-install-recommends aom-tools
           ) > "$RUNNER_TEMP/playwright-install.log" 2>&1 &
           pw_pid=$!
           cargo build --locked -p ws-api --example test_hub
@@ -875,7 +884,7 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml and fetch the crates
         run: |
           rustup toolchain install
-          rustup target add wasm32-unknown-unknown
+          rustup target add wasm32-unknown-unknown wasm32-wasip1
           cargo fetch --locked
       - name: Export the apps and check the licence notices of what ships
         run: node scripts/notices.mjs --check

@@ -5305,6 +5305,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-photo-web"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "ws-avif",
+]
+
+[[package]]
 name = "ws-posts"
 version = "0.1.0"
 dependencies = [

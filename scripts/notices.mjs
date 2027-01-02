@@ -7,7 +7,7 @@
 //                                        binaries into DIR
 //
 // Needs `pnpm install`, `cargo fetch --locked` and, for the apps, the Rust
-// target wasm32-unknown-unknown, and then no network. It reads what ships
+// targets wasm32-unknown-unknown and wasm32-wasip1, and then no network. It reads what ships
 // from what is built: the source maps of the apps' exports name every module,
 // `cargo tree` every linked crate, and the toolchain the crates in its
 // standard library.
@@ -25,9 +25,12 @@ export const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const APP_NOTICES = join(root, "packages/ui/licenses/generated/notices.json");
 const APPS = { mobile: ["web", "ios", "android"], admin: ["web"] };
 const WEB = "wasm32-unknown-unknown";
-/** The crate each build of the client core starts from, by target. */
+/** Of the encoder of photos. */
+const WEB_PHOTO = "wasm32-wasip1";
+/** The crate that each Rust build of the apps starts from, by target. */
 const CLIENT = {
   [WEB]: "ws-ffi",
+  [WEB_PHOTO]: "ws-photo-web",
   "aarch64-apple-ios": "ws-native",
   "aarch64-linux-android": "ws-native",
 };
@@ -40,7 +43,7 @@ const HUB_TARGET = "x86_64-unknown-linux-gnu";
  * without a text is an error.
  */
 const WITHOUT_TEXT =
-  /^(@react-native\/|@ubjs\/|expo-router$|metro-runtime$|standard-navigation|libcrux-|openmls|hpke-rs|uniffi|jni$|qrcodegen$)/;
+  /^(@react-native\/|@ubjs\/|expo-router$|metro-runtime$|standard-navigation|libcrux-|openmls|hpke-rs|uniffi|jni$|qrcodegen$|wasip1$)/;
 
 export const read = (path) => fs.readFileSync(path, "utf8");
 const run = (command, args, options) =>
@@ -59,18 +62,18 @@ function noticesIn(dir) {
     .map((entry) => join(dir, entry.name));
 }
 
-const known = new Map();
+const noticesOf = new Map();
 /** The notices in the package folder `dir` and in every folder inside it. */
 export function noticesUnder(dir) {
-  if (!known.has(dir)) {
+  if (!noticesOf.has(dir)) {
     const inside = fs
       .readdirSync(dir, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => join(entry.parentPath, entry.name))
       .filter((folder) => !relative(dir, folder).split("/").includes("node_modules"));
-    known.set(dir, [dir, ...inside].sort().flatMap(noticesIn));
+    noticesOf.set(dir, [dir, ...inside].sort().flatMap(noticesIn));
   }
-  return known.get(dir);
+  return noticesOf.get(dir);
 }
 
 /**
@@ -119,6 +122,36 @@ function runAsync(command, args, options) {
     });
   });
 }
+
+/** Upstream's texts for the libraries that come without theirs, by name or by Maven group. */
+const KEPT = join(root, "packages/ui/licenses/libraries");
+
+/** The folder with the texts kept for the library `name`, if there is one. */
+export function kept(name) {
+  // One engine for both phones.
+  if (name === "com.facebook.hermes:hermes-android") return kept("hermes-engine");
+  const [group] = name.split(":");
+  const folders = [name.replace(":", "/"), group].map((folder) => join(KEPT, folder));
+  return folders.find((folder) => fs.existsSync(join(folder, "LICENSE")));
+}
+
+/** A library that is known by its kept texts alone. Without them `grouped` refuses it. */
+export const known = (name, version) => {
+  const dir = kept(name);
+  return { name, version, dir, files: dir && noticesUnder(dir) };
+};
+
+/** The encoder of photos in our own libraries, which no build tool knows. */
+export const libaom = () => {
+  const script = read(join(root, "crates/ws-native/libaom/build.sh"));
+  return known("libaom", /^VERSION=(.+)$/m.exec(script)[1]);
+};
+
+/** The C library that Rust links into the encoder for the web. */
+const wasiLibc = () => {
+  const script = read(join(root, "packages/crypto/scripts/build-photo-wasm.sh"));
+  return known("wasi-libc", `of WASI SDK ${/^SDK=(.+)$/m.exec(script)[1]}`);
+};
 
 /** The packages with modules in the bundles of the apps. */
 async function bundled() {
@@ -330,6 +363,9 @@ async function main([mode, dir]) {
     ...autolinked(),
     ...client,
     ...standardLibrary(WEB),
+    ...standardLibrary(WEB_PHOTO),
+    libaom(),
+    wasiLibc(),
   ]);
   const wanted = `${JSON.stringify({ source, licence, notices }, null, 1)}\n`;
   if (mode !== "--check") return fs.writeFileSync(APP_NOTICES, wanted);
