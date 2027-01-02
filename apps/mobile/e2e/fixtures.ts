@@ -121,15 +121,15 @@ function sharedStack(): Stack {
   const {
     WS_E2E_APP_URL: url,
     WS_E2E_HUB_URL: hubUrl,
-    WS_E2E_CORE_CHUNK: coreChunk,
-    WS_E2E_MESSENGER_CHUNK: messengerChunk,
+    WS_E2E_CORE_FILE: coreFile,
+    WS_E2E_MESSENGER_FILE: messengerFile,
     WS_E2E_HUB_ROOT_KEY: hubRootKey,
   } = process.env;
   if (
     url === undefined ||
     hubUrl === undefined ||
-    coreChunk === undefined ||
-    messengerChunk === undefined ||
+    coreFile === undefined ||
+    messengerFile === undefined ||
     hubRootKey === undefined
   ) {
     throw new Error(
@@ -137,7 +137,7 @@ function sharedStack(): Stack {
         "which runs e2e/global-setup.ts.",
     );
   }
-  return { url, hubUrl, coreChunk, messengerChunk, hubRootKey, stop: async () => {} };
+  return { url, hubUrl, coreFile, messengerFile, hubRootKey, stop: async () => {} };
 }
 
 /**

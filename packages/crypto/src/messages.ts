@@ -699,7 +699,7 @@ export class Messages {
 
   /**
    * Opens what `store` holds for the device of `session`. The first call loads
-   * the messenger, which on the web is a script of its own and can fail to arrive.
+   * the messenger, which on the web is a script and a module of its own and can fail to arrive.
    */
   static async open(options: MessagesOptions): Promise<Messages> {
     const messages = new Messages(options, await loadMessenger());

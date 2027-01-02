@@ -1,7 +1,7 @@
 // The clean copy of a video in Chromium, where `FileReaderSync` reads the
 // source and the origin private file system holds the copy. No screen picks a
 // video yet, so the export does not hold this code: the page loads the
-// sources of @whitespace/crypto as Node does, with the types stripped.
+// sources of @whitespace/crypto as they are, with the types stripped.
 
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
@@ -21,7 +21,17 @@ async function openSources(page: Page, origin: string): Promise<void> {
     if (path === "") {
       return route.fulfill({ contentType: "text/html", body: '<input type="file">' });
     }
-    const text = readFileSync(join(PACKAGE, path), "utf8");
+    // As the bundler does: the browser's file in the place of Node's, and the
+    // address of a module where a script imports it.
+    if (path.endsWith(".wasm")) {
+      const answer =
+        route.request().resourceType() === "fetch"
+          ? { contentType: "application/wasm", body: readFileSync(join(PACKAGE, path)) }
+          : { contentType: "text/javascript", body: `export default "/clean-copy/${path}";` };
+      return route.fulfill(answer);
+    }
+    const source = path === "modules.ts" ? "modules.web.ts" : path;
+    const text = readFileSync(join(PACKAGE, source), "utf8");
     const body = path.endsWith(".ts") ? stripTypeScriptTypes(text) : text;
     return route.fulfill({ contentType: "text/javascript", body });
   });

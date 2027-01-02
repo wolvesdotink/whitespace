@@ -4,8 +4,8 @@
 // with it: 100 MB go at once, and a worker is the only thing that can be stopped.
 
 /// <reference path="./wasm.d.ts" />
+import { fetchModule } from "./fetchModule.ts";
 import address from "./generated/photo.wasm";
-import { once } from "./once.ts";
 import type { PhotoJob } from "./photoJob.ts";
 
 /**
@@ -19,6 +19,8 @@ const MOST = 10_000;
  * too, so the page tries none until it is loaded again.
  */
 let isTooSlow = false;
+
+const photoModule = fetchModule(address);
 
 /** The smallest module with an instruction of SIMD, without which the encoder does not start. */
 const SIMD = [
@@ -35,17 +37,13 @@ const SIMD = [
  */
 export async function loadPhotoEncoder() {
   if (isTooSlow) throw new Error("this device is too slow for the encoder");
-  return load();
-}
-
-const load = once(async () => {
   if (typeof OffscreenCanvas === "undefined" || !WebAssembly.validate(new Uint8Array(SIMD))) {
     throw new Error("this browser cannot run the encoder");
   }
   // The compiled module keeps its machine code, so no later worker compiles it.
-  const module = await WebAssembly.compileStreaming(fetch(address));
+  const module = await photoModule();
   return (photo: ImageBitmap, signal: AbortSignal) => encode({ module, photo }, signal);
-});
+}
 
 /**
  * The file of `photo`, which it takes away from the page, or `null`: after a

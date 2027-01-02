@@ -39,15 +39,15 @@ export interface HeldCore {
   release(): void;
 }
 
-/** Holds back the client core chunk until `release`, as on a very slow connection. */
-export async function holdCore(page: Page, coreChunk: string): Promise<HeldCore> {
+/** Holds back the module of the client core until `release`, as on a very slow connection. */
+export async function holdCore(page: Page, coreFile: string): Promise<HeldCore> {
   let asked = false;
   let release = () => {};
   const arrived = new Promise<void>((resolve) => {
     release = resolve;
   });
   await page.route(
-    (url) => url.pathname === coreChunk,
+    (url) => url.pathname === coreFile,
     async (route) => {
       asked = true;
       await arrived;

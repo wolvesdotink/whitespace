@@ -10,7 +10,7 @@ const transform = {
     {
       babelrc: false,
       configFile: false,
-      // The embedded module is one long string: compacting it is pointless.
+      // Babel would compact the large generated glue, and say so each time.
       compact: false,
       presets: ["@babel/preset-typescript"],
       plugins: [

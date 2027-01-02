@@ -99,12 +99,12 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
 
   // Before Ada opened her messages there is no device to write to.
   await openAccountPage(page, ada.handle);
-  expect(requests).not.toContain(`${stack.url}${stack.messengerChunk}`);
+  expect(requests).not.toContain(`${stack.url}${stack.messengerFile}`);
   await openConversation(page, ada);
   await expect(page.getByTestId("messages-about")).toContainText(
     text("messages.about.who", { name }),
   );
-  expect(requests).toContain(`${stack.url}${stack.messengerChunk}`);
+  expect(requests).toContain(`${stack.url}${stack.messengerFile}`);
   await start(page);
   await expect(page.getByTestId("not-reachable")).toContainText(
     text("messages.notReachable", { name }),
@@ -245,9 +245,9 @@ test("words of any length fit, a block stops messages, and messages that do not 
   const other = await secondAccount(newContext, newProfile("Adelheid Autorin-Lindqvist"));
   const ada = isolated(other.profile.name);
 
-  // As after a release that replaced the script.
-  const gone = (url: URL) => url.pathname === stack.messengerChunk;
-  guard.allowMissing(stack.messengerChunk);
+  // As after a release that replaced the module.
+  const gone = (url: URL) => url.pathname === stack.messengerFile;
+  guard.allowMissing(stack.messengerFile);
   await page.route(gone, (route) => route.abort("connectionrefused"));
   await openConversation(page, other.profile);
   await expect(page.getByTestId("messages-failed")).toContainText(text("messages.failed"));

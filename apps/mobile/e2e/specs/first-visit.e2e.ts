@@ -6,11 +6,11 @@ import { appReady, expectWelcome } from "../support/app";
 import { text } from "../support/messages";
 
 /**
- * What the scripts of a first visit may weigh with gzip, 4 percent more than in
- * January 2027. Brotli, which a browser gets, makes them a quarter smaller and
+ * What the scripts of a first visit and the client core may weigh with gzip,
+ * 4 percent more than in January 2027. Brotli, which a browser gets, makes them a quarter smaller and
  * takes half a minute. Before you raise it, read docs/performance.md.
  */
-const START_BUDGET = 1_740_000;
+const START_BUDGET = 1_670_000;
 
 /** The languages whose words were asked for, in order. */
 const languagesIn = (requests: readonly string[]) =>
@@ -40,21 +40,36 @@ test("a first visit paints the shell, lifts the cover and shows the welcome scre
   await expectWelcome(page);
   await expect(page.getByRole("button", { name: text("welcome.create") })).toBeEnabled();
   await shoot(page, "welcome");
-  // The client core arrived as its own chunk, once, and was asked for before
+  // The client core arrived as a file of its own, once, and was asked for before
   // anything was drawn, which the typeface shows.
-  const core = `${stack.url}${stack.coreChunk}`;
+  const core = `${stack.url}${stack.coreFile}`;
   expect(requests.filter((url) => url === core)).toHaveLength(1);
   expect(requests.indexOf(core)).toBeLessThan(requests.findIndex((url) => url.endsWith(".ttf")));
   // The messenger is as large, and waits for a person who opens their messages.
-  expect(requests).not.toContain(`${stack.url}${stack.messengerChunk}`);
+  expect(requests).not.toContain(`${stack.url}${stack.messengerFile}`);
   expect(languagesIn(requests)).toEqual(["en"]);
-  const scripts = [...new Set(requests)].filter((url) => url.endsWith(".js"));
-  const sizes = scripts.map(async (url) => {
-    const script = await fetch(url);
-    return gzipSync(Buffer.from(await script.arrayBuffer())).length;
+  const files = [...new Set(requests)].filter((url) => /\.(js|wasm)$/.test(url));
+  const sizes = files.map(async (url) => {
+    const file = await fetch(url);
+    return gzipSync(Buffer.from(await file.arrayBuffer())).length;
   });
   const start = (await Promise.all(sizes)).reduce((sum, size) => sum + size, 0);
   expect(start).toBeLessThan(START_BUDGET);
+});
+
+test("an app whose client core does not arrive says so, and starts on a press once it can", async ({
+  page,
+  stack,
+  guard,
+}) => {
+  const core = (url: URL) => url.pathname === stack.coreFile;
+  guard.allowMissing(stack.coreFile);
+  await page.route(core, (route) => route.abort("connectionreset"));
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: text("unavailable.coreTitle") })).toBeVisible();
+  await page.unroute(core);
+  await page.getByRole("button", { name: text("common.tryAgain") }).click();
+  await expectWelcome(page);
 });
 
 test("another language arrives when it is chosen, and until it can the app keeps its words", async ({
@@ -174,5 +189,5 @@ test("a browser that refuses all storage says so, and still shows the public pag
   await page.goto("/platform-costs");
   await expect(page.getByRole("heading", { name: text("costs.title") })).toBeVisible();
   // No account can be here, so nothing needs the client core.
-  expect(requests).not.toContain(`${stack.url}${stack.coreChunk}`);
+  expect(requests).not.toContain(`${stack.url}${stack.coreFile}`);
 });

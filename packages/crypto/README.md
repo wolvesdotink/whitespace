@@ -1092,11 +1092,20 @@ Keys, nonces and hedged signatures draw from `ws-crypto`, which reads `getrandom
 
 `scripts/build-wasm.sh` (also `pnpm --filter @whitespace/crypto build:wasm`) builds `ws-ffi` for `wasm32-unknown-unknown` in release mode and runs `wasm-bindgen` 0.2.130 with `--target web`. It writes:
 
-- `src/generated/ws_ffi.js` and `ws_ffi.d.ts`, the glue `wasm-bindgen` generates;
-- `src/generated/wasm.ts`, the module as one hex string with its SHA-256;
-- `src/generated/messenger.js`, `messenger.d.ts` and `messengerWasm.ts`, the same of a second build with the feature `messenger`, which holds `Messenger` and nothing else.
+- `src/generated/ws_ffi.wasm`, the module, with `ws_ffi.js` and `ws_ffi.d.ts`, the glue `wasm-bindgen` generates;
+- `src/generated/messenger.wasm`, `messenger.js` and `messenger.d.ts`, the same of a second build with the feature `messenger`, which holds `Messenger` and nothing else.
 
-Each module is embedded so that loading fetches nothing and works the same in Node, Jest, a browser and Metro's web bundle. `--omit-default-module-path` keeps `import.meta` out of the glue, so CommonJS tools load it too.
+`--omit-default-module-path` keeps `import.meta` out of the glue, so CommonJS tools load it too.
+
+### How a module arrives
+
+A browser fetches each module as a file of its own and compiles it while it arrives (`src/fetchModule.ts`, also for the encoder of photos). `src/modules.web.ts` names the files, and the app's bundler has to treat `.wasm` as an asset and give its address, as `metro.config.js` of both apps says. Node and the tests read the same files from the disk (`src/modules.ts`). The field `browser` of `package.json` puts the first in the place of the second. A module that does not arrive rejects `loadCrypto` or `Messages.open`, and the next call asks again.
+
+- **A new module has a new name.** Metro puts a hash of the file into its address, and the script that names it gets a new name with it. So no cache can give an old script a new module. After a release that took the files of the last one away, an open page cannot fetch them any more: it says so, as for a script.
+- **The module comes from the page's own origin.** It holds the checks of signatures. The address is a path in our script, and the request says `same-origin`, so the browser refuses an answer after a redirect to another origin. The content policy of the web app would not: its `connect-src` allows any HTTPS origin, for photos.
+- **Who could swap it.** Whoever can change what our origin serves, as with a script, and with the same effect: the module runs with the keys. Two things differ. A browser checks a script against `script-src` and this file against `connect-src`. And somebody who could change files below `/assets` alone, and not the scripts, could not touch the core before and can now. We serve both folders from one release on one server, so nobody has such access. Code that already runs in the page could always put its own module in the place of ours.
+
+Rejected: a hash of the module in the script (`integrity`), which helps only against a change below `/assets` alone, and for which a browser waits for the whole file before it compiles. Rejected: the module as text inside a script, as before, which is 32 KB more for the core and 53 for the messenger ([Performance](../../docs/performance.md)).
 
 CI compares the generated files byte for byte using the pinned Rust toolchain and wasm-bindgen CLI. What the script controls:
 
@@ -1105,7 +1114,7 @@ CI compares the generated files byte for byte using the pinned Rust toolchain an
 - `--remap-path-prefix` replaces the paths of the repository, the cargo home and the target directory, which panic messages would carry.
 - `wasm-bindgen` removes the name and producers sections, which hold symbol names and tool versions.
 - The script selects the Rust toolchain from `rust-toolchain.toml` and checks that toolchain's `rustc` version and the version reported by `wasm-bindgen` on `PATH`. Local Cargo configuration can still override the compiler, wrappers and other build settings.
-- It uses bash, POSIX tools and `sha256sum` or `shasum`, so it runs with GNU and BSD tools alike.
+- It uses bash and POSIX tools, so it runs with GNU and BSD tools alike.
 
 The `crypto-targets` job in CI runs the script and fails if `src/generated` differs from what is committed. It builds `wasm-bindgen-cli` from the crate archive on crates.io after checking the archive's SHA-256 against the digest pinned in the workflow, with the lock file the archive ships. To check by hand, build from a copy of the repository at another path and compare the output.
 
@@ -1225,7 +1234,7 @@ Rejected: Android's picker of photos, which copies a whole video before the app 
 `loadPhotoEncoder` of `@whitespace/crypto/web-photo` fetches `photo.wasm` once and gives a function that takes an `ImageBitmap` without transparency and an `AbortSignal`, and answers with the file that the hub takes, or `null`. It rejects where the browser cannot run it, without a request, where the file does not arrive, and after a photo that took ten seconds.
 
 - Each photo has a worker that ends with it. A fault, ten seconds and the signal give `null`, and the last two end the work at once.
-- The bundler has to treat `.wasm` as an asset and give its address, as `metro.config.js` of the app says.
+- Its module arrives as the client core does, see "How a module arrives".
 
 ### What a script in the app reaches
 

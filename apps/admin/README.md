@@ -357,7 +357,7 @@ pnpm serve
 
 Two more settings are optional, for the page "Free software": `EXPO_PUBLIC_VERSION`, the commit or release of the build, and `EXPO_PUBLIC_SOURCE_URL`, where its source is, by default the repository of Whitespace. Set the second if you changed Whitespace.
 
-`export:web` runs `expo export` and then `scripts/policy.js`, which writes the hub's origin into the policy, and the operations service's after it when `EXPO_PUBLIC_OPS_URL` is set. That setting is optional and is an origin alone: the app and the script refuse a path, a query or a fragment in it. Without it the policy is the same as before the service existed, byte for byte. A hub or a service over `http:` is accepted only on `localhost`, `127.0.0.1` or `[::1]`. The service must allow the app's origin (`WS_OPS_ADMIN_ORIGIN`). The app has no `expo start` script: the development server would serve the page with the placeholder unfilled, which a browser reads as no allowed connection.
+`export:web` runs `expo export` and then `scripts/policy.js`, which writes the hub's origin into the policy, and the operations service's after it when `EXPO_PUBLIC_OPS_URL` is set. That setting is optional and is an origin alone: the app and the script refuse a path, a query or a fragment in it. Without it the policy is the same as before the service existed, byte for byte. A hub or a service over `http:` is accepted only on `localhost`, `127.0.0.1` or `[::1]`. The service must allow the app's origin (`WS_OPS_ADMIN_ORIGIN`). The app has no `expo start` script: the development server would serve the page with the placeholder unfilled, with which a browser lets it reach no hub.
 
 The test hub takes a first owner from `WS_STAFF_FIRST_OWNER_KEY`; `packages/crypto/test/staff.hub.test.ts` shows how an owner's key enrols another.
 
@@ -372,14 +372,15 @@ The stored form of the staff key and the staff id live in the IndexedDB database
 The page carries the policy in a `meta` element (`public/index.html`), so it travels with the files:
 
 ```text
-default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=' 'sha256-Rpmxwltlfme8WzVMuwiKY7VgrlVoM5dc8GMiTqaLo3M='; font-src 'self'; img-src blob:; media-src blob:; connect-src <the hub's origin> [<the operations service's origin>]; base-uri 'none'; form-action 'none'
+default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=' 'sha256-Rpmxwltlfme8WzVMuwiKY7VgrlVoM5dc8GMiTqaLo3M='; font-src 'self'; img-src blob:; media-src blob:; connect-src 'self' <the hub's origin> [<the operations service's origin>]; base-uri 'none'; form-action 'none'
 ```
 
 - `wasm-unsafe-eval` lets the page compile the client core's WebAssembly. It allows no JavaScript `eval`.
+- `connect-src 'self'` lets the page fetch that module, a file beside its scripts ([how a module arrives](../../packages/crypto/README.md#how-a-module-arrives)). The server of this app holds its files alone.
 - The two hashes each allow one exact inline style element. The first is the empty one that react-native-web and expo-font create before they add rules through the CSS object model; the second is the fixed sheet `expo-image` writes when it loads, which the design system imports. A new version of either library can change its text, and then the browser test fails on the violation.
 - `img-src blob:` allows only images from object addresses the page made itself, which it does for verified bytes alone. No image of another origin, not even the hub's, and no `data:` image, so the placeholder blur of the design system cannot draw here.
 - `media-src blob:` lets the player give its element the object address of a media source the page made, which gets checked pieces alone. No video of another origin, not even the hub's.
-- No script or style of another origin, no `unsafe-inline`, and connections only to the hub and, if the build names it, the operations service.
+- No script or style of another origin, no `unsafe-inline`, and connections only to the app's own files, the hub and, if the build names it, the operations service.
 
 A `meta` element cannot carry `frame-ancestors`, `report-uri` or `report-to`, and `sandbox` does not work there either. The server that serves the app must send the policy as a header with `frame-ancestors 'none'` added, so no other site can frame the app. `deploy/files/Caddyfile` does. Trusted Types (`require-trusted-types-for 'script'`) does not fit yet: Metro's loader sets the `src` of the scripts it adds, which needs a policy in the bundle.
 
@@ -390,7 +391,7 @@ The browser test fails on any violation the page reports.
 - **One screen after a drawing error.** It is the one of the app people post with, without the session, the router or a font. "Load again" opens the overview as a new document, and "Contact points" reads the operator's text from the hub, unsigned, only on a press. Rejected: a link to the web app's contact page, whose address this build does not know.
 - **The same stack as the app people post with.** Expo's web export with expo-router, `packages/ui`, `packages/i18n` and `packages/crypto`, for the web only. Rejected: a second interface stack, such as Vite with plain React DOM, which would need components, tests and accessibility work of its own. The owner may decide otherwise.
 - **The page of free software open to everyone.** Each visitor gets a copy of the packages with the page, signed in or not, so `/free-software` stands outside the steps. It shows the same file as the app people post with. Rejected: a file of its own for this app, which would repeat most of the other.
-- **The hub on its own origin.** The page calls the hub's address, which the policy names, as a deployment on two origins would. Rejected: forwarding the hub's routes through the admin app's origin, which would make `connect-src 'self'` but puts a proxy in front of every staff request.
+- **The hub on its own origin.** The page calls the hub's address, which the policy names, as a deployment on two origins would. Rejected: forwarding the hub's routes through the admin app's origin, which would leave `connect-src 'self'` alone but puts a proxy in front of every staff request.
 - **The messages in `packages/i18n`, apart.** `packages/i18n/messages/admin` holds them, and `@whitespace/i18n/admin` loads them, so the app people post with does not ship them. The two string tests of `apps/mobile` cover this app too. Rejected: copies of the two tests here, which would drift.
 - **A key made on request, not on opening.** The app makes a key when the member asks, so opening the page leaves nothing behind. Rejected: a key made on the first visit, which every visitor would leave in the browser.
 - **The staff id kept after a refusal at opening.** A refusal can be a passing one (no answer, the clock), so the id stays and fills the field again. Rejected: dropping it, which would make the member ask the owner again.

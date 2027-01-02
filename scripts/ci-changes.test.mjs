@@ -24,7 +24,7 @@ test("a change of screens or prose alone needs no Rust job, and anything else do
     ["README.md", true],
     ["Cargo.lock", true],
     [".github/workflows/ci.yml", true],
-    ["packages/crypto/src/generated/wasm.ts", true],
+    ["packages/crypto/src/generated/ws_ffi.wasm", true],
     ["a-new-folder/file", true],
   ]) {
     assert.equal(reachesRust(path), reaches, path);
@@ -62,7 +62,7 @@ test("crypto jobs run only for ws-ffi, its transitive workspace crates, and buil
     ["crates/ws-ffi/src/lib.rs", true],
     ["crates/ws-qr/src/lib.rs", true],
     ["crates/ws-video/src/lib.rs", true],
-    ["packages/crypto/src/generated/wasm.ts", true],
+    ["packages/crypto/src/generated/ws_ffi.wasm", true],
     ["packages/crypto/scripts/build-wasm.sh", true],
     ["Cargo.lock", true],
     ["rust-toolchain.toml", true],

@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "license": "AGPL-3.0-only",
-  "main": "expo-router/entry",
+  "main": "index.ts",
   "scripts": {
     "typegen": "expo customize tsconfig.json",
     "typecheck": "pnpm typegen && tsc --noEmit",

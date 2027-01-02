@@ -21,8 +21,8 @@ export default async function globalSetup({ workers }: FullConfig): Promise<() =
     WS_E2E_HUB_PORTS: `${await freePorts(workers)}`,
     WS_E2E_APP_URL: stack.url,
     WS_E2E_HUB_URL: stack.hubUrl,
-    WS_E2E_CORE_CHUNK: stack.coreChunk,
-    WS_E2E_MESSENGER_CHUNK: stack.messengerChunk,
+    WS_E2E_CORE_FILE: stack.coreFile,
+    WS_E2E_MESSENGER_FILE: stack.messengerFile,
     WS_E2E_HUB_ROOT_KEY: stack.hubRootKey,
   });
   // The lock outlives the stack: Playwright writes the report after global

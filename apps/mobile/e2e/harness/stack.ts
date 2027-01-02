@@ -26,10 +26,10 @@ export interface Stack {
   readonly hubUrl: string;
   /** The hub's storage, where it has a host of its own (`named`). */
   readonly storageUrl?: string;
-  /** The path of the client core chunk, for specs that delay it. */
-  readonly coreChunk: string;
-  /** The path of the messenger's chunk, which loads with the first look at messages. */
-  readonly messengerChunk: string;
+  /** The path of the client core's module, for specs that delay it. */
+  readonly coreFile: string;
+  /** The path of the messenger's module, which loads with the first look at messages. */
+  readonly messengerFile: string;
   /** The hub root key, base64url, for specs that create an account outside a page. */
   readonly hubRootKey: string;
   /** The first owner's staff id, for a hub started with `WS_STAFF_FIRST_OWNER_KEY` in `hubEnv`. */
@@ -157,8 +157,8 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
       url: server.url,
       hubUrl: other ? hubUrl : server.url,
       ...(named && { storageUrl: hub.url }),
-      coreChunk: build.coreChunk,
-      messengerChunk: build.messengerChunk,
+      coreFile: build.coreFile,
+      messengerFile: build.messengerFile,
       hubRootKey,
       ...(hub.firstOwner !== null && { firstOwner: hub.firstOwner }),
       stop: async () => {
