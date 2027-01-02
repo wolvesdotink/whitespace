@@ -1,4 +1,4 @@
-// The files of a photo of a post or a story. The JPEG is made and shown first.
+// The files of a photo of a post, a story or a message. The JPEG is made and shown first.
 // Where the platform can, an AVIF of the same picture is made after it, which
 // goes out in its place if it is done and smaller when the person posts.
 

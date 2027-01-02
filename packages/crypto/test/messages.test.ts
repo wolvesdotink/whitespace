@@ -11,6 +11,7 @@ import {
 import { loadMessenger } from "../src/loadMessenger.ts";
 import { HEAD } from "../src/messageStore.ts";
 import { chainBefore, fromBackup, savedBefore } from "../src/messages.ts";
+import { SMALLEST_AVIF } from "../src/webDecoder.ts";
 import { loadFixture } from "./helpers.ts";
 
 const f = loadFixture();
@@ -108,6 +109,26 @@ test("a photo that no receiver would load or show is refused before it is sealed
   }
   const largest = (await loadCrypto()).hubImageMaxBytes - 40;
   await expect(send("image/png", largest + 1)).rejects.toMatchObject({ code: "over_limit" });
+});
+
+test("a photo that came as AVIF opens only in the form that our apps write", async () => {
+  const crypto = await loadCrypto();
+  const session = crypto.generateSession(f.account, f.hubRootKey);
+  const messenger = session.openMessenger(await loadMessenger(), new Map(), f.now);
+  // A changed client seals what it likes, and says of it what it likes.
+  const opened = (file: Uint8Array) => {
+    const made = messenger.enclose("image/png", file);
+    const [key, sealed] = [made.slice(0, 32), made.slice(32)];
+    const names = {
+      content_id: crypto.contentIdText(sealed),
+      key: Buffer.from(key).toString("hex"),
+    };
+    const photo = { ...names, size: file.length, media_type: "image/avif", locations: [] };
+    return messenger.reveal(JSON.stringify(photo), sealed);
+  };
+  const avif = Uint8Array.from(Buffer.from(SMALLEST_AVIF, "base64"));
+  expect(opened(avif)).toEqual(avif);
+  expect(() => opened(Uint8Array.of(...avif, 0))).toThrow("malformed");
 });
 
 test("one conversation goes on in the next, but not in a refused one, and never in a circle", () => {

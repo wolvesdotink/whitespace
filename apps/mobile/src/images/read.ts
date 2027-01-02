@@ -11,7 +11,7 @@ import type {
   PhotoResult,
   ProviderAddresses,
 } from "@whitespace/crypto";
-import { headerSize, scannedSize, withinScanLimit } from "@whitespace/crypto/image-header";
+import { headerSize, withinScanLimit } from "@whitespace/crypto/image-header";
 import type { DecodedImage, ImageDecoder } from "@whitespace/crypto/web-decoder";
 import { largestVersion } from "./versions";
 
@@ -118,9 +118,6 @@ export type ReadImageDeps = {
   readonly hintsFit: (hints: HubHints, width: number, height: number) => boolean;
 };
 
-/** The type that the hub writes smaller versions in, and scans where it is set up for it. */
-const AVIF = "image/avif";
-
 /** Whether another try may show the image. */
 export function canRetry(failure: ImageFailure): boolean {
   return failure === "unreachable" || failure === "not_relayed";
@@ -155,9 +152,7 @@ async function readFile(
 ): Promise<ImageRead> {
   if (image.removed) return failed("removed");
   const { mediaType } = image;
-  // No hub has seen the photo of a private message.
-  const types = image.open === undefined ? deps.types : deps.types.filter((type) => type !== AVIF);
-  if (mediaType === null || !types.includes(mediaType)) return failed("format");
+  if (mediaType === null || !deps.types.includes(mediaType)) return failed("format");
   if (deps.decode === undefined) return failed("platform");
   if ((await deps.decode.draws?.(mediaType)) === false) return failed("old_browser");
   // No provider to ask: no try can find where the image is kept.
@@ -177,8 +172,7 @@ async function readFile(
         return failed(failureOf(result.attempts));
     }
   }
-  const stated = image.open === undefined ? scannedSize : headerSize;
-  const size = stated(result.bytes, mediaType);
+  const size = headerSize(result.bytes, mediaType);
   if (size === null) return failed("undecodable");
   if (!withinScanLimit(size)) return failed("too_large");
   const decoded = await deps.decode(result.bytes, mediaType);

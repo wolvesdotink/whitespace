@@ -179,15 +179,18 @@ test.each<
   expect(asked).toEqual(fetched ? found.filter((address) => address === HUB) : null);
 });
 
-test("an AVIF original is not fetched where the browser is too old to draw it", async () => {
+test("an AVIF of a post or a message is not fetched where the browser is too old to draw it", async () => {
   const download = jest.fn();
   const deps = {
     ...{ download, addresses: async () => [HUB], origin: HUB, types: ["image/avif"] },
     decode: Object.assign(async () => decoded, { draws: async () => false }),
   };
   const avif = { ...image, mediaType: "image/avif" };
-  const frame = await openImage(deps, avif, new AbortController().signal);
-  expect(frame).toEqual(failed("old_browser"));
+  const { signal } = new AbortController();
+  expect(await openImage(deps, avif, signal)).toEqual(failed("old_browser"));
+  expect(await openPhoto(deps.decode, download, "image/avif", signal)).toEqual(
+    failed("old_browser"),
+  );
   expect(download).not.toHaveBeenCalled();
 });
 
@@ -276,10 +279,10 @@ test.each<[string, string, () => Promise<Response>, Frame]>([
     failed("unshowable"),
   ],
   [
-    "an AVIF, which no hub has scanned",
+    "an AVIF",
     "image/avif",
     async () => new Response(Buffer.from(SMALLEST_AVIF, "base64")),
-    failed("unshowable"),
+    { kind: "shown", image: decoded },
   ],
   [
     "bytes that are no image of the type its sender gave",

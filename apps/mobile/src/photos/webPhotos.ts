@@ -5,6 +5,7 @@
 // pixels, so the copy carries no byte of the picked file. The encoder of AVIF,
 // which we ship, gets the same pixels.
 
+import { webDrawsAvif } from "@whitespace/crypto/web-decoder";
 import type { AvifEncoder } from "./photoFile";
 import type { Crop } from "./plan";
 import { PUBLISH_QUALITY, PUBLISH_TYPE, withoutMetadata } from "./plan";
@@ -107,10 +108,11 @@ async function withBitmap<T>(
  * Writes the copy as AVIF with the encoder that we ship, which arrives with the
  * first photo. The encoder gets what the JPEG is made of: the pixels of the crop
  * over white, in sRGB. Like the phones, it decodes the picked file once more, so
- * that no photo's pixels wait while the JPEGs are made.
+ * that no photo's pixels wait while the JPEGs are made. A browser that draws no
+ * AVIF writes none, or a person could not see the photo of their own message.
  */
 export const webAvifEncoder: AvifEncoder = async (source, mediaType, crop, signal) => {
-  if (signal.aborted) return null;
+  if (signal.aborted || !(await webDrawsAvif())) return null;
   const { loadPhotoEncoder } = await import("@whitespace/crypto/web-photo");
   const encode = await loadPhotoEncoder();
   if (signal.aborted) return null;

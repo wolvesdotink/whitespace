@@ -775,7 +775,7 @@ export type PhotoKit = {
   pick(multiple?: boolean): Promise<readonly PickedPhoto[]>;
   /** The copy of a picked file in the frame `aspect`, or in the nearest one, its longer side at most `longSide` (`preparePhoto`). */
   prepare(source: FileBytes, aspect: AspectRatioCode | null, longSide?: number): Promise<PhotoPrep>;
-  /** Writes the photos of posts and stories as AVIF too, on a platform that can. */
+  /** Writes the photos of posts, stories and messages as AVIF too, on a platform that can. */
   readonly avif?: AvifPhotos | undefined;
 };
 

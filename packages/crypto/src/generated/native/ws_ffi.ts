@@ -9141,8 +9141,9 @@ private constructor(pointer: UniffiHandle) {
  * # Errors
  *
  * [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) for another
- * type than JPEG, PNG and WebP, and [`OverLimit`](ErrorCode::OverLimit) by
- * the limit of a post, so that every receiver loads and shows it.
+ * type than those of a post and for an AVIF that [`reveal`](Self::reveal)
+ * refuses, and [`OverLimit`](ErrorCode::OverLimit) by the limit of a post,
+ * so that every receiver loads and shows it.
  */
     enclose(mediaType: string, photo: Uint8Array): Uint8Array /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
@@ -9645,14 +9646,16 @@ private constructor(pointer: UniffiHandle) {
     
 /**
  * The photo in `sealed`, as a provider served it for the reference `photo`
- * of a message.
+ * of a message. No hub has seen it, so this asks of an AVIF what the hub
+ * asks of that of a post before any decoder reads it: one still picture in
+ * the form that our apps write, and nothing else in the file.
  *
  * # Errors
  *
  * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
  * message names. [`Malformed`](ErrorCode::Malformed) and
  * [`SizeMismatch`](ErrorCode::SizeMismatch) if the sender named a wrong
- * key or size.
+ * key or size. `Malformed` also for an AVIF in another form.
  */
     reveal(photo: string, sealed: Uint8Array): Uint8Array /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
@@ -11000,7 +11003,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_devices() !== 5134) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_devices");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_enclose() !== 48922) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_enclose() !== 46892) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_enclose");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_encrypt() !== 60168) {
@@ -11063,7 +11066,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_request() !== 45149) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_request");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_reveal() !== 33765) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_reveal() !== 42041) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_reveal");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_saved() !== 58752) {

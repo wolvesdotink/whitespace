@@ -13,7 +13,7 @@ import {
   type VerifiedImage,
 } from "@whitespace/crypto";
 import { type LoadObject, type RecordingRead, recordingRead } from "@whitespace/crypto/feed";
-import { headerSize, scannedSize, withinScanLimit } from "@whitespace/crypto/image-header";
+import { headerSize, withinScanLimit } from "@whitespace/crypto/image-header";
 import type { DecodedImage, ImageDecoder } from "@whitespace/crypto/web-decoder";
 import type { Decision, MessagesShown, StoryShown } from "./words";
 
@@ -141,7 +141,7 @@ export async function openImage(
       }
     }
   }
-  return decodedFrame(deps, result.bytes, mediaType, known, signal, scannedSize);
+  return decodedFrame(deps, result.bytes, mediaType, known, signal);
 }
 
 /**
@@ -170,7 +170,8 @@ export async function openPicture(
  * Loads the photo of a reported message with `load`, the hub's staff read,
  * checks it as `openImage` does and decodes it, or says why not; `null` when
  * `signal` stopped it. The hub opened the bytes and checked them against the
- * message. No scan has seen them, and its sender chose `mediaType`.
+ * message. No scan has seen them, and its sender chose `mediaType`. Nothing is
+ * loaded that this browser is too old to draw.
  */
 export async function openPhoto(
   decode: ImageDecoder,
@@ -178,6 +179,7 @@ export async function openPhoto(
   mediaType: string,
   signal: AbortSignal,
 ): Promise<Frame | null> {
+  if ((await decode.draws?.(mediaType)) === false) return failed("old_browser");
   let bytes: Uint8Array;
   try {
     const answer = await load(signal);
@@ -191,7 +193,7 @@ export async function openPhoto(
 
 /**
  * Decodes `bytes` if their header states `mediaType` and a pixel count the
- * hub's scan accepts. `stated` is `scannedSize` only for what a hub scanned.
+ * hub's scan accepts.
  */
 async function decodedFrame(
   deps: Pick<OpenDeps, "decode">,
@@ -199,9 +201,8 @@ async function decodedFrame(
   mediaType: string,
   known: boolean,
   signal: AbortSignal,
-  stated = headerSize,
 ): Promise<Frame | null> {
-  const size = stated(bytes, mediaType);
+  const size = headerSize(bytes, mediaType);
   if (size === null) return failed("unshowable");
   if (!withinScanLimit(size)) return failed("too_large");
   const decoded = await deps.decode(bytes, mediaType);

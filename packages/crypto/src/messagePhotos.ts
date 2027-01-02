@@ -23,7 +23,7 @@ export interface MessagePhoto {
   readonly key: string;
   /** Of the photo itself. */
   readonly size: number;
-  /** What its sender says it is: `image/jpeg`, `image/png` or `image/webp`. */
+  /** What its sender says it is, one of `hubImageTypes`. */
   readonly media_type: string;
   /** The providers that hold it. Empty while it waits for its upload. */
   readonly locations: readonly string[];

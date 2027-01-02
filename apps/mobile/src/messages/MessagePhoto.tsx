@@ -44,7 +44,7 @@ export function MessageWriter({
   const maxHeight = usePhotoMaxHeight();
   const get = () => store.photoOf(place);
   const chosen = useSyncExternalStore(store.subscribe, get, get);
-  const photo = chosen?.kind === "ready" ? chosen.photo : null;
+  const photo = chosen?.kind === "ready" ? chosen.file.shown : null;
   useUnloadGuard(chosen !== null && chosen.kind !== "refused");
   const { photos: kit } = api;
   const picking = useRef(false);

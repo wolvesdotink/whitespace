@@ -34,6 +34,7 @@ import {
   type WhitespaceCrypto,
 } from "../src/index.ts";
 import { HEAD } from "../src/messageStore.ts";
+import { SMALLEST_AVIF } from "../src/webDecoder.ts";
 import { type Account, addDevice, clientOf, newAccount, withSecondDevice } from "./accounts.ts";
 import { startHub, stopAllHubs, type TestHub, withHandlers } from "./hub.ts";
 import { png } from "./png.ts";
@@ -340,7 +341,9 @@ test("a moderator opens the photo of a reported message", async () => {
   const bob = new Device(await newAccount(crypto, staffed), staffed);
   await bob.sync();
   const id = await alice.start(bob.session.accountText);
-  const [bytes, mediaType] = [png(40, 30, 7), "image/png"];
+  // In the type that the apps send.
+  const bytes = Uint8Array.from(Buffer.from(SMALLEST_AVIF, "base64"));
+  const mediaType = "image/avif";
   await (await alice.messages()).sendPhoto(id, { bytes, mediaType }, "The garden.");
   expect(await (await alice.messages()).uploadPhotos()).toEqual([]);
   await alice.sync();

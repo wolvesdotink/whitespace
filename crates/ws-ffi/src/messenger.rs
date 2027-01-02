@@ -41,7 +41,7 @@ use ws_protocol::{AccountId, ContentId, KeyId, MediaType, ProviderId, UnixTime};
 use crate::Session;
 use crate::encoding::{self, base64url, hex};
 use crate::error::{ClientError, ErrorCode, Result};
-use crate::media::{HUB_IMAGE_MAX_BYTES, media_type_code, media_type_mime};
+use crate::media::{HUB_IMAGE_MAX_BYTES, hub_accepts_media_type, media_type_code, media_type_mime};
 
 mod backup;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -49,10 +49,6 @@ mod wasm;
 
 /// The context string of the key that hides the names of rows.
 const NAME_KEY: &str = "whitespace/messaging/v1/device-row-name";
-
-/// The types of a photo in a message: JPEG, PNG and WebP. No hub scans it, so
-/// it is no AVIF, which the decoder of every receiver would read unchecked.
-const PHOTO_TYPES: [u16; 3] = [1, 2, 3];
 
 /// The records of the state, as the platform's store holds them.
 #[derive(Clone, Default)]
@@ -511,10 +507,12 @@ impl Messenger {
     /// # Errors
     ///
     /// [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) for another
-    /// type than JPEG, PNG and WebP, and [`OverLimit`](ErrorCode::OverLimit) by
-    /// the limit of a post, so that every receiver loads and shows it.
+    /// type than those of a post and for an AVIF that [`reveal`](Self::reveal)
+    /// refuses, and [`OverLimit`](ErrorCode::OverLimit) by the limit of a post,
+    /// so that every receiver loads and shows it.
     pub fn enclose(&self, media_type: &str, photo: &[u8]) -> Result<Vec<u8>> {
-        if !media_type_code(media_type).is_some_and(|code| PHOTO_TYPES.contains(&code)) {
+        let code = media_type_code(media_type).filter(|code| hub_accepts_media_type(*code));
+        if !code.is_some_and(|code| is_checked(code, photo)) {
             return Err(ErrorCode::MediaTypeNotSupported.into());
         }
         if photo.is_empty() {
@@ -529,16 +527,23 @@ impl Messenger {
     }
 
     /// The photo in `sealed`, as a provider served it for the reference `photo`
-    /// of a message.
+    /// of a message. No hub has seen it, so this asks of an AVIF what the hub
+    /// asks of that of a post before any decoder reads it: one still picture in
+    /// the form that our apps write, and nothing else in the file.
     ///
     /// # Errors
     ///
     /// [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
     /// message names. [`Malformed`](ErrorCode::Malformed) and
     /// [`SizeMismatch`](ErrorCode::SizeMismatch) if the sender named a wrong
-    /// key or size.
+    /// key or size. `Malformed` also for an AVIF in another form.
     pub fn reveal(&self, photo: &str, sealed: &[u8]) -> Result<Vec<u8>> {
-        Ok(Photo::parse(photo)?.attachment()?.open(sealed)?)
+        let attachment = Photo::parse(photo)?.attachment()?;
+        let bytes = attachment.open(sealed)?;
+        if !is_checked(attachment.media_type().code(), &bytes) {
+            return Err(ErrorCode::Malformed.into());
+        }
+        Ok(bytes)
     }
 
     /// Encrypts the reference to a photo that is at a provider, as
@@ -958,6 +963,11 @@ fn proof(evidence: &Evidence, entry: &Entry) -> Option<Proof> {
     Some(Proof::of(evidence, &KeyId::from_bytes(device), &tag))
 }
 
+/// Whether the decoder of a receiver may get `photo`, whose type is `code`.
+fn is_checked(code: u16, photo: &[u8]) -> bool {
+    code != MediaType::Avif.code() || ws_avif::is_photo(photo)
+}
+
 /// What a line shows of a message: its text or caption, its photo and what it
 /// answers. `None` if this version cannot show it.
 fn said(content: &MessageContent) -> Option<(&str, Option<Photo>, Option<Reply>)> {
@@ -968,7 +978,7 @@ fn said(content: &MessageContent) -> Option<(&str, Option<Photo>, Option<Reply>)
         MessageContent::Attachment {
             attachment,
             caption,
-        } if PHOTO_TYPES.contains(&attachment.media_type().code()) => {
+        } if hub_accepts_media_type(attachment.media_type().code()) => {
             Some((caption, Some(Photo::of(attachment)), None))
         }
         MessageContent::Attachment { .. }
@@ -1085,8 +1095,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_line_shows_a_photo_of_the_types_of_a_message_and_no_avif() {
-        for (code, shows) in [(1, true), (2, true), (3, true), (4, false), (5, false)] {
+    fn a_line_shows_a_photo_of_the_types_of_a_post() {
+        for (code, shows) in [(1, true), (2, true), (3, true), (4, true), (5, false)] {
             let attachment = Attachment::new(
                 ContentId::of(b"photo"),
                 SymmetricKey::from_random_bytes(&[2; 32]),

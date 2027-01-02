@@ -73,12 +73,14 @@ impl HeldPhoto {
     }
 
     /// The photo in `sealed`, or `None` if its sender named another key or
-    /// size than those of the bytes they uploaded.
-    pub(crate) fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+    /// size than those of the bytes they uploaded, or sent as `media_type` an
+    /// AVIF in another form than our apps write. No app opens such a one either,
+    /// and nobody has read it before the moderator's decoder would.
+    pub(crate) fn open(&self, sealed: &[u8], media_type: MediaType) -> Option<Vec<u8>> {
         let key = SymmetricKey::from_random_bytes(&self.key);
-        // The type decides nothing about the opening.
-        let of = Attachment::new(self.object, key, self.size, MediaType::Sealed, Vec::new());
-        of.ok()?.open(sealed).ok()
+        let of = Attachment::new(self.object, key, self.size, media_type, Vec::new());
+        let photo = of.ok()?.open(sealed).ok()?;
+        (media_type != MediaType::Avif || ws_avif::is_photo(&photo)).then_some(photo)
     }
 }
 
@@ -482,4 +484,30 @@ pub(super) async fn warned(
         of.push(case_message(row)?);
     }
     Ok(warned)
+}
+
+#[cfg(test)]
+mod tests {
+    use ws_protocol::message::seal_attachment;
+
+    use super::*;
+
+    #[test]
+    fn a_moderator_gets_an_avif_only_in_the_form_that_our_apps_write() {
+        let stream = include_bytes!("../../../../ws-imaging/tests/fixtures/still-720x108.obu");
+        let avif = ws_avif::file(stream, 720, 108, &[]).unwrap();
+        let opened = |photo: &[u8], media_type| {
+            let (key, sealed) = seal_attachment(photo).unwrap();
+            let held = HeldPhoto {
+                object: ContentId::of(&sealed),
+                key: *key.export_bytes(),
+                size: photo.len() as u64,
+            };
+            held.open(&sealed, media_type).is_some()
+        };
+        let longer = [&avif[..], &[0]].concat();
+        assert!(opened(&avif, MediaType::Avif));
+        assert!(!opened(&longer, MediaType::Avif));
+        assert!(opened(&longer, MediaType::Jpeg));
+    }
 }

@@ -16,9 +16,8 @@ use ws_ffi::ErrorCode;
 
 use crate::{Result, failed};
 
-/// The most bytes of an ICC profile: `Limits::DEFAULT` of `ws-imaging`, by
-/// which the hub refuses a photo with a larger one.
-pub const PHOTO_PROFILE_MAX: usize = 64 << 10;
+/// The most bytes of an ICC profile.
+pub const PHOTO_PROFILE_MAX: usize = ws_avif::MAX_PROFILE;
 
 /// One photo at a time. Each takes up to four threads and 100 MB.
 static ENCODER: Mutex<()> = Mutex::new(());

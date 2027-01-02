@@ -16041,7 +16041,7 @@
           "moderation"
         ],
         "summary": "The photo of a message a case is about. Requires `moderate`.",
-        "description": "The hub opens the sealed bytes that the sender uploaded with the key that\nthe reported message holds, for this answer alone, and keeps no opened\ncopy. Only the hub's own storage is asked, never a place the sender names.\nThe bytes are those the message names, and no scan has seen them: the\ncaller checks that they are an image of the type the message gives. The\nstaff log holds an entry `case_read` of this opening of the case before it\nanswers.",
+        "description": "The hub opens the sealed bytes that the sender uploaded with the key that\nthe reported message holds, for this answer alone, and keeps no opened\ncopy. Only the hub's own storage is asked, never a place the sender names.\nThe bytes are those the message names, and no scan has seen them: the\ncaller checks that they are an image of the type the message gives. Of an\nAVIF the hub has checked that it holds one still picture in the form that\nits apps write, and nothing else. The\nstaff log holds an entry `case_read` of this opening of the case before it\nanswers.",
         "operationId": "get_case_message_photo",
         "parameters": [
           {
@@ -16110,7 +16110,7 @@
             }
           },
           "404": {
-            "description": "`case_not_found`: no case has this id. `messages_not_found`: the case names no messages. `image_not_found`: the case has no such message with a photo, or the hub does not hold the photo, delisted it or cannot open it with what the message says.",
+            "description": "`case_not_found`: no case has this id. `messages_not_found`: the case names no messages. `image_not_found`: the case has no such message with a photo, or the hub does not hold the photo, delisted it or cannot open it with what the message says, or it is an AVIF in another form than the apps write.",
             "content": {
               "application/problem+json": {
                 "schema": {

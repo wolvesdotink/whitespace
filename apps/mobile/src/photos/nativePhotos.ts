@@ -3,7 +3,7 @@
 // other app reads. Each file goes as soon as nothing needs it, and what a run
 // that ended early left behind goes at the next start (`clearImages`).
 
-import { scannedSize } from "@whitespace/crypto/image-header";
+import { headerSize } from "@whitespace/crypto/image-header";
 import type * as PhoneEncoder from "@whitespace/crypto/phone-photo";
 import type { ImageDecoder } from "@whitespace/crypto/web-decoder";
 import { requireNativeModule } from "expo";
@@ -290,7 +290,7 @@ function withCopy<T>(
 ): Promise<T | null> {
   const made = decoding.then(async () => {
     if (signal?.aborted) return null;
-    const stated = scannedSize(source, mediaType);
+    const stated = headerSize(source, mediaType);
     if (stated === null) return null;
     const bitmaps: ImageRef[] = [];
     let input: File | undefined;
@@ -371,7 +371,7 @@ export const nativeAvifEncoder =
  * image; the size itself is the header's.
  */
 export const nativeDecoder: ImageDecoder = async (bytes, mediaType) => {
-  const stated = scannedSize(bytes, mediaType);
+  const stated = headerSize(bytes, mediaType);
   if (stated === null) return null;
   const file = await cacheFile(bytes);
   try {

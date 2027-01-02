@@ -6,7 +6,7 @@
 // of the file's own bytes, and none of its metadata, can reach an upload.
 
 import type { AspectRatioCode } from "@whitespace/crypto";
-import { scannedSize } from "@whitespace/crypto/image-header";
+import { headerSize } from "@whitespace/crypto/image-header";
 import {
   type Crop,
   complete,
@@ -141,7 +141,7 @@ export async function preparePhoto(
   const mediaType = kind.kind === "other" ? "image/avif" : kind.mediaType;
   if (source.size > PICK_MAX_BYTES) return { ok: false, refusal: { kind: "too_large" } };
   const bytes = new Uint8Array(await source.arrayBuffer());
-  const stated = scannedSize(bytes, mediaType);
+  const stated = headerSize(bytes, mediaType);
   if (stated === null) {
     // An AVIF of the last draft is in the form that the hub takes, and another one is not ours to read.
     const isOther = mediaType === "image/avif";
@@ -207,7 +207,7 @@ function isCopy(
   { width, height }: EncodedPhoto,
 ): boolean {
   if (type === "image/avif") {
-    const size = scannedSize(bytes, type);
+    const size = headerSize(bytes, type);
     return size?.width === width && size.height === height;
   }
   const kind = sniff(bytes);

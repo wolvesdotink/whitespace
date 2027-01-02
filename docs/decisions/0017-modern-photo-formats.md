@@ -1,6 +1,6 @@
 # 0017: Photos in a modern format
 
-Status: proposed, 1 January 2027. Steps 1 to 3 under "Build steps" are built, and step 4, which the hub, the phone apps and the web app share, added on 2 January 2027 (section 5). Changes the smaller versions of photos and the image types in [decision 0003](0003-image-library.md). Applies to `crates/ws-imaging`, `crates/ws-avif`, `crates/ws-native`, `crates/ws-photo-web`, `crates/modules/media`, `deploy/` and the app.
+Status: proposed, 1 January 2027. Steps 1 to 3 under "Build steps" are built, and steps 4 and 6, which the hub, the phone apps and the web app share, added on 2 January 2027 (sections 5 and 6). Changes the smaller versions of photos and the image types in [decision 0003](0003-image-library.md). Applies to `crates/ws-imaging`, `crates/ws-avif`, `crates/ws-native`, `crates/ws-photo-web`, `crates/ws-ffi`, `crates/modules/media`, `crates/modules/moderation`, `deploy/` and the app.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source on 1 January 2027, in section 5 on 2 January, **[?]** not checked. Everything else is a decision or follows from the marked facts.
 
@@ -348,6 +348,50 @@ For one person with an old Android phone, in about ten minutes once the app is b
 
 An iPhone needs a Mac and a hub with a certificate, since nothing leads its port 20080 to the computer. Build with `build-native.sh ios` and `expo run:ios --device --configuration Release`: in a debug build Swift's loop over the pixels is many times slower. A release build prints to the log of the phone, which Apple's app Console shows on the Mac once its menu Action includes info messages. The other steps are the same. Use a photo of the phone's own camera there too: it is in Display P3, and its reds show whether its colours came along.
 
+## 6. Photos in private messages
+
+**The sender's device sends an AVIF here too**, with the encoders and the rules of section 5. Everybody who gets a photo loads this one file: it is sealed, so the hub cannot make a smaller version. **Built.**
+
+### What it saves and costs
+
+A message takes the photo in the size of a post, at most 2160 pixels, so these are the twelve photos of section 1 again, encoded with what ships. Sealing adds 40 bytes to either file. Times on the busy Ryzen 7 5800X of section 5. [M]
+
+| Mean of a photo | Bytes | Of the JPEG | Best and worst | Time of a core |
+|---|---|---|---|---|
+| JPEG of today | 758 KB | | | |
+| From a phone: speed 8, level 15 | 553 KB | 0.73 | 0.56 and 0.92 | 1.4 s |
+| From the web app: speed 9, level 14 | 603 KB | 0.80 | 0.60 and 0.98 | 0.5 s in Node |
+
+| For one photo in a direct chat | |
+|---|---|
+| Bytes | 205 KB less up and 205 KB less for each device that opens it, or 155 KB from the web. The app keeps no opened photo, so each time a device loads it again saves as much again. In a group of ten, about 2 MB less |
+| The encoder of the web app | 708 KB once. For who sends alone, the fifth photo brings it back, in a direct chat with what the other side saves the third |
+| Energy on the way, with the numbers of section 5 | 50 and 20 mWh less, and 10 and 0.7 with the lowest. The encoder takes about 2 [?] |
+| Battery of the sender | About 2 mWh of 15,000 [?], and less sending |
+| Drawing it | Not measured. AV1 takes a decoder more work than JPEG [?] |
+| The hub | Nothing to compute, and a fifth to a quarter less to store |
+| The client core of the messages | 11 KB more, 3.5 KB with Brotli, for the check below |
+
+### Decisions
+
+- **The choice falls at the press**, as in a post: the AVIF if it is there and smaller, else the JPEG, and nobody waits. What is not done stops. It is the same code, `PhotoFile`, with the same queue. A device that was too slow once sends JPEG in messages and posts alike, and so does an app whose posts a hub without the decoder refused. That hub would take a sealed AVIF, but a second memory for it is not worth a photo until the next start.
+- **The receiver makes the check that the hub makes for a post.** Until now a message could hold no AVIF, since the decoder of each receiver would have read a stranger's file unchecked. Now the client core compares it to the byte with what `ws-avif` writes (`is_photo`) once it is unsealed, and gives the app nothing else. That leaves the AV1 stream itself, which the system's or the browser's decoder reads without the hub having decoded it. The same holds for the JPEG, PNG and WebP of a message. And a photo of somebody whom the person never answered loads on a press only.
+- **The reference says `image/avif`, code 4, and the size of the AVIF.** Both were in the protocol. `HUB_IMAGE_TYPES` is now the one list of types for posts and messages, and the vectors stay as they are.
+- **A moderator sees it.** The hub checks a reported message as before, and it took this type before. When it opens the photo it makes the same check, since nobody read the file before. Nothing scans the photo, as before.
+- **Who cannot draw AVIF reads the sentence of section 5**, in the app and in the admin app: the browser is too old, update it or use another one. Nothing is fetched, and the description stays. Such a browser writes no AVIF either, so its person sees the photos they send. For a post some of them still get a JPEG version. Here there is none, so for 0.27 percent of browsers the photo is not there until they are updated. The sealed file stays at the hub meanwhile, and another device of the same person shows it.
+- **The sender cannot know that before.** The protocol says nothing of what a device decodes: the capabilities in every key package are the same by rule (messaging section 6.1).
+
+| Rejected | Why |
+|---|---|
+| A JPEG beside the AVIF | 553 and 758 KB in place of 758: it costs more than it saves, in every message |
+| A device says whether it draws AVIF | Every member and the hub would learn how old it is. And a group would go by its oldest device |
+| The AV1 decoder as WebAssembly for the old browsers | As in section 5: 50 crates without an audit, for 0.27 percent |
+| "Ask for a JPEG" as an answer to the sender | The sender's device no longer has the picked file, and the request says what the capability would |
+| Waiting for the encoder after the press | One to three seconds on a phone, to send 205 KB less. People who send at once want it gone at once |
+| The check in TypeScript, in `headerSize` | A second copy of what the file may hold, beside the Rust that writes it |
+| Any AVIF that the receiver's decoder takes | Its container has room for other pictures, a place and a name, and a parser for all of it would read what a stranger wrote |
+| The hub decoding a reported AVIF with `aomdec` | It scans no photo of a message. The moderator's browser decodes it in its own sandbox |
+
 ## Build steps
 
 1. The hub scales photos and wraps AV1 into AVIF (`ws-imaging`), asks the encoder (`ws-media`) and signs the result. **Built.**
@@ -359,7 +403,7 @@ An iPhone needs a Mac and a hub with a certificate, since nothing leads its port
    3. The web app encodes it. **Built.**
    4. A sentence in browsers that cannot draw AVIF, before the web app or a phone sends the first one. **Built.**
 5. **Each version compared with its original**, with the decoder of step 4.
-6. **Photos in messages**, which only the sender's device can make smaller: with the encoder of step 4.
+6. **Photos in messages**, which only the sender's device can make smaller: with the encoder of step 4 (section 6). **Built.**
 
 ## Not checked
 
@@ -372,3 +416,5 @@ An iPhone needs a Mac and a hub with a certificate, since nothing leads its port
 - The encoder of iOS, and what Safari answers to `toBlob`.
 - The web app's encoder has run in Chrome alone, not in Firefox or Safari, and in no browser of a phone. Where it takes more than ten seconds there, people send JPEG as before, and have fetched the file for nothing.
 - The module is built on Linux on x86_64 alone. Nobody compared what another system makes.
+- How often a message goes before its AVIF is done. Nobody counts that, and it is how much of the saving of section 6 is lost.
+- A photo of a message as AVIF on a phone with an Android before 12. The decoder that `expo-image` brings has to draw it there, as for a post.

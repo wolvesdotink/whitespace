@@ -33,7 +33,7 @@ import type {
 import { addCertificates, checkWithPins, pinAccounts } from "./directory.ts";
 import { checkedHints, type HubHints } from "./download.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
-import { scannedSize, withinScanLimit } from "./imageHeader.ts";
+import { headerSize, withinScanLimit } from "./imageHeader.ts";
 import {
   Author,
   actingFor,
@@ -811,7 +811,7 @@ async function runMedia(
   if (state.uploads[picture.contentId]?.step !== "held") {
     const given = await media.bytes(picture.contentId);
     bytes = new Uint8Array(given instanceof Uint8Array ? given : await given.arrayBuffer());
-    const header = scannedSize(bytes, picture.mediaType);
+    const header = headerSize(bytes, picture.mediaType);
     if (header === null) return end(refused("image_malformed", [picture.contentId]));
     if (!withinScanLimit(header)) return end(refused("image_over_limit", [picture.contentId]));
     if (header.width !== picture.width || header.height !== picture.height) {

@@ -90,8 +90,9 @@ export class Messenger {
      * # Errors
      *
      * [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) for another
-     * type than JPEG, PNG and WebP, and [`OverLimit`](ErrorCode::OverLimit) by
-     * the limit of a post, so that every receiver loads and shows it.
+     * type than those of a post and for an AVIF that [`reveal`](Self::reveal)
+     * refuses, and [`OverLimit`](ErrorCode::OverLimit) by the limit of a post,
+     * so that every receiver loads and shows it.
      */
     enclose(media_type: string, photo: Uint8Array | number[]): Uint8Array;
     /**
@@ -229,14 +230,16 @@ export class Messenger {
     request(conversation: string): string;
     /**
      * The photo in `sealed`, as a provider served it for the reference `photo`
-     * of a message.
+     * of a message. No hub has seen it, so this asks of an AVIF what the hub
+     * asks of that of a post before any decoder reads it: one still picture in
+     * the form that our apps write, and nothing else in the file.
      *
      * # Errors
      *
      * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
      * message names. [`Malformed`](ErrorCode::Malformed) and
      * [`SizeMismatch`](ErrorCode::SizeMismatch) if the sender named a wrong
-     * key or size.
+     * key or size. `Malformed` also for an AVIF in another form.
      */
     reveal(photo: string, sealed: Uint8Array | number[]): Uint8Array;
     /**
