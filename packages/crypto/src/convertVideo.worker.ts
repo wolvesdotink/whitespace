@@ -86,7 +86,6 @@ async function convert(
   const thins = rate > PICTURES_PER_SECOND + 1;
 
   const { width, height } = fitted(video.width, video.height);
-  const isSmaller = width !== video.width || height !== video.height;
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext("2d", { alpha: false });
   const decoding: VideoDecoderConfig = {
@@ -101,6 +100,11 @@ async function convert(
   context.imageSmoothingQuality = "high";
 
   const made = { sizes: [] as number[], times: [] as number[] };
+  const inRgb = await matrixOf(encoding, painted(video.width, video.height));
+  const inYuv = isBright
+    ? null
+    : await matrixOf(encoding, numbered(video.width, video.height, "bt709"));
+  let matrix: Matrix | null = null;
   let [written, seen, percent, lastKept, lastKey] = [0, 0, 0, -Infinity, -Infinity];
   let stated: VideoDecoderConfig | undefined;
   let fault: unknown;
@@ -143,11 +147,6 @@ async function convert(
       }
     }),
   });
-  const encode = (frame: VideoFrame, timestamp: number) => {
-    const keyFrame = timestamp - lastKey >= KEY_EVERY;
-    if (keyFrame) lastKey = timestamp;
-    encoder.encode(frame, { keyFrame });
-  };
   const take = guarded((frame: VideoFrame) => {
     if (frame.timestamp < first) return;
     if (hdr && !/^(pq|hlg)$/.test(frame.colorSpace.transfer ?? "")) {
@@ -158,17 +157,19 @@ async function convert(
     if (thins && frame.timestamp - lastKept < 0.9e6 / PICTURES_PER_SECOND) return;
     lastKept = frame.timestamp;
     const timestamp = Math.max(0, frame.timestamp);
-    if (!isSmaller && !isBright && timestamp === frame.timestamp) {
-      encode(frame, timestamp);
-      return;
-    }
-    // Here the browser makes the picture smaller, and brings HDR into normal range.
-    context.drawImage(frame, 0, 0, width, height);
-    const drawn = new VideoFrame(canvas, { timestamp });
+    const isRgb = isBright || /^(RGB|BGR)/.test(frame.format ?? "");
+    matrix = isRgb ? inRgb : inYuv;
+    if (matrix === null || (matrix !== "bt709" && !isRgb))
+      throw new Error("the encoder changes the picture");
+    // The encoder makes the picture smaller. The canvas brings HDR into normal range.
+    if (isBright) context.drawImage(frame, 0, 0, width, height);
+    const picture = new VideoFrame(isBright ? canvas : frame, { timestamp });
     try {
-      encode(drawn, timestamp);
+      const keyFrame = timestamp - lastKey >= KEY_EVERY;
+      if (keyFrame) lastKey = timestamp;
+      encoder.encode(picture, { keyFrame });
     } finally {
-      drawn.close();
+      picture.close();
     }
   });
   const decoder = new VideoDecoder({
@@ -210,8 +211,8 @@ async function convert(
   const { description, colorSpace } = stated ?? {};
   if (fault !== undefined || seen !== wanted || description === undefined) return null;
   return {
-    ...{ sourceLength, width, height, description: bytesOf(description) },
-    colour: coloursOf(colorSpace),
+    ...{ sourceLength, width, height, description: mended(bytesOf(description)) },
+    colour: matrix === "smpte170m" ? Uint16Array.of(1, 1, 6, 0) : coloursOf(colorSpace),
     sizes: Uint32Array.from(made.sizes),
     times: Float64Array.from(made.times),
   };
@@ -242,6 +243,119 @@ async function encoderConfig(width: number, height: number, bitrate: number, fra
   return null;
 }
 
+/** How a colour becomes the numbers of a video: as in HD, or as in older and smaller pictures. */
+type Matrix = "bt709" | "smpte170m";
+
+const MATRICES: readonly Matrix[] = ["bt709", "smpte170m"];
+
+/** Red and green, and below them blue and white: in words, and as the numbers of each matrix. */
+const PAINTS = ["#f00", "#0f0", "#00f", "#fff"];
+const NUMBERS: Readonly<Record<Matrix, readonly (readonly number[])[]>> = {
+  bt709: [
+    [63, 173, 32, 235],
+    [102, 42, 240, 128],
+    [240, 26, 118, 128],
+  ],
+  smpte170m: [
+    [81, 145, 41, 235],
+    [90, 54, 240, 128],
+    [240, 34, 110, 128],
+  ],
+};
+
+function painted(width: number, height: number): VideoFrame {
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext("2d", { alpha: false });
+  for (const [place, paint] of PAINTS.entries()) {
+    if (context === null) break;
+    context.fillStyle = paint;
+    context.fillRect((place % 2) * (width / 2), place < 2 ? 0 : height / 2, width / 2, height / 2);
+  }
+  return new VideoFrame(canvas, { timestamp: 0 });
+}
+
+function numbered(width: number, height: number, matrix: Matrix): VideoFrame {
+  const [codedWidth, codedHeight] = [width + (width % 2), height + (height % 2)];
+  const planes = new Uint8Array((codedWidth * codedHeight * 3) / 2);
+  let at = 0;
+  for (const [plane, numbers] of NUMBERS[matrix].entries()) {
+    const [across, down] =
+      plane === 0 ? [codedWidth, codedHeight] : [codedWidth / 2, codedHeight / 2];
+    for (let row = 0; row < down; row++) {
+      const left = row < down / 2 ? 0 : 2;
+      planes.fill(numbers[left] ?? 0, at, at + across / 2);
+      planes.fill(numbers[left + 1] ?? 0, at + across / 2, at + across);
+      at += across;
+    }
+  }
+  const colorSpace = { primaries: "bt709", transfer: "bt709", matrix: "bt709" } as const;
+  return new VideoFrame(planes, {
+    ...{ format: "I420", codedWidth, codedHeight, timestamp: 0 },
+    colorSpace: { ...colorSpace, fullRange: false },
+  });
+}
+
+/** The four colours of `picture`, which this closes, after the encoder and a decoder. */
+async function roundTrip(encoding: VideoEncoderConfig, picture: VideoFrame): Promise<number[]> {
+  const canvas = new OffscreenCanvas(4, 4);
+  const context = canvas.getContext("2d", { alpha: false });
+  const chunks: EncodedVideoChunk[] = [];
+  let config: VideoDecoderConfig | undefined;
+  const error = () => {};
+  const encoder = new VideoEncoder({
+    error,
+    output: (chunk, about) => {
+      chunks.push(chunk);
+      config ??= about?.decoderConfig;
+    },
+  });
+  const decoder = new VideoDecoder({
+    error,
+    output: (frame) => {
+      context?.drawImage(frame, 0, 0, 4, 4);
+      frame.close();
+    },
+  });
+  try {
+    encoder.configure(encoding);
+    encoder.encode(picture, { keyFrame: true });
+    await encoder.flush();
+    if (config?.description === undefined || context === null) throw new Error("no picture");
+    decoder.configure({ ...config, description: mended(bytesOf(config.description)) });
+    for (const chunk of chunks) decoder.decode(chunk);
+    await decoder.flush();
+    const { data } = context.getImageData(0, 0, 4, 4);
+    // The corners: a pixel next to the middle mixes two colours.
+    return [0, 12, 48, 60].flatMap((at) => [...data.subarray(at, at + 3)]);
+  } finally {
+    picture.close();
+    if (encoder.state !== "closed") encoder.close();
+    if (decoder.state !== "closed") decoder.close();
+  }
+}
+
+/**
+ * With which matrix the encoder writes the colours of `picture`, a test picture
+ * of the source's size, or `null` if it changes them or does not make the picture
+ * smaller. An encoder has to do so and to say which matrix it takes. But Firefox
+ * 159 names one and takes the other, and then every player shows wrong colours.
+ * What a decoder makes of pictures whose numbers are known tells them apart.
+ */
+async function matrixOf(encoding: VideoEncoderConfig, picture: VideoFrame): Promise<Matrix | null> {
+  try {
+    const seen = await roundTrip(encoding, picture);
+    for (const matrix of MATRICES) {
+      const known = numbered(encoding.width, encoding.height, matrix);
+      const wanted = await roundTrip(encoding, known);
+      // The wrong matrix moves the green by 39 of 255.
+      if (wanted.every((value, at) => Math.abs(value - (seen[at] ?? 0)) < 16)) return matrix;
+    }
+  } catch {
+    // It cannot encode the picture at all.
+  }
+  return null;
+}
+
 /**
  * Whether this browser brings the colours of HDR into normal range as it draws.
  * Firefox takes their numbers for those of normal range, so the picture comes out
@@ -262,9 +376,12 @@ function showsHdr(): boolean {
     return context?.getImageData(side / 2, side / 2, 1, 1).data[1] ?? 255;
   };
   try {
-    const normal = green({ primaries: "bt709", transfer: "bt709", matrix: "bt709" });
+    // Chrome passes over colours that do not state their range.
+    const fullRange = false;
+    const normal = green({ primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange });
     // @ts-expect-error -- TypeScript's list of colours lacks those of HDR
-    return green({ primaries: "bt2020", transfer: "hlg", matrix: "bt2020-ncl" }) < normal / 2;
+    const hlg: VideoColorSpaceInit = { primaries: "bt2020", transfer: "hlg", matrix: "bt2020-ncl" };
+    return green({ ...hlg, fullRange }) < normal / 2;
   } catch {
     return false;
   }
@@ -277,7 +394,7 @@ const PRIMARIES: Readonly<Record<string, number>> = {
 const TRANSFERS: Readonly<Record<string, number>> = {
   ...{ bt709: 1, smpte170m: 6, linear: 8, "iec61966-2-1": 13 },
 };
-const MATRICES: Readonly<Record<string, number>> = {
+const MATRIX_CODES: Readonly<Record<string, number>> = {
   ...{ bt709: 1, bt470bg: 5, smpte170m: 6, "bt2020-ncl": 9 },
 };
 
@@ -286,7 +403,7 @@ function coloursOf(space: VideoColorSpaceInit | undefined): Uint16Array {
   const codes = [
     PRIMARIES[space?.primaries ?? ""],
     TRANSFERS[space?.transfer ?? ""],
-    MATRICES[space?.matrix ?? ""],
+    MATRIX_CODES[space?.matrix ?? ""],
     space?.fullRange ? 1 : 0,
   ].filter((code) => code !== undefined);
   return Uint16Array.from(codes.length === 4 ? codes : []);
@@ -296,6 +413,29 @@ const bytesOf = (data: AllowSharedBufferSource) =>
   ArrayBuffer.isView(data)
     ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
     : new Uint8Array(data);
+
+/**
+ * The `avcC` of an encoder. Firefox 159 writes the first byte of each parameter
+ * set in it twice, which no decoder reads: 0x67 is the type of the set, and no
+ * profile has that number.
+ */
+function mended(avcc: Uint8Array): Uint8Array {
+  if (avcc[8] !== 0x67 || avcc[9] !== 0x67) return avcc;
+  const whole = [...avcc.subarray(0, 5)];
+  let at = 5;
+  for (let list = 0; list < 2; list++) {
+    const count = avcc[at] ?? 0;
+    whole.push(count);
+    at += 1;
+    for (let left = count & 0x1f; left > 0; left--) {
+      const end = at + 2 + (avcc[at] ?? 0) * 256 + (avcc[at + 1] ?? 0);
+      const set = avcc.subarray(at + 3, end);
+      whole.push(set.length >> 8, set.length & 0xff, ...set);
+      at = end;
+    }
+  }
+  return Uint8Array.from([...whole, ...avcc.subarray(at)]);
+}
 
 function isSame(a: VideoDecoderConfig, b: VideoDecoderConfig): boolean {
   if (a.description === undefined || b.description === undefined) return true;
