@@ -1,12 +1,16 @@
 // The clean copy of a video or of a sound file in the browser, which is
-// what a device uploads. The work is in cleanCopy.worker.ts; this side
-// starts the worker, reports from it and deletes its file.
+// what a device uploads. The work is in cleanCopy.worker.ts, and before it in
+// convertVideo.worker.ts for a video that the hub would refuse; this side
+// starts the workers, reports from them and deletes their files.
 
 import {
+  type ConvertAnswer,
+  type ConvertJob,
   type CopyAnswer,
   type CopyFacts,
   type CopyJob,
   type CopyRefusal,
+  type EncodedFile,
   removeCopy,
   type VideoFacts,
 } from "./cleanCopyJob.ts";
@@ -64,46 +68,142 @@ export function copySound(
   return run(crypto, source, null, options);
 }
 
+/** The share of the work that a conversion is. The clean copy of its result is the rest. */
+const CONVERTING = 0.9;
+
+export type ConvertResult =
+  | CopyResult<VideoFacts>
+  /** The video has a shape that `fits` refuses. */
+  | { readonly kind: "misfit" }
+  /** This browser cannot convert the video, or not rightly. */
+  | { readonly kind: "unable" };
+
+/**
+ * Converts a video that `copyVideo` refuses for its codec, its colours or its
+ * size into H.264 of at most 1080p with the browser's own decoder and encoder,
+ * and writes the clean copy of that, with the sound that `source` has. `fits`
+ * hears the size the video shows at before the work begins.
+ */
+export async function convertVideo(
+  crypto: WhitespaceCrypto,
+  source: Blob,
+  maxDurationSecs: number,
+  fits: (width: number, height: number) => boolean,
+  { signal, onProgress }: CopyOptions = {},
+): Promise<ConvertResult> {
+  // The bundler finds the worker by this very form.
+  const start = () =>
+    new Worker(new URL("./convertVideo.worker.ts", import.meta.url), { type: "module" });
+  type Converted = Extract<ConvertAnswer, { kind: "converted" }>;
+  const made = await work<ConvertJob, ConvertAnswer, Converted | ConvertResult>(
+    crypto,
+    start,
+    (module, name) => ({ module, source, name, maxDurationSecs }),
+    (answer) => {
+      switch (answer.kind) {
+        case "progress":
+          onProgress?.(answer.share * CONVERTING);
+          return null;
+        case "shape":
+          return fits(answer.width, answer.height) ? null : { kind: "misfit" };
+        default:
+          return answer;
+      }
+    },
+    signal,
+  );
+  const { result, release } = made;
+  if (result.kind !== "converted") {
+    await release();
+    return result;
+  }
+  try {
+    const both = new Blob([source, result.pictures]);
+    return await run<VideoFacts>(
+      crypto,
+      both,
+      maxDurationSecs,
+      {
+        ...(signal && { signal }),
+        onProgress: (share) => onProgress?.(CONVERTING + share * (1 - CONVERTING)),
+      },
+      result.encoded,
+    );
+  } finally {
+    await release();
+  }
+}
+
 async function run<Facts extends CopyFacts>(
   crypto: WhitespaceCrypto,
   source: Blob,
   maxDurationSecs: number | null,
   { signal, onProgress }: CopyOptions,
+  encoded?: EncodedFile,
 ): Promise<CopyResult<Facts>> {
-  if (signal?.aborted) return { kind: "aborted" };
-  const module = crypto.compiled;
-  if (module === null || !("locks" in navigator)) return { kind: "refused", code: "not_written" };
-  const name = globalThis.crypto.randomUUID();
   // The bundler finds the worker by this very form.
-  const worker = new Worker(new URL("./cleanCopy.worker.ts", import.meta.url), { type: "module" });
+  const start = () =>
+    new Worker(new URL("./cleanCopy.worker.ts", import.meta.url), { type: "module" });
+  type Copied = Extract<CopyAnswer<Facts>, { kind: "copied" }>;
+  const { result, release } = await work<CopyJob, CopyAnswer<Facts>, Copied | CopyResult<Facts>>(
+    crypto,
+    start,
+    (module, name) => ({ module, source, name, maxDurationSecs, ...(encoded && { encoded }) }),
+    (answer) => {
+      if (answer.kind !== "progress") return answer;
+      onProgress?.(answer.share);
+      return null;
+    },
+    signal,
+  );
+  if (result.kind === "copied" && "facts" in result) {
+    onProgress?.(1);
+    return { kind: "copied", copy: { ...result.facts, file: result.file, release } };
+  }
+  await release();
+  return result;
+}
+
+type Ended =
+  | { readonly kind: "aborted" }
+  | { readonly kind: "refused"; readonly code: CopyRefusal };
+
+/**
+ * Lets a worker write a file, until `take` makes a result of an answer, `signal`
+ * aborts or the worker breaks. `release` ends the worker and deletes its file.
+ */
+async function work<Job, Answer, Result>(
+  crypto: WhitespaceCrypto,
+  start: () => Worker,
+  jobOf: (module: WebAssembly.Module, name: string) => Job,
+  take: (answer: Answer) => Result | null,
+  signal: AbortSignal | undefined,
+): Promise<{ readonly result: Result | Ended; release(): Promise<void> }> {
+  const nothing = async () => {};
+  if (signal?.aborted) return { result: { kind: "aborted" }, release: nothing };
+  const module = crypto.compiled;
+  if (module === null || !("locks" in navigator)) {
+    return { result: { kind: "refused", code: "not_written" }, release: nothing };
+  }
+  const name = globalThis.crypto.randomUUID();
+  const worker = start();
   const release = async () => {
     worker.terminate();
     await navigator.locks.request(name, () => removeCopy(name));
   };
   let abort = () => {};
-  const result = await new Promise<CopyResult<Facts>>((resolve) => {
+  const result = await new Promise<Result | Ended>((resolve) => {
     abort = () => resolve({ kind: "aborted" });
     signal?.addEventListener("abort", abort);
     const broken = () => resolve({ kind: "refused", code: "unexpected" });
     worker.onerror = broken;
     worker.onmessageerror = broken;
-    worker.onmessage = ({ data }: MessageEvent<CopyAnswer<Facts>>) => {
-      switch (data.kind) {
-        case "progress":
-          onProgress?.(data.share);
-          break;
-        case "copied":
-          resolve({ kind: "copied", copy: { ...data.facts, file: data.file, release } });
-          onProgress?.(1);
-          break;
-        case "refused":
-          resolve(data);
-      }
+    worker.onmessage = ({ data }: MessageEvent<Answer>) => {
+      const made = take(data);
+      if (made !== null) resolve(made);
     };
-    const job: CopyJob = { module, source, name, maxDurationSecs };
-    worker.postMessage(job);
+    worker.postMessage(jobOf(module, name));
   });
   signal?.removeEventListener("abort", abort);
-  if (result.kind !== "copied") await release();
-  return result;
+  return { result, release };
 }

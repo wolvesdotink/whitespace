@@ -7,10 +7,8 @@ import {
   type CopyAnswer,
   type CopyFacts,
   type CopyJob,
-  type CopyRefusal,
-  copiesFolder,
-  copyRefusals,
-  removeLeftovers,
+  copyFile,
+  refusalOf,
   type VideoFacts,
 } from "./cleanCopyJob.ts";
 import * as glue from "./generated/ws_ffi.js";
@@ -31,10 +29,7 @@ self.onmessage = ({ data }: MessageEvent<CopyJob>) => {
 async function work(job: CopyJob): Promise<CopyAnswer<CopyFacts | VideoFacts>> {
   let copy: FileSystemSyncAccessHandle | undefined;
   try {
-    const root = await navigator.storage.getDirectory();
-    const folder = await root.getDirectoryHandle(copiesFolder, { create: true });
-    await removeLeftovers();
-    const entry = await folder.getFileHandle(job.name, { create: true });
+    const entry = await copyFile(job.name);
     copy = await entry.createSyncAccessHandle();
     await glue.default({ module_or_path: job.module });
     const facts = write(job, copy);
@@ -52,7 +47,7 @@ async function work(job: CopyJob): Promise<CopyAnswer<CopyFacts | VideoFacts>> {
 }
 
 function write(job: CopyJob, copy: FileSystemSyncAccessHandle): CopyFacts | VideoFacts {
-  const { source, maxDurationSecs } = job;
+  const { source, maxDurationSecs, encoded } = job;
   const reader = new FileReaderSync();
   let written = 0;
   let share = 0;
@@ -70,18 +65,14 @@ function write(job: CopyJob, copy: FileSystemSyncAccessHandle): CopyFacts | Vide
     },
   };
   if (maxDurationSecs === null) return factsOf(glue.cleanSound(host));
-  const video = glue.cleanVideo(host, maxDurationSecs);
+  const video =
+    encoded === undefined
+      ? glue.cleanVideo(host, maxDurationSecs)
+      : glue.convertedVideo(host, encoded, maxDurationSecs);
   const { width, height, hasSound, hiddenStart } = video;
   return { ...factsOf(video.file), width, height, hasSound, hiddenStart };
 }
 
 function factsOf({ contentIdText: contentId, size, durationMillis }: glue.CleanFile): CopyFacts {
   return { contentId, size, durationMillis };
-}
-
-function refusalOf(error: unknown): CopyRefusal {
-  // The browser gave no room.
-  if (error instanceof DOMException) return "not_written";
-  const message = error instanceof Error ? error.message : "";
-  return copyRefusals.find((code) => code === message) ?? "unexpected";
 }
