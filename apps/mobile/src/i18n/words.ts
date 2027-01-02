@@ -30,23 +30,25 @@ export async function loadWords(locale: Locale): Promise<Words> {
  * Throws `NoWords` if the first language did not arrive.
  */
 export function useWords(locale: Locale): Words | null {
-  const [words, setWords] = useState<Words | null>(null);
-  const [failure, setFailure] = useState<unknown>();
+  const [words, setWords] = useState<Words | NoWords | null>(null);
   useEffect(() => {
     let live = true;
     const start = () => {
       loadWords(locale).then(
         (loaded) => live && setWords(loaded),
-        (cause: unknown) => live && setFailure(cause),
+        (cause: unknown) => {
+          if (!live) return;
+          setWords((now) => now ?? new NoWords(undefined, { cause }));
+          addEventListener("online", start, { once: true });
+        },
       );
     };
     start();
-    addEventListener("online", start);
     return () => {
       live = false;
       removeEventListener("online", start);
     };
   }, [locale]);
-  if (failure !== undefined && words === null) throw new NoWords(undefined, { cause: failure });
+  if (words instanceof NoWords) throw words;
   return words;
 }
