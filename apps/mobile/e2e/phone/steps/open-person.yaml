@@ -1,4 +1,5 @@
-# Finds a person by the handle and opens their page.
+# Finds a person by the handle and opens their page. An iPhone reads the link as
+# one text, the name and then the handle.
 appId: ink.wolves.whitespace
 ---
 - tapOn:
@@ -11,7 +12,7 @@ appId: ink.wolves.whitespace
     visible:
       id: search-results
     timeout: 30000
-- tapOn: ${NAME}
+- tapOn: ${NAME}(\W.*)?
 - extendedWaitUntil:
     visible:
       id: account-header

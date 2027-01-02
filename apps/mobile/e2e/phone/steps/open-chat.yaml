@@ -20,7 +20,7 @@ appId: ink.wolves.whitespace
       id: backup-said
     timeout: 30000
 # Of the panel only the name is a link.
-- tapOn: ${NAME}
+- tapOn: ${NAME}(\W.*)?
 - extendedWaitUntil:
     visible:
       id: message-text

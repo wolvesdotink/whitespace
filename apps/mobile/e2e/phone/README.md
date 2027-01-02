@@ -26,25 +26,33 @@ A flow is a Playwright test in `flows/`, without a browser. It runs steps from `
 
 ## Run them
 
-`.github/workflows/phone-flows.yml` runs them each night and by hand, with all flows or only those you name:
+`.github/workflows/phone-flows.yml` runs them each night and by hand, on both phones or one, with all flows or only those you name:
 
 ```sh
-gh workflow run phone-flows.yml -f flows="sign-up sign-in"
+gh workflow run phone-flows.yml -f system=ios -f flows="sign-up sign-in"
 ```
 
-A run that finds its app in the cache, because only flows changed, builds none. The report, with films of the steps and the phone's log for a flow that failed, is in the files `phone-flows-android-0` and `phone-flows-android-1` of the run for 7 days. All flows run on two phones, half of them on each, and flows that you name run on one.
+A run that finds its app in the cache, because only flows changed, builds none. The report, with films of the steps and the phone's log for a flow that failed, is in the files `phone-flows-android-0` and `phone-flows-android-1` of the run for 7 days. On Android, all flows run on two phones, half of them on each, and flows that you name run on one. The report of the iPhone is in `phone-flows-ios`. GitHub drops a job that waited 15 minutes for a Mac: start the run again.
 
 Here you need Rust, Postgres with `DATABASE_URL`, `aomdec` of the package `aom-tools`, Maestro, the Android SDK with an x86_64 emulator that runs, and the NDK that `scripts/build-native.sh` names. Then, from the root of the repository:
 
 ```sh
 cargo build --locked -p ws-api --example test_hub
 export WS_TEST_HUB_BIN=$PWD/target/debug/examples/test_hub
-apps/mobile/e2e/phone/build-android.sh .        # makes app.apk, and apps/mobile/android anew
+apps/mobile/e2e/phone/build.sh android .        # makes app.apk, and apps/mobile/android anew
 adb install app.apk
 pnpm --filter @whitespace/mobile test:phone sign-up
 ```
 
-The app is a release build for the hub at port 20080 of the phone itself, which `adb reverse` leads to the test hub. The app may use `http:` only to 127.0.0.1.
+On a Mac with Apple silicon you need Rust, Postgres 19, `aomdec` of Homebrew's `aom`, Maestro, and Xcode with CocoaPods. Build the test hub in the same way, start one simulator, and then:
+
+```sh
+apps/mobile/e2e/phone/build.sh ios .            # makes Whitespace.app, and apps/mobile/ios anew
+xcrun simctl install booted Whitespace.app
+WS_PHONE=ios pnpm --filter @whitespace/mobile test:phone sign-up
+```
+
+The app is a release build for the hub at port 20080 of the phone itself, which `adb reverse` leads to the test hub. A simulator shares the address of its Mac. An Android app may use `http:` only to 127.0.0.1. The iOS app may use it only to addresses of the local network, as every build of ours from Expo's template (`NSAllowsLocalNetworking`): nothing was opened for the flows.
 
 ## Decisions
 

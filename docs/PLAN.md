@@ -606,7 +606,7 @@ This plan describes these as if they were there. No code does them.
 - **Sign-in:** an account without the 24 words. The recovery phrase is still there, see "Cryptography".
 - **Money:** invoices with VAT, the check of VAT IDs, and the report to the tax office.
 - **Servers:** no server has been rented. Changing servers from the admin app comes after the first version, see "Infrastructure in the admin app".
-- **Tests:** flows on an iOS simulator, and a walk through the app on real phones, with their own recordings.
+- **Tests:** a walk through the app on real phones, with their own recordings.
 
 ## Decided
 

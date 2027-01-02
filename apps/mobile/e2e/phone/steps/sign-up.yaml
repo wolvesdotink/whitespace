@@ -12,6 +12,13 @@ appId: ink.wolves.whitespace
 - tapOn:
     id: profile-handle
 - inputText: ${HANDLE}
+# The buttons above an iPhone's keyboard cover the next field, and Maestro would
+# press them: it does not see what lies over what. Return closes the keyboard.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
 - tapOn:
     id: profile-name
 - inputText: ${NAME}

@@ -1,14 +1,13 @@
-# The app asks for no permission, as the picker gives it one photo alone.
+# The app asks for no permission, as the picker gives it one photo alone. The
+# words come last, or the keyboard would cover the button for photos.
 appId: ink.wolves.whitespace
 ---
 - tapOn:
     id: tab-create
-- tapOn:
-    id: compose-text
-- inputText: ${WORDS}
 - scrollUntilVisible:
     element:
       id: compose-add-photos
+    centerElement: true
 - tapOn:
     id: compose-add-photos
 - extendedWaitUntil:
@@ -22,3 +21,11 @@ appId: ink.wolves.whitespace
     visible:
       id: compose-photo-1
     timeout: 30000
+- scrollUntilVisible:
+    element:
+      id: compose-text
+    direction: UP
+    centerElement: true
+- tapOn:
+    id: compose-text
+- inputText: ${WORDS}

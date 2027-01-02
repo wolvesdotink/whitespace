@@ -1,5 +1,6 @@
+# An iPhone reads the time of a message after its words.
 appId: ink.wolves.whitespace
 ---
 - extendedWaitUntil:
-    visible: ${WORDS}
+    visible: ${WORDS}( .*)?
     timeout: 45000
