@@ -110,6 +110,7 @@ async function withBitmap<T>(
  * that no photo's pixels wait while the JPEGs are made.
  */
 export const webAvifEncoder: AvifEncoder = async (source, mediaType, crop, signal) => {
+  if (signal.aborted) return null;
   const { loadPhotoEncoder } = await import("@whitespace/crypto/web-photo");
   const encode = await loadPhotoEncoder();
   if (signal.aborted) return null;

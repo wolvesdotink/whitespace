@@ -56,20 +56,21 @@ fn buffer() -> MutexGuard<'static, Vec<u8>> {
     BUFFER.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The bytes of the pixels of a photo, four each, unless a side is 0 or above 2160.
+fn bytes(width: u32, height: u32) -> Option<usize> {
+    let side = |side: u32| {
+        usize::try_from(side)
+            .ok()
+            .filter(|_| (1..=ws_avif::MAX_SIDE).contains(&side))
+    };
+    side(width)?.checked_mul(side(height)?)?.checked_mul(4)
+}
+
 /// Makes room for the pixels of a photo, four bytes each, and answers where it
 /// is, or null for a side of 0 or above 2160.
 #[unsafe(no_mangle)]
 pub extern "C" fn ws_photo_room(width: u32, height: u32) -> *mut u8 {
-    let side = |side: u32| {
-        usize::try_from(side)
-            .ok()
-            .filter(|_| side <= ws_avif::MAX_SIDE)
-    };
-    let bytes = side(width)
-        .zip(side(height))
-        .and_then(|(width, height)| width.checked_mul(height)?.checked_mul(4))
-        .filter(|&bytes| bytes > 0);
-    let Some(bytes) = bytes else {
+    let Some(bytes) = bytes(width, height) else {
         return ptr::null_mut();
     };
     let mut buffer = buffer();
@@ -93,6 +94,9 @@ pub extern "C" fn ws_photo_file() -> *const u8 {
 }
 
 fn encode(rgba: Vec<u8>, width: u32, height: u32) -> Option<Vec<u8>> {
+    if bytes(width, height) != Some(rgba.len()) {
+        return None;
+    }
     let (pixels, _) = rgba.as_chunks::<4>();
     let pixels: Vec<[u8; 3]> = pixels
         .iter()
@@ -101,7 +105,6 @@ fn encode(rgba: Vec<u8>, width: u32, height: u32) -> Option<Vec<u8>> {
     drop(rgba);
     let planes = ws_avif::planes(width, height, &pixels);
     drop(pixels);
-    // libaom gets as many bytes as the sides ask for, or none.
     let stream = libaom::encode(&planes, width, height, 1)?;
     ws_avif::file(&stream, width, height, &[])
 }

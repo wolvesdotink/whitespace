@@ -98,6 +98,7 @@ const CRYPTO_APART_FILES = new Set([
  * path that is missing here.
  */
 const JS_READ_RUST = [
+  "crates/ws-native/libaom/build.sh",
   "crates/ws-phone-push/src/lib.rs",
   "crates/ws-ffi/src/media.rs",
   "crates/ws-ffi/src/clean.rs",

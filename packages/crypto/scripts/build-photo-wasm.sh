@@ -52,12 +52,12 @@ if [ ! -d "$cache/$name" ]; then
   mv -T "$work/$name" "$cache/$name" 2>/dev/null || [ -d "$cache/$name" ]
 fi
 export WASI_SDK_PATH="$cache/$name"
+unset CFLAGS CXXFLAGS CFLAGS_wasm32_wasip1 RUSTFLAGS CARGO_ENCODED_RUSTFLAGS RUSTC RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
 
 WS_LIBAOM_DIR="$("$repo/crates/ws-native/libaom/build.sh" build wasm32-wasip1)"
 export WS_LIBAOM_DIR
 # For the C file of ws-native.
 export CC_wasm32_wasip1="$WASI_SDK_PATH/bin/clang" AR_wasm32_wasip1="$WASI_SDK_PATH/bin/llvm-ar"
-unset CFLAGS CFLAGS_wasm32_wasip1 RUSTFLAGS CARGO_ENCODED_RUSTFLAGS RUSTC RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
 
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 target_dir="${CARGO_TARGET_DIR:-$repo/target}"

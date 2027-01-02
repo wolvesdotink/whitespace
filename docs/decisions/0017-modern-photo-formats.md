@@ -273,7 +273,7 @@ It shares everything after the encoder with the phones: the choice at the press,
 - **The pixels alone.** The page draws the crop over white, as for the JPEG, and gives the worker that picture. The encoder gets its red, green and blue, and no function of the browser.
 - **sRGB, without a profile**, as the JPEG. Wide colours are not nearly free here: a browser does not say which colours a picked file has, so each photo would be read twice to find out.
 - **A worker for each photo.** It ends with the photo, and its memory goes at once. Ten seconds, the press and the removal of the photo end it in the middle of a picture, which no phone can do. The page keeps the compiled module, so the next worker starts without compiling.
-- **Ten seconds are the last try.** Where one photo took longer, the next would too, so the page encodes none until somebody loads it again.
+- **Ten seconds are the last try.** Where one photo took longer while somebody saw the page, the next would too, so the page encodes none until somebody loads it again.
 - **When the page closes,** the worker ends with it. Nothing is written down.
 - **The policy of the page stays as it is.** It allowed workers of our own origin, WebAssembly and requests to our own origin before.
 

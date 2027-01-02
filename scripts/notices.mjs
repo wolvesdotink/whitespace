@@ -142,7 +142,7 @@ export const known = (name, version) => {
 };
 
 /** The encoder of photos in our own libraries, which no build tool knows. */
-export const libaom = () => {
+const libaom = () => {
   const script = read(join(root, "crates/ws-native/libaom/build.sh"));
   return known("libaom", /^VERSION=(.+)$/m.exec(script)[1]);
 };

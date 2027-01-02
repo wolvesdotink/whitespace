@@ -1,6 +1,6 @@
 // Encodes one photo as AVIF, in a worker that the page ends after it.
 
-import type { PhotoJob } from "./webPhoto.ts";
+import type { PhotoJob } from "./photoJob.ts";
 
 self.onmessage = ({ data }: MessageEvent<PhotoJob>) => {
   let file: Uint8Array<ArrayBuffer> | null = null;
@@ -20,6 +20,9 @@ function encode({ module, photo }: PhotoJob): Uint8Array<ArrayBuffer> | null {
   context.drawImage(photo, 0, 0);
   photo.close();
   const { data: pixels } = context.getImageData(0, 0, width, height);
+  // Frees its pixels while the encoder works.
+  canvas.width = 0;
+  canvas.height = 0;
 
   // The C library inside names functions of a system. The encoder calls none.
   const none = () => {

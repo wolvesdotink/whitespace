@@ -1120,7 +1120,7 @@ cargo install wasm-bindgen-cli --version 0.2.130 --locked
 
 The `wasm-bindgen` crate in `Cargo.toml` is pinned to exactly the same version, because the glue and the module must come from the same one.
 
-`scripts/build-photo-wasm.sh` builds the encoder of photos to `src/generated/photo.wasm`, and the same job compares it. It needs no `wasm-bindgen`: it pins and fetches the WASI SDK, whose clang compiles libaom, and runs on Linux on x86_64 alone. Run it after a change of `crates/ws-photo-web`, `crates/ws-avif` or `crates/ws-native/libaom`, and after a new Rust.
+`scripts/build-photo-wasm.sh` builds the encoder of photos to `src/generated/photo.wasm`, and the same job compares it. It needs no `wasm-bindgen`: it pins and fetches the WASI SDK, whose clang compiles libaom, and runs on Linux on x86_64 alone. Run it after a change of `crates/ws-photo-web`, `crates/ws-avif`, `crates/ws-native/libaom` or `crates/ws-native/src/libaom.rs`, and after a new Rust.
 
 ## Tests
 
@@ -1222,7 +1222,7 @@ Rejected: Android's picker of photos, which copies a whole video before the app 
 
 ### A photo as AVIF in the browser
 
-`loadPhotoEncoder` of `@whitespace/crypto/web-photo` fetches `photo.wasm` once and gives a function that takes an `ImageBitmap` without transparency and an `AbortSignal`, and answers with the file that the hub takes, or `null`. It rejects where the browser cannot run it, without a request, and where the file does not arrive.
+`loadPhotoEncoder` of `@whitespace/crypto/web-photo` fetches `photo.wasm` once and gives a function that takes an `ImageBitmap` without transparency and an `AbortSignal`, and answers with the file that the hub takes, or `null`. It rejects where the browser cannot run it, without a request, where the file does not arrive, and after a photo that took ten seconds.
 
 - Each photo has a worker that ends with it. A fault, ten seconds and the signal give `null`, and the last two end the work at once.
 - The bundler has to treat `.wasm` as an asset and give its address, as `metro.config.js` of the app says.

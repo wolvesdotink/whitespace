@@ -6,13 +6,7 @@
 /// <reference path="./wasm.d.ts" />
 import address from "./generated/photo.wasm";
 import { once } from "./once.ts";
-
-/** What the worker gets. It answers with the file, or `null` if there is none. */
-export interface PhotoJob {
-  readonly module: WebAssembly.Module;
-  /** At most 2160 pixels on a side, and nothing transparent. */
-  readonly photo: ImageBitmap;
-}
+import type { PhotoJob } from "./photoJob.ts";
 
 /**
  * The most milliseconds for one photo. A desktop takes about one second, so a
@@ -20,7 +14,10 @@ export interface PhotoJob {
  */
 const MOST = 10_000;
 
-/** Whether a photo took longer. The next one would too, so the page tries none until it is loaded again. */
+/**
+ * Whether a photo took longer while somebody saw the page. The next one would
+ * too, so the page tries none until it is loaded again.
+ */
 let isTooSlow = false;
 
 /** The smallest module with an instruction of SIMD, without which the encoder does not start. */
@@ -54,25 +51,40 @@ const load = once(async () => {
  * The file of `photo`, which it takes away from the page, or `null`: after a
  * fault, after ten seconds, and once `signal` aborts. All three stop the work.
  */
-async function encode(job: PhotoJob, signal: AbortSignal): Promise<Uint8Array<ArrayBuffer> | null> {
-  if (signal.aborted) return null;
+async function encode(
+  { module, photo }: PhotoJob,
+  signal: AbortSignal,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (signal.aborted) {
+    photo.close();
+    return null;
+  }
   // The bundler finds the worker by this very form.
   const worker = new Worker(new URL("./webPhoto.worker.ts", import.meta.url), { type: "module" });
-  let stop = () => {};
+  const ended = new AbortController();
+  // A browser may hold up a page that nobody sees, which says nothing of the device.
+  let wasHidden = document.hidden;
+  const hide = () => {
+    wasHidden = true;
+  };
+  document.addEventListener("visibilitychange", hide, { signal: ended.signal });
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const file = await new Promise<Uint8Array<ArrayBuffer> | null>((resolve) => {
-    stop = () => resolve(null);
-    signal.addEventListener("abort", stop);
-    worker.onerror = stop;
-    worker.onmessage = ({ data }: MessageEvent<Uint8Array<ArrayBuffer> | null>) => resolve(data);
-    worker.postMessage(job, [job.photo]);
-    timer = setTimeout(() => {
-      isTooSlow = true;
-      resolve(null);
-    }, MOST);
-  });
-  clearTimeout(timer);
-  signal.removeEventListener("abort", stop);
-  worker.terminate();
-  return file;
+  try {
+    return await new Promise<Uint8Array<ArrayBuffer> | null>((resolve) => {
+      const stop = () => resolve(null);
+      signal.addEventListener("abort", stop, { signal: ended.signal });
+      timer = setTimeout(() => {
+        isTooSlow = !wasHidden;
+        stop();
+      }, MOST);
+      worker.onerror = stop;
+      worker.onmessageerror = stop;
+      worker.onmessage = ({ data }: MessageEvent<Uint8Array<ArrayBuffer> | null>) => resolve(data);
+      worker.postMessage({ module, photo } satisfies PhotoJob, [photo]);
+    });
+  } finally {
+    clearTimeout(timer);
+    ended.abort();
+    worker.terminate();
+  }
 }
