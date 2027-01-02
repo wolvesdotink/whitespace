@@ -101,7 +101,7 @@ async function convert(
   if (!(await VideoDecoder.isConfigSupported(decoding)).supported) return null;
   context.imageSmoothingQuality = "high";
 
-  const made = { sizes: [] as number[], times: [] as number[] };
+  const made: Record<"sizes" | "times", number[]> = { sizes: [], times: [] };
   const inRgb = await matrixOf(encoding, painted(video.width, video.height), hardwareAcceleration);
   const inYuv = isBright
     ? null
