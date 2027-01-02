@@ -15,7 +15,7 @@ use ws_core::{
 use crate::activity::{self, Known};
 use crate::error::{Code, Failure};
 use crate::store::{self, Stored, Subject};
-use crate::{messages, news, push};
+use crate::{messages, news, push, quiet};
 
 /// The reads are `account_read`, as every signed read of the caller's own
 /// records. A registration has a class of its own.
@@ -34,6 +34,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(
             LimitClass::PushTarget,
             routes!(messages::choose_messages),
+        ))
+        .routes(limited(
+            LimitClass::PushTarget,
+            routes!(quiet::choose_quiet_hours),
         ))
 }
 

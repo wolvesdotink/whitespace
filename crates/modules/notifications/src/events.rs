@@ -26,6 +26,7 @@ use ws_protocol::{AccountId, ContentId};
 
 use crate::activity::Known;
 use crate::error::{Failure, loggable};
+use crate::quiet::{self, QuietHours};
 use crate::routes::view;
 use crate::store::{self, Subject};
 use crate::{messages, news, push};
@@ -653,7 +654,8 @@ pub(crate) fn erase_on_deletion() -> Subscription {
 /// one of kind `push_target` per device the hub wakes. That one leaves the
 /// address out: whoever has it could be the one to wake the device. An
 /// account that chose pushes for news has one of kind `push_choice` too, and
-/// one that chose them for messages one of kind `message_push_choice`.
+/// one that chose them for messages one of kind `message_push_choice`. One
+/// with quiet hours has one of kind `quiet_hours`.
 pub(crate) struct NotificationsExport;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -707,6 +709,10 @@ async fn write(
     if messages::chosen(conn, account).await? {
         sink.record("message_push_choice", &json!({"on": true}))
             .await?;
+    }
+    let quiet = quiet::chosen(conn, account).await.map_err(export_error)?;
+    if quiet != QuietHours::Off {
+        sink.record("quiet_hours", &quiet).await?;
     }
     Ok(())
 }

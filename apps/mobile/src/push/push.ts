@@ -1,8 +1,8 @@
 // Whether this device is told of a new sign-in by push. The person's choice
 // is this device's, the target is the hub's, and the subscription is the
 // browser's or the phone's: `PushStore` brings the last two in line with the
-// first. Whether the account is also told of news and of messages are choices
-// at the hub, for all its devices.
+// first. Whether the account is also told of news and of messages, and its
+// quiet hours, are choices at the hub, for all its devices.
 
 import type { components } from "@whitespace/api-client";
 import { MESSAGES_PATH } from "../messages/routes";
@@ -21,8 +21,14 @@ export type PushWords = {
 /** What an account chose about news: the hub's answer, with the hour in UTC. */
 export type News = components["schemas"]["News"];
 
-/** What an account chose for all its devices: news, and whether they tell of messages. */
-export type PushChoices = Pick<components["schemas"]["PushSettings"], "news" | "messages">;
+/** The hours in which neither news nor messages wake the account's devices, in UTC. */
+export type QuietHours = components["schemas"]["QuietHours"];
+
+/** What an account chose for all its devices: news, whether they tell of messages, and quiet hours. */
+export type PushChoices = Pick<
+  components["schemas"]["PushSettings"],
+  "news" | "messages" | "quiet_hours"
+>;
 
 /**
  * The words for an account that is told of sign-ins alone, and for one that is
@@ -245,6 +251,12 @@ export class PushStore {
     return answer.ok ? this.#took({ messages: answer.value }, texts) : answer;
   }
 
+  /** Chooses the hours in which neither comes. */
+  async chooseQuietHours(hours: QuietHours, texts: PushTexts): Promise<Outcome<PushChoices>> {
+    const answer = await this.#api.chooseQuietHours(hours);
+    return answer.ok ? this.#took({ quiet_hours: answer.value }, texts) : answer;
+  }
+
   /** The hub holds `change`. What it holds besides is read, if nobody knows it. */
   async #took(change: Partial<PushChoices>, texts: PushTexts): Promise<Outcome<PushChoices>> {
     const { choices } = this.#snapshot;
@@ -254,8 +266,8 @@ export class PushStore {
     return held;
   }
 
-  #holds({ news, messages }: PushChoices): Outcome<PushChoices> {
-    const choices = { news, messages };
+  #holds({ news, messages, quiet_hours }: PushChoices): Outcome<PushChoices> {
+    const choices = { news, messages, quiet_hours };
     this.#set({ choices });
     return { ok: true, value: choices };
   }

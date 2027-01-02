@@ -4342,7 +4342,7 @@ export interface paths {
          * Whether the hub wakes the caller's device.
          * @description Says which kinds of push target the hub takes, the key a browser needs
          *     to subscribe, whether the device that signed has a target, and what the
-         *     account chose about pushes for news. A target ends when its push service
+         *     account chose about pushes. A target ends when its push service
          *     says so, so an app asks when it opens.
          */
         get: operations["read_push"];
@@ -4407,6 +4407,30 @@ export interface paths {
          *     choice and what it noted for it.
          */
         put: operations["choose_news"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/push/quiet-hours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose the hours in which your devices stay quiet.
+         * @description For every device of the account. Inside them no push for news and none for
+         *     a message goes out. When they end, a device gets one if there still is
+         *     something new. A push for a sign-in or another change of the account's
+         *     keys, for another bank account, and the last one of a revoked device go at
+         *     once all the same. What waits follows a new choice: with `off` it goes now.
+         */
+        put: operations["choose_quiet_hours"];
         post?: never;
         delete?: never;
         options?: never;
@@ -15076,6 +15100,8 @@ export interface components {
             messages: boolean;
             /** @description When the account's devices are woken for something new in its list. */
             news: components["schemas"]["News"];
+            /** @description The hours in which neither wakes them. */
+            quiet_hours: components["schemas"]["QuietHours"];
             /**
              * @description The kind of the target of the device that signed, or null without
              *     one.
@@ -15140,6 +15166,28 @@ export interface components {
              *     one only to a group in which, by its own state, the account belongs.
              */
             waiting: components["schemas"]["WaitingDevice"][];
+        };
+        /**
+         * @description The hours in which nothing but a warning wakes the account's devices.
+         *     `when` names the choice. Every account starts with `off`.
+         */
+        QuietHours: {
+            /** @enum {string} */
+            when: "off";
+        } | {
+            /**
+             * Format: int32
+             * @description The hour of the day in UTC at which they begin, 0 to 23.
+             */
+            from: number;
+            /**
+             * Format: int32
+             * @description The hour of the day in UTC at which they end, 0 to 23 and not
+             *     `from`.
+             */
+            to: number;
+            /** @enum {string} */
+            when: "daily";
         };
         /**
          * @description What somebody raises, to the cent: for the person, for the owners of the
@@ -28563,6 +28611,51 @@ export interface operations {
                 };
             };
             /** @description `malformed`: the body is no choice, or the request has a query. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `revoked`: the device was signed out meanwhile. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    choose_quiet_hours: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuietHours"];
+            };
+        };
+        responses: {
+            /** @description The choice as the hub now holds it. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["QuietHours"];
+                };
+            };
+            /** @description `malformed`: the body is no choice, both hours are the same, or the request has a query. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

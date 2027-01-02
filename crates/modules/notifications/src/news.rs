@@ -190,23 +190,35 @@ pub(crate) async fn mark_due(state: &AppState) -> Result<usize, sqlx::Error> {
 
 /// Marks the devices of `account` if its list, as the account would read it
 /// now, holds an entry it was not told of. The lock on its row and the one
-/// transaction keep two workers from doing it twice. A daily push that is
-/// more than an hour late waits for the next day.
+/// transaction keep two workers from doing it twice. In the account's quiet
+/// hours it waits for their end, and a daily push that is more than an hour
+/// late for the next day.
 async fn settle(state: &AppState, account: &AccountId) -> Result<(), Failure> {
     let mut tx = begin_write(state.pool()).await?;
-    let due: Option<(i64, bool)> = sqlx::query_as(
-        "SELECT told, hour IS NOT NULL AND next_at < now() - interval '1 hour'
-         FROM notifications.push_choices
+    let due: Option<(i64, bool, bool)> = sqlx::query_as(
+        "SELECT told, hour IS NOT NULL AND next_at < now() - interval '1 hour',
+             EXISTS (SELECT FROM notifications.quiet_hours q WHERE q.account = c.account
+                 AND notifications.quiet_end(q.from_hour, q.to_hour, now()) IS NOT NULL)
+         FROM notifications.push_choices c
          WHERE account = $1 AND newest > told AND next_at <= now()
-         FOR UPDATE SKIP LOCKED",
+         FOR UPDATE OF c SKIP LOCKED",
     )
     .bind(account.as_bytes().as_slice())
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((told, is_late)) = due else {
+    let Some((told, is_late, is_quiet)) = due else {
         return Ok(());
     };
-    if is_late {
+    if is_quiet {
+        sqlx::query(
+            "UPDATE notifications.push_choices c
+             SET next_at = notifications.quiet_end(q.from_hour, q.to_hour, now())
+             FROM notifications.quiet_hours q WHERE c.account = $1 AND q.account = $1",
+        )
+        .bind(account.as_bytes().as_slice())
+        .execute(&mut *tx)
+        .await?;
+    } else if is_late {
         sqlx::query(
             "UPDATE notifications.push_choices SET next_at = notifications.next_news(hour)
              WHERE account = $1",

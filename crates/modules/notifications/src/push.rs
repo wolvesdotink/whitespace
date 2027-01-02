@@ -26,6 +26,7 @@ use ws_protocol::{AccountId, KeyId};
 use crate::error::{Code, Failure};
 use crate::messages;
 use crate::news::{self, News};
+use crate::quiet::{self, QuietHours};
 
 /// The longest address of a target, as the table checks it. Microsoft's
 /// endpoints are the longest known, about a kilobyte.
@@ -105,6 +106,8 @@ pub struct PushSettings {
     pub news: News,
     /// Whether they are woken when somebody writes to the account.
     pub messages: bool,
+    /// The hours in which neither wakes them.
+    pub quiet_hours: QuietHours,
 }
 
 fn kinds(state: &AppState) -> impl Iterator<Item = &'static str> {
@@ -155,7 +158,7 @@ pub(crate) async fn lock_own_device(
 ///
 /// Says which kinds of push target the hub takes, the key a browser needs
 /// to subscribe, whether the device that signed has a target, and what the
-/// account chose about pushes for news. A target ends when its push service
+/// account chose about pushes. A target ends when its push service
 /// says so, so an app asks when it opens.
 #[utoipa::path(
     get,
@@ -173,12 +176,17 @@ pub(crate) async fn read_push(
     signed: SignedRequest,
 ) -> Result<Json<PushSettings>, Failure> {
     no_query(&signed)?;
-    let registered =
-        sqlx::query_scalar("SELECT kind FROM notifications.push_targets WHERE device = $1")
-            .bind(signed.caller().key_id().as_bytes().as_slice())
-            .fetch_optional(state.pool())
-            .await?;
     let account = signed.caller().account();
+    let (registered, from, to): (Option<String>, Option<i16>, Option<i16>) = sqlx::query_as(
+        "SELECT t.kind, q.from_hour, q.to_hour
+         FROM (VALUES ($1, $2)) AS caller (device, account)
+         LEFT JOIN notifications.push_targets t ON t.device = caller.device
+         LEFT JOIN notifications.quiet_hours q ON q.account = caller.account",
+    )
+    .bind(signed.caller().key_id().as_bytes().as_slice())
+    .bind(account.as_bytes().as_slice())
+    .fetch_one(state.pool())
+    .await?;
     let mut conn = state.pool().acquire().await?;
     let messages = messages::chosen(&mut conn, &account).await?;
     drop(conn);
@@ -189,6 +197,7 @@ pub(crate) async fn read_push(
         registered,
         news: news::chosen(state.pool(), &account).await?,
         messages,
+        quiet_hours: quiet::from_row(from.zip(to))?,
     }))
 }
 
@@ -407,29 +416,39 @@ pub(crate) async fn registered(
 
 /// A target with a wake-up that this round sends: the device, the kind, the
 /// address, the wake-up, how often it was tried, this time included, whether
-/// the time of a wake-up for news or a message is over, null for a sign-in, and
-/// whether the account gets pushes for either.
-type Claim = (Vec<u8>, String, String, Uuid, i32, Option<bool>, bool);
+/// the time of a wake-up for news or a message is over, null for a sign-in,
+/// whether the account gets pushes for either, and whether this one is not
+/// sent now because of its quiet hours.
+type Claim = (Vec<u8>, String, String, Uuid, i32, Option<bool>, bool, bool);
 
 /// Takes due targets, and keeps each from being taken again before the
 /// pause that follows this try. So a worker that stops in the middle of a
-/// send leaves nothing to clean up.
+/// send leaves nothing to clean up. A wake-up for news or a message in the
+/// quiet hours of its account comes again when they end, and has its hour from
+/// then on, unless its hour is over already. It counts as tried once, so that a sign-in does not wait for it.
 const CLAIM: &str = "
 WITH due AS (
-    SELECT device FROM notifications.push_targets
+    SELECT device, CASE WHEN news_until > now() THEN (
+            SELECT notifications.quiet_end(q.from_hour, q.to_hour, now())
+            FROM notifications.quiet_hours q WHERE q.account = p.account
+        ) END AS quiet_end
+    FROM notifications.push_targets p
     WHERE wake IS NOT NULL AND not_before <= now() AND kind = ANY($1)
         AND split_part(address, '/', 3) <> ALL($3)
     ORDER BY not_before LIMIT $2
-    FOR UPDATE SKIP LOCKED
+    FOR UPDATE OF p SKIP LOCKED
 )
 UPDATE notifications.push_targets t
-SET tries = t.tries + 1,
-    not_before = now() + make_interval(mins => least(power(2, least(t.tries, 9)), 360)::integer)
+SET tries = CASE WHEN due.quiet_end IS NULL THEN t.tries + 1 ELSE 1 END,
+    not_before = coalesce(due.quiet_end,
+        now() + make_interval(mins => least(power(2, least(t.tries, 9)), 360)::integer)),
+    news_until = coalesce(due.quiet_end + interval '1 hour', t.news_until)
 FROM due WHERE t.device = due.device
 RETURNING t.device, t.kind, t.address, t.wake, t.tries, t.news_until <= now() AS expired,
     EXISTS (SELECT FROM notifications.push_choices c WHERE c.account = t.account)
         OR EXISTS (SELECT FROM notifications.message_choices c WHERE c.account = t.account)
-        AS has_news
+        AS has_news,
+    due.quiet_end IS NOT NULL AS is_quiet
 ";
 
 /// Removes a target whose address is gone (`$4`), or whose last push, the
@@ -452,10 +471,14 @@ WHERE device = $1 AND address = $2 AND NOT ending
 ";
 
 /// Ends the wake-up `$3` for news or a message, unless another took its place.
-/// It holds nothing back: how often either may wake is counted elsewhere.
+/// It holds nothing back: how often either may wake is counted elsewhere. For
+/// messages the hour counts from a push that was taken (`$4`), which quiet
+/// hours can keep back for long.
 const SETTLE_NEWS: &str = "
 UPDATE notifications.push_targets
-SET wake = NULL, news_until = NULL, tries = 0, not_before = '-infinity'
+SET wake = NULL, news_until = NULL, tries = 0, not_before = '-infinity',
+    message_next = CASE WHEN for_message AND $4
+                        THEN now() + interval '1 hour' ELSE message_next END
 WHERE device = $1 AND address = $2 AND wake = $3 AND NOT ending
 ";
 
@@ -534,7 +557,7 @@ async fn send_due(
         .await
         .map_err(|err| loggable_database_error(&err).to_string())?;
     let claimed = i64::try_from(claims.len()).unwrap_or(BATCH);
-    for claim in claims {
+    for claim in claims.into_iter().filter(|claim| !claim.7) {
         let host = claim.2.split('/').nth(2).unwrap_or_default().to_owned();
         let task = sends.tasks.spawn(send(state.clone(), claim));
         sends.hosts.insert(task.id(), host);
@@ -561,7 +584,7 @@ pub async fn wake_due(state: &AppState, kinds: &[PushKind]) -> Result<usize, Str
 
 async fn send(
     state: AppState,
-    (device, kind, address, wake, tries, expired, has_news): Claim,
+    (device, kind, address, wake, tries, expired, has_news, _): Claim,
 ) -> Result<(), sqlx::Error> {
     let settle = |statement: &'static str| {
         sqlx::query(statement)
@@ -570,7 +593,8 @@ async fn send(
             .bind(wake)
     };
     if expired == Some(true) {
-        return settle(SETTLE_NEWS).execute(state.pool()).await.map(drop);
+        let ended = settle(SETTLE_NEWS).bind(false);
+        return ended.execute(state.pool()).await.map(drop);
     }
     // The claim took only kinds that have a provider.
     let Some(provider) = PushKind::from_code(&kind).and_then(|k| state.push_provider(k)) else {
@@ -601,10 +625,11 @@ async fn send(
         .execute(state.pool())
         .await?;
     let ended = if expired.is_some() {
-        settle(SETTLE_NEWS)
+        SETTLE_NEWS
     } else {
-        settle(SETTLE).bind(sent == Ok(Wake::Taken))
+        SETTLE
     };
+    let ended = settle(ended).bind(sent == Ok(Wake::Taken));
     ended.execute(state.pool()).await.map(drop)
 }
 

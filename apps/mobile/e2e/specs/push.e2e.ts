@@ -103,7 +103,10 @@ test("a browser that turned pushes on shows one for a sign-in elsewhere, and it 
   await expect(page.getByTestId("message-push-choice-now")).toHaveText(text("messagePush.offNow"));
   await page.getByRole("button", { name: text("messagePush.on"), exact: true }).click();
   await expect(page.getByTestId("message-push-choice-now")).toHaveText(text("messagePush.onNow"));
-  await check("news once a day, with its hours, and messages");
+  await page.getByRole("button", { name: text("quietHours.on") }).click();
+  await page.getByRole("button", { name: text("quietHours.changeFrom") }).click();
+  await expect(page.getByTestId("quiet-hours-from").getByRole("button")).toHaveCount(23);
+  await check("news once a day, with its hours, messages and quiet hours");
   await page.getByRole("button", { name: text("common.back") }).click();
   await expect(page.getByTestId("account")).toBeVisible();
   const removed = page.waitForResponse(

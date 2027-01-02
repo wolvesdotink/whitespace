@@ -16,6 +16,10 @@ export const hoursOfDay = (): { utc: number; at: Date }[] =>
     (a, b) => minutesOf(a.at) - minutesOf(b.at),
   );
 
+/** Whether `hour` lies in the hours from `from` to `to`, which can cross midnight. */
+export const isWithin = (hour: number, { from, to }: { from: number; to: number }): boolean =>
+  (hour - from + 24) % 24 < (to - from + 24) % 24;
+
 /** The hour in UTC in which `hour` of this device's clock begins today. */
 export function utcHourOf(hour: number): number {
   const at = new Date(Date.now());

@@ -848,7 +848,7 @@ pub(crate) async fn export_page(
 }
 
 /// Removes every notification of `account`, those that name it as a
-/// follower, its last id, its choice about pushes, and the push targets of
+/// follower, its last id, its choices about pushes, and the push targets of
 /// its devices, locked in device order like every step that takes several. A second run finds
 /// nothing.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
@@ -858,6 +858,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         "DELETE FROM notifications.last_ids WHERE account = $1",
         "DELETE FROM notifications.push_choices WHERE account = $1",
         "DELETE FROM notifications.message_choices WHERE account = $1",
+        "DELETE FROM notifications.quiet_hours WHERE account = $1",
         "DELETE FROM notifications.push_targets WHERE device = ANY(ARRAY(
              SELECT device FROM notifications.push_targets
              WHERE account = $1 ORDER BY device FOR UPDATE))",
