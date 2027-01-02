@@ -36,6 +36,8 @@ export type ImageFailure =
   | "elsewhere"
   /** A type the hub does not scan, or bytes that matched but do not decode as it. */
   | "unshowable"
+  /** A type the hub scans that this browser is too old to draw, which is AVIF. Nothing is fetched. */
+  | "old_browser"
   /** The hub holds neither the image of a case nor a preview of it. */
   | "no_preview"
   /** The hub keeps the picture of a page no more: it was replaced, or went with the page. */
@@ -105,6 +107,7 @@ export async function openImage(
 ): Promise<Frame | null> {
   const { mediaType } = image;
   if (mediaType === null || !deps.types.includes(mediaType)) return failed("unshowable");
+  if ((await deps.decode.draws?.(mediaType)) === false) return failed("old_browser");
   const known = deps.known?.has(image.original) === true;
   let elsewhere = false;
   const addresses: ProviderAddresses = async (provider, lookup) => {

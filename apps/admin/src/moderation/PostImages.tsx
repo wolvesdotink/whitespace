@@ -25,6 +25,7 @@ export const FAILURES: Record<ImageFailure, AdminMessageId> = {
   unlisted: "case.image_unlisted",
   elsewhere: "case.image_elsewhere",
   unshowable: "case.image_unshowable",
+  old_browser: "case.image_old_browser",
   no_preview: "case.image_no_preview",
   no_picture: "case.image_no_picture",
   delisted: "case.image_delisted",

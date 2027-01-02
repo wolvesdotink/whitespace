@@ -92,6 +92,7 @@ it("keeps the core-free subpaths free of the core", () => {
     "imageRatio.ts",
     "messageStore.ts",
     "newSecret.ts",
+    "once.ts",
     "passkey.ts",
     "refusal.ts",
     "webDecoder.ts",

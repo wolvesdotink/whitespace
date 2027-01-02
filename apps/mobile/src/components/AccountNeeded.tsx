@@ -8,6 +8,7 @@ import { NotBuiltScreen } from "./NotBuiltScreen";
 
 const UNAVAILABLE = {
   no_webassembly: { titleId: "unavailable.wasmTitle", bodyId: "unavailable.wasmBody" },
+  old_browser: { titleId: "unavailable.oldTitle", bodyId: "unavailable.oldBody" },
   core_failed: { titleId: "unavailable.coreTitle", bodyId: "unavailable.coreBody" },
   core_slow: { titleId: "unavailable.coreSlowTitle", bodyId: "unavailable.coreSlowBody" },
   no_storage: { titleId: "unavailable.storageTitle", bodyId: "unavailable.storageBody" },

@@ -167,7 +167,11 @@ it("uploads and shows the browser's JPEG without the Exif and Photoshop blocks b
   const picture = [...block(0xdb, "table"), 0xff, 0xda, 0, 2, 7, 0xff, 0xd9];
   const shown: unknown[] = [];
   Object.assign(globalThis, {
-    createImageBitmap: async () => ({ width: 400, height: 300, close: () => {} }),
+    createImageBitmap: async (_: Blob, options?: ImageBitmapOptions) => {
+      // As Safari before 17.2, which does not know the value.
+      if (options?.imageOrientation === "from-image") throw new TypeError("Type error");
+      return { width: 400, height: 300, close: () => {} };
+    },
     // The Blob of jsdom hands out no bytes.
     Blob: jest.requireActual<typeof import("node:buffer")>("node:buffer").Blob,
   });

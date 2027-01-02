@@ -100,6 +100,8 @@ describe("message files", () => {
   it("speaks of the device, not of a browser, in every text a phone can show", () => {
     const web = ["unavailable.wasm", "unavailable.storage", "recovery.pointEvict"];
     web.push(
+      "unavailable.old",
+      "image.failed.oldBrowser",
       "passkey.signIn.phone",
       "keptStories.browser",
       "camera.whyBrowser",
