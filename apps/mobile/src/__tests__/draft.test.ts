@@ -803,7 +803,12 @@ describe("a photo on a platform that writes AVIF", () => {
     expect(kit.begun[0]?.aborted).toBe(true);
   });
 
-  it.each(["media_type_not_supported", "image_malformed", "scan_failed"] as const)(
+  it.each([
+    "media_type_not_supported",
+    "image_malformed",
+    "image_personal_metadata",
+    "scan_failed",
+  ] as const)(
     "goes out as one post with the JPEGs once the hub answers %s, and so does the next post",
     async (code) => {
       const world = setup({ avif: true });

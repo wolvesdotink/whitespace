@@ -10,8 +10,16 @@ export type AvifEncoder = (
   ...args: [...Parameters<PhotoEncoder>, signal: AbortSignal]
 ) => ReturnType<PhotoEncoder>;
 
-/** What a hub without a decoder, or whose decoder does not read a file, answers to an AVIF. */
-const REFUSALS: readonly string[] = ["media_type_not_supported", "image_malformed", "scan_failed"];
+/**
+ * What a hub without a decoder, or whose decoder does not read a file, answers to
+ * an AVIF, and one that does not know the colour profile that an iPhone wrote.
+ */
+const REFUSALS: readonly string[] = [
+  "media_type_not_supported",
+  "image_malformed",
+  "image_personal_metadata",
+  "scan_failed",
+];
 
 /** Writes photos as AVIF, one at a time, since the pixels of each are 10 to 14 MB. */
 export class AvifPhotos {
