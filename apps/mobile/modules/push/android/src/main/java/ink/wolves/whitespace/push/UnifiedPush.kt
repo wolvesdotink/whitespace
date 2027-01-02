@@ -92,12 +92,16 @@ class UnifiedPushReceiver : BroadcastReceiver() {
         PushModule.current?.registered(endpoint)
       }
       // What it carries is nothing (docs/decisions/0020-android-push-without-google.md).
-      "MESSAGE" -> show(
-        context,
-        store.getString("title", null).orEmpty(),
-        store.getString("body", null).orEmpty(),
-        UUID.randomUUID().toString(),
-      )
+      "MESSAGE" -> {
+        show(
+          context,
+          store.getString("title", null).orEmpty(),
+          store.getString("body", null).orEmpty(),
+          UUID.randomUUID().toString(),
+        )
+        // A distributor drops an app that answers nothing for 30 days.
+        intent.text("id")?.let { id -> UnifiedPush.send(context, "MESSAGE_ACK", token) { putExtra("id", id) } }
+      }
       "UNREGISTERED" -> {
         store.edit().remove("token").remove("endpoint")
           .putString("distributor", UnifiedPush.ENDED).apply()
@@ -113,8 +117,6 @@ class UnifiedPushReceiver : BroadcastReceiver() {
         PushModule.current?.noAnswer(known)
       }
     }
-    // A distributor drops an app that answers nothing for 30 days.
-    intent.text("id")?.let { id -> UnifiedPush.send(context, "MESSAGE_ACK", token) { putExtra("id", id) } }
   }
 
   /** Another app may send something that cannot be read. */

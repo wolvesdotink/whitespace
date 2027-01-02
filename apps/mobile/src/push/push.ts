@@ -277,14 +277,16 @@ export class PushStore {
     const ways = all?.filter(({ id }) => id !== GOOGLE || kinds.includes("google")) ?? null;
     this.#set({ ways });
     if (permission === "unsupported" && ways === null) return { kind: "unsupported" };
-    // Only a browser and a distributor need the hub's key. `null`: no push of this kind comes.
-    const phone = kinds.includes(push.kind) ? "" : null;
-    const signed = push.kind === "web" || push.kind === "unified_push";
-    const key = signed ? (answer.value.application_server_key ?? null) : phone;
     const registered = (answer.value.registered ?? null) !== null;
     const choice = this.#chosen();
     // A device with a target and no choice lost its storage, not its wish.
     const wanted = choice === null ? registered : choice !== "off" && choice !== ENDED;
+    // Google's way is the only one left, for whoever turns it on next.
+    if (!wanted && ways === null) await push.choice?.pick(GOOGLE);
+    // Only a browser and a distributor need the hub's key. `null`: no push of this kind comes.
+    const phone = kinds.includes(push.kind) ? "" : null;
+    const signed = push.kind === "web" || push.kind === "unified_push";
+    const key = signed ? (answer.value.application_server_key ?? null) : phone;
     const picked = push.choice?.picked();
     if (wanted && all?.every(({ id }) => id !== picked)) {
       // Google's services come back by themselves, after an update for one.
@@ -297,8 +299,10 @@ export class PushStore {
       const removed = registered ? await this.#api.removePush() : null;
       if (removed?.ok === false) return { kind: "failed", problem: removed.problem };
       if (key === null && ways === null) return { kind: "no_key" };
-      if (choice === ENDED) return { kind: "ended" };
-      return { kind: permission === "default" || permission === "granted" ? "off" : permission };
+      // No way can be picked before the settings allow one.
+      if (permission === "denied" || permission === "home_screen") return { kind: permission };
+      // Without a way yet, the person can install a distributor.
+      return { kind: choice === ENDED ? "ended" : "off" };
     }
     const endpoint = await push.subscribe(key, wordsOf(answer.value, texts)).catch(() => null);
     if (endpoint === null) return { kind: "refused" };

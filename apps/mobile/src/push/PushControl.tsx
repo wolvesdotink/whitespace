@@ -48,11 +48,10 @@ export function PushControl({ push, offer = false }: { push: PushStore; offer?: 
   const texts = usePushTexts();
   const { state, busy, ways } = useSnapshot(push);
   // Where the person picks the way, the buttons of the ways take the place of the one.
-  const picks = ways !== null && ["off", "unsupported", "ended"].includes(state.kind);
-  const { says, press } =
-    picks && state.kind !== "ended"
-      ? ({ says: "push.offPick", press: null } as const)
-      : STATES[state.kind];
+  const picks = ways !== null && ["off", "unsupported", "ended", "refused"].includes(state.kind);
+  const failed = state.kind === "ended" || state.kind === "refused";
+  const says = picks && !failed ? "push.offPick" : STATES[state.kind].says;
+  const press = picks ? null : STATES[state.kind].press;
   const button = (label: MessageId, what: Parameters<PushStore["press"]>[0]) => (
     <PillButton
       label={intl.formatMessage({ id: label })}
@@ -104,7 +103,8 @@ export function PushControl({ push, offer = false }: { push: PushStore; offer?: 
             onPress={() => void Linking.openSettings()}
           />
         )}
-        {offer && button("push.later", "turn_off")}
+        {/* A way that did not work would be tried again at each start. */}
+        {(offer || (picks && state.kind === "refused")) && button("push.later", "turn_off")}
       </View>
     </View>
   );

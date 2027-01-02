@@ -33,9 +33,9 @@
 //! | `WS_API_RATE_LIMIT_MESSAGING_KIB` | 32768/86400 | The KiB an account may put into the queues of encrypted groups, or `off`. See [`RateLimits::messaging`] |
 //! | `WS_API_RATE_LIMIT_<CLASS>` | per class | The budgets of one rate limit class, such as `client=6000/60,account=10/600`, or `off`. See [`RateLimits`] |
 //! | `WS_STAFF_FIRST_OWNER_KEY` | unset | The staff key of the first owner. See [`Config::first_owner`] |
-//! | `WS_WEB_PUSH_KEY`, `WS_WEB_PUSH_CONTACT` | unset: no web push | The key and the contact the push services of browsers know the hub by. See [`Config::push`] |
+//! | `WS_WEB_PUSH_KEY`, `WS_WEB_PUSH_CONTACT` | unset: no push to browsers and none through distributors | The key and the contact that the push services of browsers and the distributors of Android phones know the hub by. See [`Config::push`] |
 //! | `WS_APPLE_PUSH_KEY`, `WS_APPLE_PUSH_KEY_ID`, `WS_APPLE_PUSH_TEAM_ID`, `WS_APPLE_PUSH_TOPIC`, `WS_APPLE_PUSH_ENVIRONMENT` | unset: no push to iPhones | The key Apple gives the operator, and what it is for. See [`Config::push`] |
-//! | `WS_GOOGLE_PUSH_SERVICE_ACCOUNT` | unset: no push to Android phones | The key file of a Google service account. See [`Config::push`] |
+//! | `WS_GOOGLE_PUSH_SERVICE_ACCOUNT` | unset: no push through Google | The key file of a Google service account. See [`Config::push`] |
 //! | `WS_HUB_EMAIL_KEY` | unset: no email addresses | The key of the email addresses of accounts, 64 lowercase hex digits. Secret. See [`Config::email_key`] |
 //! | `WS_STRIPE_KEY`, `WS_STRIPE_WEBHOOK_SECRETS`, `WS_STRIPE_LIVE`, `WS_PAYMENTS_APP_URL` | unset: no payments | The payment provider. See [`Config::payments`] |
 //! | `WS_PAYMENTS_ALSO` | unset: none | What is open besides one gift to a person. See [`Config::payments`] |

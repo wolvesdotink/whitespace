@@ -139,8 +139,7 @@ fn not_needed<'a, T>() -> LookupFuture<'a, T> {
 
 /// A push service that keeps whom it was asked to wake, with `news` before
 /// those that show the text of an account with news, and answers with
-/// `answer`. A push waits for `gate`, and one to the address `silent` for
-/// ever.
+/// `answer`. A push waits for `gate`, and one to the host `silent` for ever.
 #[derive(Clone)]
 struct Service {
     kind: PushKind,
@@ -170,7 +169,7 @@ impl PushProvider for Service {
                 PushText::News => format!("news {name}"),
             };
             self.woken.lock().expect("no panic").push(woken);
-            if address == "silent" {
+            if address.starts_with("https://silent/") {
                 return std::future::pending().await;
             }
             let _open = self.gate.lock().await;
@@ -1048,32 +1047,41 @@ async fn a_distributor_that_does_not_answer_holds_up_nobody(pool: PgPool) {
     for task in Notifications::new().tasks() {
         tasks.spawn(task.run(site.state.clone(), stop.clone()));
     }
-    let woken = async |count: usize| {
-        let all = async {
-            while site.service.woken.lock().expect("no panic").len() < count {
+    let woken = async |address: &str| {
+        let found = async {
+            while !site
+                .service
+                .woken
+                .lock()
+                .expect("no panic")
+                .iter()
+                .any(|to| to.starts_with(address))
+            {
                 tokio::task::yield_now().await;
             }
         };
         let most = std::time::Duration::from_secs(20);
         assert!(
-            tokio::time::timeout(most, all).await.is_ok(),
-            "{count} pushes"
+            tokio::time::timeout(most, found).await.is_ok(),
+            "no push to {address}"
         );
     };
-    let up = |endpoint| json!({"kind": "unified_push", "endpoint": endpoint});
-    for (signer, target) in [
-        ((1, 1), up("silent")),
-        ((2, 2), up("quick")),
+    let up = |endpoint: String| json!({"kind": "unified_push", "endpoint": endpoint});
+    let silent = (10..50).map(|phone| ((1, phone), up(format!("https://silent/{phone}"))));
+    let others = [
+        ((2, 2), up("https://quick/2".to_owned())),
         ((2, 3), web("3")),
-    ] {
+    ];
+    for (signer, target) in silent.chain(others) {
         let (status, _) = site.register(signer, target).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
     }
     site.deliver([sign_in(8)]).await;
-    woken(1).await;
+    woken("https://silent/").await;
     site.deliver([AccountKeysChanged::new(&account(2), &device(8))])
         .await;
-    woken(3).await;
+    woken("https://quick/").await;
+    woken("3").await;
     stop.cancel();
     while let Some(ended) = tasks.join_next().await {
         assert!(matches!(ended, Ok(TaskExit::ShutDown)), "{ended:?}");

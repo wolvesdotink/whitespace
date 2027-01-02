@@ -67,7 +67,7 @@ What we leave out of the specification, each a SHOULD or a MAY: the system's own
 ## Limits
 
 - **Addresses:** `https`, a name and port 443, TLS 1.3, and only if every address of the name is public. So a server at home needs a name and port 443.
-- **Time:** 10 seconds for a push, at most 32 at once and 8 to one host, in a task of their own. A slow server takes none of the time of browsers, iPhones and Google's phones. Among distributors, a place that a slow one holds is free again after 10 seconds, and its next try waits a minute, then two.
+- **Time:** 10 seconds for a push, at most 32 at once and fewer than 16 to one host, in a task of their own. A slow server takes none of the time of browsers, iPhones and Google's phones, and leaves the other distributors half of the places. A place that it holds is free again after 10 seconds, and its next try waits a minute, then two.
 - **Abuse:** somebody can register an address that is no push server. It gets one request with a signature that is good for that host alone, and no more often than that person's device may be woken. Rejected: [a question that the phone has to answer first](https://unifiedpush.org/developers/intro/), since our pushes start at most one request for each event, and it needs content in the push.
 - **The same as for the others:** how often, which kinds and the daily hour. There are no quiet hours yet for any.
 

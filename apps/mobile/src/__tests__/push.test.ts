@@ -231,8 +231,33 @@ it.each<[string, (w: ReturnType<typeof world>["w"]) => void]>([
     expect(store.getSnapshot()).toMatchObject({ state: { kind: "ended" }, offered: true });
     expect([w.subscription, w.target]).toEqual([null, null]);
   }
+  // Before the phone's settings allow one, no way can be picked.
+  w.permission = "denied";
+  expect(kind(await start())).toBe("denied");
+  w.permission = "granted";
   const store = await start();
   await store.press("turn_on", TEXTS, GOOGLE);
+  expect([kind(store), w.taken?.kind]).toEqual(["on", "google"]);
+});
+
+it("offers the push to a phone that has no way yet, where the hub sends to distributors", async () => {
+  const { w, start } = world("google", []);
+  w.permission = "unsupported";
+  const offer = { state: { kind: "off" }, offered: true, ways: [] };
+  expect((await start()).getSnapshot()).toMatchObject(offer);
+  w.kinds = ["google"];
+  expect(kind(await start())).toBe("unsupported");
+});
+
+it("turns on through Google after the hub gave up the distributors", async () => {
+  const { w, start } = world("google", WAYS);
+  const first = await start();
+  await first.press("turn_on", TEXTS, "org.example.distributor");
+  await first.press("turn_off", TEXTS);
+  [w.kinds, w.key] = [["google"], null];
+  const store = await start();
+  expect(kind(store)).toBe("off");
+  await store.press("turn_on", TEXTS);
   expect([kind(store), w.taken?.kind]).toEqual(["on", "google"]);
 });
 

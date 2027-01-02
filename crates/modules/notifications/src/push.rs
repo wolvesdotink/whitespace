@@ -5,6 +5,7 @@
 //! task sends, so a push service that is slow or down holds up neither the
 //! outbox nor the erasure of an account.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use axum::Json;
@@ -13,7 +14,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Uuid;
 use sqlx::{PgConnection, PgPool};
-use tokio::task::{JoinError, JoinSet};
+use tokio::task::{Id, JoinSet};
 use tracing::{error, warn};
 use utoipa::ToSchema;
 use ws_core::{
@@ -33,6 +34,11 @@ const MAX_ADDRESS: usize = 2048;
 /// How many targets one round wakes, at once, and for how many accounts it
 /// looks for news.
 pub(crate) const BATCH: i64 = 32;
+
+/// How many pushes to distributors' servers one claim takes, and how many under
+/// way to one host keep the next claim from taking more for it. So one host gets
+/// fewer than twice as many, and half of [`BATCH`] stays for the others.
+const HOST_BATCH: i64 = 8;
 
 /// The advisory lock class that gives an address one writer at a time. Two
 /// addresses with the same hash only wait for each other.
@@ -412,6 +418,7 @@ const CLAIM: &str = "
 WITH due AS (
     SELECT device FROM notifications.push_targets
     WHERE wake IS NOT NULL AND not_before <= now() AND kind = ANY($1)
+        AND split_part(address, '/', 3) <> ALL($3)
     ORDER BY not_before LIMIT $2
     FOR UPDATE SKIP LOCKED
 )
@@ -452,43 +459,70 @@ SET wake = NULL, news_until = NULL, tries = 0, not_before = '-infinity'
 WHERE device = $1 AND address = $2 AND wake = $3 AND NOT ending
 ";
 
-/// The sends that are under way.
-type Sends = JoinSet<Result<(), sqlx::Error>>;
-
-/// Starts to send the wake-ups of `wanted` that are due, until 32 are under
-/// way in `sends`. Returns how many it took on.
-async fn send_due(
-    state: &AppState,
-    wanted: &[PushKind],
-    sends: &mut Sends,
-) -> Result<usize, String> {
-    let kinds: Vec<&str> = kinds(state)
-        .filter(|kind| wanted.iter().any(|wanted| wanted.code() == *kind))
-        .collect();
-    let under_way = i64::try_from(sends.len()).unwrap_or(BATCH);
-    let claims: Vec<Claim> = sqlx::query_as(CLAIM)
-        .bind(&kinds)
-        .bind(BATCH.saturating_sub(under_way))
-        .fetch_all(state.pool())
-        .await
-        .map_err(|err| loggable_database_error(&err).to_string())?;
-    let claimed = claims.len();
-    for claim in claims {
-        sends.spawn(send(state.clone(), claim));
-    }
-    Ok(claimed)
+/// The sends that are under way, and the host each one goes to.
+#[derive(Default)]
+struct Sends {
+    tasks: JoinSet<Result<(), sqlx::Error>>,
+    hosts: HashMap<Id, String>,
 }
 
-/// Logs a send that ended otherwise than it should.
-fn note(sent: Result<Result<(), sqlx::Error>, JoinError>) {
-    match sent {
-        Ok(Ok(())) => {}
-        Ok(Err(err)) => {
+impl Sends {
+    /// The hosts that [`HOST_BATCH`] or more of them go to.
+    fn busy(&self) -> Vec<&str> {
+        let mut counts: HashMap<&str, i64> = HashMap::new();
+        for host in self.hosts.values() {
+            let count = counts.entry(host).or_default();
+            *count = count.saturating_add(1);
+        }
+        counts.retain(|_, count| *count >= HOST_BATCH);
+        counts.into_keys().collect()
+    }
+
+    /// Waits for one to end and logs it if it ended otherwise than it should.
+    /// `None` when none is under way.
+    async fn next(&mut self) -> Option<()> {
+        let (id, sent) = match self.tasks.join_next_with_id().await? {
+            Ok((id, sent)) => (id, sent),
+            Err(err) => {
+                error!(panicked = err.is_panic(), "notifications: a push broke off");
+                (err.id(), Ok(()))
+            }
+        };
+        self.hosts.remove(&id);
+        if let Err(err) = sent {
             let error = loggable_database_error(&err);
             warn!(%error, "notifications: the result of a push was not recorded");
         }
-        Err(err) => error!(panicked = err.is_panic(), "notifications: a push broke off"),
+        Some(())
     }
+}
+
+/// Starts to send at most `most` of the wake-ups of `wanted` that are due, until
+/// 32 are under way in `sends`. Returns how many it took on.
+async fn send_due(
+    state: &AppState,
+    wanted: &[PushKind],
+    most: i64,
+    sends: &mut Sends,
+) -> Result<i64, String> {
+    let kinds: Vec<&str> = kinds(state)
+        .filter(|kind| wanted.iter().any(|wanted| wanted.code() == *kind))
+        .collect();
+    let under_way = i64::try_from(sends.hosts.len()).unwrap_or(BATCH);
+    let claims: Vec<Claim> = sqlx::query_as(CLAIM)
+        .bind(&kinds)
+        .bind(most.min(BATCH.saturating_sub(under_way)))
+        .bind(sends.busy())
+        .fetch_all(state.pool())
+        .await
+        .map_err(|err| loggable_database_error(&err).to_string())?;
+    let claimed = i64::try_from(claims.len()).unwrap_or(BATCH);
+    for claim in claims {
+        let host = claim.2.split('/').nth(2).unwrap_or_default().to_owned();
+        let task = sends.tasks.spawn(send(state.clone(), claim));
+        sends.hosts.insert(task.id(), host);
+    }
+    Ok(claimed)
 }
 
 /// One round: marks the devices of accounts whose news is due, and sends the
@@ -502,12 +536,10 @@ pub async fn wake_due(state: &AppState, kinds: &[PushKind]) -> Result<usize, Str
     let settled = news::mark_due(state)
         .await
         .map_err(|err| loggable_database_error(&err).to_string())?;
-    let mut sends = Sends::new();
-    let claimed = send_due(state, kinds, &mut sends).await?;
-    while let Some(sent) = sends.join_next().await {
-        note(sent);
-    }
-    Ok(claimed.max(settled))
+    let mut sends = Sends::default();
+    let claimed = send_due(state, kinds, BATCH, &mut sends).await?;
+    while sends.next().await.is_some() {}
+    Ok(usize::try_from(claimed).unwrap_or(0).max(settled))
 }
 
 async fn send(
@@ -582,25 +614,24 @@ pub(crate) async fn wake_devices(state: AppState, shutdown: CancellationToken) -
 }
 
 /// The task for distributors, whose servers anybody may run. It waits for no
-/// round to end: while one server is slow, every free place takes the next
-/// push. [`wake_devices`] marks their targets for news.
+/// round to end: each push that ends makes room for the next, and a slow server
+/// fills no more than half of the places. [`wake_devices`] marks their targets
+/// for news.
 pub(crate) async fn wake_distributors(state: AppState, shutdown: CancellationToken) -> TaskExit {
     if state.push_provider(PushKind::UnifiedPush).is_none() {
         return TaskExit::NothingToRun;
     }
-    let mut sends = Sends::new();
+    let mut sends = Sends::default();
     loop {
-        if let Err(why) = send_due(&state, &[PushKind::UnifiedPush], &mut sends).await {
-            warn!(why, "notifications: no push to a distributor can be sent");
+        match send_due(&state, &[PushKind::UnifiedPush], HOST_BATCH, &mut sends).await {
+            Ok(HOST_BATCH) => continue,
+            Ok(_) => {}
+            Err(why) => warn!(why, "notifications: no push to a distributor can be sent"),
         }
-        let full = i64::try_from(sends.len()) == Ok(BATCH);
         tokio::select! {
             () = shutdown.cancelled() => return TaskExit::ShutDown,
             () = tokio::time::sleep(POLL) => {}
-            Some(sent) = sends.join_next(), if full => note(sent),
-        }
-        while let Some(sent) = sends.try_join_next() {
-            note(sent);
+            Some(()) = sends.next() => {}
         }
     }
 }

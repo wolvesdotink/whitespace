@@ -19,7 +19,7 @@ The endpoint comes from a client and the hub calls it, so for a browser only nam
 `WebPush::for_distributors` is the second sender, for the kind `unified_push`. A distributor can have any server, also one at somebody's home, so three things differ:
 
 - **Any host**, under the address rules of `ws-fetch`, and through its process (`WS_FETCH_SOCKET`): nothing of a stranger's server reaches the process that holds the keys, and the firewall keeps the other one off the private network.
-- **Limits of its own:** 10 seconds for a push, 32 at once (`DISTRIBUTOR_FETCHES`) and 8 to one host. The notifications module sends them in a task of their own, so a server that does not answer holds up no browser and no phone of another kind.
+- **Limits of its own:** 10 seconds for a push, 32 at once (`DISTRIBUTOR_FETCHES`) and 16 to one host. The notifications module sends them in a task of their own and starts fewer than 16 to one host, so a server that does not answer holds up no browser and no phone of another kind.
 - **A body of 103 bytes**, because UnifiedPush wants one of 1 to 4096 bytes in the form of RFC 8291. It holds nothing: the salt and the sealed part are random, and nobody can open it. `Content-Encoding: aes128gcm` tells the server that it is no text.
 
 ## Decisions

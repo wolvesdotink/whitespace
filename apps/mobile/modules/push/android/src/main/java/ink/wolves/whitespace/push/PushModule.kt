@@ -62,6 +62,8 @@ class PushModule : Module() {
     Function("picked") { picked() }
 
     AsyncFunction("pick") { way: String, promise: Promise ->
+      // What still waits asked the way before.
+      for (asked in take()) asked.reject(CodedException("another way", null))
       UnifiedPush.pick(context, way)
       if (way.isEmpty()) return@AsyncFunction promise.resolve(null)
       linking = promise

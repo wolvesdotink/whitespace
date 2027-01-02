@@ -91,8 +91,9 @@ const SLOTS: NonZeroU32 = NonZeroU32::MIN.saturating_add(31);
 /// an address that a stranger named.
 pub const DISTRIBUTOR_FETCHES: u32 = SLOTS.get();
 
-/// How many of them go to one host: a quarter.
-const SLOTS_PER_HOST: NonZeroU32 = NonZeroU32::MIN.saturating_add(7);
+/// How many of them go to one host: half. The notifications module starts fewer,
+/// so none waits here.
+const SLOTS_PER_HOST: NonZeroU32 = NonZeroU32::MIN.saturating_add(15);
 
 /// Whom a [`WebPush`] wakes.
 #[derive(Debug)]

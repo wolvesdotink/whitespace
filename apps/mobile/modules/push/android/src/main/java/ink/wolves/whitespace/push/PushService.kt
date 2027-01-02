@@ -18,8 +18,9 @@ class PushService : FirebaseMessagingService() {
     super.onCreate()
   }
 
+  /** Firebase may also call it after the person picked a distributor. */
   override fun onRegistered(installationId: String) {
-    PushModule.current?.registered(installationId)
+    if (UnifiedPush.picked(this).isEmpty()) PushModule.current?.registered(installationId)
   }
 
   /** Firebase shows the notification itself, but not while the app is in front. */
