@@ -71,8 +71,9 @@ export function pickFiles(
 
 /**
  * Decodes with `createImageBitmap`, which applies a JPEG's EXIF
- * orientation as the hub's scan does (`imageOrientation: "from-image"`),
- * draws the crop on a canvas of the copy's size over white, so a
+ * orientation as the hub's scan does. Every browser we support does so by
+ * default, and Safari before 17.2 throws where `imageOrientation: "from-image"` asks for it.
+ * It draws the crop on a canvas of the copy's size over white, so a
  * transparent part shows as on a light page, and encodes it with the
  * browser's JPEG encoder at `PUBLISH_QUALITY`. A canvas holds pixels only,
  * so the copy carries nothing of the picked file's metadata, and what the
@@ -84,7 +85,7 @@ export const webPhotoEncoder: PhotoEncoder = async (source, mediaType, crop) => 
   let bitmap: ImageBitmap;
   try {
     const blob = new Blob([source], { type: mediaType });
-    bitmap = await createImageBitmap(blob, { imageOrientation: "from-image" });
+    bitmap = await createImageBitmap(blob);
   } catch {
     return null;
   }
