@@ -281,12 +281,17 @@ export const CAMERA_STRINGS = {
  * make, model, a GPS directory (latitude, and an area name) and a
  * thumbnail, an XMP packet, an IPTC block, a comment, and an ICC profile
  * with a device description, each holding one of `CAMERA_STRINGS`. The
- * thumbnail is `thumbnail`, which no upload may contain either.
+ * thumbnail is `thumbnail`, which no upload may contain either. The picture
+ * shows turned by `orientation`, as in `quadrants`.
  */
-export function cameraFile(pixels: Pixels, thumbnail: Buffer): Buffer {
+export function cameraFile(pixels: Pixels, thumbnail: Buffer, orientation = 1): Buffer {
   const s = CAMERA_STRINGS;
   const block = exif(
-    [entry(0x010f, ASCII, ascii(s.make)), entry(0x0110, ASCII, ascii(s.model))],
+    [
+      entry(0x010f, ASCII, ascii(s.make)),
+      entry(0x0110, ASCII, ascii(s.model)),
+      entry(0x0112, SHORT, short(orientation)),
+    ],
     [
       entry(0x0001, ASCII, ascii("N")),
       entry(0x0002, RATIONAL, rationals([47, 1], [30, 1], [0, 1])),

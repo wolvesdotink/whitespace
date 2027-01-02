@@ -1,6 +1,6 @@
 # The flows on a phone
 
-These flows drive the Android app on an emulator, against a real test hub. They show what neither [the browser suite](../README.md) nor Jest can: that the native client core loads in the app that ships, that the keys open again after Android ended the app, and what the keyboard of a phone is told about the 24 words.
+These flows drive the Android app on an emulator and the iOS app in a simulator, each against a real test hub. They show what neither [the browser suite](../README.md) nor Jest can: that the native client core loads in the app that ships, that the keys open again after the app ended, and what the keyboard of a phone is told about the 24 words.
 
 | Flow | What it shows |
 | --- | --- |
@@ -10,12 +10,15 @@ These flows drive the Android app on an emulator, against a real test hub. They 
 | `play-video` | Somebody finds a person and plays the video of their post to its end, in the player of the system. |
 | `post-video` | Somebody picks a video of the phone's gallery with the system's choice of files and posts it. It then plays on their own page. They publish it as a story too, which plays to its end with motion turned off. A video in HEVC with a place in it is published in H.264 without the place. |
 | `leave-form` | The back button and the back gesture both ask before a form with unsent text closes. Somebody stays and keeps the text, then leaves. |
+| `pick-photo` | On an iPhone: somebody picks a photo with the system's picker and posts it. The app asks for no permission. The photo goes up as an AVIF, upright, and without the place and the names that the camera wrote into it. |
 | `camera` | Somebody refuses the camera, then allows it and posts a photo. Android ends the app while the camera is open, and the photo still arrives. It goes up as an AVIF, which the hub takes only with nothing beside the picture. |
 | `shared-link` | A link opens its page in the app, both when the app starts for it and when it is open already. |
-| `message` | Two people write to each other. Android stops the app, and the words of before and a new message are there. |
-| `sign-out` | Somebody signs out. The phone starts at the first screen, and the app has nothing left in its store but the key that locks it. |
+| `message` | Two people write to each other. The app is stopped, and the words of before and a new message are there. |
+| `sign-out` | Somebody signs out. The phone starts at the first screen, and the app has nothing left in its store but the key that locks it, which an iPhone has in its Keychain. |
 
-After each step, the app holds exactly the permissions that a person gave it in the flow. One that nobody was asked for fails the step.
+An Android does all but `pick-photo`. An iPhone does `sign-up`, `sign-in`, `sign-out`, `pick-photo` and `message`, see [What an iPhone does not show](#what-an-iphone-does-not-show).
+
+After each step on an Android, the app holds exactly the permissions that a person gave it in the flow. One that nobody was asked for fails the step.
 
 ## How a flow is made
 
