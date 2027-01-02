@@ -91,6 +91,13 @@ impl Hooks for Gates {
             }
         })
     }
+
+    fn armed(&self, point: Point) -> bool {
+        self.armed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(&point)
+    }
 }
 
 /// A hub whose module and verifier stop at the points armed in the

@@ -516,6 +516,11 @@ impl Module for Identity {
                 "when the hub took what the root key says of the email address",
                 include_str!("../migrations/0034_consent_times.sql"),
             ),
+            Migration::new(
+                35,
+                "the acceptance of a signed request in one call",
+                include_str!("../migrations/0035_accept_request.sql"),
+            ),
         ]
     }
 
