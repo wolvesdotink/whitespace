@@ -3,6 +3,7 @@
 // is made up.
 
 import { crc32, deflateSync } from "node:zlib";
+import type { Page } from "@playwright/test";
 import { decodePng, encodeJpeg, type Pixels } from "../../src/testing/nodePhotos";
 
 /** A JPEG segment: its marker byte and its payload without the length. */
@@ -462,4 +463,62 @@ function segment(marker: number, payload: Buffer): Buffer {
 /** `jpeg` with `extra` segments right after its start-of-image marker. */
 function withSegments(jpeg: Uint8Array, extra: readonly Buffer[]): Buffer {
   return Buffer.concat([Buffer.from(jpeg.subarray(0, 2)), ...extra, Buffer.from(jpeg.subarray(2))]);
+}
+
+/** The colour nearest to `rgb` among the quadrants' colours, white and black. */
+function nearest(rgb: readonly number[]): Colour | "black" {
+  const named: [Colour | "black", readonly number[]][] = [
+    ["red", RGB.red],
+    ["green", RGB.green],
+    ["blue", RGB.blue],
+    ["yellow", RGB.yellow],
+    ["white", RGB.white],
+    ["black", [0, 0, 0]],
+  ];
+  let best: Colour | "black" = "black";
+  let distance = Number.POSITIVE_INFINITY;
+  for (const [name, value] of named) {
+    const d = value.reduce((sum, channel, index) => sum + (channel - (rgb[index] ?? 0)) ** 2, 0);
+    if (d < distance) {
+      best = name;
+      distance = d;
+    }
+  }
+  return best;
+}
+
+/**
+ * The size of the photo `body` as Chromium decodes it, and the colours at
+ * the middle of its quadrants: top left, top right, bottom left, bottom
+ * right.
+ */
+export async function quadrantsOf(
+  page: Page,
+  body: Buffer,
+  type = "image/jpeg",
+): Promise<{ width: number; height: number; colours: (Colour | "black")[] }> {
+  const read = await page.evaluate(
+    async ([base64, type]) => {
+      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type }));
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      if (context === null) throw new Error("no canvas");
+      context.drawImage(bitmap, 0, 0);
+      const at = (x: number, y: number) => [
+        ...context
+          .getImageData(Math.floor(bitmap.width * x), Math.floor(bitmap.height * y), 1, 1)
+          .data.subarray(0, 3),
+      ];
+      return {
+        width: bitmap.width,
+        height: bitmap.height,
+        rgb: [at(0.25, 0.25), at(0.75, 0.25), at(0.25, 0.75), at(0.75, 0.75)],
+      };
+    },
+    [body.toString("base64"), type] as const,
+  );
+  return { width: read.width, height: read.height, colours: read.rgb.map(nearest) };
 }

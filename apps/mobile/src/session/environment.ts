@@ -13,7 +13,12 @@ import { storedSeen } from "../notifications/seen";
 import { storedKnown } from "../passkeys/known";
 import { storedWish } from "../passkeys/wish";
 import { webCamera } from "../photos/webCamera";
-import { webPhotoEncoder, webPickPhotos, webPickSmallFile } from "../photos/webPhotos";
+import {
+  webAvifEncoder,
+  webPhotoEncoder,
+  webPickPhotos,
+  webPickSmallFile,
+} from "../photos/webPhotos";
 import { storedPushChoice } from "../push/push";
 import { webPush } from "../push/webPush";
 import { RECORDINGS_OFFERED, VIDEO_STORIES_OFFERED } from "../recordings/offered";
@@ -75,6 +80,7 @@ export function defaultEnvironment(): SessionEnvironment {
       pickPhotos: webPickPhotos,
       camera: webCamera,
       encodePhoto: webPhotoEncoder,
+      encodeAvif: webAvifEncoder,
       push: webPush(),
       ...(RECORDINGS_OFFERED && {
         recordings: (crypto) => webRecordings(loadCleanCopy, crypto, VIDEO_STORIES_OFFERED),

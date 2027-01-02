@@ -1,5 +1,5 @@
-// Writes each text file of the web apps in the folders it is given a second
-// time, compressed as small as Brotli makes it, as <file>.br. Caddy sends that
+// Writes each text file and WebAssembly module of the web apps in the folders it
+// is given a second time, compressed as small as Brotli makes it, as <file>.br. Caddy sends that
 // one to a browser that takes it, and compresses nothing itself.
 //
 //   node deploy/compress.mjs <folder>...
@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import { brotliCompress, constants } from "node:zlib";
 
 // Pictures are compressed already.
-const TEXT = /\.(css|html|js|json|ttf)$/;
+const LOOSE = /\.(css|html|js|json|ttf|wasm)$/;
 
 const folders = process.argv.slice(2);
 if (folders.length === 0) throw new Error("usage: node deploy/compress.mjs <folder>...");
@@ -29,6 +29,6 @@ async function copy(file) {
 for (const folder of folders) {
   const names = await readdir(folder, { recursive: true });
   await Promise.all(
-    names.filter((name) => TEXT.test(name)).map((name) => copy(join(folder, name))),
+    names.filter((name) => LOOSE.test(name)).map((name) => copy(join(folder, name))),
   );
 }

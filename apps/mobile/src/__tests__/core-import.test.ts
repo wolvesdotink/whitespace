@@ -7,11 +7,12 @@
 // That holds for the app's sources and for the design system's, which the
 // app bundles. Only the tests and their helpers may import values. A scan
 // of sources cannot see an import that reaches the core through another
-// package; the `slow-core` browser spec is the gate for that. Six
+// package; the `slow-core` browser spec is the gate for that. Seven
 // subpaths hold no core, the image header check, the frame's ratio, the web
 // decoder and the feed of the player, which the admin app shares, the
-// contract of the store of conversations and the passkeys: they may be imported, and the last
-// test names every file they bring along.
+// contract of the store of conversations, the passkeys and the encoder of
+// photos, whose module is a file of its own: they may be imported, and the
+// last test names every file they bring along.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -39,6 +40,7 @@ const CORE_FREE = {
   "web-decoder": "webDecoder.ts",
   "message-store": "messageStore.ts",
   passkey: "passkey.ts",
+  "web-photo": "webPhoto.ts",
 };
 
 /** The package or a subpath of it but those, in either kind of quotes. */
@@ -88,6 +90,7 @@ it("keeps the core-free subpaths free of the core", () => {
   expect([...brought].sort()).toEqual([
     "choice.ts",
     "feed.ts",
+    "generated/photo.wasm",
     "imageHeader.ts",
     "imageRatio.ts",
     "messageStore.ts",
@@ -96,5 +99,6 @@ it("keeps the core-free subpaths free of the core", () => {
     "passkey.ts",
     "refusal.ts",
     "webDecoder.ts",
+    "webPhoto.ts",
   ]);
 });

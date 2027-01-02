@@ -2,8 +2,10 @@
 // input, which hands the page only the files the person chose and needs no
 // permission to anything else. The encoder decodes with the browser's own
 // decoder, turned by the file's orientation, and writes a new JPEG from the
-// pixels, so the copy carries no byte of the picked file.
+// pixels, so the copy carries no byte of the picked file. The encoder of AVIF,
+// which we ship, gets the same pixels.
 
+import type { AvifEncoder } from "./photoFile";
 import type { Crop } from "./plan";
 import { PUBLISH_QUALITY, PUBLISH_TYPE, withoutMetadata } from "./plan";
 import type { EncodedPhoto, PhotoEncoder, PickedPhoto } from "./prepare";
@@ -81,28 +83,59 @@ export function pickFiles(
  * colour transform. The pixels are upright already, so the copy needs no
  * orientation. Animated PNG and WebP files give their first frame.
  */
-export const webPhotoEncoder: PhotoEncoder = async (source, mediaType, crop) => {
-  let bitmap: ImageBitmap;
+export const webPhotoEncoder: PhotoEncoder = (source, mediaType, crop) =>
+  withBitmap(source, mediaType, (bitmap) => writeJpeg(bitmap, crop(bitmap.width, bitmap.height)));
+
+/** Gives `use` the decoded picture, and frees it after that. `null` if either fails. */
+async function withBitmap<T>(
+  source: Uint8Array<ArrayBuffer>,
+  mediaType: string,
+  use: (bitmap: ImageBitmap) => Promise<T | null>,
+): Promise<T | null> {
+  let bitmap: ImageBitmap | undefined;
   try {
-    const blob = new Blob([source], { type: mediaType });
-    bitmap = await createImageBitmap(blob);
-  } catch {
-    return null;
-  }
-  try {
-    return await writeJpeg(bitmap, crop(bitmap.width, bitmap.height));
+    bitmap = await createImageBitmap(new Blob([source], { type: mediaType }));
+    return await use(bitmap);
   } catch {
     return null;
   } finally {
-    bitmap.close();
+    bitmap?.close();
   }
+}
+
+/**
+ * Writes the copy as AVIF with the encoder that we ship, which arrives with the
+ * first photo. The encoder gets what the JPEG is made of: the pixels of the crop
+ * over white, in sRGB. Like the phones, it decodes the picked file once more, so
+ * that no photo's pixels wait while the JPEGs are made.
+ */
+export const webAvifEncoder: AvifEncoder = async (source, mediaType, crop, signal) => {
+  const { loadPhotoEncoder } = await import("@whitespace/crypto/web-photo");
+  const encode = await loadPhotoEncoder();
+  if (signal.aborted) return null;
+  const copy = await withBitmap(source, mediaType, async (bitmap) => {
+    const canvas = drawn(bitmap, crop(bitmap.width, bitmap.height));
+    return canvas && taken(canvas, () => createImageBitmap(canvas));
+  });
+  if (copy === null) return null;
+  const { width, height } = copy;
+  const file = await encode(copy, signal);
+  // The screen draws the JPEG.
+  return file && { blob: new Blob([file]), width, height, uri: "", release: () => {} };
 };
 
-/** Draws the part of `source` that `plan` names, and writes it as `webPhotoEncoder` says. */
-export async function writeJpeg(
-  source: CanvasImageSource,
-  plan: Crop,
-): Promise<EncodedPhoto | null> {
+/** What `take` makes of `canvas`, whose pixels go at once then and not at the next collection. */
+async function taken<T>(canvas: HTMLCanvasElement, take: () => Promise<T>): Promise<T> {
+  try {
+    return await take();
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+/** The part of `source` that `plan` names, drawn over white in the size of the copy. */
+function drawn(source: CanvasImageSource, plan: Crop): HTMLCanvasElement | null {
   const canvas = document.createElement("canvas");
   canvas.width = plan.outWidth;
   canvas.height = plan.outHeight;
@@ -123,13 +156,18 @@ export async function writeJpeg(
     plan.outWidth,
     plan.outHeight,
   );
-  const written = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, PUBLISH_TYPE, PUBLISH_QUALITY),
-  );
-  // A canvas of no size gives its pixels back at once rather than at
-  // the next collection.
-  canvas.width = 0;
-  canvas.height = 0;
+  return canvas;
+}
+
+/** Draws the part of `source` that `plan` names, and writes it as `webPhotoEncoder` says. */
+export async function writeJpeg(
+  source: CanvasImageSource,
+  plan: Crop,
+): Promise<EncodedPhoto | null> {
+  const canvas = drawn(source, plan);
+  if (canvas === null) return null;
+  const write = (done: BlobCallback) => canvas.toBlob(done, PUBLISH_TYPE, PUBLISH_QUALITY);
+  const written = await taken(canvas, () => new Promise<Blob | null>(write));
   const bytes = written && withoutMetadata(new Uint8Array(await written.arrayBuffer()));
   if (bytes === null) return null;
   const blob = new Blob([bytes], { type: PUBLISH_TYPE });
