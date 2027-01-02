@@ -6840,6 +6840,85 @@
         "x-whitespace-limit-class": "key_directory"
       }
     },
+    "/directory/root-keys": {
+      "get": {
+        "tags": [
+          "directory"
+        ],
+        "summary": "The root key statements of several accounts.",
+        "description": "For the authors of a page: each account gets what\n`GET /directory/accounts/{account}/root-key` answers, all of one moment.\nOne that does not exist is left out. The rate limit counts the request as\none for each account.",
+        "operationId": "root_keys",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "query",
+            "description": "An account id, 32 lowercase hex digits. Once for each account, 1 to 32, each another one.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 32,
+              "minItems": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The statements. `Cache-Control` as for one account, by the oldest statement, and `no-store` when an account was left out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RootKeysView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the query is not a list of 1 to 32 different account ids.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable`: the process cannot serve with its current directory configuration or key. `busy`: the lookup reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "key_directory"
+      }
+    },
     "/healthz": {
       "get": {
         "tags": [
@@ -47205,6 +47284,32 @@
         ],
         "description": "A payment for a part, with what it was for. The export has that with the terms."
       },
+      "ListedRootKeyView": {
+        "type": "object",
+        "description": "The root key statement of one account of a list.",
+        "required": [
+          "account",
+          "statement",
+          "changes"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account, 32 lowercase hex digits."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "As `GET /directory/accounts/{account}/root-key` answers."
+          },
+          "statement": {
+            "type": "string",
+            "description": "As `GET /directory/accounts/{account}/root-key` answers."
+          }
+        }
+      },
       "LocationView": {
         "type": "object",
         "description": "A provider that serves an object.",
@@ -54153,6 +54258,22 @@
           "statement": {
             "type": "string",
             "description": "The root key statement envelope (structure type 50), signed by the\nhub directory key, in base64url without padding."
+          }
+        }
+      },
+      "RootKeysView": {
+        "type": "object",
+        "description": "The root key statements of the accounts that a request named.",
+        "required": [
+          "root_keys"
+        ],
+        "properties": {
+          "root_keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListedRootKeyView"
+            },
+            "description": "One for each account that exists, in no particular order."
           }
         }
       },

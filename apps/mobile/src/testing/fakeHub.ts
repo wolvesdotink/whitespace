@@ -241,6 +241,14 @@ export function fakeHub(
           ? answer(404, problem(404, "unknown_account").body)
           : answer(200, { statement, changes: rootKeyChanges.get(account) ?? [] });
       }
+      case "GET /directory/root-keys": {
+        const root_keys = searchParams.getAll("account").flatMap((account) => {
+          const statement = rootKeys.get(account);
+          const changes = rootKeyChanges.get(account) ?? [];
+          return statement === undefined ? [] : [{ account, statement, changes }];
+        });
+        return answer(200, { root_keys });
+      }
       // No post has comments, unless a test queues a page.
       case "GET /comments/by-post/{post_id}":
         return answer(200, {

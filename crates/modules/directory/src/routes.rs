@@ -17,12 +17,12 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, LimitClass, Problem, limited};
+use ws_core::{AppState, LISTED_ACCOUNTS, LimitClass, Problem, limited, listed_accounts};
 
 use crate::error::{Code, Failure};
 use crate::keys::HubKeys;
 use crate::service::{Class, SignedDirectory};
-use crate::store::{self, Keys};
+use crate::store::{self, Keys, StatedRoot};
 use crate::text;
 
 /// How long a cache may keep the hub root key and the list of hub key
@@ -48,6 +48,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(account_key_standings),
         ))
         .routes(limited(LimitClass::KeyDirectory, routes!(root_key)))
+        .routes(limited(LimitClass::KeyDirectory, routes!(root_keys)))
         .routes(limited(LimitClass::KeyDirectory, routes!(provider)))
         .layer(map_response(no_store_by_default))
 }
@@ -111,6 +112,24 @@ pub struct RootKeyView {
     /// exactly as received, in base64url without padding. The last one leads
     /// to the root key of `statement`. Empty if the root key never changed.
     pub changes: Vec<String>,
+}
+
+/// The root key statement of one account of a list.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ListedRootKeyView {
+    /// The account, 32 lowercase hex digits.
+    pub account: String,
+    /// As `GET /directory/accounts/{account}/root-key` answers.
+    pub statement: String,
+    /// As `GET /directory/accounts/{account}/root-key` answers.
+    pub changes: Vec<String>,
+}
+
+/// The root key statements of the accounts that a request named.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RootKeysView {
+    /// One for each account that exists, in no particular order.
+    pub root_keys: Vec<ListedRootKeyView>,
 }
 
 /// The provider entry of a storage provider.
@@ -512,14 +531,81 @@ async fn root_key(
     no_query(&query)?;
     let directory = SignedDirectory::of(&state)?;
     let _admitted = directory.admit().await?;
-    let (served, changes) =
-        store::root_key_statement(&directory.context(&state, Class::Route)?, &account)
-            .await?
-            .ok_or_else(|| Failure::refuse(Code::UnknownAccount, "The account does not exist."))?;
-    let cache = cached_shared(served.cache_seconds);
-    let view = RootKeyView {
-        statement: text::base64(&served.answers.envelope),
-        changes: changes.iter().map(|c| text::base64(c)).collect(),
+    let served =
+        store::root_key_statements(&directory.context(&state, Class::Route)?, &[account]).await?;
+    let cache = cached_shared(served.as_ref().map_or(0, |served| served.cache_seconds));
+    let root = served
+        .and_then(|mut served| served.answers.pop())
+        .ok_or_else(|| Failure::refuse(Code::UnknownAccount, "The account does not exist."))?;
+    let (statement, changes) = encoded(&root);
+    let view = RootKeyView { statement, changes };
+    Ok(([(header::CACHE_CONTROL, cache)], Json(view)).into_response())
+}
+
+/// The statement and the changes of `root` in base64url.
+fn encoded(root: &StatedRoot) -> (String, Vec<String>) {
+    let changes = root.changes.iter().map(|change| text::base64(change));
+    (text::base64(&root.answer.envelope), changes.collect())
+}
+
+/// The root key statements of several accounts.
+///
+/// For the authors of a page: each account gets what
+/// `GET /directory/accounts/{account}/root-key` answers, all of one moment.
+/// One that does not exist is left out. The rate limit counts the request as
+/// one for each account.
+#[utoipa::path(
+    get,
+    path = "/root-keys",
+    tag = "directory",
+    params(("account" = Vec<String>, Query, description = LISTED_ACCOUNTS, min_items = 1, max_items = 32)),
+    responses(
+        (
+            status = 200,
+            description = "The statements. `Cache-Control` as for one account, by the oldest \
+                           statement, and `no-store` when an account was left out.",
+            body = RootKeysView,
+        ),
+        (
+            status = 400,
+            description = "`malformed`: the query is not a list of 1 to 32 different account ids.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the process cannot serve with its current \
+                           directory configuration or key. `busy`: the lookup reached its work \
+                           limit. Retry after the number of seconds in `Retry-After`. A database \
+                           failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
+    ),
+)]
+async fn root_keys(State(state): State<AppState>, query: RawQuery) -> Result<Response, Failure> {
+    let accounts = listed_accounts(query.0.as_deref()).ok_or_else(|| malformed(LISTED_ACCOUNTS))?;
+    let directory = SignedDirectory::of(&state)?;
+    let _admitted = directory.admit().await?;
+    let served =
+        store::root_key_statements(&directory.context(&state, Class::Route)?, &accounts).await?;
+    let (roots, seconds) = served.map_or_else(Default::default, |served| {
+        (served.answers, served.cache_seconds)
+    });
+    let is_whole = roots.len() == accounts.len();
+    let cache = cached_shared(if is_whole { seconds } else { 0 });
+    let root_keys = roots.iter().map(|root| {
+        let (statement, changes) = encoded(root);
+        let account = text::hex(root.account.as_bytes());
+        ListedRootKeyView {
+            account,
+            statement,
+            changes,
+        }
+    });
+    let view = RootKeysView {
+        root_keys: root_keys.collect(),
     };
     Ok(([(header::CACHE_CONTROL, cache)], Json(view)).into_response())
 }

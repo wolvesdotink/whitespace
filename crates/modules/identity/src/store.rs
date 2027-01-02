@@ -93,7 +93,7 @@
 //! | [`lock_key_standing`], [`lock_recorded_devices`], for another module | | | one, or several in key id order, `FOR SHARE` | the caller's, last | |
 //! | [`lock_standing`], for another module | | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last | |
 //! | [`lock_to_suspend`], and so [`suspend`], for another module | | `FOR KEY SHARE`, after the caller's locks | every one `FOR NO KEY UPDATE`, in key id order | the caller's, last; a closing takes it with [`lock_hub_clock`], then the shares | |
-//! | [`lock_recorded_root_key`], for the directory module | | `FOR SHARE`, before any lock of the caller but the configuration row | | the caller's, last | |
+//! | [`lock_recorded_root_keys`], for the directory module | | `FOR SHARE`, in id order, before any lock of the caller but the configuration row | | the caller's, last | |
 //! | [`delete_account`] | | `FOR UPDATE` | `FOR UPDATE`, in key id order | yes | updates it, last |
 //! | [`organisations`], every one | first, an advisory lock on the organisation's id | `FOR UPDATE`, then the owner's `FOR SHARE` for an enrolment; for a change of the root key the caller has it before | every one `FOR NO KEY UPDATE`, in key id order, before the owner's rows; then the one that approved, or that asks for a change of the root key, `FOR SHARE` | yes, an end with [`lock_hub_clock`]; then its row of `voice_approvals` | inserts it for a reservation, an approval or an end, before the approval; an end also updates it, last |
 //! | [`lock_for_export`] | first, an advisory lock | `FOR KEY SHARE` | | | `FOR NO KEY UPDATE NOWAIT`, then the directory's configuration row shared, until the header is signed. For an authority nothing but the advisory lock |
@@ -1345,51 +1345,64 @@ pub(crate) async fn account_device_keys(
         .map(Some)
 }
 
-/// The root key of `account`, when the hub recorded it and the changes that
-/// led to it, if the account exists. One statement reads them, so they are
-/// of one moment.
-pub(crate) async fn recorded_root_key(
+/// An account, its root key, when the hub recorded it, and its changes.
+type RootKeyRow = (Vec<u8>, Vec<u8>, i64, Vec<Vec<u8>>);
+
+/// The root key of each of `accounts` that exists, when the hub recorded it
+/// and the changes that led to it. One statement reads them, so they are of
+/// one moment.
+pub(crate) async fn recorded_root_keys(
     conn: &mut PgConnection,
-    account: &AccountId,
-) -> Result<Option<RecordedRootKey>, Failure> {
-    let row: Option<(Vec<u8>, i64, Vec<Vec<u8>>)> = sqlx::query_as(
-        "SELECT root_key, recorded_at,
+    accounts: &[AccountId],
+) -> Result<Vec<(AccountId, RecordedRootKey)>, Failure> {
+    let ids: Vec<&[u8]> = accounts.iter().map(|id| &id.as_bytes()[..]).collect();
+    let rows: Vec<RootKeyRow> = sqlx::query_as(
+        "SELECT account, root_key, recorded_at,
                 ARRAY(SELECT envelope FROM identity.root_key_changes c
                       WHERE c.account = a.account ORDER BY number)
-         FROM identity.accounts a WHERE account = $1",
+         FROM identity.accounts a WHERE account = ANY($1)",
     )
-    .bind(&account.as_bytes()[..])
-    .fetch_optional(&mut *conn)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
     .await?;
-    row.map(|(root_key, at, changes)| {
-        Ok(RecordedRootKey {
-            root_key,
-            recorded_at: UnixTime::from_secs(from_db(at)?),
-            changes,
+    rows.into_iter()
+        .map(|(account, root_key, at, changes)| {
+            let recorded = RecordedRootKey {
+                root_key,
+                recorded_at: UnixTime::from_secs(from_db(at)?),
+                changes,
+            };
+            Ok((account_id(&account)?, recorded))
         })
-    })
-    .transpose()
+        .collect()
 }
 
-/// [`recorded_root_key`], with the account row locked shared, as
-/// [`lock_standing`] does, so a root key change and the deletion of the
+/// [`recorded_root_keys`], with the account rows locked shared, as
+/// [`lock_standing`] does, so a root key change and the deletion of such an
 /// account wait until the caller's transaction ends. A caller that waited
-/// for one of them reads what it left, in a statement after the lock. An
+/// for one of them reads what it left, in a statement after the locks. An
 /// account without a row to lock has no root key here, also if it is
 /// created before that statement.
-pub(crate) async fn lock_recorded_root_key(
+pub(crate) async fn lock_recorded_root_keys(
     conn: &mut PgConnection,
-    account: &AccountId,
-) -> Result<Option<RecordedRootKey>, Failure> {
-    let locked: Option<i32> =
-        sqlx::query_scalar("SELECT 1 FROM identity.accounts WHERE account = $1 FOR SHARE")
-            .bind(&account.as_bytes()[..])
-            .fetch_optional(&mut *conn)
-            .await?;
-    if locked.is_none() {
-        return Ok(None);
+    accounts: &[AccountId],
+) -> Result<Vec<(AccountId, RecordedRootKey)>, Failure> {
+    let ids: Vec<&[u8]> = accounts.iter().map(|id| &id.as_bytes()[..]).collect();
+    let locked: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM identity.accounts WHERE account = ANY($1)
+         ORDER BY account FOR SHARE",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let locked: Vec<AccountId> = locked
+        .iter()
+        .map(|id| account_id(id))
+        .collect::<Result<_, _>>()?;
+    if locked.is_empty() {
+        return Ok(Vec::new());
     }
-    recorded_root_key(conn, account).await
+    recorded_root_keys(conn, &locked).await
 }
 
 /// Locks the account row shared and refuses unless `root_key`, which signed

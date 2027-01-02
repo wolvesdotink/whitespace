@@ -91,7 +91,7 @@ async fn a_change_that_commits_first_refuses_what_the_old_root_key_signed(pool: 
         async move {
             let mut tx = pool.begin().await?;
             let directory = IdentityDirectory::with_clock(clock);
-            Ok::<_, sqlx::Error>(directory.lock_root_key(&mut tx, &id).await)
+            Ok::<_, sqlx::Error>(directory.lock_root_keys(&mut tx, &[id]).await)
         }
     });
     hub.wait_for_lock_waiters(4).await;
@@ -106,11 +106,14 @@ async fn a_change_that_commits_first_refuses_what_the_old_root_key_signed(pool: 
     let read = joined(lookup).await.unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
         read.unwrap_or_else(|err| panic!("{err}")),
-        Some(RecordedRootKey {
-            root_key: new_root.verifying_key().as_bytes().to_vec(),
-            recorded_at: UnixTime::from_secs(T0),
-            changes: vec![envelope],
-        })
+        [(
+            id,
+            RecordedRootKey {
+                root_key: new_root.verifying_key().as_bytes().to_vec(),
+                recorded_at: UnixTime::from_secs(T0),
+                changes: vec![envelope],
+            }
+        )]
     );
     // The device goes on, and the account has no third one.
     let keys = hub.read_keys(&account, &kept).await;

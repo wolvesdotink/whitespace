@@ -2392,22 +2392,24 @@ pub trait KeyRecords: Any + Send + Sync + 'static {
         account: &'a AccountId,
     ) -> LookupFuture<'a, Option<RecordedRootKey>>;
 
-    /// The root key as [`root_key`](Self::root_key) reads it, for a caller
-    /// that stores something about the account. An account deletion
-    /// removes the root key (section 9.5 of `docs/protocol/identity.md`)
-    /// and a root key change replaces it (section 9.6), so this locks the
-    /// account against both until the caller's transaction ends, as
+    /// The root key of each of `accounts` that exists, as
+    /// [`root_key`](Self::root_key) reads it, all of one moment and in no
+    /// particular order, for a caller that stores something about them. An
+    /// account deletion removes the root key (section 9.5 of
+    /// `docs/protocol/identity.md`) and a root key change replaces it
+    /// (section 9.6), so this locks each account, in account id order,
+    /// against both until the caller's transaction ends, as
     /// [`AccountStanding::lock_standing`] does, and waits for one in
     /// progress: the caller commits before the deletion, whose handlers
     /// then remove what it stored, or finds no root key. Take it before any
     /// device key lock of the identity module, which the deletion takes
     /// after the account, and run it in a transaction at `READ COMMITTED`,
     /// before the caller reads the hub clock.
-    fn lock_root_key<'a>(
+    fn lock_root_keys<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        account: &'a AccountId,
-    ) -> LookupFuture<'a, Option<RecordedRootKey>>;
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<(AccountId, RecordedRootKey)>>;
 }
 
 /// A storage node a person connected, as its connection statement named

@@ -2,7 +2,13 @@
 // an answer holds: the hub key certificates served beside it and the root
 // key of the account it is about.
 
-import { type ApiClient, type ApiError, ApiProblem } from "@whitespace/api-client";
+import {
+  type ApiClient,
+  type ApiError,
+  ApiProblem,
+  ApiResponseError,
+  accountLists,
+} from "@whitespace/api-client";
 import { Halt, need } from "./answers.ts";
 import { fromBase64, fromHex, toHex } from "./bytes.ts";
 import type { Recovery, UnixSeconds, ViewerState, WhitespaceCrypto } from "./core.ts";
@@ -228,12 +234,6 @@ export async function pinFirstContact(
 }
 
 /**
- * How many root keys one read asks for at a time: fewer than the hub looks
- * up at once (`ROUTE_LOOKUPS` in crates/modules/directory), so that one
- * reader leaves a place for others.
- */
-const KEYS_AT_ONCE = 3;
-/**
  * How often `pinAccounts` asks again for the keys the hub was too busy for, and
  * the milliseconds before each time: the `Retry-After` of the hub's `busy`.
  */
@@ -254,15 +254,56 @@ export function pause(ms: number, signal: AbortSignal | undefined): Promise<void
   });
 }
 
+function isAbort(error: ApiError): boolean {
+  return error.kind === "network" && error.aborted;
+}
+
+/** The refusal of `GET /directory/accounts/{account}/root-key` for an account that does not exist. */
+function unknownAccount(): ApiProblem {
+  const none = { title: null, detail: null, instance: null, pointer: null };
+  const members = { ...none, type: "about:blank", block: null, objects: null };
+  return new ApiProblem(404, { ...members, code: "unknown_account" }, {}, new Headers());
+}
+
+/**
+ * What the hub serves about the root keys of `accounts` (hex), which one
+ * request can name, by account. One account goes by its own route, whose
+ * answer an HTTP cache has for every page with that account.
+ */
+async function readServed(
+  client: ApiClient,
+  accounts: readonly string[],
+  request: { readonly cache?: "reload"; readonly signal?: AbortSignal },
+): Promise<ReadonlyMap<string, ServedRootKey> | ApiError> {
+  const [account, ...others] = accounts;
+  if (account !== undefined && others.length === 0) {
+    const route = "/directory/accounts/{account}/root-key";
+    const answer = await client.get(route, { path: { account }, ...request });
+    return answer.ok ? new Map([[account, answer.data]]) : answer.error;
+  }
+  const query = { account: [...accounts] };
+  const answer = await client.get("/directory/root-keys", { query, ...request });
+  if (!answer.ok) return answer.error;
+  const listed = answer.data?.root_keys;
+  if (!Array.isArray(listed)) {
+    return new ApiResponseError(answer.status, "invalid_json", answer.headers);
+  }
+  // An entry of another shape names nobody.
+  return new Map(listed.map((entry) => [entry?.account, entry]));
+}
+
 /**
  * Pins the root keys of `accounts` (hex) in `viewer` from the hub's signed
- * statements (`GET /directory/accounts/{account}/root-key`), `KEYS_AT_ONCE`
- * at a time. One that does not verify pins nothing, and a way back by mail
- * pins the new root key (`pinToRead`). Asks again, `retries`
- * times, for those the hub answers `busy`, all after one pause, so a busy hub
- * holds a page up for no more than that many pauses however many accounts it
- * names. Pins nothing before `certified`, which adds the certificates of the
- * hub's keys. Answers why statements could not be read.
+ * statements: one request for as many as a list can name, and one list after
+ * the other, so that one reader leaves places of the hub's directory for
+ * others. One that does not verify pins nothing, and a way back by mail pins
+ * the new root key (`pinToRead`). Asks again, `retries` times, for the lists
+ * the hub answers `busy`, all after one pause, so a busy hub holds a page up
+ * for no more than that many pauses however many accounts it names. Pins
+ * nothing before `certified`, which adds the certificates of the hub's keys.
+ * Asks for nothing more after an abort. Answers why statements could not be
+ * read: for an account that a list leaves out what its own route says of one
+ * that does not exist.
  */
 async function readRootKeys(
   client: ApiClient,
@@ -275,29 +316,33 @@ async function readRootKeys(
 ): Promise<ApiError[]> {
   const errors: ApiError[] = [];
   const request = { ...(cache && { cache }), ...(signal && { signal }) };
-  let left = accounts;
+  // Sorted, so that the same accounts have the same address in an HTTP cache.
+  let left = accountLists([...new Set(accounts)].sort());
   for (let again = retries; left.length > 0; again--) {
-    const queue = left.values();
-    const busy: string[] = [];
-    const work = async () => {
-      for (const account of queue) {
-        const answer = await client.get("/directory/accounts/{account}/root-key", {
-          path: { account },
-          ...request,
-        });
-        await certified;
-        if (answer.ok) {
-          try {
-            pinToRead(viewer, fromHex(account), answer.data);
-          } catch {
-            // Pins nothing.
-          }
-        } else if (again > 0 && answer.error instanceof ApiProblem && answer.error.is("busy")) {
-          busy.push(account);
-        } else errors.push(answer.error);
+    const busy: string[][] = [];
+    for (const list of left) {
+      const served = await readServed(client, list, request);
+      await certified;
+      if ("kind" in served) {
+        if (isAbort(served)) return [served];
+        const isBusy = served instanceof ApiProblem && served.is("busy");
+        if (again > 0 && isBusy) busy.push(list);
+        else errors.push(served);
+        continue;
       }
-    };
-    await Promise.all(Array.from({ length: KEYS_AT_ONCE }, work));
+      for (const account of list) {
+        const answer = served.get(account);
+        if (answer === undefined) {
+          errors.push(unknownAccount());
+          continue;
+        }
+        try {
+          pinToRead(viewer, fromHex(account), answer);
+        } catch {
+          // Pins nothing.
+        }
+      }
+    }
     if (busy.length > 0) await pause(BUSY_PAUSE, signal);
     left = busy;
   }
@@ -308,7 +353,8 @@ async function readRootKeys(
  * Pins the root key of each of `accounts` (hex) that `viewer` has not pinned
  * (`readRootKeys`). What an account without a pin signed then fails on its
  * own. Answers why statements could not be read: an abort of `signal` if
- * there was one, else the first reason, or `null`.
+ * there was one, else the first failure, else that an account does not exist,
+ * or `null`.
  *
  * It also pins the root key of a person who came back by mail, which counts only
  * for a caller of `viewer` that says it shows `cameBackAt`.
@@ -321,7 +367,8 @@ export async function pinAccounts(
 ): Promise<ApiError | null> {
   const missing = [...accounts].filter((id) => viewer.rootKeyPin(fromHex(id)) === null);
   const errors = await readRootKeys(client, viewer, missing, signal, BUSY_RETRIES);
-  return errors.find((error) => error.kind === "network" && error.aborted) ?? errors[0] ?? null;
+  const isMissing = (error: ApiError) => error instanceof ApiProblem && error.status === 404;
+  return errors.find((error) => !isMissing(error)) ?? errors[0] ?? null;
 }
 
 /**

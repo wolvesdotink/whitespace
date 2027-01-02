@@ -54,6 +54,9 @@ function changed(at: number, bytes: readonly number[]): string {
   return toBase64Url(terms);
 }
 
+const ROOT_KEY = { statement: toBase64Url(f.rootKeyStatement), changes: [] };
+const rootKeyOf = (account: string) => ({ account, ...ROOT_KEY });
+
 /** Reads `versions` for the first side, from a hub that answers `other` for a path instead of its own. */
 async function read(
   versions: readonly object[],
@@ -73,15 +76,13 @@ async function read(
       versions,
     },
     "/directory/hub-keys": { certificates: f.hubKeyCertificates.map(toBase64Url) },
-    [`${directory}/root-key`]: { statement: toBase64Url(f.rootKeyStatement), changes: [] },
+    [`${directory}/root-key`]: ROOT_KEY,
     [`${directory}/key-standings`]: { answers: [toBase64Url(f.active.standing)] },
+    "/directory/root-keys": { root_keys: [FIRST, SECOND, MEMBER].map(rootKeyOf) },
   };
   for (const account of [SECOND, MEMBER]) {
     answers[`/directory/accounts/${account}/key-standings`] = { answers: [] };
-    answers[`/directory/accounts/${account}/root-key`] = {
-      statement: toBase64Url(f.rootKeyStatement),
-      changes: [],
-    };
+    answers[`/directory/accounts/${account}/root-key`] = ROOT_KEY;
   }
   const client = createApiClient({
     baseUrl: "https://hub.test",
@@ -306,8 +307,13 @@ test.each([
   ["the keys of who signed", STANDINGS],
   ["their root key", `/directory/accounts/${FIRST}/root-key`],
   ["the keys of the hub", "/directory/hub-keys"],
-])("without an answer for %s the read fails, and calls no signature false", async (_, path) => {
-  const answer = await read([version()], { [path]: () => problem(500, "internal") });
+  // The account was deleted after the hub answered for its device keys.
+  ["one root key of two", "/directory/root-keys", both, { root_keys: [rootKeyOf(SECOND)] }],
+  ["any root key", "/directory/root-keys", both, null],
+])("without an answer for %s the read fails, and calls no signature false", async (...given) => {
+  const [, path, signatures = [signature("first", FIRST)], body] = given;
+  const answers = () => (body === undefined ? problem(500, "internal") : Response.json(body));
+  const answer = await read([version({ signatures })], { [path]: answers });
   expect(answer.ok).toBe(false);
 });
 

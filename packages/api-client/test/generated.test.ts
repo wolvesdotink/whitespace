@@ -87,6 +87,7 @@ describe("generated files", () => {
       "get /directory/hub-root-key",
       "get /directory/key-standings/{key_id}",
       "get /directory/providers/{provider_id}",
+      "get /directory/root-keys",
       "get /healthz",
       "get /identity/accounts/{account}/deletion",
       "get /identity/approval-boxes/{name}",
@@ -135,7 +136,8 @@ describe("generated files", () => {
   });
 
   test("a list of accounts is as long as the hub takes", () => {
-    const [accounts] = spec.paths["/profiles/by-account"].get.parameters;
-    expect(accounts.schema.maxItems).toBe(MAX_LISTED_ACCOUNTS);
+    for (const path of ["/directory/root-keys", "/profiles/by-account"]) {
+      expect(spec.paths[path].get.parameters[0].schema.maxItems).toBe(MAX_LISTED_ACCOUNTS);
+    }
   });
 });

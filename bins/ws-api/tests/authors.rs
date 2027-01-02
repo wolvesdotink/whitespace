@@ -56,8 +56,15 @@ async fn the_authors_of_a_page_take_as_many_statements_as_one_author(pool: PgPoo
         accounts.push(hex(device.account.as_bytes()));
     }
     let (one, many) = accounts.split_at(1);
-    let read = |of: &[String]| format!("/profiles/by-account?account={}", of.join("&account="));
-    let alone = statements(&setup, &read(one)).await;
-    assert!((1..=4).contains(&alone), "{alone}");
-    assert_eq!(statements(&setup, &read(many)).await, alone);
+    // The first read of the root keys signs the statements that the second finds.
+    for (route, at_most) in [
+        ("/directory/root-keys", 20),
+        ("/directory/root-keys", 9),
+        ("/profiles/by-account", 4),
+    ] {
+        let read = |of: &[String]| format!("{route}?account={}", of.join("&account="));
+        let alone = statements(&setup, &read(one)).await;
+        assert_eq!(statements(&setup, &read(many)).await, alone, "{route}");
+        assert!((1..=at_most).contains(&alone), "{route}: {alone}");
+    }
 }

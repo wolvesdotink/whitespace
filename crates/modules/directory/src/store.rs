@@ -154,10 +154,12 @@
 //! 5. the rows of `key_standings` it writes, which only a holder of the
 //!    key's signing lock writes.
 //!
-//! A root key statement takes a permit if it must sign, the configuration
-//! row, the account's row in the identity module shared, through
-//! [`KeyRecords::lock_root_key`], the signing lock of its account (class
-//! [`ROOT_LOCK_CLASS`]), the clock row and its row, in that order. A
+//! The root key statements of one account or of a list take a permit if
+//! they must sign, the configuration row, the row of each account in the
+//! identity module shared, in ascending order of account id, through
+//! [`KeyRecords::lock_root_keys`], the signing locks of the accounts to
+//! sign for (class [`ROOT_LOCK_CLASS`]), in ascending order of the lock's
+//! key, the clock row and their rows, in that order. A
 //! provider entry takes the same but the account row, with the signing
 //! lock of its provider (class [`PROVIDER_LOCK_CLASS`]). Each gives its
 //! permit back after a signing transaction commits. A root key change
@@ -282,7 +284,9 @@ use std::time::Duration;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::sync::{Semaphore, SemaphorePermit};
-use ws_core::{ConnectedNodes, KeyDirectory, KeyRecords, RecordedDevice};
+use ws_core::{
+    ConnectedNodes, KeyDirectory, KeyRecords, MAX_LISTED_ACCOUNTS, RecordedDevice, RecordedRootKey,
+};
 use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::directory::{
     HubKeyRole, KeyStanding, ProviderEntry, Revocation, RootKeyChain, RootKeyPins, RootKeyStatement,
@@ -307,6 +311,8 @@ pub(crate) const PROVIDER_LOCK_CLASS: i32 = 0x6469_7203;
 
 /// The most key standing answers one transaction signs.
 pub const SIGN_CHUNK: usize = 32;
+// One transaction signs the statements of a whole list of accounts.
+const _: () = assert!(MAX_LISTED_ACCOUNTS <= SIGN_CHUNK);
 /// The most signatures one key standing lookup makes before it answers
 /// 503 `busy`.
 pub const MAX_SIGNED_PER_REQUEST: usize = 256;
@@ -315,8 +321,7 @@ pub const MAX_SIGNED_PER_REQUEST: usize = 256;
 pub const ROUTE_LOOKUPS: usize = 4;
 /// The most directory route requests of one process that wait for their
 /// turn. One more gets 503 `busy` at once. A waiting request holds its
-/// connection and nothing of the database. 64 take three readers who each
-/// ask for the 20 authors of a page at the same moment.
+/// connection and nothing of the database.
 pub const ROUTE_WAITING: usize = 64;
 /// How long a directory route request waits for its turn before it gets
 /// 503 `busy`: four lookups at a time reach the end of a full queue within it if
@@ -542,13 +547,12 @@ async fn lock_signing(
 ) -> Result<(), Failure> {
     keys.sort_unstable();
     keys.dedup();
-    for key in keys {
-        sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
-            .bind(class)
-            .bind(key)
-            .execute(&mut *conn)
-            .await?;
-    }
+    // `unnest` gives the keys in their order, and no plan sorts them anew.
+    sqlx::query("SELECT pg_advisory_xact_lock($1, key) FROM unnest($2::int4[]) AS key")
+        .bind(class)
+        .bind(&keys)
+        .execute(&mut *conn)
+        .await?;
     Ok(())
 }
 
@@ -989,33 +993,70 @@ pub(crate) async fn current_clock(cx: &Context<'_>, floor: UnixTime) -> Result<U
 /// hash it states, and the answer.
 type StoredRoot = (KeyId, UnixTime, Vec<u8>, Answer);
 
-/// A row of `root_key_statements`: signer, answered at, recorded at, root
-/// key hash and answer.
-type RootRow = (Vec<u8>, i64, i64, Vec<u8>, Vec<u8>);
+/// A row of `root_key_statements`: account, signer, answered at, recorded
+/// at, root key hash and answer.
+type RootRow = (Vec<u8>, Vec<u8>, i64, i64, Vec<u8>, Vec<u8>);
 
-async fn stored_root(
+async fn stored_roots(
     conn: &mut PgConnection,
-    account: &AccountId,
-) -> Result<Option<StoredRoot>, Failure> {
-    let row: Option<RootRow> = sqlx::query_as(
-        "SELECT signer_key_id, answered_at, recorded_at, root_key_hash, answer
-         FROM directory.root_key_statements WHERE account = $1",
+    accounts: &[AccountId],
+) -> Result<BTreeMap<AccountId, StoredRoot>, Failure> {
+    let ids: Vec<&[u8]> = accounts.iter().map(|id| &id.as_bytes()[..]).collect();
+    let rows: Vec<RootRow> = sqlx::query_as(
+        "SELECT account, signer_key_id, answered_at, recorded_at, root_key_hash, answer
+         FROM directory.root_key_statements WHERE account = ANY($1)",
     )
-    .bind(&account.as_bytes()[..])
-    .fetch_optional(&mut *conn)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
     .await?;
-    row.map(|(signer, answered_at, recorded_at, root_hash, answer)| {
-        Ok((
-            text::key_id_from_db(&signer)?,
-            text::time_from_db(recorded_at)?,
-            root_hash,
-            Answer {
-                envelope: answer,
-                answered_at: text::time_from_db(answered_at)?,
+    rows.into_iter()
+        .map(
+            |(account, signer, answered_at, recorded_at, root_hash, answer)| {
+                let stored = (
+                    text::key_id_from_db(&signer)?,
+                    text::time_from_db(recorded_at)?,
+                    root_hash,
+                    Answer {
+                        envelope: answer,
+                        answered_at: text::time_from_db(answered_at)?,
+                    },
+                );
+                Ok((text::account_from_db(&account)?, stored))
             },
-        ))
-    })
-    .transpose()
+        )
+        .collect()
+}
+
+async fn store_roots(
+    conn: &mut PgConnection,
+    signed: &BTreeMap<AccountId, StoredRoot>,
+) -> Result<(), Failure> {
+    let times = |of: fn(&StoredRoot) -> UnixTime| {
+        let times = signed.values().map(|root| text::time_to_db(of(root)));
+        times.collect::<Result<Vec<i64>, _>>()
+    };
+    let bytes = |of: fn(&StoredRoot) -> &[u8]| signed.values().map(of).collect::<Vec<_>>();
+    let accounts: Vec<&[u8]> = signed.keys().map(|id| &id.as_bytes()[..]).collect();
+    sqlx::query(
+        "INSERT INTO directory.root_key_statements
+             (account, signer_key_id, answered_at, recorded_at, root_key_hash, answer)
+         SELECT * FROM unnest($1::bytea[], $2::bytea[], $3::int8[], $4::int8[], $5::bytea[],
+                              $6::bytea[])
+         ON CONFLICT (account) DO UPDATE SET
+             signer_key_id = EXCLUDED.signer_key_id,
+             answered_at = EXCLUDED.answered_at,
+             recorded_at = EXCLUDED.recorded_at,
+             root_key_hash = EXCLUDED.root_key_hash, answer = EXCLUDED.answer",
+    )
+    .bind(&accounts)
+    .bind(bytes(|(signer, _, _, _)| &signer.as_bytes()[..]))
+    .bind(times(|(_, _, _, answer)| answer.answered_at)?)
+    .bind(times(|(_, recorded_at, _, _)| *recorded_at)?)
+    .bind(bytes(|(_, _, root_hash, _)| root_hash))
+    .bind(bytes(|(_, _, _, answer)| &answer.envelope))
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// A stored provider entry: its signer, the hash of what it states, and
@@ -1051,94 +1092,87 @@ async fn stored_provider(
 
 // Root key statements.
 
-/// The root key statement of `account` and its root key changes, oldest
-/// first, all of one moment, or `None` if it does not exist.
-pub(crate) async fn root_key_statement(
+/// What the hub answers about the root key of an account.
+#[derive(Debug)]
+pub(crate) struct StatedRoot {
+    pub(crate) account: AccountId,
+    /// The root key statement.
+    pub(crate) answer: Answer,
+    /// The root key changes, oldest first.
+    pub(crate) changes: Vec<Vec<u8>>,
+}
+
+/// The root key statement of each of `accounts` that exists and its root key
+/// changes, all of one moment, or `None` if none of them exists. At most
+/// [`SIGN_CHUNK`] accounts: one transaction signs every statement that is
+/// missing or stale.
+pub(crate) async fn root_key_statements(
     cx: &Context<'_>,
-    account: &AccountId,
-) -> Result<Option<(Served<Answer>, Vec<Vec<u8>>)>, Failure> {
+    accounts: &[AccountId],
+) -> Result<Option<Served<Vec<StatedRoot>>>, Failure> {
     let signer = cx.signer.key_id();
+    let is_fresh = |stored: Option<&StoredRoot>, recorded: &RecordedRootKey, now| {
+        stored.is_some_and(|(by, recorded_at, root_hash, answer)| {
+            *by == signer
+                && *recorded_at == recorded.recorded_at
+                && root_hash.as_slice() == hash(&recorded.root_key)
+                && fresh::reusable(answer.answered_at, now)
+        })
+    };
     let mut permit = None;
     for _ in 0..MAX_ATTEMPTS {
         let mut tx = begin(cx).await?;
-        let Some(recorded) = cx.records.lock_root_key(&mut tx, account).await? else {
+        let recorded = cx.records.lock_root_keys(&mut tx, accounts).await?;
+        if recorded.is_empty() {
             return Ok(None);
-        };
-        let root_hash = hash(&recorded.root_key);
-        let reusable = |stored: &Option<StoredRoot>, now| {
-            stored
-                .as_ref()
-                .is_some_and(|(by, recorded_at, hash, answer)| {
-                    *by == signer
-                        && *recorded_at == recorded.recorded_at
-                        && hash.as_slice() == root_hash
-                        && fresh::reusable(answer.answered_at, now)
-                })
-        };
+        }
         let mut now = cx.clock.peek_hub_clock(&mut tx).await?;
         if cx.check_signing(now).is_err() {
             return Err(refuse_at(tx, cx, now).await);
         }
-        let mut stored = stored_root(&mut tx, account).await?;
-        let mut signed = None;
-        if !reusable(&stored, now) {
+        let mut stored = stored_roots(&mut tx, accounts).await?;
+        let mut stale = recorded.iter().collect::<Vec<_>>();
+        stale.retain(|(account, root)| !is_fresh(stored.get(account), root, now));
+        let mut signed = BTreeMap::new();
+        if !stale.is_empty() {
             if permit.is_none() {
                 tx.rollback().await?;
                 permit = Some(cx.permit().await?);
                 continue;
             }
-            lock_signing(&mut tx, ROOT_LOCK_CLASS, vec![lock_key(account.as_bytes())]).await?;
-            stored = stored_root(&mut tx, account).await?;
+            let keys = stale
+                .iter()
+                .map(|(account, _)| lock_key(account.as_bytes()));
+            lock_signing(&mut tx, ROOT_LOCK_CLASS, keys.collect()).await?;
+            stored = stored_roots(&mut tx, accounts).await?;
             now = now.max(cx.clock.peek_hub_clock(&mut tx).await?);
             if cx.check_signing(now).is_err() {
                 return Err(refuse_at(tx, cx, now).await);
             }
-            if !reusable(&stored, now) {
-                let root_key = VerifyingKey::from_bytes(&recorded.root_key)
+            stale.retain(|(account, root)| !is_fresh(stored.get(account), root, now));
+            for (account, root) in stale {
+                let root_key = VerifyingKey::from_bytes(&root.root_key)
                     .map_err(|_| Failure::Internal("a recorded root key that does not parse"))?;
-                let envelope =
-                    RootKeyStatement::new(*account, &root_key, recorded.recorded_at, now)
-                        .and_then(|statement| statement.sign(cx.signer.signing_key()))
-                        .map_err(|_| Failure::Internal("signing a root key statement failed"))?;
-                signed = Some(Answer {
+                let envelope = RootKeyStatement::new(*account, &root_key, root.recorded_at, now)
+                    .and_then(|statement| statement.sign(cx.signer.signing_key()))
+                    .map_err(|_| Failure::Internal("signing a root key statement failed"))?;
+                let answer = Answer {
                     envelope: envelope.as_bytes().to_vec(),
                     answered_at: now,
-                });
+                };
+                let root_hash = hash(&root.root_key).to_vec();
+                signed.insert(*account, (signer, root.recorded_at, root_hash, answer));
             }
         }
         let at = cx.clock.hub_clock_at_least(&mut tx, now).await?;
         if cx.check_signing(at).is_err() {
             return Err(refuse_at(tx, cx, at).await);
         }
-        let signed_now = signed.is_some();
-        if let Some(answer) = signed {
-            let fresh = Some((signer, recorded.recorded_at, root_hash.to_vec(), answer));
-            if reusable(&fresh, at) {
-                let Some((_, _, _, answer)) = &fresh else {
-                    return Err(Failure::Internal(
-                        "a signed root key statement went missing",
-                    ));
-                };
-                sqlx::query(
-                    "INSERT INTO directory.root_key_statements
-                         (account, signer_key_id, answered_at, recorded_at, root_key_hash, answer)
-                     VALUES ($1, $2, $3, $4, $5, $6)
-                     ON CONFLICT (account) DO UPDATE SET
-                         signer_key_id = EXCLUDED.signer_key_id,
-                         answered_at = EXCLUDED.answered_at,
-                         recorded_at = EXCLUDED.recorded_at,
-                         root_key_hash = EXCLUDED.root_key_hash, answer = EXCLUDED.answer",
-                )
-                .bind(&account.as_bytes()[..])
-                .bind(&signer.as_bytes()[..])
-                .bind(text::time_to_db(answer.answered_at)?)
-                .bind(text::time_to_db(recorded.recorded_at)?)
-                .bind(&root_hash[..])
-                .bind(&answer.envelope)
-                .execute(&mut *tx)
-                .await?;
-                stored = fresh;
-            }
+        let signed_now = !signed.is_empty();
+        // All were signed at one reading, so they are stale together.
+        if signed_now && fresh::reusable(now, at) {
+            store_roots(&mut tx, &signed).await?;
+            stored.append(&mut signed);
         }
         tx.commit().await?;
         // A signing transaction gives its permit back: the next one queues
@@ -1146,19 +1180,30 @@ pub(crate) async fn root_key_statement(
         if signed_now {
             permit = None;
         }
-        if reusable(&stored, at) {
-            let (_, _, _, answer) =
-                stored.ok_or(Failure::Internal("no root key statement to serve"))?;
-            let cache_seconds = cx.cache_seconds([&answer], at);
-            let served = Served {
-                answers: answer,
+        let all_fresh = recorded
+            .iter()
+            .all(|(account, root)| is_fresh(stored.get(account), root, at));
+        if all_fresh {
+            let mut answers = Vec::with_capacity(recorded.len());
+            for (account, root) in recorded {
+                let (_, _, _, answer) = stored
+                    .remove(&account)
+                    .ok_or(Failure::Internal("no root key statement to serve"))?;
+                answers.push(StatedRoot {
+                    account,
+                    answer,
+                    changes: root.changes,
+                });
+            }
+            let cache_seconds = cx.cache_seconds(answers.iter().map(|root| &root.answer), at);
+            return Ok(Some(Served {
+                answers,
                 now: at,
                 cache_seconds,
-            };
-            return Ok(Some((served, recorded.changes)));
+            }));
         }
         // Stale at the final reading: the next transaction signs, with
-        // the lock this one did not hold, or again after a long signing.
+        // the locks this one did not hold, or again after a long signing.
     }
     Err(Failure::Busy)
 }
