@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_api::config::{Limits, RateLimits};
 use ws_api::hosted::Hosted;
-use ws_core::{Dispatcher, DispatcherConfig};
+use ws_core::{AppState, Dispatcher, DispatcherConfig};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::AccountId;
 
@@ -182,6 +182,13 @@ impl Site {
         let reply = self.setup.send(self.setup.deletion(device)).await;
         assert!(reply.status.is_success(), "{:?}", reply.body);
     }
+}
+
+/// The moderation module's hourly round, with what the worker has and not with
+/// all that the hub has.
+pub async fn hourly_round(hub: &AppState) -> Result<u64, String> {
+    let worker = ws_app::worker_state(hub.pool().clone(), None);
+    ws_moderation::clear_contacts_now(&worker).await
 }
 
 pub fn id(device: &Device) -> String {

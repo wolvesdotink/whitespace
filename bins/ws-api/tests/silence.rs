@@ -423,7 +423,7 @@ impl Hub {
         let state = &self.site.setup.state;
         let ended = ws_stories::remove_ended_now(state).await;
         ended.unwrap_or_else(|err| panic!("{err}"));
-        let round = ws_moderation::clear_contacts_now(state).await;
+        let round = common::reports::hourly_round(state).await;
         round.unwrap_or_else(|err| panic!("{err}"));
         self.site.run_outbox().await;
     }
@@ -651,7 +651,7 @@ async fn no_read_tells_of_a_removal_that_an_authority_keeps_silent(pool: PgPool)
     }
 
     run(&pool, "UPDATE moderation.orders SET silent_until = 1").await;
-    let round = ws_moderation::clear_contacts_now(&site.setup.state).await;
+    let round = common::reports::hourly_round(&site.setup.state).await;
     round.unwrap_or_else(|err| panic!("{err}"));
     site.run_outbox().await;
     let now = hub.walk().await;

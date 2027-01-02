@@ -48,7 +48,7 @@ async fn after_184_days(site: &Site) {
         .execute(site.setup.state.pool())
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    let cleared = ws_moderation::clear_contacts_now(&site.setup.state).await;
+    let cleared = common::reports::hourly_round(&site.setup.state).await;
     assert_eq!(cleared, Ok(0));
 }
 
@@ -376,7 +376,7 @@ async fn a_forged_order_keeps_nothing_of_a_removal_that_was_silent(pool: PgPool)
     assert!(site.keeps(&case).await);
 
     set("UPDATE moderation.orders SET silent_until = 1 WHERE silent_until IS NOT NULL").await;
-    let round = ws_moderation::clear_contacts_now(&site.setup.state).await;
+    let round = common::reports::hourly_round(&site.setup.state).await;
     round.unwrap_or_else(|err| panic!("{err}"));
     set("UPDATE moderation.orders SET staff = substr(sha256('another'), 1, 16)").await;
     let path = format!("/moderation/orders/{}/answer", text(&forged["order_id"]));
