@@ -1,0 +1,12 @@
+# The app then shows the photo from the file that it published.
+appId: ink.wolves.whitespace
+---
+- tapOn: ${compose_post}
+- extendedWaitUntil:
+    visible:
+      id: own-timeline
+    timeout: 60000
+- scrollUntilVisible:
+    element:
+      id: images-.*-bytes
+    timeout: 60000

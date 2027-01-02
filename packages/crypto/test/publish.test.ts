@@ -38,7 +38,7 @@ import {
 } from "../src/publish.ts";
 import { Drafts } from "./drafts.ts";
 import { loadFixture } from "./helpers.ts";
-import { hubUrl, problem, providerId, providerUrl, World } from "./world.ts";
+import { hubUrl, problem, providerId, providerUrl, type Request, World } from "./world.ts";
 
 const fixture = loadFixture();
 const now = fixture.now;
@@ -91,6 +91,8 @@ interface Harness {
   /** What the runs reported, in order. */
   progress: readonly PublishProgress[];
   drafts: Drafts;
+  /** The originals that the caller has in another file too. */
+  others: Set<string>;
   /** Every value the store kept, in order. */
   saved: PendingPost[];
   /** Puts `pending` in the store, as the app does with the value it runs, and publishes it. */
@@ -117,6 +119,7 @@ function harness(
 ): Harness {
   const world = new World(hubClock);
   const drafts = new Drafts();
+  const others = new Set<string>();
   const progress: PublishProgress[] = [];
   let time: number = now;
   const device: Clock = () => unixSeconds(time);
@@ -135,6 +138,7 @@ function harness(
       clock: device,
       pending,
       bytes: async (id) => byId.get(id) ?? file ?? new Uint8Array(),
+      hasOther: (id) => others.has(id),
       save,
       onProgress: (told) => progress.push(told),
       ...(signal !== undefined && { signal }),
@@ -144,6 +148,7 @@ function harness(
     world,
     progress,
     drafts,
+    others,
     saved: drafts.saved,
     run: (pending, signal) => publish(drafts.put(pending), signal),
     again: () => publish(drafts.current()),
@@ -985,6 +990,53 @@ describe("the hub's registration answers", () => {
     // The kept image was not uploaded again.
     expect(world.sent("POST provider:/v1/uploads")).toHaveLength(3);
   });
+
+  test.each([
+    ["at once", false],
+    ["after a registration without an answer", true],
+  ])(
+    "an AVIF that the hub could not read is refused %s once there is a JPEG, which goes out as the one post",
+    async (_, lost) => {
+      const { world, others, run, again } = harness([first, second, picture(3)]);
+      const [block, photo, other] = draftWith([first, second]).blocks;
+      if (photo?.kind !== "image" || !block || !other) throw new Error("no photo");
+      const avif = { ...photo, image: { ...photo.image, mediaType: "image/avif" } };
+      const id = crypto.contentIdText(first);
+      const answer = world.answer.bind(world);
+      const isFirst = ({ method, url }: Request) =>
+        method === "PUT" && url === world.sent("PUT /media/manifests/")[0]?.url;
+      // Every copy of the manifest with the AVIF fails, as while the hub's decoder is away.
+      world.answer = (request) =>
+        isFirst(request) ? problem(503, "scan_failed", { objects: [id] }) : answer(request);
+      if (lost) {
+        world.once("PUT /media/manifests/", () => {
+          throw new TypeError("offline");
+        });
+      }
+      let result = await run(prepared({ blocks: [block, avif, other], language: "en" }));
+      if (lost) {
+        expect(result).toMatchObject({ kind: "retry", reason: "network" });
+        result = await again();
+      }
+      // Without one, the same file is worth another try.
+      expect(result).toMatchObject({ kind: "retry", reason: "unavailable" });
+      others.add(id);
+      result = await again();
+      expect(result).toMatchObject({
+        kind: "refused",
+        refusal: { code: "scan_failed", objects: [id] },
+        pending: { post: null },
+      });
+      if (result.kind !== "refused") throw new Error(result.kind);
+      const revised = revisePost(crypto, result.pending, draftWith([picture(3), second]));
+      if (!revised.ok) throw new Error("the revision is refused");
+      expectPublished(await run(revised.pending));
+      expect(world.posts.size).toBe(1);
+      expect(world.manifests.size).toBe(1);
+      // The photo that stays was not uploaded again.
+      expect(world.sent("POST provider:/v1/uploads")).toHaveLength(3);
+    },
+  );
 
   test("replacing an image while the registration is in flight registers and deletes the manifest given up", async () => {
     const { world, drafts, run, again } = harness([first, second, picture(3)]);

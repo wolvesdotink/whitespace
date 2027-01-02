@@ -14,6 +14,7 @@ import type { DeviceSeen } from "../notifications/seen";
 import type { KnownPasskey } from "../passkeys/known";
 import type { PasskeyWish } from "../passkeys/wish";
 import type { Camera } from "../photos/camera";
+import type { AvifEncoder } from "../photos/photoFile";
 import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
 import type { PushPlatform } from "../push/push";
 import type { RecordingKit } from "../recordings/prepare";
@@ -273,6 +274,11 @@ export type SessionEnvironment =
        * new JPEG from decoded pixels (`PhotoEncoder`).
        */
       readonly encodePhoto?: PhotoEncoder;
+      /**
+       * Writes the same copy as AVIF, for posts and stories. Without it they go
+       * out as JPEG, as from the web app.
+       */
+      readonly encodeAvif?: AvifEncoder;
       /**
        * Picks a video or a sound for a post and makes what the composer
        * publishes of it. Without it the composer offers neither.

@@ -23,8 +23,8 @@ const LOST: ImageStoryStep = {
   stored: true,
 };
 
-function setup(change: (kit: PhotoKit) => PhotoKit = (kit) => kit) {
-  const photos = memoryPhotos();
+function setup(change: (kit: PhotoKit) => PhotoKit = (kit) => kit, avif = false) {
+  const photos = memoryPhotos({ avif });
   const memory = memoryApi({}, { photos: change(photos.kit) });
   const time = manualClock();
   const announcer = new Announcer();
@@ -56,6 +56,7 @@ it("lets go of a picked file it does not take", async () => {
   let gone = 0;
   const blob = Object.assign(new Blob([png(160, 120, 2)]), { release: () => (gone += 1) });
   await store.addPhoto({ name: "second.png", blob });
+  await flush();
   expect(gone).toBe(1);
 });
 
@@ -401,4 +402,80 @@ it("publishes nothing while a copy is made, and frees one that comes after the s
   expect(photos.made).toHaveLength(1);
   expect(photos.revoked).toEqual(photos.made);
   expect(store.getSnapshot().kind).toBe("text");
+});
+
+it("sends a photo as AVIF once that is made, and its picked file goes then", async () => {
+  const { store, memory, photos, archive, publish } = setup(undefined, true);
+  await archive.turn(true);
+  const held = deferred<null>();
+  photos.avifSteps.push(async (file) => {
+    await held.promise;
+    return file;
+  });
+  let gone = 0;
+  const blob = Object.assign(new Blob([png(160, 120, 1)]), { release: () => (gone += 1) });
+  await store.addPhoto({ name: "hill.png", blob });
+  await flush();
+  expect(gone).toBe(0);
+  held.resolve(null);
+  await flush();
+  expect(gone).toBe(1);
+  expect(store.getSnapshot()).toMatchObject({ photo: { mediaType: "image/jpeg" } });
+  expect(await publish()).toBe(true);
+  expect(memory.imageStoryRuns.map(({ photo }) => photo.mediaType)).toEqual(["image/avif"]);
+  // The device keeps the file that is published, so a highlight of it is the same photo.
+  expect(archive.getSnapshot()).toMatchObject({
+    stories: [{ photo: { mediaType: "image/avif", size: memory.imageStoryRuns[0]?.photo.size } }],
+  });
+});
+
+it.each(["media_type_not_supported", "image_malformed", "scan_failed"] as const)(
+  "publishes one story with the JPEG once the hub answers %s to the AVIF",
+  async (code) => {
+    const { store, memory, publish } = setup(undefined, true);
+    await store.addPhoto(hill);
+    await flush();
+    const problem: Problem = { kind: "story_photo", fault: "unreadable" };
+    memory.imageStorySteps({ kind: "refused", problem, code, signed: false });
+    expect(await publish()).toBe(true);
+    expect(memory.imageStoryRuns.map(({ photo }) => photo.mediaType)).toEqual([
+      "image/avif",
+      "image/jpeg",
+    ]);
+    expect(memory.imageStoryRuns.map(({ hasOther }) => hasOther?.(""))).toEqual([true, false]);
+    expect(memory.world.stories.get(OWN)).toHaveLength(1);
+  },
+);
+
+it("keeps a signed story with its AVIF, whatever the hub says of it", async () => {
+  const { store, memory, publish } = setup(undefined, true);
+  await store.addPhoto(hill);
+  await flush();
+  const problem: Problem = { kind: "story_photo", fault: "unreadable" };
+  const code = "media_type_not_supported";
+  memory.imageStorySteps({ kind: "refused", problem, code, signed: true });
+  expect(await publish()).toBe(false);
+  expect(await publish()).toBe(true);
+  expect(memory.imageStoryRuns.map(({ photo }) => photo.mediaType)).toEqual([
+    "image/avif",
+    "image/avif",
+  ]);
+  expect(memory.world.stories.get(OWN)).toHaveLength(1);
+});
+
+it("keeps the file of a story that may be published, also when its AVIF is ready later", async () => {
+  const { store, memory, photos, time, publish } = setup(undefined, true);
+  photos.avifSteps.push(() => new Promise(() => {}));
+  await store.addPhoto(hill);
+  await flush();
+  memory.imageStorySteps(LOST);
+  void publish();
+  await flush();
+  await time.advance(5_000);
+  expect(memory.imageStoryRuns.map(({ photo }) => photo.mediaType)).toEqual([
+    "image/jpeg",
+    "image/jpeg",
+  ]);
+  expect(memory.world.stories.get(OWN)).toHaveLength(1);
+  expect(photos.begun[0]?.aborted).toBe(true);
 });

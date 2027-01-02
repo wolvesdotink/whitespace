@@ -23,7 +23,7 @@ import {
   type WhitespaceCrypto,
 } from "../src/index.ts";
 import { loadFixture } from "./helpers.ts";
-import { png } from "./png.ts";
+import { avifClaiming, png } from "./png.ts";
 import { hubUrl, problem, type Request, World } from "./world.ts";
 
 const START = 1_800_000_000;
@@ -156,6 +156,22 @@ test("a draft the hub would refuse is refused before any request", async () => {
   }
 });
 
+test("a story with an AVIF that the hub could not read goes out once, with the JPEG", async () => {
+  const world = new StoryWorld(START);
+  const file = avifClaiming(9, 16, 1);
+  const avif = { ...draft(file), mediaType: "image/avif" };
+  world.once(REGISTER, () =>
+    problem(503, "scan_failed", { objects: [crypto.contentIdText(file)] }),
+  );
+  const hasOther = () => true;
+  const refused = await publish(world, { image: avif, bytes: async () => file, hasOther });
+  expect(outcome(refused)).toBe("scan_failed");
+  const sent = await publish(world, { resumable: resumable(refused) });
+  expect(outcome(sent)).toBe("published");
+  expect(world.sent(PUBLISH)).toHaveLength(1);
+  expect(world.sent(UPLOAD)).toHaveLength(2);
+});
+
 describe("a video story", () => {
   const file = png(1, 1, 9);
   const send = (world: World, size = [180, 320], over: Partial<VideoStoryOptions> = {}) => {
@@ -260,6 +276,17 @@ describe("a video story", () => {
     expect(world.sent(UPLOAD)).toHaveLength(3);
     expect(world.objects.size).toBe(2);
     expect(world.sent(PUBLISH)).toHaveLength(1);
+  });
+
+  test("is sent again as it is after a scan that failed", async () => {
+    const world = new StoryWorld(START);
+    const objects = [crypto.contentIdText(file)];
+    world.once(REGISTER, () => problem(503, "scan_failed", { objects }));
+    const failed = await send(world);
+    expect(outcome(failed)).toBe("retry unavailable 5");
+    const sent = await send(world, undefined, { resumable: resumable(failed) });
+    expect(sent.kind).toBe("published");
+    expect(world.sent(UPLOAD)).toHaveLength(2);
   });
 
   test("sends only its picture again when the provider lost that alone", async () => {

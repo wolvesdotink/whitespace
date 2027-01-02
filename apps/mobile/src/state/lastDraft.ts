@@ -18,15 +18,19 @@ export type LoadPicture = (
 
 /** `LoadPicture` by the way that `images` has for each provider. */
 export const pictureLoader =
-  (images: ImageStore, decode: ImageDecoder | undefined): LoadPicture =>
+  (images: Pick<ImageStore, "load">, decode: ImageDecoder | undefined): LoadPicture =>
   async (image, aspect) => {
-    const loaded = image.mediaType === PUBLISH_TYPE ? await images.load(image) : null;
+    const { mediaType } = image;
+    if (mediaType !== PUBLISH_TYPE && mediaType !== "image/avif") return null;
+    // Where the browser cannot draw it, a smaller version would come in its place.
+    if ((await decode?.draws?.(mediaType)) === false) return null;
+    const loaded = await images.load(image);
     // The form keeps it for longer than the store does.
-    const drawn = loaded && (await decode?.(loaded.bytes, PUBLISH_TYPE));
+    const drawn = loaded && (await decode?.(loaded.bytes, mediaType));
     if (!loaded || !drawn) return null;
     const { width, height, uri, release } = drawn;
     const file = { contentId: image.original, size: loaded.bytes.length, width, height, aspect };
-    return { ...file, mediaType: PUBLISH_TYPE, blob: inMemory(loaded.bytes), uri, release };
+    return { ...file, mediaType, blob: inMemory(loaded.bytes), uri, release };
   };
 
 /** A last draft of a post, or of a story. */

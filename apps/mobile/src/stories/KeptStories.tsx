@@ -187,7 +187,10 @@ function KeptStoryEntry({
       if (bytes === null) throw new Error("the file is gone");
       const [ending, mediaType] = {
         text: ["txt", "text/plain"] as const,
-        photo: ["jpg", photo?.mediaType ?? "image/jpeg"] as const,
+        photo: [
+          photo?.mediaType === "image/avif" ? "avif" : "jpg",
+          photo?.mediaType ?? "image/jpeg",
+        ] as const,
         video: ["mp4", "video/mp4"] as const,
       }[part];
       const name = `whitespace-story-${at.toISOString().slice(0, 10)}.${ending}`;

@@ -94,6 +94,11 @@ describe("a refused file", () => {
       { kind: "format", format: "SVG" },
     ],
     [
+      "an AVIF that no app of ours wrote",
+      new Blob([Uint8Array.of(0, 0, 0, 24, ...ascii("ftypavif"), ...new Uint8Array(400))]),
+      { kind: "format", format: "AVIF" },
+    ],
+    [
       "a PNG that states more pixels than the hub scans",
       new Blob([pngClaiming(9000, 9000)]),
       { kind: "too_many_pixels" },

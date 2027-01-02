@@ -1,6 +1,6 @@
 # 0017: Photos in a modern format
 
-Status: proposed, 1 January 2027. Steps 1 to 3 under "Build steps" are built, and of step 4 the hub's part and the encoder of the phone apps, added on 2 January 2027 (section 5). Changes the smaller versions of photos and the image types in [decision 0003](0003-image-library.md). Applies to `crates/ws-imaging`, `crates/ws-avif`, `crates/ws-native`, `crates/modules/media`, `deploy/` and the app.
+Status: proposed, 1 January 2027. Steps 1 to 3 under "Build steps" are built, and of step 4 what the hub and the phone apps do, added on 2 January 2027 (section 5). Changes the smaller versions of photos and the image types in [decision 0003](0003-image-library.md). Applies to `crates/ws-imaging`, `crates/ws-avif`, `crates/ws-native`, `crates/modules/media`, `deploy/` and the app.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source on 1 January 2027, in section 5 on 2 January, **[?]** not checked. Everything else is a decision or follows from the marked facts.
 
@@ -192,7 +192,7 @@ A fault in the encoder meets only the photo that the person chose, on that perso
 
 ### The encoder in the phone apps
 
-`crates/ws-native` holds it, and `encodePhoto` of `@whitespace/crypto/phone-photo` calls it: RGB pixels, width, height and an ICC profile go in, and the file the hub takes comes out. No screen calls it yet.
+`crates/ws-native` holds it, and `encodePhoto` of `@whitespace/crypto/phone-photo` calls it: RGB pixels, width, height and an ICC profile go in, and the file the hub takes comes out.
 
 - **libaom 3.15.3, the encoder alone,** with the settings that were measured above: all-intra, `tune=iq`, speed 8, level 15, 4:2:0, 8 bits, full range. The twelve photos come out at 553 KB on average, as above [M].
 - **The file comes from the same Rust as the hub's.** `crates/ws-avif` writes it and reads it, and both use it. The hub's image crates stay out of the phone.
@@ -226,17 +226,87 @@ ARM's code for SVE is 0.03 MB of that, packed, so it stays: libaom chooses it on
 | A function that is missing in a build without the encoder | The binding must be the same in every build. So the code says it |
 | Several photos at once | Each takes four threads and about 90 MB |
 
-### The next slice: the apps send it
+### The phone apps send it
 
-1. **Measure first**, on an old Android phone and an iPhone: the time, the heat after ten photos, and that both show the file. If the old phone takes longer than people write, speed 9 at level 14 is the next choice.
-2. **The pixels.** `nativePhotoEncoder` in `apps/mobile/src/photos/nativePhotos.ts` makes the JPEG from the bitmap `copy`. The same bitmap has to give its pixels before it is released. `expo-image-manipulator` gives only files, so `apps/mobile/modules/vault` gets a function, in Kotlin beside `WhiteModule.kt` and in Swift: red, green and blue of each pixel, width, height and the ICC profile, which is empty for sRGB. Android draws the bitmap in sRGB first if it is in another colour space, so its profile is always empty. They are 10 to 14 MB, copied to JavaScript and to Rust once each: measure that too.
-3. **The draft.** `EncodedPhoto` and `PreparedPhoto` in `photos/prepare.ts` get a second, optional file: content id, size, bytes and `image/avif`. The JPEG is made and shown first. Then `state/draft.ts` and `state/storyDraft.ts` start `encodePhoto` with an `AbortSignal`, and removing the photo, another crop or leaving the composer aborts it. The pixels go once it has ended.
-4. **The choice** is made once, when the person posts and before anything is signed: the AVIF if it is done and smaller, else the JPEG. Nobody waits for it, so there is nothing to show. An upload that began keeps its file, also after a restart.
-5. **The way back.** On `media_type_not_supported`, `image_malformed` or `scan_failed` for an AVIF, the app signs the post again with the JPEG and sends that, and sends JPEG until it starts again. It must do so by itself: today `scan_failed` sends the same file again (`packages/crypto/src/publish.ts` and `stories.ts`, and the words in `compose/refusals.ts`). The content id changes, so the whole post is signed again.
-6. **A draft that comes back** (`state/lastDraft.ts`) takes only a JPEG today. It must take an AVIF original too, with its own media type and bytes.
-7. **What must stand before the first app sends one:** the sentence in browsers that cannot draw AVIF, step 4.4 below.
+A photo of a post or a story goes up as AVIF if that is done and smaller when the person posts, and else as the JPEG. Nobody waits, and nothing on the screen speaks of it. **Built**, apart from the measurement on real phones, below.
 
-Posters of videos, covers of recordings and photos in messages stay JPEG in that slice. They go through the same `nativePhotoEncoder`, so only posts and stories ask it for the pixels.
+- **The pixels.** Once the JPEGs of all picked photos are there, the app decodes the picked file again, crops it in the same way and frees the bitmaps. `WhitespacePixels`, in Kotlin and in Swift in `apps/mobile/modules/vault`, gives red, green and blue of each pixel over white, 14 MB at most. Nothing else of the file comes along, so no place and no name of a camera can. Android gives them in sRGB, without a profile. iOS gives a picture with wide colours in Display P3, with the profile of Apple's own Display P3, and every other one in sRGB, without a profile. The profile of the picture itself never goes along: that of a camera, a scanner or a calibrated screen can name a device or a person, and the hub refuses some of them (`image_personal_metadata`). Wide is also what comes in extended sRGB, as an iPhone with a wide screen scales every picture, so there a photo in sRGB goes out in Display P3 too, which costs 548 bytes.
+- **One photo at a time**, for decoding and for encoding (`AvifPhotos` in `src/photos/photoFile.ts`). Removing the photo, another frame, the post itself and the end of the session stop the work and free it.
+- **The choice** falls once for each photo, at the press and before anything is signed. What is not done by then stops for good, so another press sends the same file again and uploads nothing twice. A signed post or story keeps its files.
+- **The way back.** On `media_type_not_supported`, `image_malformed`, `image_personal_metadata` or `scan_failed` for an AVIF with a JPEG beside it, the app sends the same post again by itself, with the JPEG of every photo, and sends JPEG until it starts again. That is the next value of the same pending post (`revisePost`): photos that stay are not uploaded again, and nothing was published yet, since the hub takes the files before the post. A story is signed anew in the same way.
+- **`scan_failed` settles the try.** The hub says it with 503 and keeps nothing. Before, the app asked again with the same file, and the next value of the post had to wait up to 641 seconds for a late copy of the first one. Now it counts as an answer. But it is no verdict on the file, since the hub's decoder may only be busy. So it ends the try only for a photo that the app has as a JPEG too (`hasOther` in `packages/crypto`), and only while nothing is signed. Without a JPEG it is what it was: another try later, and the words for a server that fails. If a late copy still arrives and the hub takes it, no post names that manifest, and the hub deletes it after seven days.
+- **A draft that comes back** takes an AVIF with its own type and bytes. It has no JPEG beside it, so if the hub says that it is malformed, the person reads that the photo could not be read. Another frame makes a JPEG of it again.
+- **The kept stories** on the phone hold the file that was published, so that a highlight made of one names the same photo. Saved to the phone, it is called `.avif`.
+- **Phones could not show an AVIF until now.** Their decoder asked for the size with the function that reads none of AVIF (`headerSize`), so each smaller version failed and the original was loaded after it. It reads them now, and a test keeps it so.
+
+| Different from the plan | Why |
+|---|---|
+| The bitmap of the JPEG does not stay for the AVIF: the file is decoded twice | With ten photos picked, ten bitmaps of 14 to 19 MB would wait for an encoder that takes one at a time. It costs a second decoding, and the JPEG path, which covers, posters and messages share, stays as it was |
+| Leaving the composer does not stop the encoding | The draft stays too, with its photos, and whoever comes back posts it. The work ends by itself after some seconds |
+| One refusal turns every photo of the post into a JPEG, not only the one that was named | The reason is nearly always the hub and not the photo. One by one, a post with ten photos would be refused ten times |
+
+| Rejected | Why |
+|---|---|
+| Asking the hub first whether it takes AVIF | One more answer to keep for a hub without the decoder, which is a mistake in its setup. There, the first photo after each start of the app goes up twice |
+| Going back to the JPEG after any refusal | It would hide what the person has to know, such as a full storage, and would be refused again |
+| Writing down the refusal on the phone | A hub that gets its decoder back would get JPEGs for ever |
+| The JPEG beside an AVIF in a draft that comes back | The hub would have to keep a file that nobody shows |
+
+**What it costs** (principles 10 and 11 of the plan), for one photo of 2160 pixels:
+
+| | |
+|---|---|
+| Bytes | 205 KB less on the way up and for everybody who opens the original, 27 percent [M]. A photo that the hub refuses as AVIF goes up twice, once after each start of the app |
+| Computing on the phone | 7 s of a core on an old phone [?], and the second decoding, a tenth of that or less [?]. Also for a photo that is removed again or posted before it is done |
+| Battery | About 2 mWh of 15,000 [?] |
+| Memory on the phone | At most 56 MB for the decoded photo, and after that 14 MB each in the app's two languages and about 80 MB for the encoder |
+| The hub | 0.2 s of a core and 55 MB to decode it [M] |
+| The web app | The store of a draft holds a little more code. It loads and encodes nothing new |
+
+**Not solved:** a post that is signed keeps its AVIF. If the hub loses its decoder between the photo and the post, which are a second apart, the person presses "Edit the post" and then "Post". And both files count against the storage of the account until the hold of the refused upload ends, so somebody whose storage is nearly full can read that it is full.
+
+### Measure it on a phone
+
+For one person with an old Android phone, in about ten minutes once the app is built. What decides: if the time is longer than people write, speed 9 at level 14 is the next choice.
+
+1. Build the library for the phone: `apps/mobile/scripts/build-native.sh android`.
+2. In `apps/mobile/src/photos/nativePhotos.ts`, put this line above the last `return` of `asJpeg`:
+
+   ```ts
+   console.warn("JPEG", new Date().toISOString(), width, height, bytes.length);
+   ```
+
+   And change `nativeAvifEncoder` like this. Do not commit either.
+
+   ```diff
+   -    const read = async (copy: ImageRef) =>
+   -      signal.aborted ? null : requireNativeModule<Pixels>("WhitespacePixels").of(copy);
+   +    let began = 0;
+   +    const read = async (copy: ImageRef) => {
+   +      began = Date.now();
+   +      return requireNativeModule<Pixels>("WhitespacePixels").of(copy);
+   +    };
+   ```
+
+   ```diff
+          const { width, height } = pixels;
+   -      return encodePhoto(pixels, signal).then((made) =>
+   +      const had = Date.now();
+   +      const told = (made: PhoneEncoder.PhotoResult) => {
+   +        const bytes = made.kind === "encoded" ? made.file.length : made.kind;
+   +        const times = [had - began, Date.now() - had];
+   +        console.warn("AVIF", new Date().toISOString(), width, height, bytes, ...times);
+   +        return made;
+   +      };
+   +      return encodePhoto(pixels, signal).then(told).then((made) =>
+   ```
+3. Start a test hub that takes AVIF: `DATABASE_URL=postgres://whitespace:whitespace@localhost:54320/whitespace WS_TEST_HUB_AVIF=yes WS_TEST_HUB_PORT=20080 cargo run --locked -p ws-api --example test_hub`. It needs the Postgres of `CONTRIBUTING.md` and the package `aom-tools`, and prints its root key.
+4. Connect the phone, and run `adb reverse tcp:20080 tcp:20080`. Then, in `apps/mobile`, with the key from step 3: `EXPO_PUBLIC_HUB_URL=http://127.0.0.1:20080 EXPO_PUBLIC_HUB_ROOT_KEY=<key> pnpm exec expo run:android --device`.
+5. Sign up, and add one photo of the phone's own camera to a post. The terminal prints two lines, each with the time of day, the two sides and the bytes of the file: one for the JPEG and one for the AVIF. The line of the AVIF ends with two times in milliseconds: that for reading the pixels, and that of the encoder. Write both lines down.
+6. Add ten photos at once. Write down the time of day in the first and in the last line, and whether the phone is warm in the hand, and read `adb shell dumpsys battery` (`temperature`, in tenths of a degree) before and after.
+7. Post one photo, and look at it in the profile. Compare its colours with the gallery's.
+
+An iPhone needs a Mac and a hub with a certificate, since nothing leads its port 20080 to the computer. Build with `build-native.sh ios` and `expo run:ios --device --configuration Release`: in a debug build Swift's loop over the pixels is many times slower. A release build prints to the log of the phone, which Apple's app Console shows on the Mac once its menu Action includes info messages. The other steps are the same. Use a photo of the phone's own camera there too: it is in Display P3, and its reds show whether its colours came along.
 
 ## Build steps
 
@@ -245,7 +315,7 @@ Posters of videos, covers of recordings and photos in messages stay JPEG in that
 3. The app shows AVIF where the device can, on the web and on phones. **Built.**
 4. **The upload as AVIF** (section 5), in slices:
    1. The hub takes it. **Built.**
-   2. The phone apps have the encoder. **Built**, and not called yet. Then they send what it makes: described in section 5.
+   2. The phone apps have the encoder and send what it makes. **Built**, and not measured on a phone.
    3. The web app encodes it.
    4. A sentence in browsers that cannot draw AVIF, before the web app or a phone sends the first one. **Built.**
 5. **Each version compared with its original**, with the decoder of step 4.
@@ -253,8 +323,10 @@ Posters of videos, covers of recordings and photos in messages stay JPEG in that
 
 ## Not checked
 
-- No real phone has shown one of these files yet. That phones can is read, not seen.
+- No real phone has shown one of these files yet. An emulator with Android 12 has: it posted a photo as AVIF to a test hub and drew it from there, and to a hub without the decoder it sent the JPEG by itself [M]. Only the first is in a flow.
 - The set holds few faces, and no test with people was made. SSIMULACRA2 follows such tests well, but it is not one.
 - The energy of a server, a phone and a network is from averages and estimates, not measured.
-- No phone has run the encoder. Its times come from a computer, and "8 times slower" is an estimate. The code for a phone's processor has run in an emulator only, and that for iOS has not been compiled before CI does it.
+- No real phone has run the encoder. Its times come from a computer, and "8 times slower" is an estimate. The code for a phone's processor has run in an emulator only, and that for iOS in CI's build only.
+- `PixelsModule.swift` was written on a computer that cannot compile it. CI compiles it, but nothing runs it: that the colours of a photo in Display P3 stay right on an iPhone has to be seen there. That a phone with a wide screen scales in extended sRGB is read from Expo's source and Apple's documentation. The hub's check takes the profile of Display P3 that Apple made in 2015 [M]; one that a newer iOS writes has not been tried. If the hub refuses it, the JPEG goes out.
+- The memory of the pixels on a phone is counted from their number, not measured.
 - The encoder of iOS, and what Safari answers to `toBlob`.

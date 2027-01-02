@@ -905,6 +905,13 @@ export interface PublishOptions {
     contentId: string,
   ) => Promise<Uint8Array | Pick<Blob, "arrayBuffer"> | FileInParts>;
   /**
+   * Whether the caller has the picture of this original in another file too,
+   * as a JPEG beside an AVIF. If the hub could not read it, the run then ends
+   * with `refused`, `scan_failed`, so that the other one can go out at once.
+   * Else it ends with `retry`, as after every failure of the hub.
+   */
+  readonly hasOther?: (contentId: string) => boolean;
+  /**
    * Keeps each new value. The run calls it before its first request, to
    * take the value, and before every request that a new value describes,
    * so a run that stops anywhere, also by a crash, finds the signed
@@ -1174,9 +1181,27 @@ async function stamp(
   return "slow";
 }
 
-/** Whether an answer came from the hub's handler or before it: no copy of that request is left. */
+/**
+ * Whether an answer came from the hub's handler or before it: no copy of that
+ * request is left. `scan_failed` is a 503 of the handler, which kept nothing.
+ */
 function answered(error: ApiError): boolean {
-  return error instanceof ApiProblem && error.status < 500;
+  return error instanceof ApiProblem && (error.status < 500 || error.is("scan_failed"));
+}
+
+/**
+ * The refusal of a registration with a file that the hub could not read and
+ * that the caller has another one for (`PublishOptions.hasOther`), or `null`.
+ * The hub gave no verdict (`scan_failed`), so without another file the same one
+ * is worth a second try.
+ */
+export function unreadWithOther(
+  error: ApiError,
+  hasOther: PublishOptions["hasOther"],
+): Halt<MediaProblemCode> | null {
+  if (hasOther === undefined || !(error instanceof ApiProblem)) return null;
+  const named = error.is("scan_failed") ? (error.read().objects ?? []) : [];
+  return named.some(hasOther) ? refused("scan_failed", named) : null;
 }
 
 /**
@@ -1301,6 +1326,10 @@ async function giveUp(options: GiveUpOptions, given: PendingManifest): Promise<G
       if (error.is("manifest_deleted") || neverRegisters(error) || isRoleGone(error)) {
         return { kind: "gone" };
       }
+      // The hub kept nothing of this copy. Should it take a late one, no post
+      // names that manifest, and the hub deletes it after seven days. Waiting
+      // for that copy would hold up the post with the JPEG.
+      if (error.is("scan_failed")) return { kind: "gone" };
       if (error.status === 401 || error.status === 429 || error.status >= 500) {
         return { kind: "failed", error };
       }
@@ -2088,6 +2117,9 @@ class Run {
         await this.set({ abandoned: true });
         throw new Stop({ kind: "abandoned" });
       }
+      // A signed post names its files.
+      const unread = this.pending.post === null ? unreadWithOther(error, this.#o.hasOther) : null;
+      if (unread !== null) this.stop(unread);
       this.failed(error);
     }
   }

@@ -3,7 +3,8 @@
 // other app reads. Each file goes as soon as nothing needs it, and what a run
 // that ended early left behind goes at the next start (`clearImages`).
 
-import { headerSize } from "@whitespace/crypto/image-header";
+import { scannedSize } from "@whitespace/crypto/image-header";
+import type * as PhoneEncoder from "@whitespace/crypto/phone-photo";
 import type { ImageDecoder } from "@whitespace/crypto/web-decoder";
 import { requireNativeModule } from "expo";
 import { Directory, File, Paths } from "expo-file-system";
@@ -20,6 +21,7 @@ import {
 import { Platform } from "react-native";
 import type { KeyValue } from "../stories/opened";
 import { type Camera, type CameraUse, SHOT_NAME } from "./camera";
+import type { AvifEncoder } from "./photoFile";
 import { PICK_MAX_BYTES, PUBLISH_QUALITY, sniff, withoutMetadata } from "./plan";
 import {
   type EncodedPhoto,
@@ -271,40 +273,97 @@ export async function asJpeg(image: ImageRef): Promise<EncodedPhoto | null> {
   return { blob: inMemory(bytes), width, height, uri: shown.uri, release };
 }
 
+let decoding: Promise<unknown> = Promise.resolve();
+
+/**
+ * Gives `use` the copy that `crop` asks for of `source`, and frees every bitmap
+ * after it. One photo at a time, since a decoded one takes up to 56 MB: the
+ * next JPEG can come while an AVIF is made. `null` where it cannot be decoded,
+ * and where `signal` came before its turn.
+ */
+function withCopy<T>(
+  ...[source, mediaType, crop, use, signal]: [
+    ...Parameters<PhotoEncoder>,
+    use: (copy: ImageRef) => Promise<T | null>,
+    signal?: AbortSignal,
+  ]
+): Promise<T | null> {
+  const made = decoding.then(async () => {
+    if (signal?.aborted) return null;
+    const stated = scannedSize(source, mediaType);
+    if (stated === null) return null;
+    const bitmaps: ImageRef[] = [];
+    let input: File | undefined;
+    try {
+      input = await cacheFile(source);
+      const decoded = await decode(input, stated, DECODE_PIXELS);
+      bitmaps.push(decoded);
+      const plan = crop(decoded.width, decoded.height);
+      const copy = await ImageManipulator.manipulate(decoded)
+        .crop({
+          originX: Math.floor(plan.x),
+          originY: Math.floor(plan.y),
+          width: Math.max(1, Math.floor(plan.width)),
+          height: Math.max(1, Math.floor(plan.height)),
+        })
+        .resize({ width: plan.outWidth, height: plan.outHeight })
+        .renderAsync();
+      bitmaps.push(copy);
+      return await use(copy);
+    } catch {
+      return null;
+    } finally {
+      for (const bitmap of bitmaps) bitmap.release();
+      if (input !== undefined) discard(input);
+    }
+  });
+  // A photo that failed holds up no other, and the queue keeps nothing of one.
+  const done = () => {};
+  decoding = made.then(done, done);
+  return made;
+}
+
 /**
  * Writes the copy with the platform's JPEG encoder from the pixels of a
  * bitmap, which has no place for the source's metadata, and drops what the
  * encoder adds.
  */
-export const nativePhotoEncoder: PhotoEncoder = async (source, mediaType, crop) => {
-  const stated = headerSize(source, mediaType);
-  if (stated === null) return null;
-  const input = await cacheFile(source);
-  const bitmaps: ImageRef[] = [];
-  try {
-    const decoded = await decode(input, stated, DECODE_PIXELS);
-    bitmaps.push(decoded);
-    const plan = crop(decoded.width, decoded.height);
-    const cropped = await ImageManipulator.manipulate(decoded)
-      .crop({
-        originX: Math.floor(plan.x),
-        originY: Math.floor(plan.y),
-        width: Math.max(1, Math.floor(plan.width)),
-        height: Math.max(1, Math.floor(plan.height)),
-      })
-      .resize({ width: plan.outWidth, height: plan.outHeight })
-      .renderAsync();
-    bitmaps.push(cropped);
-    const copy = await overWhite(cropped);
-    bitmaps.push(copy);
-    return await asJpeg(copy);
-  } catch {
-    return null;
-  } finally {
-    for (const bitmap of bitmaps) bitmap.release();
-    discard(input);
-  }
-};
+export const nativePhotoEncoder: PhotoEncoder = (source, mediaType, crop) =>
+  withCopy(source, mediaType, crop, async (copy) => {
+    const white = await overWhite(copy);
+    try {
+      return await asJpeg(white);
+    } finally {
+      if (white !== copy) white.release();
+    }
+  });
+
+type Pixels = { of(image: SharedImage): Promise<PhoneEncoder.PhotoPixels> };
+
+/**
+ * Writes the copy as AVIF with the encoder that we ship, which `load` brings,
+ * from the pixels alone. It decodes the picked file once more, so that no
+ * photo's pixels wait in memory while the JPEGs are made.
+ */
+export const nativeAvifEncoder =
+  (load: () => Promise<Pick<typeof PhoneEncoder, "encodePhoto">>): AvifEncoder =>
+  async (source, mediaType, crop, signal) => {
+    const { encodePhoto } = await load();
+    const read = async (copy: ImageRef) =>
+      signal.aborted ? null : requireNativeModule<Pixels>("WhitespacePixels").of(copy);
+    // Nothing here keeps the pixels while the encoder works, which has its own copy.
+    const encode = (pixels: PhoneEncoder.PhotoPixels | null) => {
+      if (pixels === null) return null;
+      const { width, height } = pixels;
+      return encodePhoto(pixels, signal).then((made) =>
+        // The screen draws the JPEG.
+        made.kind === "encoded"
+          ? { blob: inMemory(made.file), width, height, uri: "", release: () => {} }
+          : null,
+      );
+    };
+    return withCopy(source, mediaType, crop, read, signal).then(encode);
+  };
 
 /**
  * Keeps verified bytes in a file for the screen, once the platform's decoder
@@ -312,7 +371,7 @@ export const nativePhotoEncoder: PhotoEncoder = async (source, mediaType, crop) 
  * image; the size itself is the header's.
  */
 export const nativeDecoder: ImageDecoder = async (bytes, mediaType) => {
-  const stated = headerSize(bytes, mediaType);
+  const stated = scannedSize(bytes, mediaType);
   if (stated === null) return null;
   const file = await cacheFile(bytes);
   try {

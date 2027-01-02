@@ -131,6 +131,9 @@ jobs:
             echo no | "$bin/avdmanager" create avd --name flows --package "$ANDROID_IMAGE" --device pixel_6
           ) > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator=$!
+          # aomdec, with which the test hub reads a photo that comes as AVIF.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends aom-tools
           pnpm install --frozen-lockfile
           rustup toolchain install
           rustup target add x86_64-linux-android

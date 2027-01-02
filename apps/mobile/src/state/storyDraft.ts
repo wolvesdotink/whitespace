@@ -13,6 +13,7 @@ import type {
 import type { MessageId } from "@whitespace/i18n";
 import type { OwnPartnership } from "../collaborations/partners";
 import type { Speaker } from "../compose/voices";
+import { PhotoFile } from "../photos/photoFile";
 import { PUBLISH_TYPE } from "../photos/plan";
 import type { PhotoPrep, PickedPhoto, PreparedPhoto } from "../photos/prepare";
 import type { PlacePage } from "../places/pages";
@@ -142,7 +143,7 @@ type SharedMedia = Shared & {
 
 export type PhotoStory = SharedMedia & {
   readonly kind: "photo";
-  /** The copy the story publishes. Its address goes when the photo does. */
+  /** The copy that the screen draws. Its address goes when the photo does. */
   readonly photo: PreparedPhoto;
   /** As typed; the session constructs it before it signs. */
   readonly altText: string;
@@ -309,6 +310,8 @@ export class StoryDraftStore {
   /** Counts the photos given, since the copy of an earlier one can end after a later one. */
   #picks = 0;
   readonly #recording: RecordingFiles;
+  /** The files of the photo, while the draft has one. */
+  #file: PhotoFile | null = null;
   /** Follows the runs of one story. */
   #report = new UploadReport(() => {}, false);
   #part: PartToDeliver | null;
@@ -399,6 +402,8 @@ export class StoryDraftStore {
     else if (photo === null) this.#set({ ...now, pick: refused });
     else {
       const { kept: _, pick: __, ...shared } = now;
+      // The provider holds it as it is.
+      this.#file = new PhotoFile(photo);
       this.#set({ ...shared, kind: "photo", photo, altText: content.image.altText, ...media });
     }
   }
@@ -543,17 +548,21 @@ export class StoryDraftStore {
     } catch {
       prep = { ok: false, refusal: { kind: "undecodable" } };
     }
-    blob.release?.();
     // The text and the language may have changed meanwhile.
     const now = this.#draft;
     if (this.#stop.signal.aborted || now.kind !== "text" || pick !== this.#picks) {
       if (prep.ok) prep.photo.release();
     } else if (prep.ok) {
       const { kept: _, pick: __, ...shared } = now;
+      const file = new PhotoFile(prep.photo, kit.avif);
+      this.#file = file;
       this.#edit({ ...shared, kind: "photo", photo: prep.photo, altText: "", ...NEW_MEDIA });
+      void file.encode(blob).then(() => blob.release?.());
+      return;
     } else {
       this.#set({ ...now, pick: { name, refusal: prep.refusal } });
     }
+    blob.release?.();
   }
 
   /**
@@ -605,8 +614,10 @@ export class StoryDraftStore {
   }
 
   #release(draft: MediaStory): void {
-    if (draft.kind === "photo") draft.photo.release();
-    else this.#recording.drop();
+    if (draft.kind === "photo") {
+      this.#file?.release();
+      this.#file = null;
+    } else this.#recording.drop();
   }
 
   /** Drops a refusal of `kind`, such as a block of this device, once that is over. */
@@ -676,7 +687,7 @@ export class StoryDraftStore {
       return new Uint8Array(await file.arrayBuffer());
     };
     if (draft.kind === "photo") {
-      const { size, mediaType, blob } = draft.photo;
+      const { size, mediaType, blob } = this.#file?.sent ?? draft.photo;
       const photo = { size, mediaType, altText: constructText(draft.altText), words };
       return this.#archive.keep({ ...story, photo }, () => read(blob));
     }
@@ -750,6 +761,8 @@ export class StoryDraftStore {
     if (this.#draft.status.kind === "open") {
       const say = (id: MessageId) => this.#announcer.say(id);
       this.#report = new UploadReport(say, this.#draft.kind === "video");
+      // A signed story names its file, and goes out as it is.
+      if (!holdsSigned(this.#draft)) this.#file?.choose();
     }
     const report = this.#report;
     let streak = 0;
@@ -808,6 +821,18 @@ export class StoryDraftStore {
           return keeping;
         }
         case "refused": {
+          const original = this.#file === null ? [] : [this.#file.sent.contentId];
+          if (this.#file?.isRefusedBy(answer.code, original)) {
+            this.#api.photos?.avif?.refuse();
+            if (!answer.resumable?.story) {
+              // The hub refused the AVIF: the JPEG goes out, as another story.
+              this.#file.choose();
+              const next = afterRun(draft, answer.resumable, false);
+              this.#set({ ...next, status: abort.signal.aborted ? OPEN : SENDING });
+              if (abort.signal.aborted) return null;
+              break;
+            }
+          }
           const problem: Problem = this.#isGone
             ? { kind: "story_video", fault: "gone" }
             : answer.problem;
@@ -867,8 +892,10 @@ export class StoryDraftStore {
     const shared = { ...by, language, paidPartnership, mention, words };
     const run = { ...shared, resumable, signal, onProgress };
     if (draft.kind === "photo") {
-      const { photo, altText } = draft;
-      return this.#api.publishImageStory({ ...run, photo, altText });
+      const { altText } = draft;
+      const photo = this.#file?.sent ?? draft.photo;
+      const hasJpeg = this.#file?.hasOther ?? false;
+      return this.#api.publishImageStory({ ...run, photo, altText, hasOther: () => hasJpeg });
     }
     const recording = this.#recording.composed(draft.recording);
     if (recording === null) return Promise.resolve({ kind: "aborted", resumable });

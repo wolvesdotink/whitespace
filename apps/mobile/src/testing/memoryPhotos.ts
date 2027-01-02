@@ -7,7 +7,9 @@
 // `@whitespace/crypto/test-png`.
 
 import { createHash } from "node:crypto";
-import { headerSize } from "@whitespace/crypto/image-header";
+import { scannedSize } from "@whitespace/crypto/image-header";
+import { avifClaiming } from "@whitespace/crypto/test-png";
+import { type AvifEncoder, AvifPhotos } from "../photos/photoFile";
 import {
   type EncodedPhoto,
   type PhotoEncoder,
@@ -16,7 +18,8 @@ import {
 } from "../photos/prepare";
 import type { PhotoKit } from "../session/controller";
 
-export function memoryPhotos() {
+/** With `avif` the kit writes AVIFs too, as on a phone, which are smaller than its JPEGs. */
+export function memoryPhotos({ avif = false } = {}) {
   /** The copies the encoder wrote, in order. */
   const written: Blob[] = [];
   /** The addresses of copies, in the order they were made. */
@@ -31,12 +34,12 @@ export function memoryPhotos() {
 
   const encode: PhotoEncoder = async (bytes, mediaType, crop) => {
     if ([...failing].some((blob) => blob.size === bytes.length)) return null;
-    const size = headerSize(bytes, mediaType);
+    const size = scannedSize(bytes, mediaType);
     if (size === null) return null;
     const plan = crop(size.width, size.height);
     const digest = createHash("sha256").update(bytes).digest("hex");
     const body = new TextEncoder().encode(
-      `copy of ${digest} at ${plan.x},${plan.y} ${plan.width}x${plan.height} to ${plan.outWidth}x${plan.outHeight}`,
+      `${avif ? " ".repeat(500) : ""}copy of ${digest} at ${plan.x},${plan.y} ${plan.width}x${plan.height} to ${plan.outWidth}x${plan.outHeight}`,
     );
     const blob = new Blob([Uint8Array.of(0xff, 0xd8, 0xff, 0xe0), body], { type: "image/jpeg" });
     written.push(blob);
@@ -58,15 +61,28 @@ export function memoryPhotos() {
     return photo;
   };
 
+  /** The signal of each AVIF that was begun, in order. */
+  const begun: AbortSignal[] = [];
+  /** What the next AVIFs come to, each with the file as it would be. */
+  const avifSteps: ((file: Blob) => Promise<Blob | null> | Blob | null)[] = [];
+  const encodeAvif: AvifEncoder = async (bytes, mediaType, crop, signal) => {
+    begun.push(signal);
+    const copy = await encode(bytes, mediaType, crop);
+    if (copy === null) return null;
+    made.pop();
+    written.pop();
+    const { width, height } = copy;
+    const file = new Blob([avifClaiming(width, height, begun.length), new Uint8Array(40)]);
+    const blob = await (avifSteps.shift() ?? ((same) => same))(file);
+    return blob && { blob, width, height, uri: "", release: () => {} };
+  };
+  const contentId = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
   const kit: PhotoKit = {
+    ...(avif && { avif: new AvifPhotos(encodeAvif, contentId, { refusesAvif: false }) }),
     pick: async () => (await picks.shift()) ?? [],
     prepare: (source, aspect, longSide) =>
-      preparePhoto(
-        source,
-        aspect,
-        { encode, contentId: (bytes) => createHash("sha256").update(bytes).digest("hex") },
-        longSide,
-      ),
+      preparePhoto(source, aspect, { encode, contentId }, longSide),
   };
 
   return {
@@ -74,6 +90,8 @@ export function memoryPhotos() {
     written,
     made,
     revoked,
+    begun,
+    avifSteps,
     /** Answers the next pick with these files. */
     pick(...files: PickedPhoto[]) {
       picks.push(files);

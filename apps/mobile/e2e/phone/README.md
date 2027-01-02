@@ -10,7 +10,7 @@ These flows drive the Android app on an emulator, against a real test hub. They 
 | `play-video` | Somebody finds a person and plays the video of their post to its end, in the player of the system. |
 | `post-video` | Somebody picks a video of the phone's gallery with the system's choice of files and posts it. It then plays on their own page. They publish it as a story too, which plays to its end with motion turned off. A video in HEVC with a place in it is published in H.264 without the place. |
 | `leave-form` | The back button and the back gesture both ask before a form with unsent text closes. Somebody stays and keeps the text, then leaves. |
-| `camera` | Somebody refuses the camera, then allows it and posts a photo. Android ends the app while the camera is open, and the photo still arrives. The hub's copy says nothing of the phone or the place. |
+| `camera` | Somebody refuses the camera, then allows it and posts a photo. Android ends the app while the camera is open, and the photo still arrives. It goes up as an AVIF, which the hub takes only with nothing beside the picture. |
 | `shared-link` | A link opens its page in the app, both when the app starts for it and when it is open already. |
 | `message` | Two people write to each other. Android stops the app, and the words of before and a new message are there. |
 | `sign-out` | Somebody signs out. The phone starts at the first screen, and the app has nothing left in its store but the key that locks it. |
@@ -31,7 +31,7 @@ gh workflow run phone-flows.yml -f flows="sign-up sign-in"
 
 A run that finds its app in the cache, because only flows changed, builds none. The report, with films of the steps and the phone's log for a flow that failed, is in the files `phone-flows-android-0` and `phone-flows-android-1` of the run for 7 days. All flows run on two phones, half of them on each, and flows that you name run on one.
 
-Here you need Rust, Postgres with `DATABASE_URL`, Maestro, the Android SDK with an x86_64 emulator that runs, and the NDK that `scripts/build-native.sh` names. Then, from the root of the repository:
+Here you need Rust, Postgres with `DATABASE_URL`, `aomdec` of the package `aom-tools`, Maestro, the Android SDK with an x86_64 emulator that runs, and the NDK that `scripts/build-native.sh` names. Then, from the root of the repository:
 
 ```sh
 cargo build --locked -p ws-api --example test_hub

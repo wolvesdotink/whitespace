@@ -417,6 +417,7 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | `PUT /media/manifests/{manifest_id}` | 422 `objects_missing`, `size_mismatch`, `hash_mismatch` with `objects` | those originals again under new grants, once per run, then the same manifest | fake |
 | `PUT /media/manifests/{manifest_id}` | 422 `unsupported_location`: the account uploads to another provider now | all originals again under new grants, once per run, then a new manifest | fake |
 | `PUT /media/manifests/{manifest_id}` | 422 scan refusals (`image_location_metadata` and the others of the media module) | `refused` with the code, naming the images | fake; real, one test per code |
+| `PUT /media/manifests/{manifest_id}` | 503 `scan_failed` | `refused`, `scan_failed`, if `hasOther` says that the caller has one of its `objects` in another file too, such as a photo as AVIF and as JPEG, and no post is signed. Else the `retry` of every other 503 | fake |
 | `PUT /media/manifests/{manifest_id}` | 409 `manifest_deleted` | `abandoned`; nothing new is signed | fake |
 | `PUT /media/manifests/{manifest_id}` | 409 `storage_full`, 422 `media_type_not_supported` and every other code | `refused` with the code and its `objects` | fake |
 | `PUT /media/manifests/{manifest_id}` | 409 `scan_pending` | `retry`, `scan_pending`, with the `Retry-After` seconds: the hub checks a video or a file of sound, or the photos on the person's own node. The next run sends the same manifest and uploads nothing again | fake |
@@ -425,6 +426,7 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | `PUT /posts/{post_id}` | any other refusal | `refused` with the code; the post is kept or cleared by "Convergence" below | fake, one test per row |
 | `PUT /media/manifests/{manifest_id}`, giving up a manifest a registration may still reach (below) | 200 or 201 | registered, then deleted | fake; real |
 | the same | 409 `manifest_deleted`; 400, 403 and 413 with any code; 410 `account_deleted`; 422 `expired`, `media_type_not_supported` and the scan refusals: the hub refuses every copy of this envelope, now and later | gone, no deletion needed | fake, one test per code |
+| the same | 503 `scan_failed`: the hub kept nothing, and no post will name a late copy that it takes | gone | fake |
 | the same | 409 `objects_missing`, `storage_full`; 422 `size_mismatch`, `hash_mismatch`, `not_yet_valid`, `unsupported_location`; a code this client does not know: the hub may take a later copy | a run: `retry`, `in_flight`; `abandonPost`: `in_flight`; both with the seconds until no copy can arrive | fake |
 | the same | 401 `wrong_signer` | a run: `refused`, `device_not_accepted`; `abandonPost`: `device_not_accepted` | fake |
 | the same | 429, 5xx, another 401, no answer | `retry` | fake |
@@ -490,7 +492,7 @@ Decision: the claim is a revision in the value and a compare and set in the stor
 
 A request that left the device can reach the hub after the run that sent it stopped, after an abandon, and after a revision. The rule: once a request may have left the device, giving up its subject is final only when the hub's own state makes a late copy harmless, or when a late copy can no longer arrive.
 
-So the manifest and the post carry `sentAt`, the device time stored before each registration or post request, and put back to the time before it once an answer below 500 shows that this copy is settled. While `sentAt` is null, no copy is at the hub or on its way.
+So the manifest and the post carry `sentAt`, the device time stored before each registration or post request, and put back to the time before it once an answer below 500, or `scan_failed`, shows that this copy is settled. While `sentAt` is null, no copy is at the hub or on its way.
 
 How long a copy can still change the hub, by the hub's clock:
 
@@ -1210,7 +1212,7 @@ Rejected: Android's picker of photos, which copies a whole video before the app 
 
 ### A photo as AVIF on a phone
 
-`encodePhoto` of `@whitespace/crypto/phone-photo` takes the red, green and blue of each pixel, the two sides and an ICC profile, and gives the file that the hub takes, or the reason why not. No screen calls it yet. [Decision 0017](../../docs/decisions/0017-modern-photo-formats.md#5-the-upload-as-avif) has the encoder, its settings and what follows.
+`encodePhoto` of `@whitespace/crypto/phone-photo` takes the red, green and blue of each pixel, the two sides and an ICC profile, and gives the file that the hub takes, or the reason why not. [Decision 0017](../../docs/decisions/0017-modern-photo-formats.md#5-the-upload-as-avif) has the encoder, its settings and what follows.
 
 - libaom encodes on threads of its own, at most four, at the priority of work in the background, and one photo at a time. JavaScript only hands the pixels over and asks every 100 ms whether it is done.
 - It never rejects. Whatever fails, the app has the JPEG of the same photo. `media_type_not_supported` means a library without the encoder, as `cargo build` makes one on a developer's computer; no build for a phone comes without it.

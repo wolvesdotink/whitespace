@@ -6,7 +6,8 @@
       "SaveFileModule",
       "SwitcherModule",
       "ConvertVideoModule",
-      "DataSaverModule"
+      "DataSaverModule",
+      "PixelsModule"
     ]
   },
   "android": {
@@ -18,7 +19,8 @@
       "ink.wolves.whitespace.vault.WhiteModule",
       "ink.wolves.whitespace.vault.PickedFileModule",
       "ink.wolves.whitespace.vault.ConvertVideoModule",
-      "ink.wolves.whitespace.vault.DataSaverModule"
+      "ink.wolves.whitespace.vault.DataSaverModule",
+      "ink.wolves.whitespace.vault.PixelsModule"
     ]
   }
 }

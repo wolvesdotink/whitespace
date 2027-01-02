@@ -33,6 +33,7 @@ import type {
   ImageStoryOptions,
   ImageVersion,
   KeyFrom,
+  MediaStoryRefusalCode,
   MediaStoryResult,
   MediaStoryResumable,
   MemoryPendingStore,
@@ -120,6 +121,7 @@ import {
 } from "../passkeys/passkeys";
 import type { PasskeyWish } from "../passkeys/wish";
 import type { Camera } from "../photos/camera";
+import { type AvifEncoder, AvifPhotos } from "../photos/photoFile";
 import { PUBLISH_TYPE } from "../photos/plan";
 import {
   type FileBytes,
@@ -695,7 +697,7 @@ export type PreparedPost =
 /** What a run of `publishPost` needs beyond what the session holds. */
 export type PublishRun = Pick<
   PublishOptions,
-  "pending" | "bytes" | "save" | "signal" | "onProgress"
+  "pending" | "bytes" | "hasOther" | "save" | "signal" | "onProgress"
 >;
 
 /** What `abandonPost` needs beyond what the session holds. */
@@ -736,6 +738,8 @@ type MediaStoryRun = {
 export type ImageStoryRun = MediaStoryRun & {
   /** The copy to publish, in the 9:16 frame. */
   readonly photo: PreparedPhoto;
+  /** As of `publishPost`. */
+  readonly hasOther?: PublishOptions["hasOther"];
   /** As the person typed it, as in `ComposedPhoto`. */
   readonly altText: string;
 };
@@ -757,6 +761,8 @@ export type MediaStoryOutcome =
   | {
       readonly kind: "refused";
       readonly problem: Problem;
+      /** What the client core or the hub said, unless the session refused it. */
+      readonly code?: MediaStoryRefusalCode;
       readonly resumable: MediaStoryResumable | null;
     }
   | { readonly kind: "aborted"; readonly resumable: MediaStoryResumable | null };
@@ -769,6 +775,8 @@ export type PhotoKit = {
   pick(multiple?: boolean): Promise<readonly PickedPhoto[]>;
   /** The copy of a picked file in the frame `aspect`, or in the nearest one, its longer side at most `longSide` (`preparePhoto`). */
   prepare(source: FileBytes, aspect: AspectRatioCode | null, longSide?: number): Promise<PhotoPrep>;
+  /** Writes the photos of posts and stories as AVIF too, on a platform that can. */
+  readonly avif?: AvifPhotos | undefined;
 };
 
 /** What an organisation publishes in its voice. */
@@ -1644,6 +1652,8 @@ type GoOn = (used: Used) => Promise<unknown>;
  */
 export class SessionController {
   #state: SessionState = { status: "loading" };
+  /** What the hub said since the app started, whoever was signed in. */
+  readonly #hubSaid = { refusesAvif: false };
   readonly #listeners = new Set<() => void>();
   readonly #environment: SessionEnvironment;
   #crypto: WhitespaceCrypto | undefined;
@@ -3545,7 +3555,8 @@ export class SessionController {
         });
         if (result.kind !== "refused") return result;
         const held = result.resumable.story !== null;
-        return { ...result, problem: problemOfMediaStory(result.refusal.code, held, medium) };
+        const { code } = result.refusal;
+        return { ...result, code, problem: problemOfMediaStory(code, held, medium) };
       } catch {
         return { kind: "refused", problem: { kind: "unexpected" }, resumable };
       }
@@ -4375,13 +4386,20 @@ export class SessionController {
         };
       },
       publishImageStory: (run) => {
-        const { photo, altText } = run;
+        const { photo, altText, hasOther } = run;
         const image = draftImage(env.core, { ...photo, altText });
         const bytes = async () => photo.blob;
         return publishMediaStory(
           run,
           "photo",
-          image && ((options) => env.core.publishImageStory({ ...options, image, bytes })),
+          image &&
+            ((options) =>
+              env.core.publishImageStory({
+                ...options,
+                image,
+                bytes,
+                ...(hasOther && { hasOther }),
+              })),
         );
       },
       publishVideoStory: (run) => {
@@ -5382,7 +5400,9 @@ export class SessionController {
       ...(env.pickPhotos !== undefined &&
         env.encodePhoto !== undefined && {
           photos: {
-            ...photoKit(env.pickPhotos, env.encodePhoto, (bytes) => crypto.contentIdText(bytes)),
+            ...photoKit(env, env.pickPhotos, env.encodePhoto, this.#hubSaid, (bytes) =>
+              crypto.contentIdText(bytes),
+            ),
             camera: env.camera?.(account),
           },
         }),
@@ -6973,15 +6993,18 @@ function draftRecording(core: CryptoCore, recording: ComposedRecording): DraftBl
   return { kind: "video", video: { ...file, width, height, ...picture, ...altText } };
 }
 
-/** The platform's picker and encoder, with the content id of the client core. */
+/** The platform's picker and encoders, with the content id of the client core. */
 function photoKit(
+  { encodeAvif }: { readonly encodeAvif?: AvifEncoder },
   pick: PhotoKit["pick"],
   encode: PhotoEncoder,
+  hub: { refusesAvif: boolean },
   contentId: (bytes: Uint8Array) => string,
 ): PhotoKit {
   const tools = { encode, contentId };
   return {
     pick,
+    avif: encodeAvif && new AvifPhotos(encodeAvif, contentId, hub),
     prepare: (source, aspect, longSide) => preparePhoto(source, aspect, tools, longSide),
   };
 }

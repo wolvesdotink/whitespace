@@ -2,7 +2,7 @@
 // so it outlives the story. A story that is over leaves it.
 
 import type { MemoryPendingStore, PublishResult } from "@whitespace/crypto";
-import { headerSize } from "@whitespace/crypto/image-header";
+import { scannedSize } from "@whitespace/crypto/image-header";
 import { placeOf, problemOfRetry } from "../compose/refusals";
 import type {
   AccountApi,
@@ -158,7 +158,7 @@ export class HighlightKeeper {
     const shared = { id, language, paidPartnership, video: null, heldAt: null };
     if (photo === null) return this.#keep({ ...shared, text, photo: null });
     const bytes = await this.#archive.photo(id).catch(() => null);
-    const size = bytes === null ? null : headerSize(bytes, photo.mediaType);
+    const size = bytes === null ? null : scannedSize(bytes, photo.mediaType);
     if (bytes === null || size === null) return { ok: false, problem: NO_PHOTO } as const;
     const contentId = this.#api.contentIdOf(bytes);
     const { mediaType, altText, words } = photo;
