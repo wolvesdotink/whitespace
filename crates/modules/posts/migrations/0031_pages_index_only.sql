@@ -3,9 +3,11 @@
 -- timelines. These indexes hold the two columns that the read checks, so it
 -- fetches no row that the page does not show.
 --
--- A withheld post stays in them, in contrast to posts_by_timeline_seq: whoever
--- deletes an organisation or a project takes such a post off it too, and finds
--- it here.
+-- A withheld post stays in them, in contrast to posts_by_timeline_seq: the
+-- deletion of an organisation or a project, and an author who leaves a project,
+-- change such a post too, and find it here. A deleted post is in neither, by
+-- posts_deleted_unplaced. `deleted` is here because every read that shows posts
+-- asks for it and does not lean on that constraint.
 --
 -- The old indexes go last, for the reason there.
 CREATE INDEX posts_by_organisation_seq_alone
