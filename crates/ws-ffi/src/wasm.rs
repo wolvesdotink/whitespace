@@ -34,6 +34,8 @@ mod results;
 
 use js_sys::Uint8Array;
 use wasm_bindgen::prelude::*;
+use ws_video::convert::{Encoded, EncodedPicture, SourcePicture};
+use ws_video::{ColourDesc, Rotation};
 use zeroize::Zeroize;
 
 use self::results::{
@@ -481,6 +483,171 @@ impl crate::CopyHost for Host {
 #[wasm_bindgen(js_name = cleanVideo)]
 pub fn clean_video(files: CopyHost, max_duration_secs: u32) -> JsResult<CleanVideo> {
     let made = crate::clean_video(&Host::new(files)?, max_duration_secs);
+    made.map(CleanVideo)
+        .map_err(|refusal| JsError::new(refusal.as_str()))
+}
+
+/// What a decoder needs of a video that no clean copy can hold. The lists have
+/// one entry for each picture, in the order of decoding.
+#[wasm_bindgen]
+pub struct VideoSource(ws_video::convert::Source);
+
+#[wasm_bindgen]
+impl VideoSource {
+    /// The codec, as `VideoDecoderConfig` takes it.
+    #[wasm_bindgen(getter)]
+    pub fn codec(&self) -> String {
+        self.0.codec.clone()
+    }
+
+    /// The `description` of a `VideoDecoderConfig`.
+    #[wasm_bindgen(getter)]
+    pub fn description(&self) -> Vec<u8> {
+        self.0.description.clone()
+    }
+
+    /// The width that shows, before the picture is turned.
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> u32 {
+        self.0.width
+    }
+
+    /// The height, as the width.
+    #[wasm_bindgen(getter)]
+    pub fn height(&self) -> u32 {
+        self.0.height
+    }
+
+    /// Whether a player turns the picture onto its side.
+    #[wasm_bindgen(getter, js_name = onItsSide)]
+    pub fn on_its_side(&self) -> bool {
+        matches!(self.0.rotation, Rotation::Cw90 | Rotation::Cw270)
+    }
+
+    /// Whether a colour has more than 8 bits.
+    #[wasm_bindgen(getter)]
+    pub fn deep(&self) -> bool {
+        self.0.deep
+    }
+
+    /// Whether the file says that it has a high dynamic range.
+    #[wasm_bindgen(getter)]
+    pub fn hdr(&self) -> bool {
+        self.0.hdr
+    }
+
+    /// How long it plays, in microseconds.
+    #[wasm_bindgen(getter)]
+    pub fn micros(&self) -> f64 {
+        byte_number(self.0.micros)
+    }
+
+    /// Where each picture starts in the file.
+    #[wasm_bindgen(getter)]
+    pub fn places(&self) -> Vec<f64> {
+        self.0.pictures.iter().map(|p| byte_number(p.at)).collect()
+    }
+
+    /// How many bytes each has.
+    #[wasm_bindgen(getter)]
+    pub fn sizes(&self) -> Vec<u32> {
+        self.0.pictures.iter().map(|p| p.size).collect()
+    }
+
+    /// When each is shown, in microseconds. Below 0 for one that only others need.
+    #[wasm_bindgen(getter)]
+    pub fn times(&self) -> Vec<f64> {
+        let time = |picture: &SourcePicture| {
+            let time = byte_number(picture.micros.unsigned_abs());
+            if picture.micros < 0 { -time } else { time }
+        };
+        self.0.pictures.iter().map(time).collect()
+    }
+
+    /// 1 for each where decoding can start, and 0 for the others.
+    #[wasm_bindgen(getter)]
+    pub fn keys(&self) -> Vec<u8> {
+        self.0.pictures.iter().map(|p| p.key.into()).collect()
+    }
+}
+
+/// Reads what a decoder needs of the video in `files`.
+#[wasm_bindgen(js_name = videoSource)]
+pub fn video_source(files: CopyHost, max_duration_secs: u32) -> JsResult<VideoSource> {
+    let read = crate::video_source(&Host::new(files)?, max_duration_secs);
+    read.map(VideoSource)
+        .map_err(|refusal| JsError::new(refusal.as_str()))
+}
+
+#[wasm_bindgen(typescript_custom_section)]
+const ENCODED_VIDEO: &str = "
+/** The pictures that an encoder made of a video, which lie behind it in `CopyHost`. */
+export interface EncodedVideo {
+  readonly sourceLength: number;
+  /** The `description` of the encoder's `decoderConfig`. */
+  readonly description: Uint8Array;
+  readonly width: number;
+  readonly height: number;
+  /** The codes of primaries, transfer and matrix, and 1 for the full range. Empty if not known. */
+  readonly colour: Uint16Array;
+  readonly sizes: Uint32Array;
+  /** When each is shown, in microseconds. */
+  readonly times: Float64Array;
+}
+";
+
+#[wasm_bindgen]
+extern "C" {
+    /// The pictures an encoder made, in JavaScript.
+    #[wasm_bindgen(typescript_type = "EncodedVideo")]
+    pub type EncodedVideo;
+
+    #[wasm_bindgen(method, getter, js_name = sourceLength)]
+    fn source_length(this: &EncodedVideo) -> f64;
+    #[wasm_bindgen(method, getter)]
+    fn description(this: &EncodedVideo) -> Vec<u8>;
+    #[wasm_bindgen(method, getter)]
+    fn width(this: &EncodedVideo) -> u32;
+    #[wasm_bindgen(method, getter)]
+    fn height(this: &EncodedVideo) -> u32;
+    #[wasm_bindgen(method, getter)]
+    fn colour(this: &EncodedVideo) -> Vec<u16>;
+    #[wasm_bindgen(method, getter)]
+    fn sizes(this: &EncodedVideo) -> Vec<u32>;
+    #[wasm_bindgen(method, getter)]
+    fn times(this: &EncodedVideo) -> Vec<f64>;
+}
+
+/// Writes the clean copy of a converted video.
+#[wasm_bindgen(js_name = convertedVideo)]
+pub fn converted_video(
+    files: CopyHost,
+    video: &EncodedVideo,
+    max_duration_secs: u32,
+) -> JsResult<CleanVideo> {
+    let pictures = video.sizes().into_iter().zip(video.times());
+    let pictures = pictures.map(|(size, time)| {
+        let micros = byte_count(time)?;
+        Ok(EncodedPicture { size, micros })
+    });
+    let colour = match video.colour()[..] {
+        [primaries, transfer, matrix, full] => Some(ColourDesc {
+            primaries,
+            transfer,
+            matrix,
+            full_range: Some(full == 1),
+        }),
+        _ => None,
+    };
+    let encoded = Encoded {
+        description: video.description(),
+        width: video.width(),
+        height: video.height(),
+        colour,
+        pictures: pictures.collect::<JsResult<_>>()?,
+    };
+    let source_len = byte_count(video.source_length())?;
+    let made = crate::converted_video(&Host::new(files)?, source_len, &encoded, max_duration_secs);
     made.map(CleanVideo)
         .map_err(|refusal| JsError::new(refusal.as_str()))
 }
