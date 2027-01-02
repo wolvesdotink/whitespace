@@ -1,8 +1,8 @@
 // Loads the WebAssembly module once per JavaScript realm.
 
-import { fromBase64 } from "./bytes.ts";
+import { fromHex } from "./bytes.ts";
 import { type WhitespaceCrypto, wrapModule } from "./core.ts";
-import { wasmBase64 } from "./generated/wasm.ts";
+import { wasmHex } from "./generated/wasm.ts";
 import * as glue from "./generated/ws_ffi.js";
 import { once } from "./once.ts";
 
@@ -17,7 +17,7 @@ export const loadCrypto = once(async (): Promise<WhitespaceCrypto> => {
     throw new Error("this platform has no WebAssembly");
   }
   // The module is embedded in this package, so loading fetches nothing.
-  const compiled = await WebAssembly.compile(fromBase64(wasmBase64));
+  const compiled = await WebAssembly.compile(fromHex(wasmHex));
   await glue.default({ module_or_path: compiled });
   return wrapModule(glue, compiled);
 });

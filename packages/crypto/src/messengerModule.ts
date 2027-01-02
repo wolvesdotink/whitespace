@@ -3,4 +3,4 @@
 // bundler makes it a chunk that loads with the first conversation.
 
 export { default as init, Messenger } from "./generated/messenger.js";
-export { wasmBase64 } from "./generated/messengerWasm.ts";
+export { wasmHex } from "./generated/messengerWasm.ts";

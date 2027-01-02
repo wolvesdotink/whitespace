@@ -69,7 +69,7 @@ crates/       Rust library crates
     payments  The record of money: payments, an append-only ledger and the intents to transfer, setting up to receive money, the webhook of the payment provider, and the transfer worker
     collaborations Requests to a person or an organisation to work together, their terms, and the directory of people open to it
 api/          OpenAPI documents of the hub and of ws-ops, generated from the code
-docs/         Product and architecture plan
+docs/         Product and architecture plan, and docs/performance.md: what people wait for, and what it costs
   decisions/  Records of technical decisions and the evidence behind them
   protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md, posts.md, comments.md, collaborations.md, stories.md, directory.md, messaging.md, staff.md, moderation.md
 fuzz/         Fuzz targets for the parsers of bytes from strangers: see fuzz/README.md

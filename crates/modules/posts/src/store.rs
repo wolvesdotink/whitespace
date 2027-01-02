@@ -1933,9 +1933,14 @@ async fn serve_one(
 /// first `3 * $3` rows hold its repeats and at least `$3` posts. Cutting there
 /// keeps the sort small.
 ///
+/// Up to there it reads numbers alone, and fetches only the posts of the batch:
+/// of 50 authors it would fetch 50 batches. `posts_by_timeline_seq` holds all
+/// that the read of a timeline names, so that read fetches no row.
+///
 /// A post withheld for a moderation decision is left out like a deleted
-/// one. Such rows stay in the index, which they pass as a filter: they are
-/// few, since each needs a moderator's decision.
+/// one. `posts_by_timeline_seq` holds no such row. In the other indexes they
+/// stay and pass as a filter: they are few, since each needs a moderator's
+/// decision.
 ///
 /// Every `ORDER BY` clause is the rule's, see `Rule::sql_order`, and a
 /// unit test holds them together. Without a cursor the page starts below
@@ -1943,11 +1948,11 @@ async fn serve_one(
 macro_rules! page_sql {
     ($of_account:literal) => {
         concat!(
-            "SELECT DISTINCT ON (p.seq) p.post_id, p.account, p.received_at, p.published_at, p.seq,
+            "SELECT p.post_id, p.account, p.received_at, p.published_at, p.seq,
                 p.envelope, p.signer_key_id, p.record, p.manifest_id,
                 p.organisation, p.project, p.on_timeline, p.highlight, p.author_left, p.topic,
                 p.area, p.marked_as_ad
-         FROM (SELECT r.* FROM (",
+         FROM (SELECT DISTINCT s.seq FROM (SELECT r.seq FROM (",
             page_sql!(@read "$1", $of_account),
             " UNION ALL ",
             page_sql!(@read "$4", "q.organisation = f.id"),
@@ -1955,16 +1960,19 @@ macro_rules! page_sql {
             page_sql!(@read "$5", "q.project = f.id"),
             ") r
              ORDER BY r.seq DESC
-             LIMIT 3 * $3) p
+             LIMIT 3 * $3) s
+             ORDER BY s.seq DESC
+             LIMIT $3) k
+         JOIN posts.posts p ON p.seq = k.seq
          ORDER BY p.seq DESC
          LIMIT $3"
         )
     };
     (@read $ids:literal, $condition:literal) => {
         concat!(
-            "(SELECT q.* FROM unnest(", $ids, "::bytea[]) AS f(id)
+            "(SELECT q.seq FROM unnest(", $ids, "::bytea[]) AS f(id)
              CROSS JOIN LATERAL (
-                 SELECT q.* FROM posts.posts q
+                 SELECT q.seq FROM posts.posts q
                  WHERE ", $condition, " AND NOT q.deleted AND q.withheld_by IS NULL
                      AND q.seq < $2
                  ORDER BY q.seq DESC
@@ -2991,7 +2999,7 @@ mod unit {
         };
         for list in [PAGE_SQL, OWN_SQL, DEVICE_SQL] {
             let mut rest = list.to_owned();
-            for table in ["q", "r", "p"] {
+            for table in ["q", "r", "s", "p"] {
                 assert!(rest.contains(&order(table)), "{table}: {list}");
                 rest = rest.replace(&order(table), "");
             }

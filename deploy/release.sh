@@ -68,6 +68,7 @@ node apps/admin/scripts/policy.js "$to/admin"
 for app in app admin; do
   grep -rqF "$EXPO_PUBLIC_HUB_ROOT_KEY" "$to/$app/_expo" || { echo "the $app export does not hold the hub's root key" >&2; exit 1; }
 done
+node deploy/compress.mjs "$to/app" "$to/admin"
 
 cp "$root" "$to/root.public"
 cp LICENSE "$to/"

@@ -119,9 +119,9 @@ impl Batch {
     }
 
     /// The most rows the batch may read: one batch per followed account and
-    /// page.
+    /// page, and the posts of the one that they make.
     fn bound(&self) -> f64 {
-        f64::from(self.followed + 2 * self.pages) * f64::from(self.rows)
+        f64::from(self.followed + 2 * self.pages + 1) * f64::from(self.rows)
     }
 }
 
@@ -168,7 +168,7 @@ struct Reads {
     /// Rows the scans of the table returned or filtered out, over all
     /// loops.
     rows: f64,
-    /// The indexes the scans used.
+    /// The indexes the scans used, and whether a scan read its index alone.
     indexes: Vec<String>,
     /// Scans that read the table without an index.
     other_scans: Vec<String>,
@@ -182,6 +182,9 @@ fn collect(node: &Value, reads: &mut Reads) {
     if node.get("Relation Name").and_then(Value::as_str) == Some("posts") {
         let kind = node["Node Type"].as_str().unwrap_or("").to_owned();
         match node.get("Index Name").and_then(Value::as_str) {
+            Some(index) if kind == "Index Only Scan" => {
+                reads.indexes.push(format!("{index} alone"));
+            }
             Some(index) if kind.starts_with("Index") => reads.indexes.push(index.to_owned()),
             _ => reads.other_scans.push(kind),
         }
@@ -214,7 +217,8 @@ async fn reads(pool: &PgPool, statement: &Statement, mode: &str) -> Reads {
 const MODES: [&str; 2] = ["force_custom_plan", "force_generic_plan"];
 
 /// Checks that a page reads `batch` through the index of each kind of source
-/// only, and at most one batch per followed account and page, under both plans.
+/// only, the timelines without a look at a post, and at most one batch per
+/// followed account and page and then the posts of one, under both plans.
 async fn assert_bounded(pool: &PgPool, name: &str, batch: &Batch) {
     for mode in MODES {
         let reads = reads(pool, &batch.page(), mode).await;
@@ -222,9 +226,10 @@ async fn assert_bounded(pool: &PgPool, name: &str, batch: &Batch) {
         assert_eq!(
             reads.indexes,
             [
-                "posts_by_timeline_seq",
+                "posts_by_timeline_seq alone",
                 "posts_by_organisation_seq",
                 "posts_by_project_seq",
+                "posts_seq_unique",
             ],
             "{name}, {mode}"
         );

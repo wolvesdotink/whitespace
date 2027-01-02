@@ -1091,7 +1091,7 @@ Keys, nonces and hedged signatures draw from `ws-crypto`, which reads `getrandom
 `scripts/build-wasm.sh` (also `pnpm --filter @whitespace/crypto build:wasm`) builds `ws-ffi` for `wasm32-unknown-unknown` in release mode and runs `wasm-bindgen` 0.2.130 with `--target web`. It writes:
 
 - `src/generated/ws_ffi.js` and `ws_ffi.d.ts`, the glue `wasm-bindgen` generates;
-- `src/generated/wasm.ts`, the module as one base64 string with its SHA-256;
+- `src/generated/wasm.ts`, the module as one hex string with its SHA-256;
 - `src/generated/messenger.js`, `messenger.d.ts` and `messengerWasm.ts`, the same of a second build with the feature `messenger`, which holds `Messenger` and nothing else.
 
 Each module is embedded so that loading fetches nothing and works the same in Node, Jest, a browser and Metro's web bundle. `--omit-default-module-path` keeps `import.meta` out of the glue, so CommonJS tools load it too.

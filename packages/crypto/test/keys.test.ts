@@ -1,9 +1,10 @@
 import { format, inspect } from "node:util";
-import { wasmBase64 } from "../src/generated/wasm.ts";
+import { wasmHex } from "../src/generated/wasm.ts";
 import * as glue from "../src/generated/ws_ffi.js";
 import {
   CryptoError,
   fromBase64,
+  fromHex,
   loadCrypto,
   maxUnixSeconds,
   type PostDraft,
@@ -288,7 +289,7 @@ test("errors carry no input: not in JSON, strings, inspection, the stack or a ca
 
 test("a failed conversion of the hub key copies no secret into WebAssembly memory", async () => {
   // The loaded instance: init returns the exports once the module is loaded.
-  const { memory } = await glue.default({ module_or_path: fromBase64(wasmBase64) });
+  const { memory } = await glue.default({ module_or_path: fromHex(wasmHex) });
   // A stored session made here, so its seed has never been in WebAssembly
   // memory. (Deriving a key leaves copies of its seed on the WebAssembly
   // stack, see the README, so a key the module made cannot serve here.)

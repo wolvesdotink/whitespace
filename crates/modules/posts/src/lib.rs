@@ -438,6 +438,11 @@ impl Module for Posts {
                 "every deleted post in the export",
                 include_str!("../migrations/0029_deleted_index.sql"),
             ),
+            Migration::new(
+                30,
+                "a feed from the index alone",
+                include_str!("../migrations/0030_timeline_index_only.sql"),
+            ),
         ]
     }
 
