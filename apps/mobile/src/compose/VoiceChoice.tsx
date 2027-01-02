@@ -9,7 +9,7 @@ import { VOICES_OFFERED } from "../members/offered";
 import { PagePick } from "../places/PagePick";
 import type { AccountApi, Post } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
-import type { DraftPhoto } from "../state/draft";
+import { type DraftPhoto, filesOf } from "../state/draft";
 import type { ListSnapshot } from "../state/pagedList";
 import type { DraftRecording } from "../state/recording";
 import { readSpeaker, type Speaker } from "./voices";
@@ -60,7 +60,9 @@ export function VoiceChoice({
   const say = (id: MessageId, values?: Record<string, string>) =>
     intl.formatMessage({ id }, values);
   const posted = photos.flatMap(({ copy }, index) =>
-    copy.kind === "ready" && shows(own, copy.contentId) ? [String(index + 1)] : [],
+    copy.kind === "ready" && filesOf(copy).some((file) => shows(own, file))
+      ? [String(index + 1)]
+      : [],
   );
   const again = recording?.copy.kind === "ready" && shows(own, recording.copy.contentId);
   return (

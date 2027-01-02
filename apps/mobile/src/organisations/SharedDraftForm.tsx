@@ -15,7 +15,7 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome } from "../session/controller";
 import { messageOf, pageRefusal } from "../session/problems";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
-import type { Draft, DraftPhoto, DraftStore } from "../state/draft";
+import { type Draft, type DraftPhoto, type DraftStore, filesOf } from "../state/draft";
 import type { DraftRecording } from "../state/recording";
 import type { Organisation } from "./api";
 import { CopyButton } from "./CopyButton";
@@ -275,7 +275,7 @@ function losesFiles(
       (part) =>
         part.kind === "image" &&
         copy.kind === "ready" &&
-        part.image.original === copy.contentId &&
+        filesOf(copy).some((file) => file === part.image.original) &&
         part.image.altText === altText,
     );
   const hasRecording = ({ copy, words, cover }: DraftRecording) =>

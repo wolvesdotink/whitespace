@@ -4,19 +4,20 @@
 // moves, and each test checks what the hub and the provider received.
 
 import { ApiProblem } from "@whitespace/api-client";
-import { png } from "@whitespace/crypto/test-png";
+import { avifClaiming, png } from "@whitespace/crypto/test-png";
 import type { MessageId } from "@whitespace/i18n";
 import type { PhotoPrep } from "../photos/prepare";
 import type { PhotoKit } from "../session/controller";
 import { endStores, storesFor } from "../state/accountStores";
 import { AUTO_RETRIES, type DraftEvents, DraftStore, MAX_PHOTOS, unfinished } from "../state/draft";
+import { pictureLoader } from "../state/lastDraft";
 import { flush, manualClock } from "../testing/manualClock";
-import { type AbandonStep, memoryApi, OWN, type PublishStep } from "../testing/memoryApi";
+import { type AbandonStep, memoryApi, OWN, type PublishStep, photo } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
 
-function setup({ photos = false } = {}) {
-  const kit = memoryPhotos();
-  const memory = memoryApi({}, photos ? { photos: kit.kit } : {});
+function setup({ photos = false, avif = false } = {}) {
+  const kit = memoryPhotos({ avif });
+  const memory = memoryApi({}, photos || avif ? { photos: kit.kit } : {});
   const time = manualClock();
   const said: MessageId[] = [];
   let published = 0;
@@ -760,6 +761,145 @@ describe("photos", () => {
       kind: "open",
       problem: { at: "alt", photo: "photo-1", code: "invalid_characters" },
     });
+  });
+});
+
+describe("a photo on a platform that writes AVIF", () => {
+  const types = ({ memory }: ReturnType<typeof setup>) =>
+    memory.prepared.map(({ blocks }) =>
+      blocks.flatMap((block) => (block.kind === "image" ? [block.image.mediaType] : [])),
+    );
+  /** Adds the photos and waits for their AVIFs. */
+  const add = async (
+    { draft }: ReturnType<typeof setup>,
+    ...files: ReturnType<typeof picked>[]
+  ) => {
+    await draft.addPhotos(files);
+    const isMade = () =>
+      draft.getSnapshot().photos.every(({ copy }) => copy.kind === "ready" && copy.avif);
+    for (let i = 0; i < 100 && !isMade(); i += 1) await new Promise(setImmediate);
+  };
+  const avifOf = ({ draft }: ReturnType<typeof setup>, at = 0) => {
+    const copy = draft.getSnapshot().photos[at]?.copy;
+    return copy?.kind === "ready" ? copy.avif : undefined;
+  };
+
+  it.each<[string, string, (file: Blob) => Promise<Blob | null> | Blob | null]>([
+    ["as the AVIF that is done and smaller", "image/avif", (file) => file],
+    ["as the JPEG while the AVIF is made", "image/jpeg", () => new Promise(() => {})],
+    ["as the JPEG that is smaller", "image/jpeg", (file) => new Blob([file, png(160, 120, 1)])],
+    ["as the JPEG when the AVIF failed", "image/jpeg", () => null],
+  ])("goes out %s, and the screen shows the JPEG", async (_, type, step) => {
+    const world = setup({ avif: true });
+    const { memory, kit, draft } = world;
+    kit.avifSteps.push(step);
+    await draft.addPhotos([picked("hill.png", 1)]);
+    await flush();
+    expect(draft.getSnapshot().photos[0]?.copy).toMatchObject({ uri: "memory-copy:1" });
+    expect(await draft.publish(null)).toBe(true);
+    expect(types(world)).toEqual([[type]]);
+    const sent = memory.uploaded.map(({ bytes }) => bytes instanceof Blob && bytes.type);
+    expect(sent).toEqual([type === "image/avif" ? "" : type]);
+    expect(kit.begun[0]?.aborted).toBe(true);
+  });
+
+  it.each(["media_type_not_supported", "image_malformed", "scan_failed"] as const)(
+    "goes out as one post with the JPEGs once the hub answers %s, and so does the next post",
+    async (code) => {
+      const world = setup({ avif: true });
+      const { memory, kit, draft } = world;
+      await add(world, picked("hill.png", 1), picked("lake.png", 2));
+      const objects = [avifOf(world, 1) ?? ""];
+      memory.publishSteps({ kind: "refused", code, objects, at: "registration" });
+      expect(await draft.publish("en")).toBe(true);
+      expect(types(world)).toEqual([
+        ["image/avif", "image/avif"],
+        ["image/jpeg", "image/jpeg"],
+      ]);
+      expect(memory.publications).toEqual(["post-1"]);
+      expect(memory.world.posts.get(OWN)).toHaveLength(1);
+      await draft.addPhotos([picked("tree.png", 3)]);
+      await flush();
+      expect(kit.begun).toHaveLength(2);
+      await draft.publish("en");
+      expect(types(world).at(-1)).toEqual(["image/jpeg"]);
+    },
+  );
+
+  it("sends nothing by itself when the person stopped as the hub refused the AVIF", async () => {
+    const world = setup({ avif: true });
+    const { memory, draft } = world;
+    await add(world, picked("hill.png", 1));
+    memory.publishSteps({ kind: "refused", code: "scan_failed", at: "registration" });
+    const run = memory.api.publishPost;
+    memory.api.publishPost = async (options) => {
+      const answer = await run(options);
+      draft.stop();
+      memory.api.publishPost = run;
+      return answer;
+    };
+    expect(await draft.publish("en")).toBe(false);
+    expect(draft.getSnapshot().publishing).toEqual({ kind: "open", problem: null });
+    expect(memory.calls().runs).toBe(1);
+    expect(await draft.publish("en")).toBe(true);
+    expect(types(world)).toEqual([["image/avif"], ["image/jpeg"]]);
+  });
+
+  it("keeps a signed post with its AVIF: the hub may hold it", async () => {
+    const world = setup({ avif: true });
+    const { memory, draft } = world;
+    await add(world, picked("hill.png", 1));
+    memory.publishSteps({ kind: "refused", code: "media_type_not_supported", signed: true });
+    await draft.publish("en");
+    expect(draft.getSnapshot()).toMatchObject({ publishing: { kind: "kept" }, pending: "signed" });
+    expect(await draft.publish("en")).toBe(true);
+    expect(types(world)).toEqual([["image/avif"]]);
+  });
+
+  it("comes back from the last draft as it was sent, and as a JPEG in another frame", async () => {
+    const world = setup({ avif: true });
+    const { memory, draft } = world;
+    const bytes = avifClaiming(160, 120, 1);
+    const drawn = { uri: "memory:hill", width: 160, height: 120, bytes: bytes.length };
+    const load = pictureLoader(
+      { load: async () => ({ bytes, width: 160, height: 120 }) },
+      async () => ({ ...drawn, release: () => {} }),
+    );
+    const image = { ...photo("a".repeat(66), 4 / 3, "A hill."), mediaType: "image/avif" };
+    const { original: contentId } = image;
+    const blocks = [{ imageOriginal: contentId, aspectRatio: 5 }];
+    const last = {
+      ...{ id: "draft-1", language: "en", paidPartnership: false },
+      parts: [{ kind: "image" as const, image }],
+      held: { provider: "b".repeat(64), signer: "", blocks },
+    };
+    await draft.begin(last, load);
+    expect(await draft.publish("en")).toBe(true);
+    const sent = { contentId, mediaType: "image/avif", size: bytes.length, altText: "A hill." };
+    expect(memory.prepared[0]?.blocks).toMatchObject([{ kind: "image", image: sent }]);
+    // The provider holds it already.
+    expect(memory.uploaded).toEqual([]);
+
+    const again = setup({ avif: true });
+    await again.draft.begin(last, load);
+    await again.draft.setAspect("photo-1", 1);
+    expect(again.draft.getSnapshot().photos).toMatchObject([
+      { copy: { kind: "ready", mediaType: "image/jpeg", aspect: 1 } },
+    ]);
+  });
+
+  it.each<[string, (draft: DraftStore) => unknown]>([
+    ["its photo leaves", (draft) => draft.removePhoto("photo-1")],
+    ["its photo gets another frame", (draft) => draft.setAspect("photo-1", 1)],
+    ["the session ends", (draft) => draft.end()],
+  ])("stops the encoding when %s, and begins with no photo before it ended", async (_, leave) => {
+    const { kit, draft } = setup({ avif: true });
+    kit.avifSteps.push(() => new Promise(() => {}));
+    await draft.addPhotos([picked("hill.png", 1), picked("lake.png", 2)]);
+    await flush();
+    expect(kit.begun.map(({ aborted }) => aborted)).toEqual([false]);
+    leave(draft);
+    expect(kit.begun.map(({ aborted }) => aborted)).toEqual([true]);
   });
 });
 

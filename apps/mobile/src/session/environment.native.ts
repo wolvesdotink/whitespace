@@ -25,6 +25,7 @@ import { storedKnown } from "../passkeys/known";
 import { storedWish } from "../passkeys/wish";
 import {
   clearImages,
+  nativeAvifEncoder,
   nativeDecoder,
   nativePhotoEncoder,
   nativePickPhotos,
@@ -58,6 +59,7 @@ const saveFile = ({ name, mediaType, bytes }: ExportFile) =>
 
 const phoneCode = {
   copies: () => import("@whitespace/crypto/phone-copy"),
+  photos: () => import("@whitespace/crypto/phone-photo"),
   player: () => import("expo-video"),
 };
 
@@ -138,6 +140,7 @@ export function defaultEnvironment(): SessionEnvironment {
     pickPhotos: nativePickPhotos,
     camera: (account) => photoCamera(camera, account),
     encodePhoto: nativePhotoEncoder,
+    encodeAvif: nativeAvifEncoder(phoneCode.photos),
     ...(RECORDINGS_OFFERED && {
       recordings: (crypto, account) => nativeRecordings(phoneCode, crypto, camera, account),
       removeRecordings: () => removeCopies(phoneCode),

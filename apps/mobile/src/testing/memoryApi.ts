@@ -9,6 +9,7 @@
 import type { ApiError } from "@whitespace/api-client";
 import {
   type KeyFrom,
+  type MediaStoryRefusalCode,
   type MediaStoryResumable,
   MemoryPendingStore,
   MemorySecretStore,
@@ -253,7 +254,8 @@ type Queued = Outcome<unknown> | Promise<Outcome<unknown>>;
  * - `retry`: a stop after the uploads, with its reason and wait: before
  *   the signing if no post is signed yet, otherwise after the post was sent.
  * - `refused`: a refusal with `code`, at `block` or the `objects`: of an
- *   upload before anything is sent with `at: "upload"`, otherwise of the
+ *   upload before anything is sent with `at: "upload"`, of the manifest once
+ *   every upload is held with `at: "registration"`, otherwise of the
  *   post, which then stays signed only if `signed`.
  * - `hang`: the run waits until its signal stops it: before any upload,
  *   with `at: "upload"` while the provider takes the first upload, or with
@@ -271,7 +273,7 @@ export type PublishStep =
       readonly code: Refusal["code"];
       readonly block?: number | null;
       readonly objects?: readonly string[];
-      readonly at?: "upload" | "post";
+      readonly at?: "upload" | "registration" | "post";
       readonly signed?: boolean;
     }
   | { readonly kind: "hang"; readonly at?: "upload" | "uploaded" };
@@ -286,7 +288,11 @@ export type PublishStep =
  */
 export type ImageStoryStep = { readonly signed: boolean; readonly stored?: boolean } & (
   | { readonly kind: "retry"; readonly reason: RetryReason; readonly after: number | null }
-  | { readonly kind: "refused"; readonly problem: Problem }
+  | {
+      readonly kind: "refused";
+      readonly problem: Problem;
+      readonly code?: MediaStoryRefusalCode;
+    }
 );
 
 /**
@@ -1930,6 +1936,9 @@ export function memoryApi(
       }
       if (step?.kind === "hang" && step.at === "uploaded") return hang();
       if (images.length > 0) progress("registering");
+      if (step?.kind === "refused" && step.at === "registration") {
+        return refusal(step.code, step.objects ?? [], null);
+      }
       // A stop before anything is signed: the uploads stay held.
       if (step?.kind === "retry" && pending.post === null) {
         return { kind: "retry", pending, reason: step.reason, after: step.after };

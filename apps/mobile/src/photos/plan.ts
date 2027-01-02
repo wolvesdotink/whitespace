@@ -54,8 +54,11 @@ export const PICTURE_MAX_BYTES = 128 * 1024;
 /** The one type the composer writes. JPEG is the type every platform's encoder writes as the hub's scan accepts it. */
 export const PUBLISH_TYPE = "image/jpeg";
 
-/** The types the composer decodes: the types the hub scans, and nothing a page could run. */
-export type DecodedType = "image/jpeg" | "image/png" | "image/webp";
+/**
+ * The types the composer decodes: the types the hub scans, and nothing a page
+ * could run. An AVIF only in the one form that our apps and the hub write.
+ */
+export type DecodedType = "image/jpeg" | "image/png" | "image/webp" | "image/avif";
 
 /** Image formats the composer recognises and refuses, by the name a person knows them by. */
 export type OtherFormat = "GIF" | "HEIC" | "AVIF" | "SVG" | "BMP" | "TIFF";
@@ -261,6 +264,11 @@ export function complete(bytes: Uint8Array, mediaType: DecodedType): boolean {
     }
     case "image/webp":
       return data.getUint32(4, true) + 8 <= bytes.length;
+    case "image/avif": {
+      // The box with the picture is the last one.
+      const picture = 32 + data.getUint32(32);
+      return picture + data.getUint32(picture) <= bytes.length;
+    }
   }
 }
 

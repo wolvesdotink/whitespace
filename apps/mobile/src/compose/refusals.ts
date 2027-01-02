@@ -45,6 +45,7 @@ const PHOTO_FAULTS: Readonly<Record<string, PhotoFault>> = {
   image_truncated: "unreadable",
   image_trailing_data: "unreadable",
   image_malformed: "unreadable",
+  scan_failed: "unreadable",
   media_type_not_supported: "unreadable",
   unknown_media_type: "unreadable",
   image_over_limit: "too_large",

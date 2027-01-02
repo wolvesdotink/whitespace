@@ -6,7 +6,7 @@
 // of the file's own bytes, and none of its metadata, can reach an upload.
 
 import type { AspectRatioCode } from "@whitespace/crypto";
-import { headerSize } from "@whitespace/crypto/image-header";
+import { scannedSize } from "@whitespace/crypto/image-header";
 import {
   type Crop,
   complete,
@@ -75,7 +75,7 @@ export type PreparedPhoto = {
   /** The content id of `blob`'s bytes, hex, from the client core. */
   readonly contentId: string;
   readonly size: number;
-  readonly mediaType: typeof PUBLISH_TYPE;
+  readonly mediaType: typeof PUBLISH_TYPE | "image/avif";
   readonly width: number;
   readonly height: number;
   readonly aspect: AspectRatioCode;
@@ -108,6 +108,8 @@ export type PhotoTools = {
   readonly encode: PhotoEncoder;
   /** The content id of bytes, hex: `contentIdText` of the client core. */
   readonly contentId: (bytes: Uint8Array) => string;
+  /** What `encode` writes, a JPEG if it is not set. */
+  readonly writes?: "image/avif";
 };
 
 /** Enough of the start of a file to tell its format, an SVG's opening tag included. */
@@ -130,22 +132,30 @@ export async function preparePhoto(
     case "unknown":
       return { ok: false, refusal: { kind: "not_image" } };
     case "other":
-      return { ok: false, refusal: { kind: "format", format: kind.format } };
+      if (kind.format !== "AVIF")
+        return { ok: false, refusal: { kind: "format", format: kind.format } };
+      break;
     case "decodable":
       break;
   }
+  const mediaType = kind.kind === "other" ? "image/avif" : kind.mediaType;
   if (source.size > PICK_MAX_BYTES) return { ok: false, refusal: { kind: "too_large" } };
   const bytes = new Uint8Array(await source.arrayBuffer());
-  const stated = headerSize(bytes, kind.mediaType);
-  if (stated === null || stated.width === 0 || stated.height === 0) {
-    return { ok: false, refusal: { kind: "undecodable" } };
+  const stated = scannedSize(bytes, mediaType);
+  if (stated === null) {
+    // An AVIF of the last draft is in the form that the hub takes, and another one is not ours to read.
+    const isOther = mediaType === "image/avif";
+    return {
+      ok: false,
+      refusal: isOther ? { kind: "format", format: "AVIF" } : { kind: "undecodable" },
+    };
   }
   if (!decodable(stated.width, stated.height)) {
     return { ok: false, refusal: { kind: "too_many_pixels" } };
   }
-  if (!complete(bytes, kind.mediaType)) return { ok: false, refusal: { kind: "undecodable" } };
+  if (!complete(bytes, mediaType)) return { ok: false, refusal: { kind: "undecodable" } };
   const asked: { plan?: { readonly aspect: AspectRatioCode; readonly crop: Crop } } = {};
-  const encoded = await tools.encode(bytes, kind.mediaType, (width, height) => {
+  const encoded = await tools.encode(bytes, mediaType, (width, height) => {
     const frame = aspect ?? nearestAspect(width, height);
     const crop = cropFor(width, height, frame, longSide);
     asked.plan = { aspect: frame, crop };
@@ -169,8 +179,8 @@ export async function preparePhoto(
     return { ok: false, refusal: { kind: "too_small" } };
   }
   const written = new Uint8Array(await encoded.blob.arrayBuffer());
-  const check = sniff(written);
-  if (check.kind !== "decodable" || check.mediaType !== PUBLISH_TYPE) {
+  const writes = tools.writes ?? PUBLISH_TYPE;
+  if (!isCopy(written, writes, encoded)) {
     encoded.release();
     return { ok: false, refusal: { kind: "undecodable" } };
   }
@@ -179,7 +189,7 @@ export async function preparePhoto(
     photo: {
       contentId: tools.contentId(written),
       size: written.length,
-      mediaType: PUBLISH_TYPE,
+      mediaType: writes,
       width: encoded.width,
       height: encoded.height,
       aspect: plan.aspect,
@@ -188,4 +198,18 @@ export async function preparePhoto(
       release: encoded.release,
     },
   };
+}
+
+/** Whether `bytes` are of the type the encoder was to write, and an AVIF also of the size. */
+function isCopy(
+  bytes: Uint8Array,
+  type: PreparedPhoto["mediaType"],
+  { width, height }: EncodedPhoto,
+): boolean {
+  if (type === "image/avif") {
+    const size = scannedSize(bytes, type);
+    return size?.width === width && size.height === height;
+  }
+  const kind = sniff(bytes);
+  return kind.kind === "decodable" && kind.mediaType === type;
 }

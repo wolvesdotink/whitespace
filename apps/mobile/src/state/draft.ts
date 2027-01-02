@@ -22,6 +22,7 @@ import { type ComposeProblem, type NamedPhoto, placeOf } from "../compose/refusa
 import type { Speaker } from "../compose/voices";
 import { newCreationKey } from "../members/api";
 import type { SharedDraft } from "../organisations/drafts";
+import { PhotoFile } from "../photos/photoFile";
 import type {
   FileBytes,
   PhotoPrep,
@@ -97,7 +98,10 @@ export type PhotoCopy =
   | { readonly kind: "making" }
   | {
       readonly kind: "ready";
+      /** Of the file that the screen draws. */
       readonly contentId: string;
+      /** Of the AVIF that can go out in its place, once it is made. */
+      readonly avif?: string;
       readonly size: number;
       readonly mediaType: string;
       readonly width: number;
@@ -107,6 +111,10 @@ export type PhotoCopy =
       /** Where the screen draws the copy, until the photo leaves the draft. */
       readonly uri: string;
     };
+
+/** The content ids under which the picture of `copy` can be published. */
+export const filesOf = ({ contentId, avif }: Extract<PhotoCopy, { kind: "ready" }>) =>
+  avif === undefined ? [contentId] : [contentId, avif];
 
 export type DraftPhoto = {
   /** The photo's own name in this draft, for lists and focus. */
@@ -395,8 +403,8 @@ export class DraftStore {
   #shared: Shared = newShared();
   /** The picked file of each photo, for a copy in another frame. Never uploaded. */
   readonly #sources = new Map<string, FileBytes>();
-  /** The copy of each photo by key: the bytes `publishPost` asks for, and the address to free. */
-  readonly #copies = new Map<string, { readonly blob: FileBytes; readonly release: () => void }>();
+  /** The files of each photo by key: the bytes `publishPost` asks for, and the address to free. */
+  readonly #copies = new Map<string, PhotoFile>();
   /** The copy each photo waits for: a newer request for the same photo wins. */
   readonly #making = new Map<string, number>();
   readonly #recording: RecordingFiles;
@@ -584,7 +592,8 @@ export class DraftStore {
     }
     if (copy === null) return false;
     this.#sources.set(key, copy.blob);
-    this.#ready(key, copy);
+    // The provider holds it as it is.
+    this.#ready(key, new PhotoFile(copy));
     return true;
   }
 
@@ -812,7 +821,7 @@ export class DraftStore {
   async addCover({ name, blob }: PickedPhoto): Promise<void> {
     if (this.#open()) this.#edit({ refused: this.#missing(), leftOut: 0 });
     const refusal = await this.#recording.chooseCover(blob, (contentId) =>
-      this.#composed().some((photo) => photo.contentId === contentId),
+      [...this.#copies.values()].some((file) => file.isOf(contentId)),
     );
     if (refusal === null) return;
     const refused = [...this.#draft.refused, { key: "cover", name, refusal }];
@@ -877,10 +886,7 @@ export class DraftStore {
     const duplicate =
       prep.ok &&
       (this.#recording.bytesOf(prep.photo.contentId) !== undefined ||
-        this.#draft.photos.some(
-          (p) =>
-            p.key !== key && p.copy.kind === "ready" && p.copy.contentId === prep.photo.contentId,
-        ));
+        [...this.#copies.values()].some((file) => file.isOf(prep.photo.contentId)));
     if (!prep.ok || duplicate) {
       if (prep.ok) prep.photo.release();
       this.#forget(key);
@@ -894,31 +900,26 @@ export class DraftStore {
       });
       return;
     }
-    this.#ready(key, prep.photo);
+    const file = new PhotoFile(prep.photo, kit.avif);
+    this.#ready(key, file);
+    // After the copies that the person waits for.
+    void this.#copyQueue.then(async () => {
+      const avif = await file.encode(source);
+      if (avif !== null) this.#setCopy(key, (copy) => ({ ...copy, avif }));
+    });
   }
 
   /** The photo `key` has its copy. */
-  #ready(key: string, made: PreparedPhoto): void {
-    this.#copies.set(key, { blob: made.blob, release: made.release });
+  #ready(key: string, file: PhotoFile): void {
+    this.#copies.set(key, file);
+    const { blob: _, release: __, ...copy } = file.shown;
+    this.#setCopy(key, () => ({ kind: "ready", ...copy }));
+  }
+
+  #setCopy(key: string, next: (copy: PhotoCopy) => PhotoCopy): void {
     this.#set({
       ...this.#draft,
-      photos: this.#draft.photos.map((p) =>
-        p.key === key
-          ? {
-              ...p,
-              copy: {
-                kind: "ready",
-                contentId: made.contentId,
-                size: made.size,
-                mediaType: made.mediaType,
-                width: made.width,
-                height: made.height,
-                aspect: made.aspect,
-                uri: made.uri,
-              },
-            }
-          : p,
-      ),
+      photos: this.#draft.photos.map((p) => (p.key === key ? { ...p, copy: next(p.copy) } : p)),
     });
   }
 
@@ -935,11 +936,8 @@ export class DraftStore {
 
   /** The bytes `publishPost` asks for: the copy with this content id, never a picked file. */
   #bytesOf = async (contentId: string): Promise<FileBytes> => {
-    for (const photo of this.#draft.photos) {
-      if (photo.copy.kind === "ready" && photo.copy.contentId === contentId) {
-        const copy = this.#copies.get(photo.key);
-        if (copy !== undefined) return copy.blob;
-      }
+    for (const { sent } of this.#copies.values()) {
+      if (sent.contentId === contentId) return sent.blob;
     }
     const file = this.#recording.bytesOf(contentId);
     if (file !== undefined) return file;
@@ -952,28 +950,32 @@ export class DraftStore {
     const { contentId } = this.#recording;
     return [
       ...(recording !== null && contentId ? [{ key: recording.key, contentId }] : []),
-      ...photos.flatMap((p) =>
-        p.copy.kind === "ready" ? [{ key: p.key, contentId: p.copy.contentId }] : [],
-      ),
+      ...photos.flatMap(({ key }) => {
+        const file = this.#copies.get(key);
+        return file === undefined ? [] : [{ key, contentId: file.sent.contentId }];
+      }),
     ];
   }
 
   #composed(): ComposedPhoto[] {
-    return this.#draft.photos.flatMap((p) =>
-      p.copy.kind === "ready"
-        ? [
-            {
-              contentId: p.copy.contentId,
-              size: p.copy.size,
-              mediaType: p.copy.mediaType,
-              width: p.copy.width,
-              height: p.copy.height,
-              aspect: p.copy.aspect,
-              altText: p.altText,
-            },
-          ]
-        : [],
-    );
+    return this.#draft.photos.flatMap(({ key, altText }) => {
+      const sent = this.#copies.get(key)?.sent;
+      if (sent === undefined) return [];
+      const { contentId, size, mediaType, width, height, aspect } = sent;
+      return [{ contentId, size, mediaType, width, height, aspect, altText }];
+    });
+  }
+
+  /** Chooses the file of each photo, before anything is signed for the post. */
+  #chooseFiles(): void {
+    for (const [key, file] of this.#copies) {
+      const others = [...this.#copies].filter(([other]) => other !== key);
+      file.choose(
+        (contentId) =>
+          this.#recording.bytesOf(contentId) !== undefined ||
+          others.some(([, { sent }]) => sent.contentId === contentId),
+      );
+    }
   }
 
   /**
@@ -1014,46 +1016,15 @@ export class DraftStore {
       case "open":
       case "published": {
         if (!this.#open()) return false;
-        const { photos, recording, pages, unread, unreadVoice } = this.#draft;
+        const { photos, recording, unread, unreadVoice } = this.#draft;
         if (unreadVoice !== null) return false;
         if (unread.organisation !== null || unread.project !== null) return false;
         if (photos.some((photo) => photo.copy.kind === "making")) return false;
         if (recording !== null && !recordingReady(recording)) return false;
         if (recording !== null && !(recording.rights || (saves && !isHere(recording))))
           return false;
-        const held = this.#pending.value;
-        const goesOn = held !== null && !held.abandoned;
-        const { text, paidPartnership, commentsFrom, topic, partnership } = this.#draft;
-        const prepared = this.#api.preparePost(
-          {
-            text,
-            language,
-            paidPartnership: paidPartnership || this.#part?.isPaid === true,
-            photos: this.#composed(),
-            recording: recording && this.#recording.composed(recording),
-            places: placesOfNew(pages),
-            commentsFrom,
-            topic,
-            organisation: this.organisation,
-            part: this.#part,
-            shared: this.#sharedOf(saves),
-            partnership: partnership?.id ?? null,
-          },
-          goesOn ? held : this.#sent,
-        );
-        if (!prepared.ok) {
-          const { code, block } = prepared.fault;
-          this.#publishing({ kind: "open", problem: placeOf(code, block, [], this.#named()) });
-          return false;
-        }
-        if (!goesOn) this.#pending.put(this.#withHeld(prepared.pending));
-        else if (!(await this.#pending.save(prepared.pending))) {
-          this.#publishing({
-            kind: "open",
-            problem: { at: "screen", problem: { kind: "unexpected" } },
-          });
-          return false;
-        }
+        this.#chooseFiles();
+        if (!(await this.#prepare(language, saves))) return false;
         this.#set({ ...this.#draft, language });
         this.#report = new UploadReport(this.#events.say, recording !== null);
         break;
@@ -1067,6 +1038,69 @@ export class DraftStore {
         return false;
     }
     this.#streak = 0;
+    return this.#run();
+  }
+
+  /** Makes the pending post, or its next value, of what the form holds. Answers whether it could. */
+  async #prepare(language: string | null, saves: boolean): Promise<boolean> {
+    const { text, paidPartnership, commentsFrom, topic, partnership } = this.#draft;
+    const { recording, pages } = this.#draft;
+    const held = this.#pending.value;
+    const goesOn = held !== null && !held.abandoned;
+    const prepared = this.#api.preparePost(
+      {
+        text,
+        language,
+        paidPartnership: paidPartnership || this.#part?.isPaid === true,
+        photos: this.#composed(),
+        recording: recording && this.#recording.composed(recording),
+        places: placesOfNew(pages),
+        commentsFrom,
+        topic,
+        organisation: this.organisation,
+        part: this.#part,
+        shared: this.#sharedOf(saves),
+        partnership: partnership?.id ?? null,
+      },
+      goesOn ? held : this.#sent,
+    );
+    if (!prepared.ok) {
+      const { code, block } = prepared.fault;
+      this.#publishing({ kind: "open", problem: placeOf(code, block, [], this.#named()) });
+      return false;
+    }
+    if (!goesOn) this.#pending.put(this.#withHeld(prepared.pending));
+    else if (!(await this.#pending.save(prepared.pending))) {
+      this.#publishing({
+        kind: "open",
+        problem: { at: "screen", problem: { kind: "unexpected" } },
+      });
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Whether the hub refused an AVIF of the post. Then every photo is its JPEG
+   * from here on, and those of later posts too, until the app starts again. A
+   * post that is signed keeps its files: the hub may hold it.
+   */
+  #wantsJpeg(result: Extract<PublishResult, { kind: "refused" }>): boolean {
+    const { code, objects } = result.refusal;
+    const files = [...this.#copies.values()];
+    if (!files.some((file) => file.isRefusedBy(code, objects))) return false;
+    this.#api.photos?.avif?.refuse();
+    if (result.pending.post !== null) return false;
+    this.#chooseFiles();
+    return true;
+  }
+
+  /** Sends the post again with its JPEGs, as the next value of the same one. */
+  async #sendJpegs(): Promise<boolean> {
+    const { language, saves } = this.#draft;
+    if (!(await this.#prepare(language ?? null, saves))) return false;
+    // The person stopped it, or signs out.
+    if (this.#ended || this.#signingOut || this.#draft.publishing.kind !== "sending") return false;
     return this.#run();
   }
 
@@ -1147,8 +1181,11 @@ export class DraftStore {
       if (this.#abort === controller) this.#abort = null;
     }
     if (this.#ended || this.#signingOut) return false;
+    const stopped = controller.signal.aborted;
+    const wantsJpeg = result.kind === "refused" && this.#wantsJpeg(result);
+    if (wantsJpeg && !stopped) return this.#sendJpegs();
     // An answer that was read as the person stopped starts no other run.
-    if (controller.signal.aborted && result.kind === "retry") {
+    if (stopped && (result.kind === "retry" || (result.kind === "refused" && wantsJpeg))) {
       return this.#after({ kind: "aborted", pending: result.pending });
     }
     return this.#after(result);
