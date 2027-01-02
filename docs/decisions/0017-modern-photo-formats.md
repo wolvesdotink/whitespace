@@ -1,6 +1,6 @@
 # 0017: Photos in a modern format
 
-Status: proposed, 1 January 2027. Steps 1 to 3 under "Build steps" are built, and of step 4 what the hub and the phone apps do, added on 2 January 2027 (section 5). Changes the smaller versions of photos and the image types in [decision 0003](0003-image-library.md). Applies to `crates/ws-imaging`, `crates/ws-avif`, `crates/ws-native`, `crates/modules/media`, `deploy/` and the app.
+Status: proposed, 1 January 2027. Steps 1 to 3 under "Build steps" are built, and step 4, which the hub, the phone apps and the web app share, added on 2 January 2027 (section 5). Changes the smaller versions of photos and the image types in [decision 0003](0003-image-library.md). Applies to `crates/ws-imaging`, `crates/ws-avif`, `crates/ws-native`, `crates/ws-photo-web`, `crates/modules/media`, `deploy/` and the app.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source on 1 January 2027, in section 5 on 2 January, **[?]** not checked. Everything else is a decision or follows from the marked facts.
 
@@ -12,9 +12,9 @@ Marks: **[M]** measured for this document, **[R]** read in the linked source on 
 
 **The author's device goes on doing what saves energy there:** it crops, scales to 2160 pixels and encodes once. It does not make the smaller versions. Sending them would take more energy than the hub needs to make them.
 
-**The author's device is to send an AVIF instead of a JPEG** (section 5). At the same look that is about 27 percent fewer bytes for every copy of the original. The phone apps get an encoder that we ship, and the browser gets one later. A JPEG stays possible everywhere: it is what a hub without the decoder takes, and what goes out when the device is too slow.
+**The author's device is to send an AVIF instead of a JPEG** (section 5). At the same look that is about 27 percent fewer bytes for every copy of the original. The phone apps have an encoder that we ship, and the web app fetches one with the first photo. A JPEG stays possible everywhere: it is what a hub without the decoder takes, and what goes out when the device is too slow.
 
-**The hub takes such a photo already**, and no app sends one yet. A process of its own decodes it, and its pixels go through every check of a JPEG.
+**The hub takes such a photo.** A process of its own decodes it, and its pixels go through every check of a JPEG.
 
 ## 1. Which format
 
@@ -131,7 +131,7 @@ For one photo at speed 8, 205 KB less:
 - **It pays in every row but one.** On a fixed network at the lowest number, the photo's storage has to pay for it, which takes at most a year or so. For a photo that is deleted the same day it does not pay. That is principle 10 of the plan: work on the uploader's device where it saves energy overall.
 - **The battery:** 2 mWh of about 15,000. Sending 205 KB less over a mobile network saves the phone some of that again [?].
 - **The wait:** with four threads the work is the same and takes a third of the time [M], so 2 to 3 seconds on that old phone [?]. It happens while the person writes.
-- **On the web** the encoder's own file costs its 0.70 MB once. Four photos bring that back.
+- **On the web** the encoder's own file costs its 0.71 MB once for each version of it. Four to five photos bring that back, see "The web app sends it".
 
 ### The decision for each platform
 
@@ -139,7 +139,7 @@ For one photo at speed 8, 205 KB less:
 |---|---|
 | Android | **Yes:** libaom through `crates/ws-native`, speed 8, level 15, up to four threads |
 | iOS | **Yes:** the same |
-| Web | **Yes, after the phones:** libaom as WebAssembly in a worker, fetched when somebody picks a photo, speed 9, level 14. A JPEG goes out if it is not done after 10 seconds |
+| Web | **Yes:** libaom as WebAssembly in a worker, fetched when somebody picks a photo, speed 9, level 14. A JPEG goes out if it is not done after 10 seconds |
 | Everywhere | The JPEG is made first, as today, and goes out whenever the AVIF fails or is not ready |
 
 | Rejected | Why |
@@ -261,9 +261,48 @@ A photo of a post or a story goes up as AVIF if that is done and smaller when th
 | Battery | About 2 mWh of 15,000 [?] |
 | Memory on the phone | At most 56 MB for the decoded photo, and after that 14 MB each in the app's two languages and about 80 MB for the encoder |
 | The hub | 0.2 s of a core and 55 MB to decode it [M] |
-| The web app | The store of a draft holds a little more code. It loads and encodes nothing new |
+| The web app | See the next part |
 
 **Not solved:** a post that is signed keeps its AVIF. If the hub loses its decoder between the photo and the post, which are a second apart, the person presses "Edit the post" and then "Post". And both files count against the storage of the account until the hold of the refused upload ends, so somebody whose storage is nearly full can read that it is full.
+
+### The web app sends it
+
+It shares everything after the encoder with the phones: the choice at the press, the way back to the JPEG, one photo at a time. `webAvifEncoder` in `apps/mobile/src/photos/webPhotos.ts` is the one new part. **Built.**
+
+- **One more file, when it is needed.** `packages/crypto/src/generated/photo.wasm` is libaom, `ws-avif` and the C library of Rust's target for WASI. Our own server sends it under a name with its hash, and the browser keeps it for a year. The first photo that somebody picks fetches it, after its JPEG is there.
+- **The pixels alone.** The page draws the crop over white, as for the JPEG, and gives the worker that picture. The encoder gets its red, green and blue, and no function of the browser.
+- **sRGB, without a profile**, as the JPEG. Wide colours are not nearly free here: a browser does not say which colours a picked file has, so each photo would be read twice to find out.
+- **A worker for each photo.** It ends with the photo, and its memory goes at once. Ten seconds, the press and the removal of the photo end it in the middle of a picture, which no phone can do. The page keeps the compiled module, so the next worker starts without compiling.
+- **When the page closes,** the worker ends with it. Nothing is written down.
+- **The policy of the page stays as it is.** It allowed workers of our own origin, WebAssembly and requests to our own origin before.
+
+| Measured in Chrome 159 through the app and a test hub, on the busy computer of above [M] | |
+|---|---|
+| The file | 2.28 MB, 708 KB with Brotli |
+| What a first visit loads more | 0.25 KB with gzip |
+| Three photos of 2160 pixels | 474, 603 and 920 KB in place of 665, 797 and 1,039 KB as JPEG: 29, 24 and 11 percent less, 20 percent together |
+| Time in the worker for each | 1.1 to 1.4 s, its start and the reading of the pixels included |
+| Memory of WebAssembly | 85 MB |
+| Memory of the page at its highest, above that before the photo | 104 to 173 MB, with the picked photo, both canvases and the JPEG in it |
+| The hub | Took all three. `aomdec` gave each picture whole |
+
+**Who pays more than they save:** somebody who posts one photo ever fetches 708 KB to send about 155 KB less, by the mean of the twelve photos. From the fifth photo on they are ahead. Whoever picks a photo and does not post it pays too. What the hub stores and what each reader of the original loads is less from the first photo on. An update of libaom or of Rust makes a new file, which everybody who posts fetches once.
+
+| Rejected | Why |
+|---|---|
+| Emscripten | A compiler with Python, Node and a library of JavaScript, which would write the loader for us. We need 60 lines of one |
+| The release of LLVM | 1.2 GB packed, and brings no C library |
+| wasm-bindgen, as for the client core | It does not serve the target for WASI. On the other one, Rust and libaom would each manage the memory |
+| The module as hex in a script, as the client core | A tenth more bytes, and a browser compiles a file while it arrives |
+| Built for speed | The same time within the noise, and 135 KB more with Brotli [M] |
+| The exceptions of WebAssembly for `setjmp`, which libaom uses to give up on a picture | One more thing that a browser must have, in an older form or a newer one. Here giving up ends the instance, and the JPEG goes out |
+| A crate for libaom that the phones' library and this one share | It moves the phones' build and its tests to share 60 lines of Rust. `ws-photo-web` takes that source by its path |
+| The file in the app's `public` folder | It needs a name with a hash by hand. Metro gives one |
+| A worker that stays for the next photo | It would hold 85 MB until a clock ends it, to save a few milliseconds |
+| Threads | They need the page to be isolated from other origins, and the page takes photos from any storage node |
+| Asking first how many photos somebody posts, or whether they save data | The first would be a record of behaviour. The second says nothing in most browsers |
+
+**A browser without SIMD** fetches nothing and sends JPEG. Every browser that we support has it, unless somebody turned it off.
 
 ### Measure it on a phone
 
@@ -316,7 +355,7 @@ An iPhone needs a Mac and a hub with a certificate, since nothing leads its port
 4. **The upload as AVIF** (section 5), in slices:
    1. The hub takes it. **Built.**
    2. The phone apps have the encoder and send what it makes. **Built**, and not measured on a phone.
-   3. The web app encodes it.
+   3. The web app encodes it. **Built.**
    4. A sentence in browsers that cannot draw AVIF, before the web app or a phone sends the first one. **Built.**
 5. **Each version compared with its original**, with the decoder of step 4.
 6. **Photos in messages**, which only the sender's device can make smaller: with the encoder of step 4.
@@ -330,3 +369,5 @@ An iPhone needs a Mac and a hub with a certificate, since nothing leads its port
 - `PixelsModule.swift` was written on a computer that cannot compile it. CI compiles it, but nothing runs it: that the colours of a photo in Display P3 stay right on an iPhone has to be seen there. That a phone with a wide screen scales in extended sRGB is read from Expo's source and Apple's documentation. The hub's check takes the profile of Display P3 that Apple made in 2015 [M]; one that a newer iOS writes has not been tried. If the hub refuses it, the JPEG goes out.
 - The memory of the pixels on a phone is counted from their number, not measured.
 - The encoder of iOS, and what Safari answers to `toBlob`.
+- The web app's encoder has run in Chrome alone, not in Firefox or Safari, and in no browser of a phone. Where it takes more than ten seconds there, people send JPEG as before, and have fetched the file for nothing.
+- The module is built on Linux on x86_64 alone. Nobody compared what another system makes.
