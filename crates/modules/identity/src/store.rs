@@ -1399,6 +1399,9 @@ pub(crate) async fn lock_recorded_root_keys(
         .iter()
         .map(|id| account_id(id))
         .collect::<Result<_, _>>()?;
+    if locked.is_empty() {
+        return Ok(Vec::new());
+    }
     recorded_root_keys(conn, &locked).await
 }
 

@@ -2,7 +2,13 @@
 // an answer holds: the hub key certificates served beside it and the root
 // key of the account it is about.
 
-import { type ApiClient, type ApiError, ApiProblem, accountLists } from "@whitespace/api-client";
+import {
+  type ApiClient,
+  type ApiError,
+  ApiProblem,
+  ApiResponseError,
+  accountLists,
+} from "@whitespace/api-client";
 import { Halt, need } from "./answers.ts";
 import { fromBase64, fromHex, toHex } from "./bytes.ts";
 import type { Recovery, UnixSeconds, ViewerState, WhitespaceCrypto } from "./core.ts";
@@ -248,6 +254,10 @@ export function pause(ms: number, signal: AbortSignal | undefined): Promise<void
   });
 }
 
+function isAbort(error: ApiError): boolean {
+  return error.kind === "network" && error.aborted;
+}
+
 /** The refusal of `GET /directory/accounts/{account}/root-key` for an account that does not exist. */
 function unknownAccount(): ApiProblem {
   const none = { title: null, detail: null, instance: null, pointer: null };
@@ -274,9 +284,12 @@ async function readServed(
   const query = { account: [...accounts] };
   const answer = await client.get("/directory/root-keys", { query, ...request });
   if (!answer.ok) return answer.error;
-  // An answer or an entry of another shape names nobody.
   const listed = answer.data?.root_keys;
-  return new Map(Array.isArray(listed) ? listed.map((entry) => [entry?.account, entry]) : []);
+  if (!Array.isArray(listed)) {
+    return new ApiResponseError(answer.status, "invalid_json", answer.headers);
+  }
+  // An entry of another shape names nobody.
+  return new Map(listed.map((entry) => [entry?.account, entry]));
 }
 
 /**
@@ -288,8 +301,9 @@ async function readServed(
  * the hub answers `busy`, all after one pause, so a busy hub holds a page up
  * for no more than that many pauses however many accounts it names. Pins
  * nothing before `certified`, which adds the certificates of the hub's keys.
- * Answers why statements could not be read: for an account that a list leaves
- * out what its own route says of one that does not exist.
+ * Asks for nothing more after an abort. Answers why statements could not be
+ * read: for an account that a list leaves out what its own route says of one
+ * that does not exist.
  */
 async function readRootKeys(
   client: ApiClient,
@@ -310,6 +324,7 @@ async function readRootKeys(
       const served = await readServed(client, list, request);
       await certified;
       if ("kind" in served) {
+        if (isAbort(served)) return [served];
         const isBusy = served instanceof ApiProblem && served.is("busy");
         if (again > 0 && isBusy) busy.push(list);
         else errors.push(served);
@@ -338,7 +353,8 @@ async function readRootKeys(
  * Pins the root key of each of `accounts` (hex) that `viewer` has not pinned
  * (`readRootKeys`). What an account without a pin signed then fails on its
  * own. Answers why statements could not be read: an abort of `signal` if
- * there was one, else the first reason, or `null`.
+ * there was one, else the first failure, else that an account does not exist,
+ * or `null`.
  *
  * It also pins the root key of a person who came back by mail, which counts only
  * for a caller of `viewer` that says it shows `cameBackAt`.
@@ -351,7 +367,8 @@ export async function pinAccounts(
 ): Promise<ApiError | null> {
   const missing = [...accounts].filter((id) => viewer.rootKeyPin(fromHex(id)) === null);
   const errors = await readRootKeys(client, viewer, missing, signal, BUSY_RETRIES);
-  return errors.find((error) => error.kind === "network" && error.aborted) ?? errors[0] ?? null;
+  const isMissing = (error: ApiError) => error instanceof ApiProblem && error.status === 404;
+  return errors.find((error) => !isMissing(error)) ?? errors[0] ?? null;
 }
 
 /**

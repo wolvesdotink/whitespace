@@ -254,6 +254,10 @@ async fn a_list_of_accounts_gets_what_each_gets_alone(pool: PgPool) {
         .await;
     assert_eq!(reply.cache_control(), "no-store");
     assert_eq!(reply.ok()["root_keys"].as_array().map(Vec::len), Some(3));
+    let nobody = format!("/directory/root-keys?account={}", "9".repeat(32));
+    let reply = site.get(&nobody).await;
+    assert_eq!(reply.cache_control(), "no-store");
+    assert_eq!(*reply.ok(), serde_json::json!({ "root_keys": [] }));
     site.get("/directory/root-keys")
         .await
         .assert_refused(StatusCode::BAD_REQUEST, "malformed");
