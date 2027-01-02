@@ -294,7 +294,7 @@ It shares everything after the encoder with the phones: the choice at the press,
 | Emscripten | A compiler with Python, Node and a library of JavaScript, which would write the loader for us. We need 60 lines of one |
 | The release of LLVM | 1.2 GB packed, and brings no C library |
 | wasm-bindgen, as for the client core | It does not serve the target for WASI. On the other one, Rust and libaom would each manage the memory |
-| The module as hex in a script, as the client core | A tenth more bytes, and a browser compiles a file while it arrives |
+| The module as hex in a script, as the client core was then | A tenth more bytes, and a browser compiles a file while it arrives |
 | Built for speed | The same time within the noise, and 135 KB more with Brotli [M] |
 | The exceptions of WebAssembly for `setjmp`, which libaom uses to give up on a picture | One more thing that a browser must have, in an older form or a newer one. Here giving up ends the instance, and the JPEG goes out |
 | A crate for libaom that the phones' library and this one share | It moves the phones' build and its tests to share 60 lines of Rust. `ws-photo-web` takes that source by its path |
