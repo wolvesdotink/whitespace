@@ -10,15 +10,15 @@ The crate has no I/O and no state. Every call is synchronous. A 12-megapixel pho
 pub trait MediaProcessor: Send + Sync {
     fn inspect(&self, bytes: &[u8], declared: ImageType) -> Result<ImageInfo, Refusal>;
     fn derive(&self, bytes: &[u8], declared: ImageType) -> Result<Derived, DeriveError>;
-    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Picture>, DeriveError>;
+    fn renditions(&self, photo: &[u8], declared: ImageType) -> Result<Vec<Picture>, DeriveError>;
 }
 ```
 
 - `inspect` checks that the bytes are a well-formed image of the declared type, within the limits, without metadata the hub refuses. It decodes every frame to do so. `ImageInfo` gives the stored size, the EXIF orientation and the shown size, alpha, the frame count, the colour model, bit depth and whether there is an ICC profile, and which accepted metadata is present.
 - `derive` does the same and returns the display hints, the preview and the fingerprints.
-- `renditions` does the same with a JPEG and returns it scaled down for its smaller versions, see "Smaller versions". The media module calls it after the post is out.
+- `renditions` does the same with a JPEG or an AVIF and returns it scaled down for its smaller versions, see "Smaller versions". The media module calls it after the post is out.
 
-`RustProcessor` implements it on pure Rust decoders. [Decision record 0003](../../docs/decisions/0003-image-library.md) says why, and what would make us change. `ImageType` mirrors the image codes of storage section 7.1, so the crate does not depend on `ws-protocol`.
+`RustProcessor` implements it on pure Rust decoders, and hands the AV1 stream of an AVIF to the `Av1Decoder` that the caller gave it with `with_av1`. [Decision record 0003](../../docs/decisions/0003-image-library.md) says why, and what would make us change. `ImageType` mirrors the image codes of storage section 7.1, so the crate does not depend on `ws-protocol`.
 
 ## What it accepts
 
@@ -27,7 +27,7 @@ pub trait MediaProcessor: Send + Sync {
 | `image/jpeg` | yes | Baseline and extended sequential Huffman coding, one scan, 8 bits, grey or three components, decoded by the crate's own decoder exactly as libjpeg-turbo's default path decodes them. Progressive, arithmetic, lossless and hierarchical JPEGs, other precisions, four components, samplings other than those under "Samplings", blocks outside the bounds under "Bounds" and the other kinds under "Pixels as viewers show them" are refused as malformed |
 | `image/png` | yes | Every colour type and bit depth, interlaced or not, APNG whose image data is its first frame |
 | `image/webp` | yes | Lossy, lossless, with alpha, animated |
-| `image/avif` | no | `unsupported_type`, see "Not here yet" |
+| `image/avif` | by the caller's `Av1Decoder` | One still picture of at most 2160 pixels a side, 8 bits, 4:2:0, full range, in a file that is to the byte what `Picture::avif` writes, with or without an ICC profile. Without a decoder `unsupported_type` |
 | `image/heic` | no | `unsupported_type`, see "Not here yet" |
 
 Before any decoder runs, a walk of our own reads the structure of the file in one pass: JPEG markers, PNG chunks or RIFF chunks. It enforces the limits it can read there, accepts only the metadata blocks listed under "Metadata" and parses them, checks that every segment or chunk it accepts is as long as its fields, and checks that the file ends where its format says. Per format it also checks that the image data holds one image and ends where that image ends:
@@ -194,7 +194,7 @@ Routes left open: the matrix columns and tone curves of a display profile, which
 | Code | When |
 |---|---|
 | `type_mismatch` | The bytes do not start like the declared type |
-| `unsupported_type` | AVIF or HEIC |
+| `unsupported_type` | HEIC, and AVIF without a decoder for it |
 | `over_limit` | Above one of the limits below, including the bytes of accepted metadata. The variant names which |
 | `truncated` | The bytes end before the image does, including a cut inside the signature; a JPEG scan ends before its last block; or a PNG stream gives fewer rows than its frame |
 | `trailing_data` | Bytes follow the end of the image |
@@ -202,6 +202,7 @@ Routes left open: the matrix columns and tone curves of a display profile, which
 | `unsupported_orientation` | A PNG or WebP with an EXIF orientation other than 1 |
 | `location_metadata` | EXIF GPS data beyond the GPS version |
 | `personal_metadata` | An EXIF or ICC tag outside the accepted lists, a refused EXIF field, an EXIF or JFIF thumbnail, XMP, IPTC, a PNG `Author` text, or any metadata block outside the lists under "Metadata". The variant names which |
+| `not_decoded` | Not a verdict on the image: the caller's AV1 decoder gave no whole picture. It may have been out of memory or time, or the stream may be broken: the crate cannot tell. The caller keeps no verdict |
 | `defect` | Not a verdict on the image: the crate met a state no input should reach, a defect of the crate (decision 24). The caller answers it as an internal error, logs the detail and keeps no verdict, as for a panic |
 
 ## Metadata
@@ -440,7 +441,7 @@ The app's composer crops and re-encodes every photo before upload (posts section
 
 These are choices the owner may want different. Each names the alternative we rejected.
 
-1. **Pure Rust decoders; AVIF and HEIC refused for now.** Rejected: libvips with its C loaders. See decision record 0003.
+1. **Pure Rust decoders, none for AVIF, and HEIC refused.** Rejected: libvips with its C loaders. See decision record 0003.
 2. **A structure walk of our own before each decoder.** It enforces limits, finds metadata and refuses trailing data the same way for every format. Rejected: trusting each decoder's own checks, which differ, and some of which accept a truncated file in their default mode.
 3. **Trailing data, and image data the decoder skips, are refused.** The hub publishes exact bytes by content id, and should publish only what it decoded and scanned. Bytes after the end of an image can hide another file, such as the second JPEG of a multi-picture file or the video of a motion photo. Bytes after the end of an image are refused, and so are a second image chunk in a WebP, a second zlib stream in PNG image data and data after the last block of a JPEG scan. Accepted metadata blocks and JPEG coding tables can still carry bytes the hub never decodes, up to 64 KiB each in total, and the slack inside WebP image data up to the input limit; "What an accepted image can still carry" lists it all. Rejected: ignoring trailing bytes, as viewers do.
 4. **Originals with location or identifying metadata are refused.** The original is public and content-addressed, so the hub cannot strip anything from it: whoever fetches it by its content id gets the GPS position of the creator's home. Refusing tells the app to fix it, and our composer writes none of it. XMP and IPTC are refused whole, because they are open-ended and routinely hold places and names. Free text (a JPEG comment, a PNG text chunk other than `Author`, the EXIF `ImageDescription` and `UserComment`, the ICC description and copyright) passes within the metadata limit, because the hub cannot judge it; JPEG and PNG text is reported. EXIF `Copyright` passes too: a creator may want it on the file. `XPComment` is refused although it is free text, because Windows writes it together with `XPAuthor`. Derived output carries no metadata from the input. Rejected: accepting such originals and stripping metadata only from what the hub derives, which leaves the location public; and refusing all metadata, which would refuse the orientation and the ICC profile that display needs.
@@ -469,6 +470,7 @@ These are choices the owner may want different. Each names the alternative we re
 26. **Smaller versions are AVIF, encoded elsewhere, or JPEG.** [Decision 0017](../../docs/decisions/0017-modern-photo-formats.md) has the numbers and what was rejected. This crate keeps the arithmetic and the file, and no encoder in C. `jpeg-encoder` writes the JPEG of a hub without the other one: it forbids unsafe code and has no dependency. Rejected: `avif-serialize` for the file, which cannot hold an ICC profile.
 27. **The fingerprint is our own code, in every `derive`.** It takes small images this crate made and no bytes from strangers. Rejected: `pdqhash`, without a release since 2022 and with an old `image` crate behind it; `yume-pdq`, SIMD and graphics code by one author; `pdq-rs`, which binds the C++. Rejected too: a switch, or a method of its own that decodes the picture a second time.
 28. **Edges are cut by one colour, in one step, and by what people see of it.** Rejected: comparing the stored levels, since a transparent edge may hold any colours and would hide its picture; 8 levels alone, which misses 59 of the 144, since a strip of 3 in 100 already spoils the hash; 32 levels alone, which eats dark photos inside black bars; and cutting on until nothing plain is left, which takes the sky with the bars.
+29. **An AVIF is read only in the one form that this crate writes.** The reader finds the picture, its size and the profile, writes what stands before the picture again and compares. So nothing can hide between the boxes, there is no second picture, grid, animation, Exif or XMP, and no parser for what other programs write. The AV1 sequence header is read to its last bit, and a file whose header and container state two sizes is refused. So is a picture that names another size to show it in, or is stored narrower than it shows: `aomdec` gives its pixels without that, and a viewer might follow it. The app writes its file with the same code. Rejected: a general AVIF reader, which would accept files from elsewhere, for people who have none to send: the app encodes every photo again. What the crate cannot see: bytes after the last tile inside the coded picture, which only a decoder that reads to the end would find. A JPEG has such places too, see "What an accepted image can still carry".
 
 ## Testing
 
@@ -487,7 +489,7 @@ cargo test -p ws-imaging
 
 ## Fuzzing
 
-The target `image` in [`fuzz/`](../../fuzz/README.md) runs the inspect and derive paths.
+The target `image` in [`fuzz/`](../../fuzz/README.md) runs the inspect and derive paths, and `avif` the reader of AVIF files and of what the AV1 encoder answers.
 
 ## Licence
 
@@ -499,8 +501,8 @@ This software is based in part on the work of the Independent JPEG Group. `jpeg-
 
 ## Not here yet
 
-- **AVIF and HEIC decoding.** No memory-safe AV1 or HEVC decoder is mature enough for untrusted input. HEVC also carries patent licensing questions.
-- **Process isolation of the decoder.** The decoders run in the caller's process, so a decoder bug that escapes the limits takes the worker with it. A separate process with a seccomp sandbox and memory limits would contain it, and would also make a C decoder for AVIF and HEIC acceptable.
+- **HEIC decoding.** No memory-safe HEVC decoder is mature enough for untrusted input, and HEVC carries patent licensing questions.
+- **Process isolation of the decoders in Rust.** They run in the caller's process, so a decoder bug that escapes the limits takes the worker with it. A process as the one for AVIF would contain it.
 - **Reading WebP bitstreams to their end.** Slack inside them passes. Closing it needs our own pass over the VP8 and VP8L bitstreams, or a decoder that reports how far it read.
-- **Smaller versions of a photo that is no JPEG.** The app sends none.
+- **Smaller versions of a PNG or WebP.** The app sends none.
 - **Colour management**, see decisions 9 and 20.

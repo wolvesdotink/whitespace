@@ -13,6 +13,7 @@ use protocol::EnvelopeSpec;
 use support::hub::{commit, group_info, message, package, removal, start, tree};
 use support::{CertifiedClient, NOW, account, lookup_for, serialize_key_package};
 use ws_crypto::SigningKey;
+use ws_imaging::{ImageType, MediaProcessor, Picture, RustProcessor};
 use ws_mls::{HubGroup, capabilities};
 use ws_protocol::{ENVELOPE_MAGIC, ENVELOPE_VERSION, Error, StructureType};
 
@@ -106,4 +107,14 @@ impl Scene {
         .map(|(call, bytes)| [&[call], &bytes[..]].concat())
         .into()
     }
+}
+
+/// A picture of 720 by 108 pixels, as the hub has it encoded.
+pub fn picture() -> Picture {
+    let mut photo = Vec::new();
+    jpeg_encoder::Encoder::new(&mut photo, 50)
+        .encode(&[90; 800 * 120 * 3], 800, 120, jpeg_encoder::ColorType::Rgb)
+        .expect("a photo");
+    let pictures = RustProcessor::default().renditions(&photo, ImageType::Jpeg);
+    pictures.expect("a photo the hub takes").remove(0)
 }

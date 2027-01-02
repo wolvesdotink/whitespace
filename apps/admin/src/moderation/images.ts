@@ -13,7 +13,7 @@ import {
   type VerifiedImage,
 } from "@whitespace/crypto";
 import { type LoadObject, type RecordingRead, recordingRead } from "@whitespace/crypto/feed";
-import { headerSize, withinScanLimit } from "@whitespace/crypto/image-header";
+import { headerSize, scannedSize, withinScanLimit } from "@whitespace/crypto/image-header";
 import type { DecodedImage, ImageDecoder } from "@whitespace/crypto/web-decoder";
 import type { Decision, MessagesShown, StoryShown } from "./words";
 
@@ -77,7 +77,7 @@ export type OpenDeps = {
   /** The only origin the page may connect to: the hub's. */
   readonly origin: string;
   readonly decode: ImageDecoder;
-  /** The MIME types the hub scans (`hubImageTypes`). */
+  /** The MIME types the hub scans (`hubImageTypes`, and AVIF where it is set up for it). */
   readonly types: readonly string[];
   /**
    * The hub's WebP preview of an image of the case, or `null` if it keeps
@@ -138,7 +138,7 @@ export async function openImage(
       }
     }
   }
-  return decodedFrame(deps, result.bytes, mediaType, known, signal);
+  return decodedFrame(deps, result.bytes, mediaType, known, signal, scannedSize);
 }
 
 /**
@@ -186,15 +186,19 @@ export async function openPhoto(
   return decodedFrame({ decode }, bytes, mediaType, false, signal);
 }
 
-/** Decodes `bytes` if their header states `mediaType` and a pixel count the hub's scan accepts. */
+/**
+ * Decodes `bytes` if their header states `mediaType` and a pixel count the
+ * hub's scan accepts. `stated` is `scannedSize` only for what a hub scanned.
+ */
 async function decodedFrame(
   deps: Pick<OpenDeps, "decode">,
   bytes: Uint8Array,
   mediaType: string,
   known: boolean,
   signal: AbortSignal,
+  stated = headerSize,
 ): Promise<Frame | null> {
-  const size = headerSize(bytes, mediaType);
+  const size = stated(bytes, mediaType);
   if (size === null) return failed("unshowable");
   if (!withinScanLimit(size)) return failed("too_large");
   const decoded = await deps.decode(bytes, mediaType);

@@ -1,8 +1,8 @@
 //! The smaller versions of a photo, which the hub makes itself.
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use ws_imaging::{MediaProcessor, RustProcessor};
-use ws_media::{AvifEncoder, make_next_photo_versions};
+use ws_imaging::{ImageType, MediaProcessor, RustProcessor};
+use ws_media::{AvifDecoder, AvifEncoder, HostedMedia, make_next_photo_versions};
 
 use super::*;
 
@@ -25,6 +25,16 @@ fn jpeg(seed: u8, quality: u8, grey: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     jpeg_encoder::Encoder::new(&mut bytes, quality)
         .encode(&pixels, 800, 120, colour)
+        .unwrap();
+    bytes
+}
+
+/// A photo in one colour of `width` by `height` pixels.
+fn jpeg_of(width: u16, height: u16) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let pixels = vec![90; usize::from(width) * usize::from(height) * 3];
+    jpeg_encoder::Encoder::new(&mut bytes, 50)
+        .encode(&pixels, width, height, jpeg_encoder::ColorType::Rgb)
         .unwrap();
     bytes
 }
@@ -138,6 +148,63 @@ async fn a_version_is_an_avif_and_a_jpeg_if_that_fails(pool: PgPool) {
     encoding.await.unwrap();
 }
 
+/// A photo may come as AVIF where a process decodes it, which gets the stream
+/// alone. It is scanned and gets smaller versions as any other. Without an
+/// answer the hub takes no photo and keeps no verdict, so that the same one may
+/// come again.
+#[sqlx::test(migrations = false)]
+async fn a_photo_that_comes_as_avif_is_decoded_elsewhere_and_scanned(pool: PgPool) {
+    // What aomenc 3.13.1 says of 1440 by 180 pixels, and a picture that only
+    // the stand-in can read.
+    const HEADER: [u8; 9] = [0x0a, 7, 0x18, 0x69, 0xec, 0xfd, 0x9b, 0x42, 0x10];
+    let unread = [7; 20_000];
+    let stream = [&HEADER[..], &[0x32, 0xa0, 0x9c, 1], &unread].concat();
+    let large = RustProcessor::default();
+    let large = large.renditions(&jpeg_of(1600, 200), ImageType::Jpeg);
+    let bytes = large.unwrap()[0].avif(&stream).unwrap().bytes;
+
+    let (mut world, quill) = start(pool, 10_000_000).await;
+    let folder = TempDir::new();
+    let socket = folder.0.join("decoder.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let hosted = world.site.state.extension::<HostedMedia>().unwrap();
+    let hosted = hosted.clone().with_avif_decoder(AvifDecoder::new(socket));
+    world.site = world.site.with(hosted);
+    let decoding = tokio::spawn(async move {
+        let whole = 1440 * 180 * 3 / 2;
+        for answered in [whole - 1, whole, whole] {
+            let (mut asked, _) = listener.accept().await.unwrap();
+            let mut came = Vec::new();
+            asked.read_to_end(&mut came).await.unwrap();
+            assert_eq!(came, [&[0x12, 0], &stream[..]].concat());
+            asked.write_all(&vec![90; answered]).await.unwrap();
+        }
+    });
+
+    world.upload(&quill, &bytes).await;
+    let envelope = quill.manifest_with(&[original(&bytes, MediaType::Avif)], START, None);
+    let refused = world.site.register(&quill, &envelope).await;
+    let objects = [ContentId::of(&bytes)];
+    refused.assert_refused_objects(StatusCode::SERVICE_UNAVAILABLE, "scan_failed", &objects);
+    assert_eq!(verdicts(&world.pool).await, (0, 0));
+    let taken = world.site.register(&quill, &envelope).await;
+    assert!(taken.status.is_success(), "{}", taken.body);
+
+    world.show(&envelope).await;
+    assert_eq!(world.make_versions().await, 0);
+    let objects = world.derived(&quill, &envelope).await;
+    let sizes = objects
+        .iter()
+        .map(|o| o.pixel_size().unwrap().map(u16::from));
+    assert_eq!(sizes.collect::<Vec<_>>(), [[720, 90]]);
+    // The lists of the posts module get them, and not what plays.
+    assert_eq!(
+        world.image_versions(ContentId::of(&envelope)).await.len(),
+        1
+    );
+    decoding.await.unwrap();
+}
+
 /// An original already packed more tightly than a version would be gets none.
 #[sqlx::test(migrations = false)]
 async fn a_version_with_more_bytes_than_the_photo_is_not_made(pool: PgPool) {
@@ -182,7 +249,9 @@ async fn versions_are_served_while_every_one_is_there(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn versions_never_take_the_last_room_of_an_account(pool: PgPool) {
     let bytes = photo(0);
-    let versions = RustProcessor::default().renditions(&bytes).unwrap();
+    let versions = RustProcessor::default()
+        .renditions(&bytes, ImageType::Jpeg)
+        .unwrap();
     let fits = bytes.len() + versions[0].jpeg().unwrap().bytes.len();
     let (world, quill) = start(pool, fits as u64).await;
     let envelope = world.photo(&quill, &bytes, None).await;

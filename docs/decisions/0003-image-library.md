@@ -1,6 +1,6 @@
 # 0003: Library for decoding images on the hub
 
-Status: proposed, 2026-12-16; JPEG decoding revised the same day (see "JPEG: our own decoder"), smaller versions added on 2026-12-23 and made AVIF on 2027-01-01 ([decision 0017](0017-modern-photo-formats.md)). Applies to `crates/ws-imaging`.
+Status: proposed, 2026-12-16; JPEG decoding revised the same day (see "JPEG: our own decoder"), smaller versions added on 2026-12-23 and made AVIF on 2027-01-01, AVIF originals on 2027-01-02 ([decision 0017](0017-modern-photo-formats.md)). Applies to `crates/ws-imaging`.
 
 ## Decision
 
@@ -8,7 +8,7 @@ We decode images in pure Rust: JPEG with a baseline decoder of our own in `ws-im
 
 The plan first named libvips. We do not use it now: it is C code that parses bytes from strangers inside the hub, the CI image lacks it, and its output depends on the library versions each host installs.
 
-The cost: AVIF and HEIC, two of the five image types of storage section 7.1, have no memory-safe decoder today. `ws-imaging` refuses them with `unsupported_type`. Because the hub must decode an original before it publishes a post (posts section 12.1, step 6), posts with AVIF or HEIC originals cannot be published until that changes. The composer crops and re-encodes every photo before upload (posts section 10.5), so it can write JPEG.
+The cost: AVIF and HEIC, two of the five image types of storage section 7.1, have no memory-safe decoder today. HEIC is refused with `unsupported_type`. Because the hub must decode an original before it publishes a post (posts section 12.1, step 6), posts with HEIC originals cannot be published until that changes. AVIF is decoded by a C program in a process of its own, where the server has one ([decision 0017](0017-modern-photo-formats.md), section 5). The composer crops and re-encodes every photo before upload (posts section 10.5), so it can write JPEG.
 
 ## Criteria
 
@@ -82,7 +82,7 @@ libvips fails criteria 1 and 4 and meets 2 only by adding more C parsers. It als
 
 ## Gaps we accept
 
-- No AVIF and no HEIC. Posts with such originals cannot be published.
+- No HEIC. Posts with such originals cannot be published. AVIF needs the process of decision 0017.
 - No independent audit of the three decoders. They are fuzzed upstream; we add our own property tests and a cargo-fuzz target.
 - Unsafe code in the checksum helpers, which compute CRC-32 and Adler-32 with SIMD instructions. Their results do not depend on the path taken.
 - No colour management: an image with a Display P3 profile gets hints and a preview computed as if it were sRGB. They are placeholders, so slightly wrong colours do no harm. The walk refuses ICC profiles that are not display profiles or hold lookup tables, PNG `cICP` other than sRGB and PNG gamma far from sRGB's. A hostile matrix or tone curve in a display profile, or PNG `cHRM`, can still make the hub see near black where viewers see a picture (the crate README's decision 20).
@@ -93,7 +93,7 @@ libvips fails criteria 1 and 4 and meets 2 only by adding more C parsers. It als
 
 ## Revisit when
 
-- A memory-safe AV1 or HEVC decoder is mature enough to decode untrusted files, or we isolate decoders in a separate process with a sandbox, which would make a C decoder acceptable for AVIF and HEIC.
+- A memory-safe AV1 or HEVC decoder is mature enough to decode untrusted files. For AVIF the process of decision 0017 could then go.
 - An advisory hits png or image-webp that a patch release does not fix, or a defect is found in our JPEG decoder.
 - image-webp builds Huffman tables only for the groups an image uses, as libwebp does. Then the bound on lossless WebP can go.
 - libjpeg-turbo changes the arithmetic of its default path for an accepted sampling. Then the decoder follows, or the walk refuses that sampling.

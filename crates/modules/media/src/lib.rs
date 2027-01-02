@@ -206,7 +206,7 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 use crate::env::Env;
 
-pub use avif::AvifEncoder;
+pub use avif::{AvifDecoder, AvifEncoder};
 pub use derivation::{DerivationError, attach_derivation, store_derived};
 pub use error::{Code, RETRY_AFTER_SECS};
 pub use hosted::{

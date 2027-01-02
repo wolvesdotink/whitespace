@@ -26,11 +26,11 @@ export function headerSize(bytes: Uint8Array, mediaType: string): HeaderSize | n
 }
 
 /**
- * As `headerSize`, for a smaller version that the hub made and signed. Only
- * such a one is an AVIF. Of a stranger's AVIF this size says nothing: its
- * picture can be larger.
+ * As `headerSize`, for an image that a hub scanned or made. Only such a one may
+ * be an AVIF: what a decoder reads of one is checked on the hub, and this reads
+ * only its size. Never for the photo of a private message, which no hub scans.
  */
-export function versionSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
+export function scannedSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
   return mediaType === "image/avif" ? positive(avifSize(bytes)) : headerSize(bytes, mediaType);
 }
 
@@ -120,38 +120,39 @@ function jpegSize(bytes: Uint8Array): HeaderSize | null {
 }
 
 /**
- * The boxes of a still picture as the hub writes them: `ftyp`, then `meta`
- * with the size in `iprp`, `ipco` and `ispe`, each within the one around it.
- * Each step into or over a box moves on by at least 8 bytes, so the loop ends
- * within the length of the bytes.
+ * A still picture in the one form that the hub takes and writes
+ * (`crates/ws-imaging/src/avif.rs`), where everything up to the size has a
+ * fixed place. A decoder goes by the size in the AV1 stream and not by the one
+ * of the file, so both must be the same.
  */
 function avifSize(bytes: Uint8Array): HeaderSize | null {
-  if (!ascii(bytes, 4, "ftypavif")) return null;
+  const named = [
+    [4, "ftypavif"],
+    [36, "meta"],
+    [95, "iloc"],
+    [176, "ispe"],
+  ] as const;
+  if (bytes.length < 192 || !named.every(([at, name]) => ascii(bytes, at, name))) return null;
   const data = view(bytes);
-  // The boxes on the way, with what stands before the first box in each.
-  const way: [name: string, skip: number][] = [
-    ["meta", 4],
-    ["iprp", 0],
-    ["ipco", 0],
-  ];
-  let at = 0;
-  let end = bytes.length;
-  while (at + 20 <= end) {
-    const size = data.getUint32(at);
-    if (size < 8 || at + size > end) return null;
-    const [next] = way;
-    if (next === undefined && size === 20 && ascii(bytes, at + 4, "ispe")) {
-      return { width: data.getUint32(at + 12), height: data.getUint32(at + 16) };
-    }
-    if (next !== undefined && ascii(bytes, at + 4, next[0])) {
-      end = at + size;
-      at += 8 + next[1];
-      way.shift();
-    } else {
-      at += size;
-    }
+  const size = { width: data.getUint32(184), height: data.getUint32(188) };
+  // The picture starts where the file says, right after the head of its box.
+  const at = 32 + data.getUint32(32) + 8;
+  if (data.getUint32(113) !== at || !ascii(bytes, at - 4, "mdat")) return null;
+  // A sequence header of one still picture, with its length in one byte.
+  if (bytes.length < at + 9 || bytes[at] !== 0x0a || ((bytes[at + 2] ?? 0) & 0xf8) !== 0x18) {
+    return null;
   }
-  return null;
+  let next = (at + 2) * 8 + 10;
+  const read = (bits: number): number => {
+    let value = 0;
+    for (const end = next + bits; next < end; next++) {
+      value = value * 2 + (((bytes[next >> 3] ?? 0) >> (7 - (next & 7))) & 1);
+    }
+    return value;
+  };
+  const [across, down] = [read(4) + 1, read(4) + 1];
+  const same = read(across) + 1 === size.width && read(down) + 1 === size.height;
+  return same ? size : null;
 }
 
 /** RIFF, WEBP, then the first chunk: VP8, VP8L or VP8X. */

@@ -1127,6 +1127,10 @@ pub async fn run(mut config: Config) -> Result<(), RunError> {
         } else {
             info!("no list of known pictures of child abuse is asked: WS_SHIELD_USER is not set");
         }
+        match config.avif_decoder {
+            Some(decoder) => media = media.with_avif_decoder(decoder),
+            None => info!("no photo is taken as AVIF: WS_AVIF_DECODER_SOCKET is not set"),
+        }
         state = with_hosted_media(state, media);
     }
     state = with_nodes(

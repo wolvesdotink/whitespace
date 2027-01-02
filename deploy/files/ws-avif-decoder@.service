@@ -1,0 +1,56 @@
+# One picture, for one connection to ws-avif-decoder.socket: libaom's own
+# program, from Ubuntu's package aom-tools, reads the AV1 stream of a photo and
+# writes its pixels. It is C and reads what a stranger wrote, so it reaches
+# nothing but its connection. The hub has read the file around the stream.
+[Unit]
+Description=Whitespace photo decoding
+# Each has a name of its own, so failed ones would pile up. The hub logs each
+# photo that it got no picture of.
+CollectMode=inactive-or-failed
+
+[Service]
+DynamicUser=yes
+# One thread, so that a photo never takes more than one core from the hub.
+ExecStart=/usr/bin/aomdec --codec=av1 --rawvideo --threads=1 -o - -
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# systemd would log a start and an end for each.
+LogLevelMax=notice
+SyslogLevel=notice
+# As long as the hub waits for it.
+RuntimeMaxSec=15
+# The largest picture that the hub lets through takes 55 MB.
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=16
+LimitFSIZE=0
+LimitCORE=0
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+InaccessiblePaths=-/etc/whitespace -/srv
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+PrivateDevices=yes
+PrivateTmp=yes
+PrivateIPC=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# io_uring opens sockets past RestrictAddressFamilies.
+SystemCallFilter=~@aio

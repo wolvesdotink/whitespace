@@ -30,6 +30,7 @@ use ws_storage::{
     StorageBackend, SystemClock,
 };
 
+use crate::avif::AvifDecoder;
 use crate::keys::GrantKey;
 use crate::known::List;
 use crate::scan::{ImageScanner, SCAN_SLOTS, ScanGate, Scanner};
@@ -525,6 +526,14 @@ impl HostedMedia {
     pub fn with_scanner(mut self, scanner: Arc<dyn Scanner>, slots: NonZeroUsize) -> Self {
         self.scanner = scanner;
         self.scans = ScanGate::new(slots);
+        self
+    }
+
+    /// The same hosted storage, which also takes photos as AVIF and has
+    /// `decoder` decode them.
+    #[must_use]
+    pub fn with_avif_decoder(mut self, decoder: AvifDecoder) -> Self {
+        self.scanner = Arc::new(ImageScanner::new().with_avif_decoder(decoder));
         self
     }
 

@@ -73,7 +73,7 @@ deploy/           the release and the setup of the servers
 | Jobs and events | Postgres outbox and queue. No Redis or Kafka until load demands it |
 | App | Expo with dev builds, expo-router, typed client generated from the OpenAPI spec |
 | Crypto | One Rust crate used by the server and, through UniFFI, by the app |
-| Media | Pure Rust image decoders behind `ws-imaging`, see [decision 0003](decisions/0003-image-library.md). Smaller versions of photos in AVIF, from an encoder in a process of its own, see [decision 0017](decisions/0017-modern-photo-formats.md). HLS for video and audio: a parser of our own in Rust, `ws-video`, cuts the upload into pieces without decoding it, and a server of its own makes the smaller versions with ffmpeg, see [decision 0004](decisions/0004-video-and-audio.md) and [decision 0008](decisions/0008-transcoding-service.md) |
+| Media | Pure Rust image decoders behind `ws-imaging`, see [decision 0003](decisions/0003-image-library.md). Smaller versions of photos in AVIF, from an encoder in a process of its own, and photos that come as AVIF, decoded in another, see [decision 0017](decisions/0017-modern-photo-formats.md). HLS for video and audio: a parser of our own in Rust, `ws-video`, cuts the upload into pieces without decoding it, and a server of its own makes the smaller versions with ffmpeg, see [decision 0004](decisions/0004-video-and-audio.md) and [decision 0008](decisions/0008-transcoding-service.md) |
 | Search | Postgres full-text first. A trait comes with the second engine |
 | Payments | Stripe Connect behind a trait |
 

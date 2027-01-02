@@ -418,7 +418,7 @@ use ws_core::{
     AccountStanding, AppState, DeviceKeyRecord, ImageHints, KeyDirectory, ManifestReceipt,
     ManifestUse, ManifestUsers, ObjectHints, Standing, publish as publish_event,
 };
-use ws_imaging::{DisplayHints, ImageType, Preview};
+use ws_imaging::{DeriveError, DisplayHints, ImageType, Preview, Refusal};
 use ws_protocol::limits::{MAX_DELIST_PAGE, MAX_GRANT_LIFETIME_SECS, MAX_LEASE_OBJECTS};
 use ws_protocol::{
     AccountId, ContentId, DelistPage, GrantId, KeyId, Lease, LeaseAcknowledgement, Manifest,
@@ -1493,7 +1493,7 @@ async fn scan_objects(
     let mut images = Vec::new();
     let mut unsupported = Vec::new();
     for entry in manifest.objects() {
-        match scan::scanned_type(entry.media_type()) {
+        match scan::scanned_type(entry.media_type(), &*hosted.scanner) {
             Some(image) => images.push((entry, image)),
             None if is_video(entry) => {}
             None => unsupported.push(entry.id()),
@@ -1725,6 +1725,10 @@ async fn scan_bytes(
     let answer = tokio::task::spawn_blocking(move || scanner.scan(&bytes, image))
         .await
         .map_err(|_| Failure::Internal("the scanner panicked"))?;
+    if let Err(DeriveError::Refused(Refusal::NotDecoded)) = answer {
+        let code = Code::ScanFailed;
+        return Err(Failure::about(code, scan::detail(code), vec![*id]));
+    }
     let verdict = Verdict::of(&answer).map_err(|detail| {
         error!(detail, "media: the scanner met a defect of its own");
         Failure::Internal("the scanner met a defect")
@@ -2698,7 +2702,12 @@ pub(crate) async fn derivations(
 ) -> Result<Vec<ServedDerivation>, Failure> {
     let mut tx = begin_read(pool).await?;
     let mut rows = own_objects(&mut tx, manifest_id).await?;
-    rows.retain(|(_, _, media_type, ..)| *media_type != i32::from(MediaType::Jpeg.code()));
+    // Those of a photo are for lists, see [`photos::served`].
+    rows.retain(|(_, _, media_type, ..)| {
+        ![MediaType::Jpeg, MediaType::Avif]
+            .map(|one| i32::from(one.code()))
+            .contains(media_type)
+    });
     let mut derivations = derivation::served(&mut tx, manifest_id, &rows).await?;
     if derivations.is_empty() {
         return Ok(derivations);

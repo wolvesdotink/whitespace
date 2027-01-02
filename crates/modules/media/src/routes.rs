@@ -643,8 +643,8 @@ async fn post_grant(
                            now, for its bytes or another limit of its own. `node_photos_only`: this hub sends no video to a \
                            storage node. \
                            `media_type_not_supported`: the entries in `objects` have a type \
-                           the hub does not scan yet; it scans JPEG, PNG and WebP, and MP4 and \
-                           audio MP4 originals. `video_too_long`, `video_too_large`, \
+                           the hub does not scan; it scans JPEG, PNG and WebP, AVIF if its \
+                           operator set that up, and MP4 and audio MP4 originals. `video_too_long`, `video_too_large`, \
                            `video_quality_too_high`, `video_unsupported_format`, \
                            `video_type_mismatch`, `video_malformed`, \
                            `video_not_clean_copy`: the scan of a video or a file of sound. The scan \
@@ -661,8 +661,9 @@ async fn post_grant(
             status = 503,
             description = "`hosted_storage_off`: the hub runs without hosted storage. \
                            `unavailable`: the hosted provider is not ready, with `Retry-After`. \
-                           `scan_failed`: the hub gave up the scan of the videos in `objects`; \
-                           send the manifest again for a new one.",
+                           `scan_failed`: the hub gave up the scan of the videos in `objects`, or \
+                           could not decode the AVIF images there; send the manifest again \
+                           for a new scan, or the photos as JPEG.",
             body = Problem,
             content_type = "application/problem+json",
             headers(("Retry-After" = String, description = "With `unavailable`: seconds to wait before asking again.")),

@@ -3,12 +3,12 @@
 //!
 //! What a scan is. The hub scans an object by its media type, whatever its
 //! role: section 8 makes no exception for previews, renditions or roles it
-//! does not know. An entry of type JPEG, PNG or WebP is fetched from the
+//! does not know. An entry of type JPEG, PNG or WebP, or AVIF on a hub with a
+//! process that decodes it, is fetched from the
 //! hosted provider, verified against its content id and size, and inspected
 //! with `ws-imaging` as the type the entry declares, which is the type a
 //! viewer decodes it as (section 7.1). A video or a file of sound has a scan
-//! of its own, `crate::video`. Every other type, AVIF and HEIC included,
-//! which `ws-imaging` cannot decode yet, is refused with
+//! of its own, `crate::video`. Every other type, HEIC included, is refused with
 //! `media_type_not_supported` before anything is fetched.
 //!
 //! The verdict. A scan's verdict depends only on the bytes, the declared
@@ -63,6 +63,7 @@ use ws_imaging::{
 };
 use ws_protocol::{AccountId, MediaType};
 
+use crate::avif::AvifDecoder;
 use crate::error::{Code, Failure};
 
 /// How many scans the hub runs at once, in each process. One scan of an
@@ -115,14 +116,19 @@ pub trait Scanner: Send + Sync + 'static {
     /// no verdict.
     fn scan(&self, bytes: &[u8], declared: ImageType) -> Result<Shown, DeriveError>;
 
-    /// A JPEG this scanner accepted, in the sizes of its smaller versions, the
-    /// largest first, see [`MediaProcessor::renditions`]. Synchronous and
+    /// Whether it can scan an AVIF.
+    fn scans_avif(&self) -> bool {
+        false
+    }
+
+    /// A JPEG or an AVIF this scanner accepted, in the sizes of its smaller
+    /// versions, the largest first, see [`MediaProcessor::renditions`]. Synchronous and
     /// CPU-bound. A scanner that does not scale makes none.
     ///
     /// # Errors
     ///
     /// [`DeriveError`] for a defect of the scanner.
-    fn renditions(&self, _jpeg: &[u8]) -> Result<Vec<Picture>, DeriveError> {
+    fn renditions(&self, _photo: &[u8], _: ImageType) -> Result<Vec<Picture>, DeriveError> {
         Ok(Vec::new())
     }
 }
@@ -134,6 +140,7 @@ pub trait Scanner: Send + Sync + 'static {
 pub struct ImageScanner {
     processor: RustProcessor,
     version: String,
+    scans_avif: bool,
 }
 
 impl ImageScanner {
@@ -143,7 +150,17 @@ impl ImageScanner {
         Self {
             processor: RustProcessor::new(limits),
             version: version_of(&limits),
+            scans_avif: false,
         }
+    }
+
+    /// The same scanner, which has `decoder` decode an AVIF. It gives the same
+    /// verdict on every other image, so its version stays.
+    #[must_use]
+    pub fn with_avif_decoder(mut self, decoder: AvifDecoder) -> Self {
+        self.processor = self.processor.with_av1(Arc::new(decoder));
+        self.scans_avif = true;
+        self
     }
 }
 
@@ -177,8 +194,12 @@ impl Scanner for ImageScanner {
         })
     }
 
-    fn renditions(&self, jpeg: &[u8]) -> Result<Vec<Picture>, DeriveError> {
-        self.processor.renditions(jpeg)
+    fn scans_avif(&self) -> bool {
+        self.scans_avif
+    }
+
+    fn renditions(&self, photo: &[u8], declared: ImageType) -> Result<Vec<Picture>, DeriveError> {
+        self.processor.renditions(photo, declared)
     }
 }
 
@@ -190,23 +211,26 @@ impl fmt::Debug for dyn Scanner {
     }
 }
 
-/// Whether the hub scans originals of `media_type`, and so accepts them in
-/// a manifest. The client core keeps the same list
+/// Whether every hub scans originals of `media_type`, and so accepts them in
+/// a manifest. AVIF is not among them: it takes a process that decodes it. The client core keeps the same list
 /// (`ws_ffi::HUB_IMAGE_TYPES`) to refuse other types before an upload; a
 /// test in `ws-api` holds the two together.
 pub const fn scans(media_type: MediaType) -> bool {
-    scanned_type(media_type).is_some()
+    matches!(
+        media_type,
+        MediaType::Jpeg | MediaType::Png | MediaType::Webp
+    )
 }
 
-/// The image type the hub scans an entry of `media_type` as, or `None`
-/// for a type it does not scan yet.
-pub(crate) const fn scanned_type(media_type: MediaType) -> Option<ImageType> {
+/// The image type `scanner` scans an entry of `media_type` as, or `None`
+/// for a type it does not scan.
+pub(crate) fn scanned_type(media_type: MediaType, scanner: &dyn Scanner) -> Option<ImageType> {
     match media_type {
         MediaType::Jpeg => Some(ImageType::Jpeg),
         MediaType::Png => Some(ImageType::Png),
         MediaType::Webp => Some(ImageType::Webp),
-        MediaType::Avif
-        | MediaType::Heic
+        MediaType::Avif => scanner.scans_avif().then_some(ImageType::Avif),
+        MediaType::Heic
         | MediaType::Mp4
         | MediaType::QuickTime
         | MediaType::Mp2t
@@ -231,11 +255,13 @@ impl Verdict {
     /// detail when the answer is no verdict on the object:
     /// [`Refusal::Defect`], and a failure of `derive` that is no refusal,
     /// are defects of the scanner. The caller answers an internal error
-    /// and keeps nothing, as for a panic.
+    /// and keeps nothing, as for a panic. [`Refusal::NotDecoded`] is none
+    /// either, and the caller answers it before it asks here.
     pub(crate) fn of<T>(answer: &Result<T, DeriveError>) -> Result<Self, String> {
         match answer {
             Ok(_) => Ok(Self::Accepted),
             Err(DeriveError::Refused(Refusal::Defect(detail))) => Err((*detail).to_owned()),
+            Err(DeriveError::Refused(refusal @ Refusal::NotDecoded)) => Err(refusal.to_string()),
             Err(DeriveError::Refused(refusal)) => Ok(Self::Refused(refusal_code(refusal))),
             Err(failure) => Err(failure.to_string()),
         }
@@ -266,8 +292,8 @@ impl Verdict {
 pub(crate) const fn detail(code: Code) -> &'static str {
     match code {
         Code::MediaTypeNotSupported => {
-            "The hub accepts only JPEG, PNG and WebP images, and MP4 videos and files of sound, \
-             for now."
+            "The hub accepts only JPEG, PNG and WebP images, MP4 videos and files of sound, and \
+             AVIF images if its operator set that up."
         }
         Code::ImageTypeMismatch => {
             "These objects are not images of the media type their entries declare."
@@ -275,13 +301,15 @@ pub(crate) const fn detail(code: Code) -> &'static str {
         Code::ImageOverLimit => {
             "These images are above the hub's limits: still images only, no animation, and at \
              most 64 MiB, 16384 pixels on a side, 2^26 pixels, 64 KiB of metadata and 512 MiB \
-             of decoding memory, which large lossless WebP images can pass."
+             of decoding memory, which large lossless WebP images can pass. An AVIF has at most \
+             2160 pixels on a side."
         }
         Code::ImageTruncated => "These images end before their data does. Upload them whole.",
         Code::ImageTrailingData => "Bytes follow the end of these images. Remove them.",
         Code::ImageMalformed => {
             "These images do not decode, or are of a kind the hub refuses, \
-             such as a progressive JPEG. Encode them again as baseline JPEG, PNG or WebP."
+             such as a progressive JPEG or an AVIF with more in it than one picture. Encode them \
+             again as baseline JPEG, PNG or WebP."
         }
         Code::ImageUnsupportedOrientation => {
             "These PNG or WebP images carry an EXIF orientation. Apply it to the pixels \
@@ -295,7 +323,9 @@ pub(crate) const fn detail(code: Code) -> &'static str {
         Code::ScanPending => {
             "The hub has not finished these files. Wait and ask again; upload nothing again."
         }
-        Code::ScanFailed => "The hub could not check these files. Send this once more.",
+        Code::ScanFailed => {
+            "The hub could not check these files. Send this once more, and a photo as JPEG."
+        }
         Code::VideoTooLong => {
             "These files are too long: a video for a post has at most 10 minutes, one for a \
              story 60 seconds."
@@ -323,8 +353,8 @@ pub(crate) const fn detail(code: Code) -> &'static str {
 /// The problem code for each code of [`Refusal::code`], as the README's
 /// table of refusals names it: the scanner's code with `image_` in front.
 /// `unsupported_type` maps to `image_malformed`: `ws-imaging` answers it
-/// only for AVIF and HEIC, and the hub scans only JPEG, PNG and WebP, so
-/// no input reaches it.
+/// only for HEIC and for AVIF without a decoder, which the hub refuses before
+/// the scan, so no input reaches it. `not_decoded` and `defect` are no verdicts.
 const REFUSAL_CODES: [(&str, Code); 9] = [
     ("type_mismatch", Code::ImageTypeMismatch),
     ("unsupported_type", Code::ImageMalformed),
@@ -338,7 +368,8 @@ const REFUSAL_CODES: [(&str, Code); 9] = [
 ];
 
 /// The problem code for a refusal of the scanner that is a verdict, which
-/// is every one but [`Refusal::Defect`], see [`Verdict::of`]. `Refusal`
+/// is every one but [`Refusal::Defect`] and [`Refusal::NotDecoded`], see
+/// [`Verdict::of`]. `Refusal`
 /// may gain variants: the hub refuses an image for a code it does not
 /// know as malformed, never accepts it, and a test of the codes
 /// `ws-imaging` documents fails until the new code has its row.
@@ -627,9 +658,9 @@ mod tests {
         documented.sort();
         returned.sort();
         assert_eq!(documented, returned, "ws-imaging's README and code differ");
-        // `defect` is no verdict and has no problem code of its own.
-        documented.retain(|code| code != "defect");
-        assert_eq!(documented.len() + 1, returned.len());
+        // These are no verdicts and have no problem code of their own.
+        documented.retain(|code| code != "defect" && code != "not_decoded");
+        assert_eq!(documented.len() + 2, returned.len());
         assert_eq!(
             Verdict::of::<()>(&Err(DeriveError::Refused(Refusal::Defect("a detail")))),
             Err("a detail".to_owned())
@@ -663,7 +694,9 @@ mod tests {
     }
 
     #[test]
-    fn only_jpeg_png_and_webp_are_scanned() {
+    fn only_jpeg_png_and_webp_are_scanned_and_avif_with_a_decoder() {
+        let plain = ImageScanner::new();
+        let decoding = ImageScanner::new().with_avif_decoder(AvifDecoder::new("/nowhere".into()));
         for code in 1..=u16::MAX {
             let Ok(media_type) = MediaType::from_code(code) else {
                 continue;
@@ -674,7 +707,10 @@ mod tests {
                 3 => Some(ImageType::Webp),
                 _ => None,
             };
-            assert_eq!(scanned_type(media_type), expected, "{code}");
+            assert_eq!(scanned_type(media_type, &plain), expected, "{code}");
+            assert_eq!(scans(media_type), expected.is_some(), "{code}");
+            let expected = expected.or((code == 4).then_some(ImageType::Avif));
+            assert_eq!(scanned_type(media_type, &decoding), expected, "{code}");
         }
     }
 
@@ -708,7 +744,7 @@ mod tests {
                 "These images are above the hub's limits: still images only, no animation, and \
                  at most {input}, {side} pixels on a side, {pixels} pixels, {metadata} of \
                  metadata and {decoded} of decoding memory, which large lossless WebP images \
-                 can pass."
+                 can pass. An AVIF has at most 2160 pixels on a side."
             )
         );
     }

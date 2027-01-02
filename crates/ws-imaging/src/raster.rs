@@ -78,7 +78,8 @@ impl<'a> Frame<'a> {
         Self { profile, ..self }
     }
 
-    /// The ICC profile of a JPEG, empty for none. No other decoder gives it.
+    /// The ICC profile of a JPEG or an AVIF, empty for none. No other decoder
+    /// gives it.
     pub(crate) const fn profile(&self) -> &'a [u8] {
         self.profile
     }

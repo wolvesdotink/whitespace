@@ -1,8 +1,8 @@
 # 0017: Photos in a modern format
 
-Status: proposed, 1 January 2027. Steps 1 to 3 under "Build steps" are built. Changes the smaller versions of photos in [decision 0003](0003-image-library.md). Applies to `crates/ws-imaging`, `crates/modules/media`, `deploy/` and the app.
+Status: proposed, 1 January 2027. Steps 1 to 3 under "Build steps" are built, and the hub's part of step 4, added on 2 January 2027 (section 5). Changes the smaller versions of photos and the image types in [decision 0003](0003-image-library.md). Applies to `crates/ws-imaging`, `crates/modules/media`, `deploy/` and the app.
 
-Marks: **[M]** measured for this document, **[R]** read in the linked source on 1 January 2027, **[?]** not checked. Everything else is a decision or follows from the marked facts.
+Marks: **[M]** measured for this document, **[R]** read in the linked source on 1 January 2027, in section 5 on 2 January, **[?]** not checked. Everything else is a decision or follows from the marked facts.
 
 ## Decision
 
@@ -12,7 +12,9 @@ Marks: **[M]** measured for this document, **[R]** read in the linked source on 
 
 **The author's device goes on doing what saves energy there:** it crops, scales to 2160 pixels and encodes once. It does not make the smaller versions. Sending them would take more energy than the hub needs to make them.
 
-**The upload stays a JPEG for now.** No phone system and no browser writes a smaller file of the same look by itself. Step 4 changes that with an encoder that we ship.
+**The author's device is to send an AVIF instead of a JPEG** (section 5). At the same look that is about 27 percent fewer bytes for every copy of the original. The phone apps get an encoder that we ship, and the browser gets one later. A JPEG stays possible everywhere: it is what a hub without the decoder takes, and what goes out when the device is too slow.
+
+**The hub takes such a photo already**, and no app sends one yet. A process of its own decodes it, and its pixels go through every check of a JPEG.
 
 ## 1. Which format
 
@@ -29,7 +31,9 @@ Twelve photos, ten from [imagecompression.info](https://imagecompression.info/te
 | AVIF, zenav1-svt, speed 4 | | 0.69 (0.55 to 0.78) | 0.75 (0.60 to 0.90) | 2.7 s |
 | AVIF, the browser's video encoder | 0.94 (0.83 to 1.23) | | | |
 
-The column for the original used libaom's default tuning, the other two `tune=iq`, which scores higher at the same size. rav1e, zenav1-svt (a port of SVT-AV1 to Rust) and the browser ran on six to eight of the photos; zenav1-svt did not reach the score on all of them. **The quality.** At level 26 of 63 the twelve photos score as the JPEG of today does on average: 0.2 points less at 1440 pixels, 0.9 more at 720, on a scale where 70 is "high" and 90 "very high" quality. The worst lost 3.3 points. They take 0.60 and 0.63 of its bytes, 153 and 47 KB. At level 24 no photo lost more than 1.3 points, for 0.69 and 0.72 of the bytes [M]. Rejected: 24. It buys two points for 15 percent more bytes, and no photo falls below 70 at 26.
+The column for the original used libaom's default tuning, the other two `tune=iq`, which scores higher at the same size. rav1e, zenav1-svt (a port of SVT-AV1 to Rust) and the browser ran on six to eight of the photos; zenav1-svt did not reach the score on all of them.
+
+**The quality.** At level 26 of 63 the twelve photos score as the JPEG of today does on average: 0.2 points less at 1440 pixels, 0.9 more at 720, on a scale where 70 is "high" and 90 "very high" quality. The worst lost 3.3 points. They take 0.60 and 0.63 of its bytes, 153 and 47 KB. At level 24 no photo lost more than 1.3 points, for 0.69 and 0.72 of the bytes [M]. Rejected: 24. It buys two points for 15 percent more bytes, and no photo falls below 70 at 26.
 
 The computer was busy with other work, so the times are good for comparing and too long in themselves.
 
@@ -68,7 +72,7 @@ It reads no file of a stranger. The hub decodes the photo in Rust, as before, an
 - `ws-avif.socket` starts one process for each picture, as `ws-fetch.socket` does for a fetch. It has a user of its own, no network, no writable file, 256 MB, one minute, and ends with the picture. The unit runs `aomenc` itself, and nothing of ours stands between.
 - **The package comes from Ubuntu** (`aom-tools` 3.13.1, with `libaom3` from the part that Ubuntu maintains), and the servers install its security updates by themselves. Rejected: building it from pinned sources as `deploy/ffmpeg.sh` does. That is right for ffmpeg, of which we need an unusual build with one decoder. Here it would be a build, a licence file and a weekly look for new versions, for nothing we measured.
 - **The hub reads the answer as a stranger's.** It takes at most as many bytes as the original has, and only one whole picture of the size it asked for, with 8 bits, full range and 4:2:0. `ws-imaging` writes the AVIF around it, with the photo's colour profile. The encoder writes no part of that.
-- **What is left:** an encoder that was taken over by the pixels of a photo could return another picture for that one photo. The same holds for the server that converts videos ([decision 0008](0008-transcoding-service.md), section 3), which sees many. Here the process knows one photo and ends with it. Rejected for now: decoding each version and comparing it, which needs the decoder of step 4 first.
+- **What is left:** an encoder that was taken over by the pixels of a photo could return another picture for that one photo. The same holds for the server that converts videos ([decision 0008](0008-transcoding-service.md), section 3), which sees many. Here the process knows one photo and ends with it. Not built yet: decoding each version and comparing it, with the decoder of section 5.
 - **No service stands behind it** (principle 11). libaom comes from the Alliance for Open Media, which Google and other large companies founded. We run its open source ourselves, and nobody learns of a photo.
 - **When it fails**, or `WS_AVIF_SOCKET` is not set, as on a developer's computer, the hub writes that version as the JPEG of before, and logs why. Rejected: trying again later. The photo would show at its full size until then, and a second way through the queue would be needed.
 
@@ -86,24 +90,118 @@ It reads no file of a stranger. The hub decodes the photo in Rust, as before, an
 - The hub signs each version with its media type and pixels, as before. The protocol does not change: a version may have any image type (storage section 9.4), and the hub's own objects count as scanned (section 9.2).
 - The app asks the browser once, at its start, to draw an AVIF of 8 by 8 pixels. If it cannot, the app leaves the AVIF versions out and loads the original. On phones it does not ask.
 - `filesFor` in `apps/mobile/src/images/versions.ts` chooses the file. A wish to save data goes there.
-- The app refuses an AVIF as an original, as before: the hub does not scan one.
+- The app and the admin app show an AVIF original like a JPEG, so moderators see what they judge.
 - **Storage** of a photo falls from 1,071 KB to 958 KB, with the same number of files. Storage nodes get no versions, so nothing changes there.
 - Versions that exist stay JPEG. Nothing is live, so nobody makes them anew.
+
+## 5. The upload as AVIF
+
+### What it saves
+
+The twelve photos of section 1 at 2160 pixels, libaom 3.15.3 with `tune=iq` and 4:2:0. Sizes are compared at the SSIMULACRA2 score of the JPEG that the app sends today (758 KB, 82.9 points on average). Times are processor time of one core of a Ryzen 7 5800X, in the browser of one thread in Chrome 159. [M]
+
+| Encoder | Bytes at the same look | One core | In the browser |
+|---|---|---|---|
+| libaom, speed 6 | 0.67 (0.36 to 0.94) | 2.4 s | 9.2 s |
+| **libaom, speed 8** | 0.73 (0.45 to 0.98) | 0.85 s | 2.0 to 3.1 s |
+| **libaom, speed 9** | 0.77 (0.48 to 1.00) | 0.30 s | 0.4 to 1.0 s |
+| zenav1-svt 0.2.0, speed 6 | 0.77, and 3 of 12 photos never reach the look | 0.52 s | |
+| zenav1-svt 0.2.0, speed 8 | 0.80, the same 3 | 0.25 s | 0.55 s in Node |
+| rav1e 0.8.1, speed 8 and 10 | not scored | 4.1 and 1.3 s | 16 and 4.3 s in Node |
+
+The browser and rav1e ran on one of the photos only.
+
+**With one fixed level** the app needs no search. Speed 8 at level 15 gives 553 KB, 0.73 of the bytes of all twelve; the look falls by 0.26 points on average and 1.2 at worst, and no file is larger than its JPEG. Speed 9 at level 14 gives 603 KB, 0.80 of the bytes, with the look unchanged on average and 0.7 points less at worst. [M]
+
+**What the encoder adds:** 1.4 to 1.8 MB to the download of a phone app, 3.7 MB installed. To the web 0.70 MB with brotli, in a file of its own, built for size with SIMD, about as fast as the build for speed. It takes 101 MB of memory while it works. [M]
+
+### The energy
+
+For one photo at speed 8, 205 KB less:
+
+| | Energy |
+|---|---|
+| Saved on the way up, and by everybody who opens the original: with the numbers of section 2, mobile and fixed | 25 and 10 mWh |
+| The same with the lowest numbers of [decision 0019](0019-electricity.md), 0.025 and 0.0016 kWh for a GB | 5 and 0.3 mWh |
+| Saved in storage, at the 1 to 10 Wh for a GB a month of decision 0019 | 2.5 to 25 mWh a year |
+| Spent on an old phone, 8 times slower than the computer above: 7 s of a core at about 1 W [?] | 2 mWh |
+| Spent in the browser of a desktop, 0.4 to 1 s at 15 W [?] | 2 to 4 mWh |
+| Spent on the hub for decoding, 0.2 s at 10 W [?] | 0.6 mWh |
+
+- **It pays in every row but one.** On a fixed network at the lowest number, the photo's storage has to pay for it, which takes at most a year or so. For a photo that is deleted the same day it does not pay. That is principle 10 of the plan: work on the uploader's device where it saves energy overall.
+- **The battery:** 2 mWh of about 15,000. Sending 205 KB less over a mobile network saves the phone some of that again [?].
+- **The wait:** with four threads the work is the same and takes a third of the time [M], so 2 to 3 seconds on that old phone [?]. It happens while the person writes.
+- **On the web** the encoder's own file costs its 0.70 MB once. Four photos bring that back.
+
+### The decision for each platform
+
+| Platform | Decision |
+|---|---|
+| Android | **Yes:** libaom through `crates/ws-native`, speed 8, level 15, up to four threads |
+| iOS | **Yes:** the same |
+| Web | **Yes, after the phones:** libaom as WebAssembly in a worker, fetched when somebody picks a photo, speed 9, level 14. A JPEG goes out if it is not done after 10 seconds |
+| Everywhere | The JPEG is made first, as today, and goes out whenever the AVIF fails or is not ready |
+
+| Rejected | Why |
+|---|---|
+| Android's own encoder | It is there from [Android 14](https://developer.android.com/media/platform/supported-formats) on, as a video encoder and in `androidx.heifwriter` [R], not in `Bitmap.compress` or `expo-image-manipulator` [R]. Hardware differs by phone, and one developer reports broken pictures on a Pixel 8 Pro [R]. The hub takes one form of stream, and we could not say which phones write it |
+| The encoder of iOS | Newer versions seem to write AVIF through ImageIO: a [library](https://github.com/koji-1009/platform_image_converter/pull/96) tests it on iOS 27 [R]. We found nothing from Apple about since when, and could not try it [?]. This corrects what this record said before, that iOS offers none |
+| `canvas.toBlob` in the browser | Chrome 159 answers with a PNG [M], and so does Firefox [R]. Safari may write AVIF where its system does [?] |
+| zenav1-svt | Three of twelve photos never reach the look of the JPEG, and it is no smaller than libaom as a library. It is safe Rust: look again in a year |
+| rav1e | Several times slower |
+| Speed 6 | A tenth smaller, for three times the work of a phone |
+
+A fault in the encoder meets only the photo that the person chose, on that person's own device. The app's decoder has read that file before, and the encoder sees pixels.
+
+### How the hub takes it
+
+- **The file is read in Rust first, and in one form only:** the one `ws-imaging` writes. The reader finds the picture, its size and the colour profile, writes what stands before the picture again and compares every byte. So there is one still picture of 8 bits, 4:2:0 and full range, shown in the size it is stored in, and no grid, animation, second picture, Exif, place or XMP. Rejected: a reader for every AVIF, since nobody has another to send: the app encodes each photo anew.
+- **At most 2160 pixels a side**, the largest the app writes, so nobody has the hub decode 67 million pixels in C.
+- **`aomdec` decodes the stream inside**, in a process for each picture, like the encoder's: `ws-avif-decoder.socket`, no network, no writable file, a user of its own, 256 MB, 15 seconds. The largest takes 0.2 seconds of one core and 55 MB [M]. At most three run at a time.
+- **Its pixels are a photo's pixels:** hints, preview, fingerprints, known pictures and smaller versions come from them as from a JPEG. The hub takes an answer only at the exact length that the size asks for.
+- **No picture is no verdict.** The hub answers `scan_failed` (503) and keeps nothing, since it cannot tell a broken stream from a machine without memory. The app then sends the JPEG.
+- **Without the decoder** (`WS_AVIF_DECODER_SOCKET`) the hub answers `media_type_not_supported` before it fetches anything.
+
+| Rejected | Why |
+|---|---|
+| `dav1d` | The usual choice, and faster. But Ubuntu keeps it in `universe`, without the promise of security updates, and its program does not read from standard input [M]. `libaom3` is in `main`, and the server has `aom-tools` already |
+| `rav1d-safe` in the hub | A port to safe Rust, a year old, whose last version but one was withdrawn [R]. Nobody has audited it. With it the process could go: look again in a year |
+| A list of what an AVIF may hold | Each box it allows is a place to hide something. Comparing with what we write leaves none |
+
+**What is left:** bytes after the last tile inside the coded picture, which only a decoder could find. A JPEG has such places too. And a decoder that was taken over by a photo could return other pixels for that one photo, so that the scan sees something harmless. It would take a fault in libaom that Ubuntu has not repaired, and a report still shows moderators the file itself.
+
+### Who cannot draw AVIF
+
+3.4 percent of browsers, and no phone that the app runs on. They show nothing of such an original, and today's fallback for a missing version is the original. So before the first app sends AVIF, those browsers get **an AV1 decoder as WebAssembly, loaded only there**. It works on the bytes that the author signed, and costs the hub nothing. It is not small enough for this slice. Rejected: a JPEG stored beside each original, which would take more room than the AVIF saves; a JPEG that the hub makes when asked, which is computing for anybody who asks, and bytes that no signature covers.
+
+### The next slice: the phone apps
+
+1. **The encoder.** `crates/ws-native` builds libaom, the encoder alone (`CONFIG_AV1_DECODER=0`), from pinned sources for the targets that `android.yml` and `ios.yml` build, with its licence in the notices. One function takes RGB pixels, width, height and an ICC profile and returns a file. It uses `all-intra`, `tune=iq`, `cpu-used=8`, `cq-level=15`, one pass, 4:2:0, 8 bits, full range, the BT.601 matrix, `full_still_picture_hdr=0` and no film grain. At most four threads, at the priority of background work.
+2. **The file** comes from the same Rust as the hub's: `picture` and `file` of `crates/ws-imaging/src/avif.rs`, which move to a crate that both can use. Anything else the hub refuses. A test encodes a photo and has `RustProcessor` with a decoder read it.
+3. **The client core** knows which types the hub takes: `HUB_IMAGE_TYPES` in `crates/ws-ffi/src/media.rs` gets code 4, and so does the hub's `scans`, which a test ties to it. This changes `packages/crypto/src/generated`.
+4. **The app** makes the JPEG as today and shows it. Then it starts the AVIF from the same pixels. When the person posts, the AVIF goes if it is done and smaller, and the JPEG otherwise. Leaving the composer stops the encoder. Nobody waits for it, so there is nothing to show.
+5. **The way back.** On `media_type_not_supported`, `image_malformed` or `scan_failed` for an AVIF, the app signs and sends the JPEG of the same photo, and sends JPEG until it starts again. It must do that by itself: today `scan_failed` sends the same file again.
+6. **To measure first**, on an old Android phone and an iPhone: the time, the heat after ten photos, and that both show the file.
+
+Posters of videos, covers of recordings and photos in messages stay JPEG in that slice.
 
 ## Build steps
 
 1. The hub scales photos and wraps AV1 into AVIF (`ws-imaging`), asks the encoder (`ws-media`) and signs the result. **Built.**
 2. Setup installs the encoder and its unit; the proof of a release checks that it works. **Built.**
 3. The app shows AVIF where the device can, on the web and on phones. **Built.**
-4. **The upload as AVIF.** It saves 31 percent of what an author sends, of most of the storage, and of each photo somebody opens. It takes three pieces, each a slice of its own:
-   1. A decoder on the hub: `dav1d` in a process like the encoder's, whose pixels go through the checks of every photo. It reads files of strangers, so the container is read in Rust first, and a fuzz target comes with that. Rejected for now: `rav1d-safe`, a port to safe Rust, which is 11 months old, had several versions withdrawn, and nobody has audited.
-   2. An encoder in the app. Android has one from version 14, in hardware on some phones; iOS and browsers offer none [R]. So: libaom or a Rust encoder in `crates/ws-native` and as a WebAssembly module loaded with the composer. What 2160 pixels take on an old phone decides the speed, and whether a browser does it at all [?].
-   3. A JPEG of the original for who cannot draw AVIF, made by the hub when somebody asks for it.
-5. **Each version compared with its original**, once the decoder of step 4 is there.
+4. **The upload as AVIF** (section 5), in slices:
+   1. The hub takes it. **Built.**
+   2. The phone apps encode it. Described in section 5.
+   3. The web app encodes it.
+   4. A decoder for browsers that cannot draw AVIF, before the web app or a phone sends the first one.
+5. **Each version compared with its original**, with the decoder of step 4.
 6. **Photos in messages**, which only the sender's device can make smaller: with the encoder of step 4.
 
 ## Not checked
 
 - No real phone has shown one of these files yet. That phones can is read, not seen.
 - The set holds few faces, and no test with people was made. SSIMULACRA2 follows such tests well, but it is not one.
-- The energy of a server and of a network is from averages, not measured.
+- The energy of a server, a phone and a network is from averages and estimates, not measured.
+- No phone has run the encoder. Its times come from a computer, and "8 times slower" is an estimate.
+- The encoder of iOS, and what Safari answers to `toBlob`.

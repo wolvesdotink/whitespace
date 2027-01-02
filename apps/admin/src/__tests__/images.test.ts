@@ -264,7 +264,7 @@ test.each<[string, string, () => Promise<Response>, Frame]>([
     failed("unshowable"),
   ],
   [
-    "a type only the hub writes",
+    "an AVIF, which no hub has scanned",
     "image/avif",
     async () => new Response(Buffer.from(SMALLEST_AVIF, "base64")),
     failed("unshowable"),

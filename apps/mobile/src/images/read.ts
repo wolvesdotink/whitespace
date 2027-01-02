@@ -11,7 +11,7 @@ import type {
   PhotoResult,
   ProviderAddresses,
 } from "@whitespace/crypto";
-import { headerSize, versionSize, withinScanLimit } from "@whitespace/crypto/image-header";
+import { headerSize, scannedSize, withinScanLimit } from "@whitespace/crypto/image-header";
 import type { DecodedImage, ImageDecoder } from "@whitespace/crypto/web-decoder";
 
 /** One image of a verified post, as the app needs it to fetch and frame it. */
@@ -105,7 +105,7 @@ export type ReadImageDeps = {
     signal: AbortSignal,
   ) => Promise<DownloadResult | PhotoResult>;
   readonly decode: ImageDecoder | undefined;
-  /** The MIME types the hub scans (`hubImageTypes`). */
+  /** The MIME types every hub scans (`hubImageTypes`). */
   readonly types: readonly string[];
   /**
    * The client core's `hintsFit`. It comes in here, from the core the
@@ -115,7 +115,7 @@ export type ReadImageDeps = {
   readonly hintsFit: (hints: HubHints, width: number, height: number) => boolean;
 };
 
-/** The type of a smaller version that no original has: the hub writes it and does not scan it. */
+/** The type that the hub writes smaller versions in, and scans where it is set up for it. */
 const AVIF = "image/avif";
 
 /** Whether another try may show the image. */
@@ -147,7 +147,8 @@ async function readFile(
 ): Promise<ImageRead> {
   if (image.removed) return failed("removed");
   const { mediaType } = image;
-  const types = image.whole === undefined ? deps.types : [...deps.types, AVIF];
+  // No hub has seen the photo of a private message.
+  const types = image.open === undefined ? [...deps.types, AVIF] : deps.types;
   if (mediaType === null || !types.includes(mediaType)) return failed("format");
   if (deps.decode === undefined) return failed("platform");
   // No provider to ask: no try can find where the image is kept.
@@ -167,7 +168,7 @@ async function readFile(
         return failed(failureOf(result.attempts));
     }
   }
-  const stated = image.whole === undefined ? headerSize : versionSize;
+  const stated = image.open === undefined ? scannedSize : headerSize;
   const size = stated(result.bytes, mediaType);
   if (size === null) return failed("undecodable");
   if (!withinScanLimit(size)) return failed("too_large");

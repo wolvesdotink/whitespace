@@ -28,6 +28,7 @@ pub(crate) struct PhotoJob {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Photo {
     pub(crate) account: AccountId,
+    pub(crate) image: ImageType,
     pub(crate) size: u64,
     pub(crate) received_at: UnixTime,
 }
@@ -75,8 +76,8 @@ pub(crate) async fn photo(
     job: &PhotoJob,
     hosted: &ProviderId,
 ) -> Result<Option<Photo>, Failure> {
-    let row: Option<(Vec<u8>, i64, i64)> = sqlx::query_as(
-        "SELECT m.account, o.size, m.received_at FROM media.manifest_objects o
+    let row: Option<(Vec<u8>, i32, i64, i64)> = sqlx::query_as(
+        "SELECT m.account, o.media_type, o.size, m.received_at FROM media.manifest_objects o
          JOIN media.manifests m USING (manifest_id) JOIN media.leases l USING (manifest_id)
          WHERE o.manifest_id = $1 AND o.content_id = $2 AND o.source IS NULL
            AND m.envelope IS NOT NULL AND l.renew AND NOT l.kept AND l.provider_id = $3
@@ -87,9 +88,13 @@ pub(crate) async fn photo(
     .bind(&hosted.as_bytes()[..])
     .fetch_optional(conn)
     .await?;
-    row.map(|(account, size, received_at)| {
+    row.map(|(account, media_type, size, received_at)| {
+        let image = u16::try_from(media_type)
+            .ok()
+            .and_then(ImageType::from_code);
         Ok(Photo {
             account: text::account_from_db(&account)?,
+            image: image.ok_or(Failure::Internal("a photo of no image type"))?,
             size: text::u64_from_db(size)?,
             received_at: time(received_at)?,
         })
@@ -123,13 +128,13 @@ pub(crate) async fn end(pool: &PgPool, job: &PhotoJob, later: Option<i32>) -> Re
 }
 
 /// Has the photos of the post manifest `manifest_id`, which the caller just
-/// recorded, wait for their smaller versions. JPEG alone, which is what the
-/// app writes.
+/// recorded, wait for their smaller versions. JPEG and AVIF alone, which are what
+/// the app writes.
 pub(super) async fn queue(conn: &mut PgConnection, manifest_id: &ContentId) -> Result<(), Failure> {
     sqlx::query(
         "INSERT INTO media.photo_jobs (manifest_id, original, free_at)
          SELECT manifest_id, content_id, now() FROM media.manifest_objects
-         WHERE manifest_id = $1 AND role = 1 AND media_type = 1",
+         WHERE manifest_id = $1 AND role = 1 AND media_type IN (1, 4)",
     )
     .bind(&manifest_id.to_bytes()[..])
     .execute(conn)
@@ -148,7 +153,7 @@ pub(crate) async fn served(
         .collect();
     let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
         "SELECT o.manifest_id, o.derivation FROM media.manifest_objects o
-         WHERE o.manifest_id = ANY($1) AND o.source IS NULL AND o.media_type = 1
+         WHERE o.manifest_id = ANY($1) AND o.source IS NULL AND o.media_type IN (1, 4)
            AND o.derivation IS NOT NULL AND NOT EXISTS (
                SELECT 1 FROM media.manifest_objects v LEFT JOIN media.delisted d USING (content_id)
                WHERE v.manifest_id = o.manifest_id AND COALESCE(v.source, content_id) = o.content_id
