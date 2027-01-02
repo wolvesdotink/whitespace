@@ -38,13 +38,15 @@ sha256() {
 # x86_64 is only the emulator and a developer's computer. In plain C it takes
 # several times as long there, and nobody has to install an assembler.
 choose() {
-  settings=(-DCMAKE_C_FLAGS=-g0 -DAOM_TARGET_CPU="$(case $1 in x86_64-*) echo generic ;; *) echo arm64 ;; esac)")
-  local sdk=iphoneos end=
+  # No `case` inside `$(...)`: the Bash of macOS is 3.2 and cannot read one.
+  local cpu=arm64 abi=arm64-v8a sdk=iphoneos end=
+  case $1 in x86_64-*) cpu=generic abi=x86_64 ;; esac
+  settings=(-DCMAKE_C_FLAGS=-g0 -DAOM_TARGET_CPU="$cpu")
   case $1 in
     aarch64-linux-android | x86_64-linux-android)
       : "${ANDROID_NDK_HOME:?names the NDK}"
       settings+=(-DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_PLATFORM=android-24
-        -DANDROID_ABI="$(case $1 in x86_64-*) echo x86_64 ;; *) echo arm64-v8a ;; esac)")
+        -DANDROID_ABI="$abi")
       compiler=$(cat "$ANDROID_NDK_HOME/source.properties")
       ;;
     aarch64-apple-ios | aarch64-apple-ios-sim)
