@@ -34,4 +34,4 @@ The endpoint comes from a client and the hub calls it, so for a browser only nam
 
 ## Not verified
 
-No test sends to a real push service or a real distributor. Whether each of them takes TLS 1.3, which is all `ws-fetch` speaks, HTTP/1.1 and these headers shows only with a real browser.
+No test sends to a real push service or a real distributor. By hand, `ntfy.sh` took these pushes. Whether each of them takes TLS 1.3, which is all `ws-fetch` speaks, HTTP/1.1 and these headers shows only with a real browser.

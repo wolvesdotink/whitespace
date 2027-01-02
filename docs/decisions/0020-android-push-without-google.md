@@ -1,6 +1,6 @@
 # 0020: a push for Android without Google
 
-Status: proposed, 2 January 2027. Built as described here. No push went to a real distributor yet, see "Not checked".
+Status: proposed, 2 January 2027. Built as described here and tried with a real distributor on two emulators, see "What we saw".
 
 An Android phone is told of something through Google alone today ([plan](../PLAN.md), "Services of others"). Who has no Google services, or wants none, learns nothing while the app is closed, not even that somebody else signed in to their account. This page picks a second way.
 
@@ -49,6 +49,8 @@ Rejected: a real encryption of nothing. The hub would keep two more keys for eac
 
 The project's own [`connector`](https://codeberg.org/UnifiedPush/android-connector) 3.3.6 (Apache-2.0, which fits the AGPL-3.0) brings `com.google.crypto.tink:tink` [R], a cryptography library by Google, for the body that we do not read, and a database. Four broadcasts and a receiver are less than the code to call it.
 
+At the press the app also opens the distributor's "link activity", which shows nothing and closes at once. The specification recommends it for choosing. We need it for something else: Android 12 and later let an app start its lasting connection only shortly after it was in front, and the registration reaches the distributor in the background.
+
 What we leave out of the specification, each a SHOULD or a MAY: the system's own choice of a default distributor, since our screen lists them all; and moving to the distributor that another one names. The person picked one, so the app tells them instead.
 
 ## When it ends
@@ -59,6 +61,7 @@ What we leave out of the specification, each a SHOULD or a MAY: the system's own
 | The distributor is gone, or ended the registration | The app drops the target at its next check |
 | Either, and the person opens the app | The app says that the notifications ended and offers the ways again. It registers nowhere by itself |
 | The distributor gives a new address | The app gives it to the hub at once if it runs, and else when it opens. Until then no push arrives, as in a browser |
+| The distributor does not answer, because Android or the person stopped it | After 30 seconds the app says that notifications could not be turned on, with a button to try again. It notices by itself once the distributor answers |
 | The server does not answer, or is full | The schedule of every push: 30 tries in six days |
 
 ## Limits
@@ -68,7 +71,18 @@ What we leave out of the specification, each a SHOULD or a MAY: the system's own
 - **Abuse:** somebody can register an address that is no push server. It gets one request with a signature that is good for that host alone, and no more often than that person's device may be woken. Rejected: [a question that the phone has to answer first](https://unifiedpush.org/developers/intro/), since our pushes start at most one request for each event, and it needs content in the push.
 - **The same as for the others:** how often, which kinds and the daily hour. There are no quiet hours yet for any.
 
+## What we saw
+
+On 2 January 2027 we tried the release build on emulators with Android 8.0 and 17, with ntfy 1.26.0 from F-Droid, a test hub and the real `ws-worker`, which sent to `ntfy.sh`:
+
+- A sign-in elsewhere showed our two sentences after a few seconds, also when no process of the app ran. A press on them opened the notifications.
+- `ntfy.sh` takes the 103 bytes as they are. It answers 507 while no phone has listened at the address yet, and the hub's next try arrived.
+- With ntfy just installed on Android 17 and its question about the battery left open, no push came until we opened ntfy again. Since the app opens the link activity, it comes without that.
+- Uninstalling ntfy, or removing the app in it, led to the sentence that the notifications ended. Turning off ended the registration at ntfy and at the hub.
+- A stand-in distributor gave the answers that ntfy does not: a failed registration, a server that is down, and another address.
+
 ## Not checked
 
-- No push went to a real distributor or server. What servers other than ntfy's do with the body is unknown.
+- Other distributors and servers than ntfy's, real phones, and days of use. So the battery figures above are still those of others.
+- Google's way beside a distributor: the build had no Firebase project.
 - How many people will install a distributor. In a shop without Google, ntfy's is one of several.

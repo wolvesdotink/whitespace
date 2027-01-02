@@ -1234,7 +1234,7 @@ Tab is unchanged and still stops at every control of every entry. On iOS and And
 ## Not here yet
 
 - Pushes on phones reach nobody until the owner sets up Apple and Google: see [push](modules/push/README.md). Only through a distributor on Android do they come without that.
-- No push went through a real distributor yet. The Kotlin for it compiles, and no test runs it: the tests of `push.ts` put a stand-in in its place.
+- No automatic test runs the Kotlin for distributors: the tests of `push.ts` put a stand-in in its place. It was tried by hand with ntfy on Android 8.0 and 17 ([decision 0020](../../docs/decisions/0020-android-push-without-google.md), "What we saw").
 - Signing in by scanning a code from another device.
 - Filters, and editing a photo beyond choosing its frame.
 - A video from the camera in the browser of a computer. Chromium records an MP4 in fragments, which the clean copy refuses, and on Linux it writes no sound in AAC.
