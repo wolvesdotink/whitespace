@@ -188,7 +188,7 @@ say "an empty volume is formatted, a damaged or a foreign one is not"
 
 both ""
 # What the operator reads of ws-api and of ws-worker.
-web_push() { [ "$(grep -c "\"browsers\":$1" "$work/hub.log")" = 2 ]; }
+web_push() { [ "$(grep -c "\"browsers_and_distributors\":$1" "$work/hub.log")" = 2 ]; }
 web_push false
 say "installed on two new servers"
 # The files that let phones open links, each with its status, type and encoding.
