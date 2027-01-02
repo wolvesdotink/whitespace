@@ -672,7 +672,7 @@ Both reads return the comments that passed in the hub's order and count the othe
 Decisions:
 
 - Own comments are checked with the key standings the hub serves beside the writer's list, against the root key this device holds. `verifyOwnComments` never asks the hub for that root key. Rejected: pinning it from the hub's statement as for other writers, with which the hub could pass its own words off as the person's.
-- `pinAccounts` in `src/directory.ts` reads every root key a page needs: a few at a time, and again after a pause, a bounded number of times, for those the hub answers `busy`. Rejected: asking for all at once, which fills the few places of the hub's directory with one reader; and a pause for each key, which would hold a page up longer the more writers it has.
+- `pinAccounts` in `src/directory.ts` reads every root key a page needs in one request, or one for each 32 accounts, one after the other, and again after a pause, a bounded number of times, for what the hub answers `busy`. An account that the answer leaves out counts as one that does not exist, so that terms somebody signed are not called false for want of a key. Rejected: a request for each key, which takes a page of 20 writers seven rounds; lists side by side, which fill the few places of the hub's directory with one reader; and a pause for each key, which would hold a page up longer the more writers it has.
 - The signed body leaves out `replaces`, and `sendComment` adds it. Rejected: signing with `replaces` in the core's body, which would tie one signed comment to one send.
 
 ## Terms of a collaboration

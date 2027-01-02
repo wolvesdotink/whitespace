@@ -312,6 +312,33 @@ describe("posts of other accounts", () => {
     expect(req?.signed).toBe(false);
   });
 
+  it("read the root keys of a page's authors in one request, where a bad one fails alone", async () => {
+    const { hub, api } = await signedIn();
+    const good = signedPage();
+    const strangers = AUTHORS.flatMap((claim) => signedPage({ claim }).posts);
+    hub.pages.set("explore", { ...good, posts: [...good.posts, ...strangers] });
+    const stated = { statement: ROOT_KEY_STATEMENT, changes: [] };
+    const [junk, liar] = AUTHORS;
+    // One is no statement, one is of another account, and the hub leaves out the rest.
+    const bad = [null, {}, { account: junk, statement: "no base64" }, { account: liar, ...stated }];
+    const body = { root_keys: [...bad, { account: AUTHOR, ...stated }] };
+    hub.queue("GET /directory/root-keys", { status: 200, body: null }, { status: 200, body });
+    const kinds = async () => {
+      const explore = await api.readExplore(null);
+      return explore.ok && explore.value.posts.map(({ kind }) => kind);
+    };
+    const unverified = AUTHORS.map(() => "unverified");
+    expect(await kinds()).toEqual(["unverified", ...unverified]);
+    for (let read = 0; read < 2; read++) expect(await kinds()).toEqual(["text", ...unverified]);
+    // The same accounts at the same address, and then without the one that is known.
+    const asked = hub.requests.filter(({ path }) => path === "/directory/root-keys");
+    const all = [AUTHOR, ...AUTHORS].sort();
+    const queries = [all, all, AUTHORS].map((ids) => ids.map((id) => `account=${id}`).join("&"));
+    expect(asked.map(({ query }) => query)).toEqual(queries);
+    // The author whose post failed for want of its key, once more and past the cache.
+    expect(hub.count("GET /directory/accounts/{account}/root-key")).toBe(1);
+  });
+
   it("say of a post that the hub marked it as advertising, and of no other", async () => {
     const { hub, api } = await signedIn();
     hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
