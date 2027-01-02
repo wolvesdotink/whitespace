@@ -22,12 +22,14 @@
 //!
 //! [`PieceServer`] hands the pieces of a video or a sound to the platform's
 //! player, and only pieces that match their content id. [`CleanCopy`] writes
-//! the clean copy of a picked video, which the app sends.
+//! the clean copy of a picked video, which the app sends. [`PhotoEncoding`]
+//! makes the AVIF of a photo.
 //!
 //! # Unsafe code
 //!
 //! The workspace forbids it. [`entry`] needs it, because Swift and Kotlin
-//! call C symbols, so this crate denies it instead and lifts that there. The
+//! call C symbols, and so does `libaom.rs`, which calls the encoder of photos.
+//! So this crate denies it instead and lifts that in these two. The
 //! code that UniFFI's macros generate here and in `ws-ffi` is unsafe too;
 //! rustc does not apply the lint to what another crate's macro expands to.
 
@@ -55,6 +57,8 @@
 
 mod copy;
 mod entry;
+mod libaom;
+mod photo;
 mod player;
 mod rows;
 
@@ -73,6 +77,7 @@ use zeroize::{Zeroize, Zeroizing};
 pub use copy::{
     CleanCopy, CopyState, close_picked, hold_picked, remove_left_copies, remove_picker_copy,
 };
+pub use photo::{PHOTO_PROFILE_MAX, PhotoEncoding};
 pub use player::PieceServer;
 
 uniffi::setup_scaffolding!();

@@ -19,12 +19,19 @@ crate-type = ["cdylib"]
 [dependencies]
 subtle.workspace = true
 uniffi.workspace = true
+ws-avif.workspace = true
 ws-crypto.workspace = true
 ws-ffi = { workspace = true, features = ["messenger", "uniffi"] }
 zeroize.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+
+[dev-dependencies]
+ws-imaging.workspace = true
 
 # Not `workspace = true`: this is the one crate with hand-written unsafe code,
 # and the workspace's `forbid` cannot be lowered. The rest is the workspace's.

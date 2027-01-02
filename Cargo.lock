@@ -5160,11 +5160,14 @@ dependencies = [
 name = "ws-native"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "jni",
  "subtle",
  "uniffi",
+ "ws-avif",
  "ws-crypto",
  "ws-ffi",
+ "ws-imaging",
  "zeroize",
 ]
 
