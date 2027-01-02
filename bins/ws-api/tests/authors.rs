@@ -6,7 +6,7 @@
 mod common;
 
 use std::io::Write;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -32,9 +32,23 @@ impl Write for Statements {
     }
 }
 
+/// Makes every thread of this binary listen to the log. Otherwise a statement
+/// of a test that counts nothing can be the first to ask whether anybody wants
+/// the line, and `tracing` keeps its no for the test that counts.
+fn listen_everywhere() {
+    static LISTENING: Once = Once::new();
+    LISTENING.call_once(|| {
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(std::io::sink)
+            .init();
+    });
+}
+
 /// How many statements the hub runs for `request`, which it answers with
 /// `status`.
 async fn statements(setup: &Setup, request: Request<Body>, status: StatusCode) -> usize {
+    listen_everywhere();
     let counted = Statements::default();
     let writer = counted.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -61,8 +75,8 @@ async fn the_authors_of_a_page_take_as_many_statements_as_one_author(pool: PgPoo
     let (one, many) = accounts.split_at(1);
     // The first read of the root keys signs the statements that the second finds.
     for (route, at_most) in [
-        ("/directory/root-keys", 20),
-        ("/directory/root-keys", 9),
+        ("/directory/root-keys", 18),
+        ("/directory/root-keys", 8),
         ("/profiles/by-account", 4),
     ] {
         let read = |of: &[String]| get(&format!("{route}?account={}", of.join("&account=")));
