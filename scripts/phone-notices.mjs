@@ -12,7 +12,8 @@
 //
 // What an npm package brings itself is in notices.json (scripts/notices.mjs).
 // A library that is compiled into another one can lack here: no list names
-// it. packages/ui/licenses/libraries has a folder for each one we know.
+// it. packages/ui/licenses/libraries has a folder for each one we know, and for
+// libaom, which our own library for the phones holds.
 
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -56,6 +57,12 @@ function kept(name) {
 const known = (name, version) => {
   const dir = kept(name);
   return { name, version, dir, files: dir && noticesUnder(dir) };
+};
+
+/** The encoder in our own library for both phones, which no build tool of theirs knows. */
+const libaom = () => {
+  const script = read(join(root, "crates/ws-native/libaom/build.sh"));
+  return known("libaom", /^VERSION=(.+)$/m.exec(script)[1]);
 };
 
 /** Each pod that the `Podfile.lock` with the text `lock` installs, and where it is from. */
@@ -173,14 +180,14 @@ function android(list) {
       const [, version] = new RegExp(`^${key} *= *"(.+)"`, "m").exec(catalogue);
       return known(name, version.replaceAll("_", "."));
     });
-    return grouped([...libraries, ...inside]);
+    return grouped([...libraries, ...inside, libaom()]);
   } finally {
     fs.rmSync(out, { recursive: true });
   }
 }
 
 function main([platform, list]) {
-  const notices = platform === "ios" ? grouped(ios(list)) : android(list);
+  const notices = platform === "ios" ? grouped([...ios(list), libaom()]) : android(list);
   const file = join(LICENSES, `generated/${platform}.json`);
   const before = fs.existsSync(file) && read(file);
   const wanted = `${JSON.stringify(notices, null, 1)}\n`;
