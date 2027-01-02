@@ -495,10 +495,7 @@ fn check_active_fingerprint(
 /// takes the configuration row: it refuses unless the row names the
 /// configuration of this process.
 async fn begin(cx: &Context<'_>) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = cx.pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
+    let mut tx = ws_core::begin_write(cx.pool).await?;
     check_fingerprint(&mut tx, cx.fingerprint).await?;
     Ok(tx)
 }
@@ -873,10 +870,7 @@ pub(crate) async fn key_standings(
 /// and writes nothing, unless the hub may not sign: then it stores the
 /// reading that says so and refuses.
 async fn read_standings(cx: &Context<'_>, keys: Keys<'_>) -> Result<Read, Failure> {
-    let mut tx = cx.pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
+    let mut tx = ws_core::begin_read(cx.pool).await?;
     let active =
         sqlx::query_scalar("SELECT fingerprint FROM directory.configuration WHERE singleton")
             .fetch_optional(&mut *tx)
@@ -1370,10 +1364,7 @@ async fn drop_stale_entries(conn: &mut PgConnection, now: UnixTime) -> Result<()
 pub(crate) async fn begin_activation(
     pool: &PgPool,
 ) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
+    let mut tx = ws_core::begin_write(pool).await?;
     sqlx::query(
         "INSERT INTO directory.configuration (singleton, fingerprint, activated_at)
          VALUES (true, $1, 0) ON CONFLICT (singleton) DO NOTHING",

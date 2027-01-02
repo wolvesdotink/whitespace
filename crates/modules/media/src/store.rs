@@ -502,22 +502,13 @@ pub(crate) const HOLD_LOCK_CLASS: i32 = 0x6d64_686f;
 /// Begins a writing transaction at `READ COMMITTED` with
 /// `synchronous_commit` on, see the module docs.
 pub(crate) async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::raw_sql(
-        "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit TO on",
-    )
-    .execute(&mut *tx)
-    .await?;
-    Ok(tx)
+    let begin = "BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit TO on";
+    Ok(pool.begin_with(begin).await?)
 }
 
 /// Begins a reading transaction with one snapshot, see the module docs.
 async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
+    Ok(ws_core::begin_read(pool).await?)
 }
 
 /// The second key of the advisory lock of `manifest_id`: four bytes of

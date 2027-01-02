@@ -154,9 +154,7 @@ pub(crate) async fn get_openers(
     signed: SignedRequest,
 ) -> Result<Json<OpenersView>, Problem> {
     // One snapshot, so that the notes fit the list.
-    let mut tx = state.pool().begin().await.map_err(Failure::from)?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
+    let mut tx = ws_core::begin_read(state.pool())
         .await
         .map_err(Failure::from)?;
     let account = signed.caller().account();

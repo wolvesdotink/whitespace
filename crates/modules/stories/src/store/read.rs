@@ -86,11 +86,7 @@ impl Served {
 
 /// Opens a read of one snapshot that writes nothing.
 async fn begin_snapshot(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
+    Ok(ws_core::begin_read(pool).await?)
 }
 
 /// A row as [`unended`] selects it: the story id, the account, P, the

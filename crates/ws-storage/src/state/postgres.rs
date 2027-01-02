@@ -4,9 +4,9 @@
 //!
 //! Serving an object that is served is one statement without a
 //! transaction or a lock, see [`PgStateStore::served_now`]. Every
-//! transaction but a usage read starts with `SET TRANSACTION
-//! ISOLATION LEVEL READ COMMITTED` and `SET LOCAL synchronous_commit TO
-//! on`, whatever the server or pool defaults are. Read committed is the
+//! transaction but a usage read starts with `BEGIN ISOLATION LEVEL READ
+//! COMMITTED` and `SET LOCAL synchronous_commit TO on`, sent as one
+//! message, whatever the server or pool defaults are. Read committed is the
 //! level the lock rule of section 10.3 needs: each statement sees what
 //! other transactions committed before it started, so a statement that
 //! runs after a lock was granted sees every change the previous holder of
@@ -15,8 +15,8 @@
 //! before the next step.
 //!
 //! A usage read ([`StateStore::account_usage`],
-//! [`StateStore::upload_usage`]) starts with `SET TRANSACTION ISOLATION
-//! LEVEL REPEATABLE READ` instead, so that its clock reading and its count
+//! [`StateStore::upload_usage`]) starts with `BEGIN ISOLATION LEVEL
+//! REPEATABLE READ` instead, so that its clock reading and its count
 //! come from one snapshot. It changes nothing. Every transaction, usage
 //! reads included, takes the ownership fence first: the owner row of a
 //! claimed store or the shared-mode lock of a shared one, see below. For a
@@ -428,6 +428,10 @@ use crate::{
     AccountLimits, AccountUsage, BackendId, GenerationId, StorageError, SystemClock, UploadId,
 };
 
+/// Begins every transaction but a usage read, see the module docs.
+const BEGIN_DURABLE: &str =
+    "BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit TO on";
+
 /// The schema that holds the provider's tables.
 pub const SCHEMA: &str = "storage";
 
@@ -612,10 +616,7 @@ impl PgStateStore {
     }
 
     async fn begin(&self) -> Result<Transaction<'static, Postgres>, StorageError> {
-        self.begin_with(
-            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit TO on",
-        )
-        .await
+        self.begin_with(BEGIN_DURABLE).await
     }
 
     /// What is served for `content_id`, in one statement and so of one
@@ -668,19 +669,18 @@ impl PgStateStore {
     /// for a usage read: its clock reading and its count come from the
     /// same state.
     async fn begin_snapshot(&self) -> Result<Transaction<'static, Postgres>, StorageError> {
-        self.begin_with("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        self.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ")
             .await
     }
 
     async fn begin_with(
         &self,
-        settings: &'static str,
+        begin: &'static str,
     ) -> Result<Transaction<'static, Postgres>, StorageError> {
         if let Some(claim) = &self.claim {
             claim.check()?;
         }
-        let mut tx = self.pool.begin().await?;
-        sqlx::raw_sql(settings).execute(&mut *tx).await?;
+        let mut tx = self.pool.begin_with(begin).await?;
         match &self.claim {
             Some(claim) => {
                 // A claim by another process raises the epoch under an
@@ -3049,12 +3049,7 @@ pub async fn has_state(pool: &PgPool) -> Result<bool, StorageError> {
 /// owner row, in a transaction that takes no other lock, so the two wait
 /// for each other in one order and for nothing else.
 async fn begin_ending(pool: &PgPool) -> Result<Transaction<'static, Postgres>, StorageError> {
-    let mut tx = pool.begin().await?;
-    sqlx::raw_sql(
-        "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit TO on",
-    )
-    .execute(&mut *tx)
-    .await?;
+    let mut tx = pool.begin_with(BEGIN_DURABLE).await?;
     fence_ending(&mut tx).await?;
     Ok(tx)
 }
@@ -3677,13 +3672,7 @@ impl PgStateStore {
 async fn begin_owner_tx(
     conn: &mut PgConnection,
 ) -> Result<Transaction<'_, Postgres>, StorageError> {
-    let mut tx = conn.begin().await?;
-    sqlx::raw_sql(
-        "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit TO on",
-    )
-    .execute(&mut *tx)
-    .await?;
-    Ok(tx)
+    Ok(conn.begin_with(BEGIN_DURABLE).await?)
 }
 
 /// Steps 2 to 5 of [`PgStateStore::claim`], on the claim connection, which

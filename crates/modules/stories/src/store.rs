@@ -163,11 +163,7 @@ pub(crate) fn ended_by(now: UnixTime) -> Result<i64, Failure> {
 }
 
 async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
+    Ok(ws_core::begin_write(pool).await?)
 }
 
 async fn lock_story(conn: &mut PgConnection, story_id: &ContentId) -> Result<(), Failure> {

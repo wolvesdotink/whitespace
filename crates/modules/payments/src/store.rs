@@ -608,11 +608,7 @@ fn minor(amount: Money) -> Result<i64, Error> {
 /// Begins a transaction in which a statement sees what the last holder of a
 /// lock wrote.
 pub(crate) async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
+    ws_core::begin_write(pool).await
 }
 
 /// Stores the event's id. Answers `false` if the hub acted on the event

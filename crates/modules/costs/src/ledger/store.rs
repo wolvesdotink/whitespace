@@ -251,10 +251,7 @@ async fn day(tx: &mut Transaction<'static, Postgres>) -> Result<Date, Failure> {
 pub(crate) async fn begin_take_in(
     pool: &PgPool,
 ) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
+    let mut tx = ws_core::begin_write(pool).await?;
     sqlx::query("LOCK TABLE costs.ledger_entries IN SHARE ROW EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;

@@ -512,20 +512,12 @@ async fn page_of(
 
 /// Begins a writing transaction at `READ COMMITTED`, see the module docs.
 pub(crate) async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
+    Ok(ws_core::begin_write(pool).await?)
 }
 
 /// Begins a reading transaction with one snapshot, see the module docs.
 async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
+    Ok(ws_core::begin_read(pool).await?)
 }
 
 /// The planner setting of every list page, for its transaction only. A

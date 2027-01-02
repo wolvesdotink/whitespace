@@ -263,11 +263,7 @@ async fn exported_pages_of(
 }
 
 async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
+    Ok(ws_core::begin_write(pool).await?)
 }
 
 fn random_id() -> Result<[u8; 16], Failure> {

@@ -339,10 +339,7 @@ pub(crate) async fn page(
     pool: &PgPool,
     before: Option<i64>,
 ) -> Result<(Vec<Stored>, Option<Vec<u8>>), Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
+    let mut tx = ws_core::begin_read(pool).await?;
     let head: Option<Vec<u8>> =
         sqlx::query_scalar("SELECT hash FROM staff.log ORDER BY seq DESC LIMIT 1")
             .fetch_optional(&mut *tx)
