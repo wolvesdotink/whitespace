@@ -9,6 +9,11 @@
   "exports": {
     ".": "./src/index.ts",
     "./admin": "./src/admin.ts",
+    "./de": "./src/de.ts",
+    "./en": "./src/en.ts",
+    "./locale": "./src/locale.ts",
+    "./money": "./src/money.ts",
+    "./start": "./src/start.ts",
     "./messages/*.json": "./messages/*.json"
   },
   "scripts": {

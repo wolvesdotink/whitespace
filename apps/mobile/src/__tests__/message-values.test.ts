@@ -19,6 +19,7 @@ const catalog = (path: string): Record<string, string> =>
 const messages = {
   ...catalog("en.json"),
   ...catalog("phone/en.json"),
+  ...catalog("start/en.json"),
   ...catalog("admin/en.json"),
 };
 

@@ -1,0 +1,8 @@
+{
+  "unavailable.coreBody": "Die App konnte einen Teil, den sie braucht, nicht laden. Prüfe deine Verbindung und versuche es noch einmal.",
+  "drawingError.body": "In der App ist etwas schiefgegangen, deshalb kann sie diese Seite nicht zeigen. „Neu laden“ öffnet die Startseite.",
+  "drawingError.again": "Neu laden",
+  "drawingError.noContact": "Die Kontaktstellen wurden nicht geladen. Prüfe deine Verbindung und versuche es noch einmal.",
+  "legal.contact": "Kontaktstellen",
+  "legal.loading": "Der Text wird geladen …"
+}

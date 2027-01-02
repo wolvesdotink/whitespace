@@ -1,40 +1,34 @@
-import { DEFAULT_LOCALE, MESSAGES, resolveLocale, SUPPORTED_LOCALES } from "@whitespace/i18n";
+import { START_MESSAGES } from "@whitespace/i18n/start";
 import { ErrorScreen, Panel, Text } from "@whitespace/ui";
-import { getLocales } from "expo-localization";
 import { type ErrorBoundaryProps, router } from "expo-router";
 import { Component, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 import { Platform } from "react-native";
+import { localeNow } from "../i18n/localeNow";
+import { NoWords } from "../i18n/words";
 import { readLegalText } from "../legal/useLegalText";
-
-/** The language of the device, or English if it cannot say. */
-function localeNow() {
-  try {
-    const tags = getLocales().map(({ languageTag }) => languageTag);
-    return resolveLocale(tags, SUPPORTED_LOCALES, DEFAULT_LOCALE);
-  } catch {
-    return DEFAULT_LOCALE;
-  }
-}
 
 /**
  * In place of the whole app after a drawing error. "Load again" opens the
  * start screen and not the one that failed, so an error of one page does not
- * come back with it.
+ * come back with it. The web app also shows it when its words did not arrive.
  */
-export function RootError({ retry }: Pick<ErrorBoundaryProps, "retry">) {
+export function RootError({ error, retry }: ErrorBoundaryProps) {
   const locale = localeNow();
-  const words = MESSAGES[locale];
+  const words = START_MESSAGES[locale];
+  const wordless = error instanceof NoWords;
   return (
     <ErrorScreen
       words={{
-        sentence: words["drawingError.body"],
+        sentence: words[wordless ? "unavailable.coreBody" : "drawingError.body"],
         again: words["drawingError.again"],
         contact: words["legal.contact"],
         loading: words["legal.loading"],
         noContact: words["drawingError.noContact"],
       }}
       onAgain={() => {
+        // No page failed: the same one may open once the words arrive.
+        if (wordless) return location.reload();
         // A new document also drops what this one holds in memory.
         if (Platform.OS === "web") return location.assign("/");
         router.replace("/");

@@ -1,0 +1,8 @@
+{
+  "unavailable.coreBody": "The app could not load a part it needs. Check your connection and try again.",
+  "drawingError.body": "Something in the app failed, so it cannot show this page. \"Load again\" opens the start page.",
+  "drawingError.again": "Load again",
+  "drawingError.noContact": "The contact points did not load. Check your connection and try again.",
+  "legal.contact": "Contact points",
+  "legal.loading": "Loading the text…"
+}

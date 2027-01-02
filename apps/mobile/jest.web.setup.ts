@@ -18,3 +18,7 @@ globalThis.ResizeObserver ??= class {
 const { TextDecoder, TextEncoder } = require("node:util") as typeof import("node:util");
 globalThis.TextEncoder ??= TextEncoder as unknown as typeof globalThis.TextEncoder;
 globalThis.TextDecoder ??= TextDecoder as unknown as typeof globalThis.TextDecoder;
+
+// Jest runs no `import()` of the web build, with which it loads the words. The
+// phone's words come from the bundle. The browser suite tests the loading.
+jest.mock("./src/i18n/words", () => jest.requireActual("./src/i18n/words.native"));
