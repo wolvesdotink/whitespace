@@ -60,7 +60,7 @@ The tests run in Chromium, on emulators and on simulators. Nobody has tried thes
     - Try a phone without a screen lock, and one below Android 14 without Google's services: each has to say what to do, and go on.
 
     Then add a device with "Add a device", once with the code of the new device and once with "This device has no camera", between two phones and between a phone and a computer. Also between Safari and Firefox, with a yes and with a no to the question for the camera.
-28. **Photos:** post pictures from the phone's own camera, several at once, on an old phone too. Post one in Safari on the iPhone.
+28. **Photos:** post pictures from the phone's own camera, several at once, on an old phone too. Post one in Safari on the iPhone. On the old Android phone and on the iPhone, [measure how long the smaller file takes](decisions/0017-modern-photo-formats.md#measure-it-on-a-phone), ten minutes each.
 29. **Reading:** the feed, stories with taps and swipes, a comment with the keyboard open, large text, dark mode, the edges around the camera and the clock.
 30. **Pushes:** a sign-in on another device, with the app closed. On both phones, and in Chrome, Firefox and Safari.
 31. **Links:** a link in a message opens the app, and a link that leaves the app comes back.
