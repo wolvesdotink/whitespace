@@ -6,7 +6,7 @@
 mod common;
 
 use std::io::Write;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -32,6 +32,20 @@ impl Write for Statements {
     }
 }
 
+/// Makes every thread of this binary listen to the log, before its first
+/// statement. Otherwise a test that counts nothing can be the first to ask
+/// whether anybody wants such a line, and `tracing` keeps its no for the test
+/// that counts.
+fn listen_everywhere() {
+    static LISTENING: Once = Once::new();
+    LISTENING.call_once(|| {
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(std::io::sink)
+            .init();
+    });
+}
+
 /// How many statements the hub runs for `request`, which it answers with
 /// `status`.
 async fn statements(setup: &Setup, request: Request<Body>, status: StatusCode) -> usize {
@@ -49,6 +63,7 @@ async fn statements(setup: &Setup, request: Request<Body>, status: StatusCode) -
 
 #[sqlx::test(migrations = false)]
 async fn the_authors_of_a_page_take_as_many_statements_as_one_author(pool: PgPool) {
+    listen_everywhere();
     let setup = Setup::start(pool).await;
     let mut accounts = Vec::new();
     for n in 0..6 {
@@ -61,8 +76,8 @@ async fn the_authors_of_a_page_take_as_many_statements_as_one_author(pool: PgPoo
     let (one, many) = accounts.split_at(1);
     // The first read of the root keys signs the statements that the second finds.
     for (route, at_most) in [
-        ("/directory/root-keys", 20),
-        ("/directory/root-keys", 9),
+        ("/directory/root-keys", 18),
+        ("/directory/root-keys", 8),
         ("/profiles/by-account", 4),
     ] {
         let read = |of: &[String]| get(&format!("{route}?account={}", of.join("&account=")));
@@ -80,6 +95,7 @@ async fn the_authors_of_a_page_take_as_many_statements_as_one_author(pool: PgPoo
 /// the query before it asks the database anything, so these are all.
 #[sqlx::test(migrations = false)]
 async fn a_signature_takes_two_statements(pool: PgPool) {
+    listen_everywhere();
     let setup = Setup::start(pool).await;
     let device = setup.device().await;
     let request = setup.signed(&device, "GET", "/social/me?unknown=1", "");

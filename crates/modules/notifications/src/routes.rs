@@ -1015,10 +1015,7 @@ async fn list_own(
     reading_account(&state, &signed, ActingRole::Editor).await?;
     let (account, below_admin) = reading_member(&state, &signed, ActingRole::Admin).await?;
     // One snapshot: a row that moves up in between is not shown unasked.
-    let mut tx = state.pool().begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
+    let mut tx = ws_core::begin_read(state.pool()).await?;
     let asks = (&signed.caller().account(), below_admin.is_none());
     let list = activity::list(&state, &mut tx, &account, asks, newer_than, older_than);
     let (page, known) = list.await?;

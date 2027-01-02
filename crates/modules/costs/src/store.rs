@@ -56,19 +56,11 @@ pub(crate) enum Recorded {
 }
 
 async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
+    Ok(ws_core::begin_write(pool).await?)
 }
 
 pub(crate) async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
+    Ok(ws_core::begin_read(pool).await?)
 }
 
 /// Adds `batch`, the entries of the event `event_id`, once. See the module

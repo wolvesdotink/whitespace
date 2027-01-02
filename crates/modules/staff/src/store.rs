@@ -497,10 +497,7 @@ pub(crate) struct ListedMember {
 
 /// Every staff member, revoked ones too, in the order they were enrolled.
 pub(crate) async fn members(pool: &PgPool) -> Result<Vec<ListedMember>, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
+    let mut tx = ws_core::begin_read(pool).await?;
     let rows: Vec<(Vec<u8>, i64, Option<i64>)> = sqlx::query_as(
         "SELECT staff, enrolled_at, revoked_at FROM staff.members ORDER BY enrolled_at, staff",
     )

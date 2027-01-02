@@ -390,20 +390,12 @@ async fn refuse_deleted_caller(
 
 /// Begins a writing transaction at `READ COMMITTED`, see the module docs.
 async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
+    Ok(ws_core::begin_write(pool).await?)
 }
 
 /// Begins a reading transaction: one snapshot for every query in it.
 async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
+    Ok(ws_core::begin_read(pool).await?)
 }
 
 /// The counts of the first account after [`lock_accounts`] locked both

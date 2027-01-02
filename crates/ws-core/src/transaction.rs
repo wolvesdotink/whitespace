@@ -1,7 +1,8 @@
-//! The transactions a module's store runs in, begun for a caller.
+//! The transactions a module's store runs in.
 //!
-//! The isolation level is set in each transaction, so it does not depend on
-//! the settings of the server.
+//! Each names its isolation level, so it does not depend on the settings of
+//! the server. The level is part of `BEGIN`: a `SET TRANSACTION` after it
+//! would be another way to the database and back, for nearly every request.
 
 use sqlx::{PgPool, Postgres, Transaction};
 use ws_protocol::AccountId;
@@ -14,11 +15,14 @@ pub(crate) fn deleted<C: RefusalCode>() -> Failure<C> {
 
 /// Begins a writing transaction at `READ COMMITTED`.
 pub async fn begin_write(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
+    pool.begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+        .await
+}
+
+/// Begins a reading transaction: every query in it sees one snapshot.
+pub async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .await
 }
 
 /// Begins a writing transaction for `caller`, with its account locked
@@ -76,10 +80,7 @@ pub async fn begin_read_as<C: RefusalCode>(
     standing: &dyn AccountStanding,
     caller: &AccountId,
 ) -> Result<Transaction<'static, Postgres>, Failure<C>> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
+    let mut tx = begin_read(pool).await?;
     let gone = standing
         .deleted(&mut tx, std::slice::from_ref(caller))
         .await?;

@@ -83,9 +83,10 @@
 //!   provider, reports usage to the costs module without depending on it.
 //! - [`Failure`] and [`RefusalCode`]: what a route fails with, and the
 //!   problem each failure answers. [`page_query`] and [`Page`]: lists in
-//!   pages by keyset. [`begin_read_as`], [`begin_write_as`] and
-//!   [`begin_write_on`]: the transactions of a caller whose account the hub
-//!   may have deleted.
+//!   pages by keyset. [`begin_read`] and [`begin_write`]: the transactions
+//!   of a store. [`begin_read_as`], [`begin_write_as`] and
+//!   [`begin_write_on`]: those of a caller whose account the hub may have
+//!   deleted.
 //! - [`Reader`] and [`ReadingAccess`]: who may read what an account
 //!   published, from the identity module.
 //! - [`text`]: validation and normalisation of names and descriptions,
@@ -328,7 +329,9 @@ pub use staff::{
 };
 pub use task::{Task, TaskExit};
 pub use topic::Topic;
-pub use transaction::{begin_read_as, begin_write, begin_write_as, begin_write_on, lock_caller};
+pub use transaction::{
+    begin_read, begin_read_as, begin_write, begin_write_as, begin_write_on, lock_caller,
+};
 pub use usage::{
     MAX_USAGE_ENTRIES, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of, day_start,
     format_day, parse_amount, parse_day,
