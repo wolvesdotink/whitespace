@@ -94,6 +94,8 @@ A picked file goes to the clean copy first. Only if that refuses it for its code
 
 The two times are of a calmer and a busier moment; with a load of 50 on 16 threads Firefox once took 55 seconds for 4. During the file of 3.1 GB all processes of Chrome together held 1.1 GB from the fifth second to the last, half of it before the work began. VMAF against the 4K clip at 1080p, average and low end: 92 and 89 for the close-up, 59 and 44 for the marathon, 90 and 86 for a night club. x264 with `veryfast`, at 6.7 to 8.2 Mbit/s, made 93 and 85, 69 and 47, 90 and 81. Chrome's encoder in software is weak on the marathon, where everything moves.
 
+**What it costs.** The client core grows by 38 KB before compression, 1,717 to 1,755 KB, for everybody who loads it [M]. The worker itself arrives with the first conversion. The computing and the battery are those of the person who posts, once for each video, for the time in the table. Nobody measured the battery. The servers do nothing more than for any upload, and get a sixth of the bytes of the 4K files above.
+
 **The colours are tried first.** Two of the three set-ups that we tried got them wrong without a word:
 
 - Firefox 159 writes a canvas and its own decoded pictures in the matrix of older video (BT.601) and says BT.709. Its file now says BT.601, and Chrome then shows it as it was.
