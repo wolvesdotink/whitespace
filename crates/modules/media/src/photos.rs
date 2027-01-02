@@ -208,6 +208,7 @@ async fn as_avif(
         return Ok(None);
     };
     let stream = encoder.encode(&frame, most).await;
+    drop(frame);
     let stream = stream.map_err(|error| error.to_string())?;
     // The decoder takes as many pictures at once as there are slots. Without
     // one, this could turn away a photo that somebody is posting.

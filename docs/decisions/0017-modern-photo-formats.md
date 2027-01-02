@@ -137,7 +137,7 @@ One digit in place of another, dark on white: found in 90 percent at 8 pixels of
 | | Before | Now |
 |---|---|---|
 | Time of a core | 0.97 s | 1.06 s: 73 ms to decode, 18 ms to compare |
-| Memory of the hub for the larger version | 2.3 MB for the planes that it sends | 7 MB, with the planes again and those that come back |
+| Memory of the hub for the larger version | 2.3 MB for the planes that it sends | 4.7 MB, for the planes again and those that come back |
 | Memory in another process | 37 MB for the encoder | After it has ended, 31 MB for the decoder |
 
 It opens no connection to anybody and sends no byte more.

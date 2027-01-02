@@ -382,6 +382,21 @@ mod tests {
         }
     }
 
+    /// The last boxes of a picture are smaller where eight does not divide its
+    /// sides, and its colours have one more value where two does not.
+    #[test]
+    fn a_changed_pixel_shows_at_every_place_of_an_odd_picture() {
+        for (width, height, values) in [(17, 17, 289 + 2 * 81), (5, 3, 15 + 2 * 6)] {
+            let sent = vec![100; values];
+            assert!(alike(&sent, &sent, width, height), "{width}");
+            for at in 0..values {
+                let mut shown = sent.clone();
+                shown[at] = 200;
+                assert!(!alike(&sent, &shown, width, height), "{width}: {at}");
+            }
+        }
+    }
+
     #[test]
     fn a_picture_larger_than_the_app_writes_is_not_decoded() {
         // 2161 by 1 pixels: 12 bits for the width and one for the height.

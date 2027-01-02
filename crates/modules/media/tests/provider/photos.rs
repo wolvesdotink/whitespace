@@ -101,7 +101,7 @@ async fn a_posted_photo_gets_its_smaller_versions(pool: PgPool) {
 }
 
 /// The versions are AVIF where a process encodes them and another one shows the
-/// same picture. What the first breaks off, what shows another picture, and a
+/// same picture. What either breaks off, what shows another picture, and a
 /// photo in shades of grey, becomes a JPEG at once.
 #[sqlx::test(migrations = false)]
 async fn a_version_is_an_avif_and_a_jpeg_if_that_fails(pool: PgPool) {
@@ -116,9 +116,10 @@ async fn a_version_is_an_avif_and_a_jpeg_if_that_fails(pool: PgPool) {
     let encoding_at = AvifEncoder::new(to_encoder, AvifDecoder::new(to_decoder));
     world.site.state = world.site.state.clone().with_extension(encoding_at);
     let encoding = tokio::spawn(async move {
-        for (stream, swapped) in [
-            (STREAM, Some(0)),
-            (STREAM, Some(60)),
+        for (stream, shown) in [
+            (STREAM, Some((0, 0))),
+            (STREAM, Some((60, 0))),
+            (STREAM, Some((0, 1))),
             (&STREAM[..200], None),
         ] {
             let (mut asked, _) = encoder.accept().await.unwrap();
@@ -127,7 +128,9 @@ async fn a_version_is_an_avif_and_a_jpeg_if_that_fails(pool: PgPool) {
             assert!(picture.starts_with(b"YUV4MPEG2 W720 H108 "));
             asked.write_all(stream).await.unwrap();
             drop(asked);
-            let Some(swapped) = swapped else { continue };
+            let Some((swapped, missing)) = shown else {
+                continue;
+            };
             let (mut asked, _) = decoder.accept().await.unwrap();
             let mut came = Vec::new();
             asked.read_to_end(&mut came).await.unwrap();
@@ -137,15 +140,17 @@ async fn a_version_is_an_avif_and_a_jpeg_if_that_fails(pool: PgPool) {
             for row in planes.chunks_mut(720).take(12) {
                 row[..12].iter_mut().for_each(|pixel| *pixel ^= swapped);
             }
-            asked.write_all(&planes).await.unwrap();
+            let end = planes.len() - missing;
+            asked.write_all(&planes[..end]).await.unwrap();
         }
     });
     let colour = |seed| jpeg(seed, 90, false);
     for (case, bytes, expected) in [
         ("encoded", colour(0), MediaType::Avif),
         ("another picture", colour(1), MediaType::Jpeg),
-        ("broken off", colour(2), MediaType::Jpeg),
-        ("grey", photo(3), MediaType::Jpeg),
+        ("shown in part", colour(2), MediaType::Jpeg),
+        ("broken off", colour(3), MediaType::Jpeg),
+        ("grey", photo(4), MediaType::Jpeg),
     ] {
         let envelope = world.photo(&quill, &bytes, None).await;
         world.show(&envelope).await;
