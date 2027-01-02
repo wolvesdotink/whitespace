@@ -1,6 +1,6 @@
 // Writes each text file and WebAssembly module of the web apps in the folders it
-// is given a second time, compressed as small as Brotli makes it, as <file>.br. Caddy sends that
-// one to a browser that takes it, and compresses nothing itself.
+// is given a second time, compressed as small as Brotli makes it, as <file>.br.
+// Caddy sends that one to a browser that takes it, and compresses nothing itself.
 //
 //   node deploy/compress.mjs <folder>...
 //

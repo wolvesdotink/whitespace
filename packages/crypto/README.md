@@ -1116,11 +1116,11 @@ rustup toolchain install 1.100.1 --target wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
 ```
 
-`scripts/build-photo-wasm.sh` builds the encoder of photos to `src/generated/photo.wasm`, and the same job compares it. It needs no `wasm-bindgen`: it pins and fetches the WASI SDK, whose clang compiles libaom, and runs on Linux on x86_64 alone. Run it after a change of `crates/ws-photo-web`, `crates/ws-avif` or `crates/ws-native/libaom`, and after a new Rust.
-
 `cargo install` from the registry checks the archive against the registry index. CI pins the digest itself, `c37f6904387d19a319525c74af274c73912f3871c35555aa49f3ea64ebb2fc7a` for 0.2.130.
 
 The `wasm-bindgen` crate in `Cargo.toml` is pinned to exactly the same version, because the glue and the module must come from the same one.
+
+`scripts/build-photo-wasm.sh` builds the encoder of photos to `src/generated/photo.wasm`, and the same job compares it. It needs no `wasm-bindgen`: it pins and fetches the WASI SDK, whose clang compiles libaom, and runs on Linux on x86_64 alone. Run it after a change of `crates/ws-photo-web`, `crates/ws-avif` or `crates/ws-native/libaom`, and after a new Rust.
 
 ## Tests
 

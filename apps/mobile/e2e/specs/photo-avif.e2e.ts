@@ -92,7 +92,7 @@ function endless(): Buffer {
   ]);
 }
 
-test("the JPEG goes out where the encoder cannot run, does not arrive or does not end, and ten seconds stop it", async ({
+test("the JPEG goes out where the encoder cannot run, does not arrive or does not end, and ten seconds stop it for good", async ({
   page,
   guard,
   requests,
@@ -100,10 +100,12 @@ test("the JPEG goes out where the encoder cannot run, does not arrive or does no
   await signedInAccount(page);
   const sent = uploads(page);
   const asked = () => requests.filter((url) => ENCODER.test(url)).length;
-  const postOne = async (words: string, meanwhile: () => Promise<unknown>) => {
+  const workers: unknown[] = [];
+  page.on("worker", (started) => workers.push(started));
+  const postOne = async (words: string, meanwhile: () => Promise<unknown>, files = [TURNED]) => {
     await openComposer(page);
-    await pick(page, [TURNED]);
-    await expectDrawn(page, "compose", "Photo 1 of 1, no description yet");
+    await pick(page, files);
+    await expectDrawn(page, "compose", `Photo 1 of ${files.length}, no description yet`);
     await meanwhile();
     await post(page, words);
   };
@@ -136,10 +138,12 @@ test("the JPEG goes out where the encoder cannot run, does not arrive or does no
 
   await page.clock.install();
   worker = page.waitForEvent("worker");
-  await postOne("Stopped after ten seconds.", async () => {
+  const stopped = async () => {
     const closes = (await worker).waitForEvent("close");
     await page.clock.fastForward(10_000);
     await closes;
-  });
-  expect(sent.map((file) => file.toString("hex", 0, 3))).toEqual(Array(4).fill("ffd8ff"));
+  };
+  await postOne("Stopped after ten seconds.", stopped, [TURNED, CLEAR]);
+  expect(workers, "after that no photo gets a worker").toHaveLength(2);
+  expect(sent.map((file) => file.toString("hex", 0, 3))).toEqual(Array(5).fill("ffd8ff"));
 });

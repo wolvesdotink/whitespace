@@ -20,6 +20,9 @@ export interface PhotoJob {
  */
 const MOST = 10_000;
 
+/** Whether a photo took longer. The next one would too, so the page tries none until it is loaded again. */
+let isTooSlow = false;
+
 /** The smallest module with an instruction of SIMD, without which the encoder does not start. */
 const SIMD = [
   [0, 97, 115, 109, 1, 0, 0, 0],
@@ -31,9 +34,14 @@ const SIMD = [
 /**
  * The encoder, which the first call fetches and later ones share. Rejects if it
  * does not arrive, and then the next call tries again. In a browser that cannot
- * run it, it rejects without a request.
+ * run it, it rejects without a request, and after a photo that took too long.
  */
-export const loadPhotoEncoder = once(async () => {
+export async function loadPhotoEncoder() {
+  if (isTooSlow) throw new Error("this device is too slow for the encoder");
+  return load();
+}
+
+const load = once(async () => {
   if (typeof OffscreenCanvas === "undefined" || !WebAssembly.validate(new Uint8Array(SIMD))) {
     throw new Error("this browser cannot run the encoder");
   }
@@ -51,14 +59,19 @@ async function encode(job: PhotoJob, signal: AbortSignal): Promise<Uint8Array<Ar
   // The bundler finds the worker by this very form.
   const worker = new Worker(new URL("./webPhoto.worker.ts", import.meta.url), { type: "module" });
   let stop = () => {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const file = await new Promise<Uint8Array<ArrayBuffer> | null>((resolve) => {
     stop = () => resolve(null);
     signal.addEventListener("abort", stop);
     worker.onerror = stop;
     worker.onmessage = ({ data }: MessageEvent<Uint8Array<ArrayBuffer> | null>) => resolve(data);
     worker.postMessage(job, [job.photo]);
-    setTimeout(stop, MOST);
+    timer = setTimeout(() => {
+      isTooSlow = true;
+      resolve(null);
+    }, MOST);
   });
+  clearTimeout(timer);
   signal.removeEventListener("abort", stop);
   worker.terminate();
   return file;
