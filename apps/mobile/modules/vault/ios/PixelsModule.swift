@@ -37,17 +37,22 @@ public class PixelsModule: Module {
     }
   }
 
-  /// A canvas of 8 bits for each colour in the colours of `picture`, such as
-  /// Display P3, or in sRGB where it has others than red, green and blue.
+  /// A canvas of 8 bits for each colour, with the profile of its colours: Display
+  /// P3 for a wide `picture`, else sRGB. The colours of the picture itself never
+  /// go along, since their profile can name a device or a person.
   private static func canvas(like picture: CGImage) -> (CGContext, Data)? {
-    let sRGB = CGColorSpace(name: CGColorSpace.sRGB)
-    for space in [picture.colorSpace, sRGB].compactMap({ $0 }) where space.model == .rgb {
+    // A phone with a wide screen scales every picture in extended sRGB, whose
+    // gamut counts as that of sRGB.
+    let isWide = picture.colorSpace.map {
+      $0.isWideGamutRGB || CGColorSpaceUsesExtendedRange($0)
+    } ?? false
+    guard let space = CGColorSpace(name: isWide ? CGColorSpace.displayP3 : CGColorSpace.sRGB),
       let context = CGContext(
         data: nil, width: picture.width, height: picture.height, bitsPerComponent: 8,
         bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-      let profile = space.name == CGColorSpace.sRGB ? Data() : space.copyICCData() as Data?
-      if let context, let profile { return (context, profile) }
-    }
-    return nil
+    else { return nil }
+    if !isWide { return (context, Data()) }
+    guard let profile = space.copyICCData() else { return nil }
+    return (context, profile as Data)
   }
 }
