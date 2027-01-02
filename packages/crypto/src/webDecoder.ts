@@ -39,15 +39,20 @@ export type ImageDecoder = {
 export const SMALLEST_AVIF =
   "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADmbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAEOAAAAGQAAACNpaW5mAAAAAAABAAAAFWluZmUCAAAAAAEAAGF2MDEAAAAAamlwcnAAAABLaXBjbwAAABRpc3BlAAAAAAAAAAgAAAAIAAAAEHBpeGkAAAAAAwgICAAAAAxhdjFDgQAMAAAAABNjb2xybmNseAABAA0ABoAAAAAXaXBtYQAAAAAAAAABAAEEAQKDBAAAACFtZGF0CgUYCL9oQjIQFoeHhiVDDDDeQAAAkEXO7A==";
 
-/** Whether this browser draws AVIF. Safari does from 16.4, and every other browser since 2024. */
-export async function webDrawsAvif(): Promise<boolean> {
+/** Rejects where the picture is not drawn, so that only a yes is kept: a good browser can fail once, such as without memory. */
+const drewAvif = once(async () => {
   const bytes = Uint8Array.from(atob(SMALLEST_AVIF), (char) => char.charCodeAt(0));
   const image = await decode(bytes, "image/avif");
-  image?.release();
-  return image !== null;
-}
+  if (image === null) throw new Error("this browser did not draw an AVIF");
+  image.release();
+});
 
-const drawsAvif = once(webDrawsAvif);
+/** Whether this browser draws AVIF. Safari does from 16.4, and every other browser since 2024. */
+export const webDrawsAvif = (): Promise<boolean> =>
+  drewAvif().then(
+    () => true,
+    () => false,
+  );
 
 /**
  * Decodes in an `HTMLImageElement` that is never attached to the page. The
@@ -57,7 +62,7 @@ const drawsAvif = once(webDrawsAvif);
  * until it closes.
  */
 export const webDecoder: ImageDecoder = Object.assign(decode, {
-  draws: async (mediaType: string) => mediaType !== "image/avif" || (await drawsAvif()),
+  draws: async (mediaType: string) => mediaType !== "image/avif" || (await webDrawsAvif()),
 });
 
 async function decode(bytes: Uint8Array, mediaType: string): Promise<DecodedImage | null> {
