@@ -410,18 +410,22 @@ pub(crate) async fn accounts_with(
     rows.iter().map(|id| text::account_from_db(id)).collect()
 }
 
-/// What the finished job of the video `original` stored, or nothing.
+/// What the finished job of the video `original` stored, or nothing. Of two
+/// recipes that finished, as after one that was taken back, it is one job's.
 pub(super) async fn finished(
     pool: &PgPool,
     original: &ContentId,
 ) -> Result<Vec<ObjectEntry>, Failure> {
     let rows = sqlx::query_as(
-        "SELECT o.id, o.size, o.role FROM media.renditions,
-                UNNEST(object_ids, object_sizes, object_roles)
-                WITH ORDINALITY AS o (id, size, role, n)
-         WHERE original = $1 ORDER BY o.n",
+        "SELECT o.id, o.size, o.role
+         FROM (SELECT * FROM media.renditions WHERE original = $1 AND state = 'done'
+               ORDER BY recipe = $2 DESC, recipe DESC LIMIT 1) one,
+              UNNEST(one.object_ids, one.object_sizes, one.object_roles)
+              WITH ORDINALITY AS o (id, size, role, n)
+         ORDER BY o.n",
     )
     .bind(&original.to_bytes()[..])
+    .bind(RECIPE)
     .fetch_all(pool)
     .await?;
     video::entries(rows, MediaType::Mp4)

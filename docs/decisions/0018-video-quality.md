@@ -85,10 +85,10 @@ A phone's hardware could make them. The hub would have to know that they show th
 |---|---|
 | The hub makes the three versions: 120 to 151 CPU seconds here under load [M], 94 in 0008 | 0.13 Wh at 94 |
 | The hub checks three versions from a device: 39 to 47 CPU seconds if it compares every picture, 29 to 34 for one a second [M] | 0.04 Wh |
-| The device uploads 31 MB more | 1.5 Wh on a fixed line, 3.7 Wh on a phone's network |
+| The device uploads 27 MB more | 1.3 Wh on a fixed line, 3.2 Wh on a phone's network |
 
-- **The check is cheaper than making them: a third of the work.** But it saves 0.09 Wh, and the upload takes 17 to 40 times as much.
-- Assumed: 5 watts for a busy core of a server [?]. For the network, [0.05 kWh a GB on fixed lines and 0.12 on mobile ones](https://traficom.fi/en/news/first-study-energy-consumption-communications-networks), measured in Finland for 2021 [R]. That is an average: a network that runs anyway takes less for one more GB. The result holds until the true figure is 17 times smaller.
+- **The check is cheaper than making them: a third of the work.** But it saves 0.09 Wh, and the upload takes 15 to 36 times as much.
+- Assumed: 5 watts for a busy core of a server [?]. For the network, [0.05 kWh a GB on fixed lines and 0.12 on mobile ones](https://traficom.fi/en/news/first-study-energy-consumption-communications-networks), measured in Finland for 2021 [R]. That is an average: a network that runs anyway takes less for one more GB. The result holds until the true figure is 15 times smaller.
 - The check is also weaker. Comparing small pictures misses a line of text that was changed. And the hub, or its service, would still decode what a stranger made.
 - A phone would spend battery and time while somebody waits for their post.
 
@@ -162,7 +162,7 @@ What the other values gave over the mix, as Mbit/s, VMAF on a phone and its low 
 | 27 | 1.55, 90, 86 | 0.78, 79, 71 | 0.45, 65, 56 |
 
 - **24 and not 23 for 720 lines.** 23 takes 10 % more bytes for 1 point, above 94, where hardly anybody sees one. 25 takes 8 % less, and then the blocks in a smooth sky become plain. 22 takes as many bytes as the average rate did.
-- **24 and not 23 for 480 lines.** 23 takes 5 % more than before for 1 point.
+- **24 and not 23 for 480 lines.** 24 takes a little less than before and still lifts the low end by 7 points. 23 gives 2 points more, for 5 % more bytes than before. 25 would save 8 % and cost 1 point, which is close: it is what a new measurement should look at first.
 - **26 for 360 lines and not 24.** It is the first version that plays and the one for the slowest lines, so it should not take more than before. 24 would add 23 %. The price: a calm video is softer in 360 lines than before. But its 480 lines now often take about what its 360 lines took.
 - **Rejected: more bits for dark areas (`aq-mode` 3).** At `crf` 24 it makes a smooth sky smoother and adds 1 point to the dark clip. It adds 2 % to the bytes of all three, and takes 3 to 4 points from the low end of the marathon, the river and the kayak, which are at the highest rate already and the worst of all.
 - **Rejected: a higher highest rate** for the clips that still look poor. It would make the first piece larger and shut out slower lines.
@@ -177,7 +177,7 @@ What the other values gave over the mix, as Mbit/s, VMAF on a phone and its low 
 
 **Playback.** No piece is above what the highest rate and the buffer allow, and the hub took every version of every clip, also of a video of 36 seconds with calm and hard parts and one of 18 with the river alone [M]. But hard videos now come near that limit: six seconds of the river are 3.2 MB in 720 lines instead of 1.9, and 0.64 instead of 0.38 in the 360 lines that play first. On a line of 1 Mbit/s that is 2 seconds more until the first picture. A calm video starts sooner. And the player asks for a line that carries the largest piece of a version, so a hard video climbs to 720 lines on faster lines only, and a calm one on slower ones than before.
 
-**Videos that exist keep their versions.** Making them again costs 94 CPU seconds, 0.13 Wh, and a new signature and about 27 MB of writing for each minute of video. It saves 3 MB of storage, 0.02 cents a month, and 3 MB for each minute watched in 720 lines. Most old videos are hardly watched any more, and the hard ones would take more bytes. Each row of `media.renditions` names its recipe, so an operator can find the old ones and delete the rows of those worth it. No server for conversions is rented yet, so none of ours exist.
+**Videos that exist keep their versions.** Making them again costs 94 CPU seconds, 0.13 Wh, and a new signature and about 29 MB of writing for each minute of video. It saves 3 MB of storage, 0.02 cents a month, and 3 MB for each minute watched in 720 lines. Most old videos are hardly watched any more, and the hard ones would take more bytes. Each row of `media.renditions` names its recipe, so an operator can find the old ones and delete the rows of those worth it. No server for conversions is rented yet, so none of ours exist.
 
 ## 5. What a person sees
 

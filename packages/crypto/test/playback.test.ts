@@ -203,6 +203,13 @@ describe("a video with an original and three smaller versions", () => {
     expect(asked).toEqual([4, 3]);
   });
 
+  test("goes by the picture where a smaller version takes more than the original", async () => {
+    const more = (text: string) =>
+      text.replace(/BANDWIDTH=\d+(?=.*RESOLUTION=128x)/, "BANDWIDTH=9000000");
+    const { widths } = await converted((place, text) => (place === 4 ? more(text) : text));
+    expect(await widths()).toEqual([64, 96, 128, 160]);
+  });
+
   test.each<[string, (text: string) => string | null]>([
     ["does not arrive", () => null],
     ["names an address", (text) => text.replace(/^01/m, "https://a.test/01")],

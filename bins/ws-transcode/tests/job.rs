@@ -334,7 +334,7 @@ async fn the_hub_accepts_what_the_ffmpeg_that_ships_makes() {
     let usual = usual.map(|(width, height)| (width, height, 23, 750_000));
     // At its highest quality the second would take ten times its rate.
     let turned = [(160, 120, 23, 750_000), (640, 480, 1, 100_000)];
-    let mut made_sizes = Vec::new();
+    let mut calm = 0;
     for (name, asked) in [
         ("modules/media/tests/fixtures/posted.mp4", &usual[..]),
         ("ws-video/tests/fixtures/rotated.mp4", &turned),
@@ -364,8 +364,8 @@ async fn the_hub_accepts_what_the_ffmpeg_that_ships_makes() {
             Ok([1; 33])
         });
         checked.unwrap_or_else(|refusal| panic!("{name}: {refusal}"));
-        made_sizes.push(files[0].len());
+        calm = files[0].len();
     }
-    // A second of a calm picture takes what it needs, and not what it may.
-    assert!(made_sizes[1] < 750_000 / 8 / 10, "{made_sizes:?}");
+    // The last one, a second of a calm picture, takes what it needs, and not what it may.
+    assert!(calm < 750_000 / 8 / 10, "{calm}");
 }
