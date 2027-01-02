@@ -442,9 +442,26 @@ it.each(["media_type_not_supported", "image_malformed", "scan_failed"] as const)
       "image/avif",
       "image/jpeg",
     ]);
+    expect(memory.imageStoryRuns.map(({ hasOther }) => hasOther?.(""))).toEqual([true, false]);
     expect(memory.world.stories.get(OWN)).toHaveLength(1);
   },
 );
+
+it("keeps a signed story with its AVIF, whatever the hub says of it", async () => {
+  const { store, memory, publish } = setup(undefined, true);
+  await store.addPhoto(hill);
+  await flush();
+  const problem: Problem = { kind: "story_photo", fault: "unreadable" };
+  const code = "media_type_not_supported";
+  memory.imageStorySteps({ kind: "refused", problem, code, signed: true });
+  expect(await publish()).toBe(false);
+  expect(await publish()).toBe(true);
+  expect(memory.imageStoryRuns.map(({ photo }) => photo.mediaType)).toEqual([
+    "image/avif",
+    "image/avif",
+  ]);
+  expect(memory.world.stories.get(OWN)).toHaveLength(1);
+});
 
 it("keeps the file of a story that may be published, also when its AVIF is ready later", async () => {
   const { store, memory, photos, time, publish } = setup(undefined, true);

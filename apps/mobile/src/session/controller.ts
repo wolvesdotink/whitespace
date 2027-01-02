@@ -697,7 +697,7 @@ export type PreparedPost =
 /** What a run of `publishPost` needs beyond what the session holds. */
 export type PublishRun = Pick<
   PublishOptions,
-  "pending" | "bytes" | "save" | "signal" | "onProgress"
+  "pending" | "bytes" | "hasOther" | "save" | "signal" | "onProgress"
 >;
 
 /** What `abandonPost` needs beyond what the session holds. */
@@ -738,6 +738,8 @@ type MediaStoryRun = {
 export type ImageStoryRun = MediaStoryRun & {
   /** The copy to publish, in the 9:16 frame. */
   readonly photo: PreparedPhoto;
+  /** As of `publishPost`. */
+  readonly hasOther?: PublishOptions["hasOther"];
   /** As the person typed it, as in `ComposedPhoto`. */
   readonly altText: string;
 };
@@ -4384,13 +4386,20 @@ export class SessionController {
         };
       },
       publishImageStory: (run) => {
-        const { photo, altText } = run;
+        const { photo, altText, hasOther } = run;
         const image = draftImage(env.core, { ...photo, altText });
         const bytes = async () => photo.blob;
         return publishMediaStory(
           run,
           "photo",
-          image && ((options) => env.core.publishImageStory({ ...options, image, bytes })),
+          image &&
+            ((options) =>
+              env.core.publishImageStory({
+                ...options,
+                image,
+                bytes,
+                ...(hasOther && { hasOther }),
+              })),
         );
       },
       publishVideoStory: (run) => {

@@ -894,7 +894,8 @@ export class StoryDraftStore {
     if (draft.kind === "photo") {
       const { altText } = draft;
       const photo = this.#file?.sent ?? draft.photo;
-      return this.#api.publishImageStory({ ...run, photo, altText });
+      const hasJpeg = this.#file?.hasOther ?? false;
+      return this.#api.publishImageStory({ ...run, photo, altText, hasOther: () => hasJpeg });
     }
     const recording = this.#recording.composed(draft.recording);
     if (recording === null) return Promise.resolve({ kind: "aborted", resumable });

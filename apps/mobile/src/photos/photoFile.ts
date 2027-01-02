@@ -84,6 +84,11 @@ export class PhotoFile {
   }
 
   /** Whether one of its files is `contentId`. */
+  /** Whether the one that goes out has a JPEG beside it. */
+  get hasOther(): boolean {
+    return this.#sent !== this.shown;
+  }
+
   isOf(contentId: string): boolean {
     return [this.shown, this.#sent, this.#avif].some((file) => file?.contentId === contentId);
   }
@@ -116,7 +121,7 @@ export class PhotoFile {
    * about the AVIF that went out, and there is a JPEG to send.
    */
   isRefusedBy(code: string | undefined, objects: readonly string[]): boolean {
-    if (this.#sent === this.shown || code === undefined || !REFUSALS.includes(code)) return false;
+    if (!this.hasOther || code === undefined || !REFUSALS.includes(code)) return false;
     return objects.length === 0 || objects.includes(this.#sent.contentId);
   }
 

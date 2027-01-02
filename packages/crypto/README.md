@@ -417,7 +417,7 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | `PUT /media/manifests/{manifest_id}` | 422 `objects_missing`, `size_mismatch`, `hash_mismatch` with `objects` | those originals again under new grants, once per run, then the same manifest | fake |
 | `PUT /media/manifests/{manifest_id}` | 422 `unsupported_location`: the account uploads to another provider now | all originals again under new grants, once per run, then a new manifest | fake |
 | `PUT /media/manifests/{manifest_id}` | 422 scan refusals (`image_location_metadata` and the others of the media module) | `refused` with the code, naming the images | fake; real, one test per code |
-| `PUT /media/manifests/{manifest_id}` | 503 `scan_failed` with an AVIF among its `objects` | `refused`, `scan_failed`, naming them: the app has each as a JPEG. For a video it is the `retry` of every other 503 | fake |
+| `PUT /media/manifests/{manifest_id}` | 503 `scan_failed` | `refused`, `scan_failed`, if `hasOther` says that the caller has one of its `objects` in another file too, such as a photo as AVIF and as JPEG, and no post is signed. Else the `retry` of every other 503 | fake |
 | `PUT /media/manifests/{manifest_id}` | 409 `manifest_deleted` | `abandoned`; nothing new is signed | fake |
 | `PUT /media/manifests/{manifest_id}` | 409 `storage_full`, 422 `media_type_not_supported` and every other code | `refused` with the code and its `objects` | fake |
 | `PUT /media/manifests/{manifest_id}` | 409 `scan_pending` | `retry`, `scan_pending`, with the `Retry-After` seconds: the hub checks a video or a file of sound, or the photos on the person's own node. The next run sends the same manifest and uploads nothing again | fake |

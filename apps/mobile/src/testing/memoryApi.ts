@@ -865,7 +865,7 @@ export function memoryApi(
 
   /** A run of a story with media: it ends as the next step says. */
   const runStory = async (
-    run: Omit<ImageStoryRun, "photo" | "altText">,
+    run: Omit<ImageStoryRun, "photo" | "altText" | "hasOther">,
     contentId: string,
     content: Story["content"],
   ): Promise<MediaStoryOutcome> => {
@@ -1937,7 +1937,11 @@ export function memoryApi(
       if (step?.kind === "hang" && step.at === "uploaded") return hang();
       if (images.length > 0) progress("registering");
       if (step?.kind === "refused" && step.at === "registration") {
-        return refusal(step.code, step.objects ?? [], null);
+        const named = step.objects ?? [];
+        // As the core: without another file the same one is tried again.
+        return step.code !== "scan_failed" || named.some((id) => run.hasOther?.(id))
+          ? refusal(step.code, named, null)
+          : { kind: "retry", pending, reason: "unavailable", after: null };
       }
       // A stop before anything is signed: the uploads stay held.
       if (step?.kind === "retry" && pending.post === null) {

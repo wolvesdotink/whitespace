@@ -50,7 +50,7 @@ import {
   registerManifest,
   type UploadRefusalCode,
   type UploadState,
-  unreadPhotos,
+  unreadWithOther,
 } from "./publish.ts";
 
 /** The structure type of a story's envelope (stories protocol section 5). */
@@ -590,7 +590,15 @@ export type MediaStoryResult =
 /** What the runs of a story need of the session. */
 type StoryRun = Pick<
   PublishOptions,
-  "crypto" | "session" | "client" | "fetch" | "clock" | "voice" | "signal" | "onProgress"
+  | "crypto"
+  | "session"
+  | "client"
+  | "fetch"
+  | "clock"
+  | "voice"
+  | "hasOther"
+  | "signal"
+  | "onProgress"
 >;
 
 interface MediaStoryOptions extends Omit<StoryDraft, "forApproval">, StoryPlace, StoryRun {
@@ -698,8 +706,8 @@ async function runMedia(
   media: StoryMedia,
   author: Author,
 ): Promise<MediaStoryResult> {
-  const { crypto, client, clock, language, paidPartnership, words, mention, signal, onProgress } =
-    options;
+  const { crypto, client, clock, language, paidPartnership, words, mention } = options;
+  const { hasOther, signal, onProgress } = options;
   const organisation = options.organisation ?? null;
   const part = options.part ?? null;
   const { originals, picture } = media;
@@ -774,7 +782,9 @@ async function runMedia(
     const ended =
       state.story !== null && clock() >= state.story.createdAt + STORY_LIFETIME - 2 * MAX_SKEW;
     if (isExpired(error) && !ended) return renew();
-    const halt = unreadPhotos(error, originals) ?? hubHalt(error, codes);
+    // A signed story names its file.
+    const unread = state.story === null ? unreadWithOther(error, hasOther) : null;
+    const halt = unread ?? hubHalt(error, codes);
     if (halt.kind === "refused" && (state.story === null || provesUnpublished(error, codes))) {
       set({ manifest: null, story: null });
       // The account uploads to another provider now, which does not hold the picture.

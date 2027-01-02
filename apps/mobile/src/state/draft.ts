@@ -1155,6 +1155,8 @@ export class DraftStore {
       bytes: this.#bytesOf,
       signal: controller.signal,
       onProgress: (progress) => {
+      hasOther: (contentId) =>
+        [...this.#copies.values()].some((f) => f.hasOther && f.sent.contentId === contentId),
         if (this.#abort === controller && !this.#ended) {
           if (report.told(progress)) this.#streak = 0;
           if (isStep(step, progress)) {

@@ -826,11 +826,35 @@ describe("a photo on a platform that writes AVIF", () => {
     },
   );
 
+  it("keeps its AVIFs when the hub refuses a JPEG beside them", async () => {
+    const world = setup({ avif: true });
+    const { memory, kit, draft } = world;
+    kit.avifSteps.push(
+      (file) => file,
+      () => null,
+    );
+    await add(world, picked("hill.png", 1));
+    await draft.addPhotos([picked("lake.png", 2)]);
+    await flush();
+    const lake = draft.getSnapshot().photos[1]?.copy;
+    const objects = lake?.kind === "ready" ? [lake.contentId] : [];
+    memory.publishSteps({ kind: "refused", code: "image_malformed", objects, at: "registration" });
+    expect(await draft.publish("en")).toBe(false);
+    expect(draft.getSnapshot().publishing).toMatchObject({
+      kind: "open",
+      problem: { at: "photo", photo: "photo-2", fault: "unreadable" },
+    });
+    draft.removePhoto("photo-2");
+    expect(await draft.publish("en")).toBe(true);
+    expect(types(world)).toEqual([["image/avif", "image/jpeg"], ["image/avif"]]);
+  });
+
   it("sends nothing by itself when the person stopped as the hub refused the AVIF", async () => {
     const world = setup({ avif: true });
     const { memory, draft } = world;
     await add(world, picked("hill.png", 1));
-    memory.publishSteps({ kind: "refused", code: "scan_failed", at: "registration" });
+    const objects = [avifOf(world) ?? ""];
+    memory.publishSteps({ kind: "refused", code: "scan_failed", objects, at: "registration" });
     const run = memory.api.publishPost;
     memory.api.publishPost = async (options) => {
       const answer = await run(options);
@@ -874,6 +898,14 @@ describe("a photo on a platform that writes AVIF", () => {
       held: { provider: "b".repeat(64), signer: "", blocks },
     };
     await draft.begin(last, load);
+    // It has no JPEG beside it, so a scan that failed is worth another try.
+    const objects = [contentId];
+    memory.publishSteps({ kind: "refused", code: "scan_failed", objects, at: "registration" });
+    expect(await draft.publish("en")).toBe(false);
+    expect(draft.getSnapshot().publishing).toMatchObject({
+      kind: "waiting",
+      reason: "unavailable",
+    });
     expect(await draft.publish("en")).toBe(true);
     const sent = { contentId, mediaType: "image/avif", size: bytes.length, altText: "A hill." };
     expect(memory.prepared[0]?.blocks).toMatchObject([{ kind: "image", image: sent }]);

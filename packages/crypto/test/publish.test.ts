@@ -91,6 +91,8 @@ interface Harness {
   /** What the runs reported, in order. */
   progress: readonly PublishProgress[];
   drafts: Drafts;
+  /** The originals that the caller has in another file too. */
+  others: Set<string>;
   /** Every value the store kept, in order. */
   saved: PendingPost[];
   /** Puts `pending` in the store, as the app does with the value it runs, and publishes it. */
@@ -117,6 +119,7 @@ function harness(
 ): Harness {
   const world = new World(hubClock);
   const drafts = new Drafts();
+  const others = new Set<string>();
   const progress: PublishProgress[] = [];
   let time: number = now;
   const device: Clock = () => unixSeconds(time);
@@ -135,6 +138,7 @@ function harness(
       clock: device,
       pending,
       bytes: async (id) => byId.get(id) ?? file ?? new Uint8Array(),
+      hasOther: (id) => others.has(id),
       save,
       onProgress: (told) => progress.push(told),
       ...(signal !== undefined && { signal }),
@@ -144,6 +148,7 @@ function harness(
     world,
     progress,
     drafts,
+    others,
     saved: drafts.saved,
     run: (pending, signal) => publish(drafts.put(pending), signal),
     again: () => publish(drafts.current()),
@@ -990,9 +995,9 @@ describe("the hub's registration answers", () => {
     ["at once", false],
     ["after a registration without an answer", true],
   ])(
-    "an AVIF that the hub could not read is refused %s, and its JPEG goes out as the one post",
+    "an AVIF that the hub could not read is refused %s once there is a JPEG, which goes out as the one post",
     async (_, lost) => {
-      const { world, run, again } = harness([first, second, picture(3)]);
+      const { world, others, run, again } = harness([first, second, picture(3)]);
       const [block, photo, other] = draftWith([first, second]).blocks;
       if (photo?.kind !== "image" || !block || !other) throw new Error("no photo");
       const avif = { ...photo, image: { ...photo.image, mediaType: "image/avif" } };
@@ -1013,6 +1018,10 @@ describe("the hub's registration answers", () => {
         expect(result).toMatchObject({ kind: "retry", reason: "network" });
         result = await again();
       }
+      // Without one, the same file is worth another try.
+      expect(result).toMatchObject({ kind: "retry", reason: "unavailable" });
+      others.add(id);
+      result = await again();
       expect(result).toMatchObject({
         kind: "refused",
         refusal: { code: "scan_failed", objects: [id] },
