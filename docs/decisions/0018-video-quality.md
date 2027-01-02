@@ -1,6 +1,6 @@
 # 0018: How good videos look, and what they weigh
 
-Status: proposed, 2027-01-01. The owner asked for the best quality for whoever wants it, good-looking videos at few bytes for everybody else, and work on people's own devices where that saves energy. It carries out principle 10 of the [plan](../PLAN.md) for videos. Changes section 2 of [0008](0008-transcoding-service.md). Applies to `packages/crypto`, `apps/mobile` and, from step 2 on, `bins/ws-transcode` and `crates/modules/media`. Step 1 is built.
+Status: proposed, 2027-01-01. The owner asked for the best quality for whoever wants it, good-looking videos at few bytes for everybody else, and work on people's own devices where that saves energy. It carries out principle 10 of the [plan](../PLAN.md) for videos. Changes section 2 of [0008](0008-transcoding-service.md). Applies to `packages/crypto`, `apps/mobile` and, from step 2 on, `bins/ws-transcode` and `crates/modules/media`. Steps 1 and 2 are built.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source in the last days of 2026, **[?]** assumed and not checked. Everything else is a decision or follows from the marked facts.
 
@@ -59,12 +59,12 @@ What a better original brings on a 4K screen, by the VMAF model for 4K, and what
 
 | Original | VMAF | Traffic, a minute watched | Kept, a minute published | The same a month | Fits into 10 GiB |
 |---|---|---|---|---|---|
-| 1080p, 6 Mbit/s | 60, 78 | 45 MB | 124 MB | 0.7 cents | 86 minutes |
-| **1080p, 10 Mbit/s, as today** | 69, 79 | 75 MB | 184 MB | 1.1 cents | 58 minutes |
-| 1440p, 16 Mbit/s | 76, 81 | 120 MB | 274 MB, or 311 with a 1080p version | 1.8 cents | 35 minutes |
-| 4K, 25 Mbit/s | 78, 80 | 188 MB | 447 MB, with a 1080p version | 2.6 cents | 24 minutes |
+| 1080p, 6 Mbit/s | 60, 78 | 45 MB | 119 MB | 0.7 cents | 90 minutes |
+| **1080p, 10 Mbit/s, as today** | 69, 79 | 75 MB | 179 MB | 1.0 cents | 60 minutes |
+| 1440p, 16 Mbit/s | 76, 81 | 120 MB | 269 MB, or 306 with a 1080p version | 1.8 cents | 35 minutes |
+| 4K, 25 Mbit/s | 78, 80 | 188 MB | 442 MB, with a 1080p version | 2.5 cents | 24 minutes |
 
-VMAF [M]; the clips were harder than their target rate and came out between 21 % below and 32 % above it. The rest is computed. What is kept is the original twice, as a file and in pieces, and 34 MB of smaller versions. A GB costs 0.0572 euros a month (0008), and 10 GiB is what an account may keep by default. A 1080p version at 5 Mbit/s is 37 MB a minute, and with a larger original it is needed: Android promises H.264 up to 1080p only.
+VMAF [M]; the clips were harder than their target rate and came out between 21 % below and 32 % above it. The rest is computed. What is kept is the original twice, as a file and in pieces, and 29 MB of smaller versions. A GB costs 0.0572 euros a month (0008), and 10 GiB is what an account may keep by default. A 1080p version at 5 Mbit/s is 37 MB a minute, and with a larger original it is needed: Android promises H.264 up to 1080p only.
 
 - **1080p stays.** Most people watch on a phone, whose screen has 1080 to 1440 lines [?].
 - **1440p is worth a later step:** 1 to 7 points for 60 % more bytes.
@@ -98,8 +98,8 @@ Rejected too: letting the viewers' devices pass pieces to each other. Each would
 
 | | Costs once | Costs each month | Saves for each minute watched |
 |---|---|---|---|
-| The three H.264 versions | 94 CPU seconds, 0.13 Wh | 34 MB, 0.2 cents | 55 MB, 2.8 to 6.6 Wh, for a viewer who gets 720p instead of the original |
-| One AV1 version of 720 lines | about 125 CPU seconds, 0.17 Wh | 13.5 MB, 0.08 cents | 6 MB, 0.3 to 0.7 Wh |
+| The three H.264 versions | 94 CPU seconds, 0.13 Wh | 29 MB, 0.2 cents | 59 MB, 2.9 to 7.1 Wh, for a viewer who gets 720p instead of the original |
+| One AV1 version of 720 lines | about 125 CPU seconds, 0.17 Wh | 11 MB, 0.06 cents | 5 MB, 0.3 to 0.6 Wh |
 
 **The three pay with the first viewer,** also if the network takes a twentieth of the average. So they are made right after the publication, as today. Waiting for a tenth view would save 0.13 Wh for a video nobody watches, and give the first ten viewers the slow start that 0008 exists to end. Rejected too: two versions instead of three, for the reason in 0008.
 
@@ -107,16 +107,77 @@ Rejected too: letting the viewers' devices pass pieces to each other. Each would
 
 ### Bits where the picture needs them
 
-Today every video gets the same average rate. x264 can hold a quality instead (`crf` 23, and 24 for 360 lines) under the same highest rate. On four clips at 720 lines:
+Until step 2 every video got the same average rate: 2.5, 1.1 and 0.5 Mbit/s. A calm video got bits that nobody sees, and a fast one too few. Now x264 holds a quality (`crf`, where a lower number looks better) under the same highest rates, with the same buffer:
 
-| Clip | Today: Mbit/s, VMAF on a phone | With `crf`: Mbit/s, VMAF on a phone |
-|---|---|---|
-| A dinner, little movement | 2.9, 99 | **1.8**, 98 |
-| People on a square | 2.3, 96 | 2.2, 96 |
-| A close-up | 2.8, 93 | 2.9, 94 |
-| A marathon | 2.6, 58 | **4.3, 73** |
+| Lines | `crf` | Mbit/s over the mix, before and now | VMAF on a phone, before and now: average, low end |
+|---|---|---|---|
+| 720 | 24 | 2.45, **2.03** (-17 %) | 92.9 and 85.6, **94.0 and 89.8** |
+| 480 | 24 | 1.06, **1.02** (-3 %) | 82.9 and 70.8, **84.4 and 78.3** |
+| 360 | 26 | 0.47, **0.49** (+4 %) | 66.2 and 45.9, **67.6 and 58.7** |
+| All three, as kept | | 3.99, **3.55** (-11 %) | |
 
-All [M]. In all it takes 5 % more bytes, a calm video takes 39 % less, and the worst one looks much better. It costs no more computing. That is step 2.
+All [M], on 24 clips of 4 to 6 seconds, with the ffmpeg that ships. Each was first written as a phone would upload it, at 10 Mbit/s, and VMAF compares with that upload. The low end is the average of the worst 5 % of the pictures, each third one measured. Sound comes on top.
+
+**The mix is a guess [?]:** 25 % people who talk, 20 % filmed by hand outside, 15 % animals, plants and calm scenes, 12 % dark scenes, 12 % sport, water and leaves, 6 % recorded screens, 4 % animation, 4 % still pictures with sound, 2 % smooth skies. With each clip counted once all three take 6 % less, and 360 lines 7 % more. In six seconds x264 may spend its full buffer on top of the highest rate. Counted at no more than the highest rate, as in a long video, 360 lines take 1 % less than before.
+
+Mbit/s, VMAF on a phone, and its low end:
+
+| Clip | 720, before | 720, now | 360, before | 360, now |
+|---|---|---|---|---|
+| A dinner | 2.80, 99, 97 | 1.56, 97, 94 | 0.53, 80, 63 | 0.45, 78, 63 |
+| A person in a call, upright | 2.49, 98, 93 | 1.21, 95, 93 | 0.47, 82, 64 | 0.20, 73, 67 |
+| A close-up | 2.43, 95, 86 | 2.18, 95, 93 | 0.48, 56, 34 | 0.60, 64, 58 |
+| A selfie under trees, upright | 2.54, 83, 68 | 4.24, 94, 75 | 0.50, 42, 23 | 0.85, 57, 38 |
+| A street, by hand, upright | 2.43, 92, 85 | 3.25, 97, 92 | 0.48, 55, 32 | 0.87, 74, 62 |
+| People on a square | 2.40, 98, 96 | 1.95, 97, 94 | 0.47, 67, 52 | 0.58, 73, 65 |
+| Trees against the sky | 2.55, 100, 93 | 1.63, 100, 99 | 0.50, 80, 50 | 0.46, 80, 74 |
+| A bee on a sunflower | 2.51, 100, 94 | 1.05, 98, 91 | 0.47, 88, 51 | 0.28, 81, 65 |
+| Bees on a thistle, upright | 2.33, 99, 94 | 1.07, 96, 93 | 0.44, 71, 31 | 0.32, 68, 60 |
+| Cars in haze | 2.43, 99, 94 | 1.50, 95, 93 | 0.47, 80, 61 | 0.40, 78, 72 |
+| A DJ in the dark, upright | 2.50, 99, 97 | 1.70, 97, 93 | 0.50, 86, 77 | 0.47, 85, 78 |
+| A night club, with noise | 2.42, 93, 87 | 2.28, 93, 90 | 0.47, 55, 43 | 0.65, 64, 58 |
+| Fireworks, upright | 3.07, 93, 78 | 2.87, 93, 89 | 0.61, 56, 21 | 0.70, 60, 46 |
+| A marathon | 2.55, 61, 37 | 4.23, 78, 70 | 0.50, 18, 5 | 0.85, 29, 19 |
+| A kayak in white water | 2.38, 46, 10 | 4.23, 71, 55 | 0.47, 10, 0 | 0.85, 23, 12 |
+| A river | 2.56, 56, 34 | 4.25, 75, 67 | 0.51, 32, 22 | 0.85, 40, 33 |
+| Grass in the wind | 2.46, 89, 82 | 4.24, 96, 92 | 0.49, 42, 28 | 0.85, 54, 41 |
+| A fountain | 2.57, 78, 71 | 4.45, 86, 81 | 0.50, 38, 32 | 0.89, 47, 42 |
+| A phone's screen, scrolled | 2.61, 100, 98 | 1.36, 100, 98 | 0.48, 77, 57 | 0.41, 76, 66 |
+| A desk's screen, somebody types | 0.87, 93, 91 | 0.10, 89, 89 | 0.15, 55, 34 | 0.04, 44, 44 |
+| A bright cartoon | 2.88, 99, 98 | 0.93, 95, 94 | 0.56, 82, 65 | 0.20, 69, 62 |
+| A dark cartoon | 2.55, 98, 96 | 1.27, 93, 90 | 0.49, 73, 63 | 0.32, 64, 49 |
+| A still picture with sound | 1.66, 100, 99 | 0.11, 98, 98 | 0.27, 93, 69 | 0.04, 82, 82 |
+| A sky at dusk, generated | 2.49, 99, 98 | 0.11, 96, 95 | 0.47, 89, 83 | 0.02, 82, 80 |
+
+What the other values gave over the mix, as Mbit/s, VMAF on a phone and its low end [M]:
+
+| `crf` | 720 lines | 480 lines | 360 lines |
+|---|---|---|---|
+| Before | 2.45, 93, 86 | 1.06, 83, 71 | 0.47, 66, 46 |
+| 22 | 2.46, 95, 92 | 1.21, 87, 81 | 0.67, 74, 65 |
+| 23 | 2.23, 95, 91 | 1.11, 86, 80 | 0.62, 73, 64 |
+| 24 | **2.03, 94, 90** | **1.02, 84, 78** | 0.58, 72, 63 |
+| 25 | 1.86, 93, 89 | 0.94, 83, 77 | 0.54, 70, 61 |
+| 26 | 1.71, 92, 87 | 0.86, 81, 74 | **0.49, 68, 59** |
+| 27 | 1.55, 90, 86 | 0.78, 79, 71 | 0.45, 65, 56 |
+
+- **24 and not 23 for 720 lines.** 23 takes 10 % more bytes for 1 point, above 94, where hardly anybody sees one. 25 takes 8 % less, and then the blocks in a smooth sky become plain. 22 takes as many bytes as the average rate did.
+- **24 and not 23 for 480 lines.** 23 takes 5 % more than before for 1 point.
+- **26 for 360 lines and not 24.** It is the first version that plays and the one for the slowest lines, so it should not take more than before. 24 would add 23 %. The price: a calm video is softer in 360 lines than before. But its 480 lines now often take about what its 360 lines took.
+- **Rejected: more bits for dark areas (`aq-mode` 3).** At `crf` 24 it makes a smooth sky smoother and adds 1 point to the dark clip. It adds 2 % to the bytes of all three, and takes 3 to 4 points from the low end of the marathon, the river and the kayak, which are at the highest rate already and the worst of all.
+- **Rejected: a higher highest rate** for the clips that still look poor. It would make the first piece larger and shut out slower lines.
+
+**What the eye saw** in still pictures side by side, since VMAF is weak there:
+
+- *Dark:* in the night club and with the DJ a little noise and the cloth in the shadows are smoother than before. Faces and edges are the same. The dark cartoon loses threads of the beard and the weave of the cloth.
+- *Smooth skies:* the generated sky shows faint blocks at 720 lines, where it had none at twenty times the bytes. With more contrast they are plain. This is the one thing that looks worse in 720 lines. 23 shows them too.
+- *Text:* small letters on a desk's screen are as sharp as before in 720 and 480 lines. In 360 lines they are softer and can just be read.
+
+**Computing** stays about the same: between 8 % less for a calm clip and 9 % more for a hard one, measured in turns [M].
+
+**Playback.** No piece is above what the highest rate and the buffer allow, and the hub took every version of every clip, also of a video of 36 seconds with calm and hard parts and one of 18 with the river alone [M]. But hard videos now come near that limit: six seconds of the river are 3.2 MB in 720 lines instead of 1.9, and 0.64 instead of 0.38 in the 360 lines that play first. On a line of 1 Mbit/s that is 2 seconds more until the first picture. A calm video starts sooner. And the player asks for a line that carries the largest piece of a version, so a hard video climbs to 720 lines on faster lines only, and a calm one on slower ones than before.
+
+**Videos that exist keep their versions.** Making them again costs 94 CPU seconds, 0.13 Wh, and a new signature and about 27 MB of writing for each minute of video. It saves 3 MB of storage, 0.02 cents a month, and 3 MB for each minute watched in 720 lines. Most old videos are hardly watched any more, and the hard ones would take more bytes. Each row of `media.renditions` names its recipe, so an operator can find the old ones and delete the rows of those worth it. No server for conversions is rented yet, so none of ours exist.
 
 ## 5. What a person sees
 
@@ -127,7 +188,7 @@ All [M]. In all it takes 5 % more bytes, a calm video takes 39 % less, and the w
 | **Best quality** | The original from the first piece on, also on a phone. A smaller one only if the line proves too slow | The original |
 
 - **If the system is set to save data,** automatic becomes save data: `navigator.connection.saveData` in Chromium, Low Data Mode on an iPhone, Data Saver on Android. Safari and Firefox do not tell. A choice of the person's own wins.
-- **480 lines and not 360.** At today's rates 480 lines scored 80 to 94 on the phone model of VMAF on three clips, and 360 lines 56 to 81. The marathon looks bad in both, with 38 and 22 [M]. A wide video in a narrow post still gets 360.
+- **480 lines and not 360.** 480 lines scored 84 to 91 on the phone model of VMAF on the dinner, the square and the close-up, and 360 lines 64 to 78. The marathon looks bad in both, with 53 and 29 [M]. A wide video in a narrow post still gets 360.
 - **In the player** a button opens the versions of the video on screen, by their lines. One that is chosen stays, however slow the line. What was loaded of another version is loaded again, since the person asked for it. The next video follows the setting again.
 - **The hub hears nothing.** The choice lies in the device's storage beside the account, and goes at sign-out. Each piece is fetched by its content id, as before. So whoever serves the pieces can see which version was fetched, as today, and not why.
 
@@ -145,7 +206,7 @@ In the order of gain for the effort. The sizes are estimates.
 | Step | What | Needs | Lines |
 |---|---|---|---|
 | 1 | **Done.** The setting, the player's choice, the system's signal, save data and best quality for videos, and the wish for photos | Nothing | 900 |
-| 2 | `crf` under the same highest rate in `ws-transcode`, as a new recipe. First try it on twenty clips, also dark ones and recorded screens | Nothing | 100 |
+| 2 | **Done.** `crf` under the same highest rate in `ws-transcode`, as the recipe `h264 r2`, tried on 24 clips | Nothing | 100 |
 | 3 | The browser turns a file that the hub refuses into 1080p H.264 with WebCodecs, as the phones do | A reader for HEVC in MP4, and a trial of each browser's encoder | 600 |
 | 4 | The AV1 version: `ws-video` reads AV1 in MP4, the service gets SVT-AV1 and its decoder for the check, the hub asks for it at a hundred views, the players take it where it is `powerEfficient` | The lawyer. Real phones | 1,200 |
 | 5 | 1440p originals, with a 1080p version beside them | The owner's word on the costs in section 2 | 500 |
@@ -160,7 +221,10 @@ In the order of gain for the effort. The sizes are estimates.
 
 - No real phone was used: neither how VideoToolbox or MediaCodec encode, nor what decoding takes from a battery, nor whether Low Data Mode and Data Saver are reported as the systems document it.
 - The energy of our own server. We computed it from CPU seconds and an assumed 5 watts.
-- Clips longer than 5 seconds, dark ones, recorded screens and animation.
+- What people will post, and so the mix of section 4, and the share of each version in what is watched.
+- Clips longer than 36 seconds, and VMAF on any longer than 6. With one rate for all, a short clip may look worse at its start than a long one does on average, which flatters the change.
+- Smooth skies and dark scenes on a real phone at night, where faint blocks show more. Our sky is generated.
+- Uploads by a real phone's encoder. x264 wrote ours.
 
 ## Revisit when
 
