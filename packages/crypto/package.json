@@ -14,6 +14,7 @@
     ".": "./src/index.ts",
     "./clean-copy": "./src/cleanCopy.ts",
     "./phone-copy": "./src/phoneCopy.ts",
+    "./phone-photo": "./src/phonePhoto.ts",
     "./device-store": "./src/deviceStore.ts",
     "./feed": "./src/feed.ts",
     "./phone-feed": "./src/phoneFeed.ts",

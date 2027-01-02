@@ -202,7 +202,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `hubAudience(hubRootKey)` | The audience of a hub. |
 | `storyWordsFault(words)` | Why no story can carry these words, or `null`, for before anything is uploaded. |
 | `checkPostDraft(draft)` | The first fault of a `PostDraft` with its block, or `null`: every check of `signManifest` and `signPost` that needs no key, so the app learns them before it uploads. |
-| `hubImageTypes()` | The MIME types the hub accepts for an original: JPEG, PNG and WebP. |
+| `hubImageTypes()` | The MIME types the hub accepts for an original: JPEG, PNG, WebP and AVIF. A hub without a decoder for AVIF answers `media_type_not_supported` to one. |
 | `objectCheck(contentId, size)` | An `ObjectCheck` for bytes that arrive in pieces: `update(piece)`, then `finish()`, which fails with `size_mismatch` or `hash_mismatch`. `update` fails as soon as more bytes arrived than `size`. |
 | `createExportRequest(account, hubRootKey)` | A new ML-KEM-1024 key pair for one account export (identity protocol section 10.9): `body()` is the body of `POST /identity/accounts/{account}/export`, and `open(signature, sealed, verificationTime)` checks and decrypts the hub's whole answer with the header and certificates of section 10.9 and returns the bundle. `signature` is the `Whitespace-Signature` header the request carried, whose hash is the request id. The first `open` drops the private key, so the device accepts at most one result per request; a second call fails with `invalid_input`. The bundle comes back as a new array. Rust wipes the answer it received and every buffer that held plaintext before it frees them, also when the opening fails, so after the caller wipes `sealed` and the bundle no copy of the records stays in WebAssembly memory. The bundle's own end line and count are the caller's to check. |
 
@@ -1208,6 +1208,14 @@ Rejected: a loader of our own in `AVPlayer`, which takes playlists from it and n
 
 Rejected: Android's picker of photos, which copies a whole video before the app learns its size; the address `/proc/self/fd/<number>`, which opens the file a second time, and Android may refuse that; a hash of the whole copy before the upload, which reads 1 GiB once more and says nothing about a change during the upload; and the upload by a session of the system in the background, which goes on when the app is gone, but sends one request, so a cut costs everything, and leaves the copy on the disk until somebody opens the app again.
 
+### A photo as AVIF on a phone
+
+`encodePhoto` of `@whitespace/crypto/phone-photo` takes the red, green and blue of each pixel, the two sides and an ICC profile, and gives the file that the hub takes, or the reason why not. No screen calls it yet. [Decision 0017](../../docs/decisions/0017-modern-photo-formats.md#5-the-upload-as-avif) has the encoder, its settings and what follows.
+
+- libaom encodes on threads of its own, at most four, at the priority of work in the background, and one photo at a time. JavaScript only hands the pixels over and asks every 100 ms whether it is done.
+- It never rejects. Whatever fails, the app has the JPEG of the same photo. `media_type_not_supported` means a library without the encoder, as `cargo build` makes one on a developer's computer; no build for a phone comes without it.
+- An `AbortSignal` ends the wait at once. A photo that waits for its turn is then never encoded. One inside libaom goes on to its end, a few seconds at most, since libaom has no way to break off a picture, and nobody gets it.
+
 ### What a script in the app reaches
 
 A script that runs in the app, such as a hostile npm package, can sign and seal with a handle while the app runs, and can open the sealed forms again as handles. Of the secret keys it gets the bytes only of a root key that the device still holds or that the person just typed, as the words of `RootKey.phrase()`. But `@ubjs/react-native` gives JavaScript a way to call any C symbol of the library with arguments it chooses, and so to read the memory of the process, where a live key is. So against a script written for this app the seal is a hurdle and not a wall, as on the web.
@@ -1215,7 +1223,7 @@ A script that runs in the app, such as a hostile npm package, can sign and seal 
 ### Decisions
 
 - UniFFI with the player `@ubjs/react-native`, which works with React Native 0.88 and Expo SDK 58 on both platforms. Rejected: the C++ that the same generator writes for each library, which would close the way to the memory above, for over ten thousand generated lines to build in both apps; an Expo module over a C interface of our own, which would repeat the interface by hand.
-- The attributes of UniFFI are in `ws-ffi`, behind the feature. What its macros expand to is unsafe code, to which rustc does not apply `unsafe_code = "forbid"`, so the rule stays as it is. The hand-written unsafe code is in the entries of `ws-native`, which cannot inherit the workspace's lints and denies unsafe code outside it. Rejected: wrappers for each type in `ws-native`, which would repeat the interface.
+- The attributes of UniFFI are in `ws-ffi`, behind the feature. What its macros expand to is unsafe code, to which rustc does not apply `unsafe_code = "forbid"`, so the rule stays as it is. The hand-written unsafe code is in the entries of `ws-native` and in its one call into libaom. That crate cannot inherit the workspace's lints and denies unsafe code outside it. Rejected: wrappers for each type in `ws-native`, which would repeat the interface.
 - `exportForDeviceStorage` returns sealed bytes on a phone, so the account record is the same on the web and on a phone. Rejected: a store that keeps the keys apart from the record in native code, which would split one atomic write in two.
 - One storage key for the root key and one for the rest, so the root key can go alone. Rejected: one key for all, under which a deleted root key could be restored from an old copy of the file.
 - Files under a key of the Keychain. Rejected: the record itself in the Keychain, which outlives the app and would give the next person on the phone the last one's account.

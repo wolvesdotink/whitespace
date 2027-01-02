@@ -282,6 +282,16 @@ const DEFINITIONS = {
       ret: FfiType.Void,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_native_fn_clone_photoencoding": {
+      args: [FfiType.Handle],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_free_photoencoding": {
+      args: [FfiType.Handle],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_native_fn_clone_pieceserver": {
       args: [FfiType.Handle],
       ret: FfiType.Handle,
@@ -428,6 +438,21 @@ const DEFINITIONS = {
       hasRustCallStatus: true,
     },
     "uniffi_ws_native_fn_method_failure_uniffi_trait_display": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_constructor_photoencoding_start": {
+      args: [FfiType.RustBuffer, FfiType.UInt32, FfiType.UInt32, FfiType.RustBuffer],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_method_photoencoding_stop": {
+      args: [FfiType.Handle],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_native_fn_method_photoencoding_take": {
       args: [FfiType.Handle],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
@@ -602,6 +627,21 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_native_checksum_constructor_photoencoding_start": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_method_photoencoding_stop": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_method_photoencoding_take": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_native_checksum_constructor_pieceserver_open": {
       args: [],
       ret: FfiType.UInt16,
@@ -710,6 +750,8 @@ interface NativeModuleInterface {
     uniffi_ws_native_fn_free_cleancopy(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_clone_failure(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_native_fn_free_failure(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_native_fn_clone_photoencoding(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_native_fn_free_photoencoding(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_clone_pieceserver(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_native_fn_free_pieceserver(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_func_close_picked(name: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
@@ -740,6 +782,9 @@ interface NativeModuleInterface {
     uniffi_ws_native_fn_method_cleancopy_remove(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_native_fn_method_cleancopy_state(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_method_failure_uniffi_trait_display(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_native_fn_constructor_photoencoding_start(pixels: Uint8Array, width: number, height: number, profile: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_native_fn_method_photoencoding_stop(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_native_fn_method_photoencoding_take(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_constructor_pieceserver_open(uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_native_fn_method_pieceserver_address(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_method_pieceserver_close(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): void;
@@ -774,6 +819,9 @@ interface NativeModuleInterface {
     uniffi_ws_native_checksum_method_cleancopy_read(): number;
     uniffi_ws_native_checksum_method_cleancopy_remove(): number;
     uniffi_ws_native_checksum_method_cleancopy_state(): number;
+    uniffi_ws_native_checksum_constructor_photoencoding_start(): number;
+    uniffi_ws_native_checksum_method_photoencoding_stop(): number;
+    uniffi_ws_native_checksum_method_photoencoding_take(): number;
     uniffi_ws_native_checksum_constructor_pieceserver_open(): number;
     uniffi_ws_native_checksum_method_pieceserver_address(): number;
     uniffi_ws_native_checksum_method_pieceserver_close(): number;
