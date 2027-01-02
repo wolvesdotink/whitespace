@@ -340,7 +340,7 @@ class IPhone extends Phone {
 
   protected override log(): Promise<string> {
     const ofApp = ["--predicate", 'process == "Whitespace"'];
-    return simctl("spawn", "log", "show", "--style", "compact", "--last", "5m", ...ofApp);
+    return simctl("spawn", "log", "show", "--style", "compact", "--last", "2m", ...ofApp);
   }
 }
 

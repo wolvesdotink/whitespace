@@ -27,6 +27,7 @@ appId: ink.wolves.whitespace
     file: words-instead.yaml
     env:
       INSTEAD: ${passkey_words}
+      FAILED: ${passkey_error_failed}
 - extendedWaitUntil:
     visible:
       id: recovery
@@ -35,6 +36,18 @@ appId: ink.wolves.whitespace
     element: ${recovery_show}
     centerElement: true
 - tapOn: ${recovery_show}
+# An iPhone has a screen lock, so the app asks who holds it. A simulator takes
+# any code. The emulator has no lock.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: inputView
+          timeout: 30000
+      - inputText: "1234"
+      - pressKey: Enter
 - extendedWaitUntil:
     visible:
       id: recovery-words

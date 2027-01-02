@@ -3,7 +3,8 @@
 # device: in a sheet for a new passkey ("Close sheet" is the space above it), in
 # a small bar for a sign-in. The way back closes both, and the button is on
 # after that. If neither shows, the wait ends and the way back is tried anyway.
-# An iPhone refuses the passkey by itself, since no web server names the app.
+# An iPhone refuses the passkey by itself, since no web server names the app. The
+# sentence about that moves the button, so it comes first.
 appId: ink.wolves.whitespace
 ---
 - runFlow:
@@ -21,6 +22,13 @@ appId: ink.wolves.whitespace
               enabled: true
           commands:
             - back
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: ${FAILED}
+          timeout: 30000
 - extendedWaitUntil:
     visible:
       text: ${INSTEAD}

@@ -5,5 +5,6 @@ appId: ink.wolves.whitespace
     file: words-instead.yaml
     env:
       INSTEAD: ${passkey_signIn_words}
+      FAILED: ${passkey_error_failed}
 - tapOn:
     id: phrase

@@ -318,6 +318,8 @@ jobs:
           FLOWS: ${{ inputs.flows }}
         # Unquoted, for a list of names.
         run: pnpm --filter @whitespace/mobile test:phone $FLOWS
+      # Without the log of the whole simulator that Maestro keeps, 60 MB for
+      # each step. The report has the app's own.
       - name: Keep the report and what failed
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -325,6 +327,7 @@ jobs:
           name: phone-flows-ios
           path: |
             apps/mobile/e2e/output/phone
+            !apps/mobile/e2e/output/phone/**/device-simulator.log
             xcodebuild.log
             ${{ runner.temp }}/postgres.log
           if-no-files-found: ignore
