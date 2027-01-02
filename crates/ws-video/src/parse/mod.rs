@@ -12,16 +12,18 @@ use crate::{MAX_MOOV_BYTES, VideoDesc, VideoInput};
 mod aac;
 mod avc;
 mod boxes;
+mod source;
 mod tables;
 mod track;
 
 use boxes::{Cursor, Noted, walk_with};
 
 pub(crate) use aac::Sound;
-pub(crate) use avc::Format;
+pub(crate) use avc::{Format, read_avcc};
 pub(crate) use boxes::Kind;
+pub(crate) use source::{Source, read_source};
 pub(crate) use tables::Sample;
-pub(crate) use track::{Codec, Duration, Picture, Track};
+pub(crate) use track::{Codec, Duration, Edit, Picture, Track};
 
 /// The most boxes the file itself may hold.
 const MAX_TOP_BOXES: usize = 256;
@@ -78,11 +80,23 @@ pub(crate) struct Parsed {
     pub waits: Vec<Duration>,
 }
 
-/// Reads the headers of the file's boxes, and of their bodies only `moov`.
+/// The boxes of the file itself.
+struct Top {
+    moov: Vec<u8>,
+    /// Where the payload of `mdat` lies.
+    mdat: Range<u64>,
+    noted: Noted,
+}
+
 pub(crate) fn parse_file(
     input: &(impl VideoInput + ?Sized),
     medium: Medium,
 ) -> Result<Parsed, Refusal> {
+    parse_moov(&read_top(input)?, input.len(), medium)
+}
+
+/// Reads the headers of the file's boxes, and of their bodies only `moov`.
+fn read_top(input: &(impl VideoInput + ?Sized)) -> Result<Top, Refusal> {
     const DUPLICATE: Refusal = Refusal::Malformed("duplicate box");
     const MISSING: Refusal = Refusal::Malformed("missing required box");
     let file_len = input.len();
@@ -131,7 +145,7 @@ pub(crate) fn parse_file(
     }
     ftyp.ok_or(MISSING)?;
     let (moov, mdat) = moov.zip(mdat).ok_or(MISSING)?;
-    parse_moov(&moov, &mdat, file_len, medium, noted)
+    Ok(Top { moov, mdat, noted })
 }
 
 /// The type of the box at `at` and where its body lies. Only here may a box
@@ -185,13 +199,8 @@ pub(crate) fn read_at(
         .map_err(|error| Refusal::Io(error.to_string()))
 }
 
-fn parse_moov(
-    moov: &[u8],
-    mdat: &Range<u64>,
-    file_len: u64,
-    medium: Medium,
-    mut noted: Noted,
-) -> Result<Parsed, Refusal> {
+/// The duration of the movie and the body of each `trak`.
+fn read_movie<'a>(moov: &'a [u8], noted: &mut Noted) -> Result<(Duration, Vec<&'a [u8]>), Refusal> {
     let mut traks = Vec::new();
     let mut fragmented = false;
     let ([mvhd], []) = walk_with(moov, [b"mvhd"], [], |kind, body| match &kind {
@@ -202,7 +211,13 @@ fn parse_moov(
     if fragmented {
         return Err(Refusal::Fragmented);
     }
-    let movie = track::read_mvhd(mvhd)?;
+    Ok((track::read_mvhd(mvhd)?, traks))
+}
+
+fn parse_moov(top: &Top, file_len: u64, medium: Medium) -> Result<Parsed, Refusal> {
+    let Top { moov, mdat, .. } = top;
+    let mut noted = Noted(top.noted.0.clone());
+    let (movie, traks) = read_movie(moov, &mut noted)?;
 
     let (mut video, mut audio) = (None, None);
     let (mut extra_video_tracks, mut extra_audio_tracks, mut disallowed_tracks) =

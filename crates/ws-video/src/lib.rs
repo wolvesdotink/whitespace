@@ -26,6 +26,9 @@
 //! program made, checks them, and lets a player choose. [`cuts`] says where
 //! these need their key pictures.
 //!
+//! The module [`convert`] reads a video that no clean copy can hold for a
+//! decoder of the device, and writes the clean copy of what an encoder made of it.
+//!
 //! The module [`audio`] has the first four for a file of sound alone.
 //!
 //! # Bound on bytes read
@@ -61,6 +64,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audio;
+pub mod convert;
 mod copy;
 mod error;
 mod moov;
@@ -74,7 +78,7 @@ pub use error::{Limit, Refusal};
 pub use renditions::Rendition;
 pub use segments::{Object, ObjectKind};
 
-use parse::{Codec, Medium, Parsed, Picture};
+use parse::{Codec, Medium, Movie, Parsed, Picture};
 use segments::Version;
 
 /// The moov box is read into memory whole; a larger one is refused.
@@ -195,6 +199,13 @@ pub struct ColourDesc {
     pub full_range: Option<bool>,
 }
 
+impl ColourDesc {
+    /// Whether the transfer is PQ or HLG, those of a high dynamic range.
+    fn is_hdr(self) -> bool {
+        matches!(self.transfer, 16 | 18)
+    }
+}
+
 /// Audio parameters from the AAC-LC track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AudioInfo {
@@ -297,9 +308,20 @@ fn write_copy(
 ) -> Result<Parsed, Refusal> {
     let mut parsed = parse::parse_file(input, medium)?;
     one_of_each(&parsed)?;
+    write_movie(input, &mut parsed.movie, medium, max_duration_secs, out)
+}
+
+/// Writes the clean copy of a `movie` whose samples lie in `input`.
+fn write_movie(
+    input: &(impl VideoInput + ?Sized),
+    movie: &mut Movie,
+    medium: Medium,
+    max_duration_secs: u32,
+    out: &mut (impl std::io::Write + ?Sized),
+) -> Result<Parsed, Refusal> {
     // Before the cut, which starts at a sync sample.
-    units::filter(input, &mut parsed.movie)?;
-    let plan = copy::plan(&mut parsed.movie)?;
+    units::filter(input, movie)?;
+    let plan = copy::plan(movie)?;
     let (copy, _) = check(&plan, medium, max_duration_secs)?;
     plan.write(input, out)?;
     Ok(copy)
@@ -447,8 +469,7 @@ fn check(
         return Err(Refusal::NonAllowlistBoxes);
     }
     if let Codec::Picture(Picture { format, .. }) = &parsed.movie.main.codec {
-        // The transfer codes of PQ and HLG.
-        if format.colour.is_some_and(|c| matches!(c.transfer, 16 | 18)) {
+        if format.colour.is_some_and(ColourDesc::is_hdr) {
             return Err(Refusal::UnsupportedProfile("high dynamic range"));
         }
         let long = format.width.max(format.height);

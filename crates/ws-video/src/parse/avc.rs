@@ -37,26 +37,16 @@ pub(crate) fn read_stsd(body: &[u8], noted: &mut Noted) -> Result<Format, Refusa
     c.bytes(50)?; // resolution, frame count, compressor name, depth
     let ([avcc], [colr, pasp]) = walk(c.0, [b"avcC"], [b"colr", b"pasp"], noted)?;
     let mut format = read_avcc(avcc, size)?;
-    if let Some(pasp) = pasp {
-        let mut c = Cursor(pasp);
-        let (across, down) = (c.u32()?, c.u32()?);
-        c.finish()?;
-        // Players ignore a shape without a side.
-        let shown = u64::from(format.width).saturating_mul(across.into());
-        if let Some(shown) = shown.checked_div(down.into())
-            && across > 0
-        {
-            if !(1..=0xFFFF).contains(&shown) {
-                return Err(Refusal::Malformed("pixels of an impossible shape"));
-            }
-            format.spacing = Some([across, down]);
-        }
-    }
+    format.spacing = pasp
+        .map(|pasp| read_pasp(pasp, format.width))
+        .transpose()?
+        .flatten();
     format.colour = colr.map(read_colr).transpose()?;
     Ok(format)
 }
 
-fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<Format, Refusal> {
+/// Reads `avcC`, whose pictures have this width and height.
+pub(crate) fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<Format, Refusal> {
     let mut c = Cursor(body);
     if c.u8()? != 1 {
         return Err(Refusal::Malformed("unknown avcC version"));
@@ -238,8 +228,28 @@ impl Bits {
     }
 }
 
+/// Reads `pasp`: the spacing of the pixels of a picture of this width, or `None`
+/// for a shape without a side, which players ignore.
+pub(super) fn read_pasp(body: &[u8], width: u32) -> Result<Option<[u32; 2]>, Refusal> {
+    let mut c = Cursor(body);
+    let (across, down) = (c.u32()?, c.u32()?);
+    c.finish()?;
+    match u64::from(width)
+        .saturating_mul(across.into())
+        .checked_div(down.into())
+    {
+        Some(shown) if across > 0 => {
+            if !(1..=0xFFFF).contains(&shown) {
+                return Err(Refusal::Malformed("pixels of an impossible shape"));
+            }
+            Ok(Some([across, down]))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// Reads `colr`: colour codes only, no ICC profile.
-fn read_colr(body: &[u8]) -> Result<ColourDesc, Refusal> {
+pub(super) fn read_colr(body: &[u8]) -> Result<ColourDesc, Refusal> {
     let mut c = Cursor(body);
     let ranged = match &c.array()? {
         b"nclx" => true,
