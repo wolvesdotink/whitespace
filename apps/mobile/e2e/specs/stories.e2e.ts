@@ -182,8 +182,14 @@ test("a finger swipes from one story to the next and back, scrolls a long text, 
   const top = async () => (await line.boundingBox())?.y ?? 0;
   const before = await top();
   await swipe(page, 0, -300);
-  await expect.poll(top).toBeLessThan(before - 200);
-  const scrolled = await top();
+  // It glides on after the finger left, so two looks in a row must agree.
+  let scrolled = before;
+  const rests = async () => {
+    const last = scrolled;
+    scrolled = await top();
+    return scrolled === last && scrolled < before - 200;
+  };
+  await expect.poll(rests).toBe(true);
   await swipe(page, 0, 150);
   await expect.poll(top).toBeGreaterThan(scrolled + 50);
   await shows(long);

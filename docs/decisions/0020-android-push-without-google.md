@@ -61,7 +61,8 @@ What we leave out of the specification, each a SHOULD or a MAY: the system's own
 | The distributor is gone, or ended the registration | The app drops the target at its next check |
 | Either, and the person opens the app | The app says that the notifications ended and offers the ways again. It registers nowhere by itself |
 | The distributor gives a new address | The app gives it to the hub at once if it runs, and else when it opens. Until then no push arrives, as in a browser |
-| The distributor does not answer, because Android or the person stopped it | After 30 seconds the app says that notifications could not be turned on, with a button to try again. It notices by itself once the distributor answers |
+| The distributor does not answer, because Android or the person stopped it | After 30 seconds the app says that notifications could not be turned on, and offers the ways again and "Not now". It notices by itself once the distributor answers |
+| The hub stops sending through the picked way | The app says that the notifications ended and offers what is left, or that nothing is |
 | The server does not answer, or is full | The schedule of every push: 30 tries in six days |
 
 ## Limits
