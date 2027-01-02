@@ -589,7 +589,7 @@ export interface DraftImage {
   readonly contentId: Uint8Array;
   /** The original's size in bytes. */
   readonly size: number;
-  /** The MIME type, such as `image/jpeg`. The hub accepts JPEG, PNG and WebP. */
+  /** The MIME type, such as `image/jpeg`. The hub accepts those of `hubImageTypes`. */
   readonly mediaType: string;
   /** Pixel width as the image is shown, after its orientation. */
   readonly width: number;
