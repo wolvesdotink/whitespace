@@ -425,10 +425,10 @@ type Claim = (Vec<u8>, String, String, Uuid, i32, Option<bool>, bool, bool);
 /// pause that follows this try. So a worker that stops in the middle of a
 /// send leaves nothing to clean up. A wake-up for news or a message in the
 /// quiet hours of its account comes again when they end, and has its hour from
-/// then on. It counts as tried once, so that a sign-in does not wait for it.
+/// then on, unless its hour is over already. It counts as tried once, so that a sign-in does not wait for it.
 const CLAIM: &str = "
 WITH due AS (
-    SELECT device, CASE WHEN news_until IS NOT NULL THEN (
+    SELECT device, CASE WHEN news_until > now() THEN (
             SELECT notifications.quiet_end(q.from_hour, q.to_hour, now())
             FROM notifications.quiet_hours q WHERE q.account = p.account
         ) END AS quiet_end
@@ -472,12 +472,12 @@ WHERE device = $1 AND address = $2 AND NOT ending
 
 /// Ends the wake-up `$3` for news or a message, unless another took its place.
 /// It holds nothing back: how often either may wake is counted elsewhere. For
-/// messages the hour counts from the push, which quiet hours can keep back for
-/// long. One whose time was over did not go.
+/// messages the hour counts from a push that was taken (`$4`), which quiet
+/// hours can keep back for long.
 const SETTLE_NEWS: &str = "
 UPDATE notifications.push_targets
 SET wake = NULL, news_until = NULL, tries = 0, not_before = '-infinity',
-    message_next = CASE WHEN for_message AND news_until > now()
+    message_next = CASE WHEN for_message AND $4
                         THEN now() + interval '1 hour' ELSE message_next END
 WHERE device = $1 AND address = $2 AND wake = $3 AND NOT ending
 ";
@@ -593,7 +593,8 @@ async fn send(
             .bind(wake)
     };
     if expired == Some(true) {
-        return settle(SETTLE_NEWS).execute(state.pool()).await.map(drop);
+        let ended = settle(SETTLE_NEWS).bind(false);
+        return ended.execute(state.pool()).await.map(drop);
     }
     // The claim took only kinds that have a provider.
     let Some(provider) = PushKind::from_code(&kind).and_then(|k| state.push_provider(k)) else {
@@ -624,10 +625,11 @@ async fn send(
         .execute(state.pool())
         .await?;
     let ended = if expired.is_some() {
-        settle(SETTLE_NEWS)
+        SETTLE_NEWS
     } else {
-        settle(SETTLE).bind(sent == Ok(Wake::Taken))
+        SETTLE
     };
+    let ended = settle(ended).bind(sent == Ok(Wake::Taken));
     ended.execute(state.pool()).await.map(drop)
 }
 

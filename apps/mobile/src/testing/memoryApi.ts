@@ -2255,6 +2255,8 @@ export function memoryApi(
     },
     chooseQuietHours: async (hours) => {
       requests.push(`PUT /notifications/push/quiet-hours ${JSON.stringify(hours)}`);
+      const answer = queued<QuietHours>("chooseQuietHours");
+      if (answer !== undefined) return answer;
       quietHours = hours;
       return { ok: true, value: hours };
     },

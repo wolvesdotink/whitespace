@@ -3,7 +3,7 @@
 // And whether they tell of messages, a choice of its own, and the quiet hours.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen, within } from "expo-router/testing-library";
+import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { NewsScreen } from "../push/NewsScreen";
 import { memoryApi, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
@@ -105,6 +105,27 @@ it("starts without quiet hours, turns them on from 22 to 7 in one press, and cha
   await fireEvent.press(await choice(en["quietHours.off"], false));
   await choice(en["quietHours.off"], true);
   expect(page().queryByText(from(19))).toBeNull();
+});
+
+it("changes one of the quiet hours at a time, and offers no second try of an hour that the other one took", async () => {
+  const memory = memoryApi();
+  const [from, to] = [at(22).getUTCHours(), at(7).getUTCHours()];
+  await memory.api.chooseQuietHours({ when: "daily", from, to });
+  await renderScreens(memory.api, { index: () => <NewsScreen api={memory.api} /> }, "/");
+  const pick = async (change: string, testID: string, hour: number) => {
+    await fireEvent.press(await screen.findByRole("button", { name: change }));
+    const hours = within(screen.getByTestId(testID));
+    await fireEvent.press(hours.getByRole("button", { name: time(hour) }));
+  };
+  let end = (_: ReturnType<typeof refused>) => {};
+  memory.queue("chooseQuietHours", new Promise((resolve) => (end = resolve)));
+  await pick(en["quietHours.changeFrom"], "quiet-hours-from", 19);
+  expect(screen.queryByRole("button", { name: en["quietHours.changeTo"] })).toBeNull();
+  await act(async () => end(refused({ kind: "unreachable" })));
+  expect(await page().findByText(en["common.tryAgain"])).toBeOnTheScreen();
+  await pick(en["quietHours.changeTo"], "quiet-hours-to", 19);
+  await page().findByText(en["quietHours.to"].replace("{time}", time(19)));
+  expect(page().queryByText(en["common.tryAgain"])).toBeNull();
 });
 
 it("says that a daily hour in the quiet hours comes when they end", async () => {

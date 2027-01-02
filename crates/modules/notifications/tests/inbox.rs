@@ -595,6 +595,17 @@ impl Site {
         round
     }
 
+    /// The hour in which the pushes that wait are tried again passes.
+    async fn tries_end(&self) {
+        sqlx::query(
+            "UPDATE notifications.push_targets
+             SET not_before = now(), news_until = news_until - interval '61 minutes'",
+        )
+        .execute(&self.pool)
+        .await
+        .expect("updates");
+    }
+
     /// Lets every pause end.
     async fn pauses_end(&self) {
         sqlx::query("UPDATE notifications.push_targets SET not_before = now()")
@@ -1392,9 +1403,18 @@ async fn messages_in_quiet_hours_wake_a_device_once_when_they_end_unless_it_read
     assert_eq!(site.message(4, &[1, 2]).await, [""; 0]);
     site.reads_queue(2).await;
     site.quiet_hours_end().await;
-    assert_eq!(site.round().await, ["news 1"]);
+    // Also one that the push service takes when the hour for its tries is over.
+    let push = site.round_with(1, site.tries_end());
+    assert_eq!(push.await, ["news 1"]);
     // The hour until the next one counts from this push.
     assert_eq!(site.message(4, &[1]).await, [""; 0]);
+    // One whose hour was over before the quiet hours does not come after them.
+    site.arrived(4, &[2]).await;
+    site.tries_end().await;
+    site.choose_quiet(site.quiet(-1, 2).await).await;
+    assert_eq!(site.round().await, [""; 0]);
+    site.quiet_hours_end().await;
+    assert_eq!(site.round().await, [""; 0]);
 }
 
 #[sqlx::test(migrations = false)]
@@ -1472,6 +1492,12 @@ async fn what_waits_for_the_end_of_quiet_hours_follows_a_new_choice(pool: PgPool
         assert_eq!(site.round().await, told, "news, {choice}");
         site.choose((1, 1), off.clone()).await;
     }
+    // What goes now is tried for an hour from now, and not until the hours end.
+    site.choose_quiet(quiet.clone()).await;
+    assert_eq!(site.message(2, &[1]).await, [""; 0]);
+    site.choose_quiet(off.clone()).await;
+    site.tries_end().await;
+    assert_eq!(site.round().await, [""; 0]);
     // A daily push at the hour at which they end waits for its own hour.
     site.choose((1, 1), json!({"when": "daily", "hour": quiet["to"]}))
         .await;

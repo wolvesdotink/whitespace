@@ -176,7 +176,7 @@ The table holds one row per thing that happened: a unique key on the account, th
 ```
 GET /notifications/push   (signed)
 200 {"kinds": ["web", "apple", "google", "unified_push"], "application_server_key": "BPx...", "registered": null,
-     "news": {"when": "off"}, "messages": false}
+     "news": {"when": "off"}, "messages": false, "quiet_hours": {"when": "off"}}
 
 PUT /notifications/push   (signed)
 {"kind": "web", "endpoint": "https://updates.push.services.mozilla.com/wpush/v2/..."}

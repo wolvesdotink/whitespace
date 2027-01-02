@@ -78,6 +78,8 @@ export function NewsScreen({ api }: { api: AccountApi }) {
   const news = useMemo(() => newsSetting(texts), [texts]);
   const messages = useMemo(() => messagesSetting(texts), [texts]);
   const quiet = useMemo(() => quietSetting(texts), [texts]);
+  // For all hours: the two quiet ones are saved together, so neither changes while the other is.
+  const [saving, setSaving] = useState(false);
   const { news: chosen, quiet_hours: hours } = useSnapshot(push).choices ?? {};
   return (
     <ActionScreen testID="news" back={leave}>
@@ -104,6 +106,8 @@ export function NewsScreen({ api }: { api: AccountApi }) {
         {chosen?.when === "daily" && (
           <Hour
             api={api}
+            saving={saving}
+            onSaving={setSaving}
             hour={chosen.hour}
             holds="news.hour"
             change="news.changeHour"
@@ -137,6 +141,8 @@ export function NewsScreen({ api }: { api: AccountApi }) {
           <>
             <Hour
               api={api}
+              saving={saving}
+              onSaving={setSaving}
               hour={hours.from}
               not={hours.to}
               holds="quietHours.from"
@@ -146,6 +152,8 @@ export function NewsScreen({ api }: { api: AccountApi }) {
             />
             <Hour
               api={api}
+              saving={saving}
+              onSaving={setSaving}
               hour={hours.to}
               not={hours.from}
               holds="quietHours.to"
@@ -172,6 +180,8 @@ export function NewsScreen({ api }: { api: AccountApi }) {
 /** An hour that the hub holds in UTC, by the clock of this device. `not` is one that it cannot be. */
 function Hour({
   api,
+  saving,
+  onSaving,
   hour,
   not,
   holds,
@@ -181,6 +191,8 @@ function Hour({
   testID,
 }: {
   api: AccountApi;
+  saving: boolean;
+  onSaving: (saving: boolean) => void;
   hour: number;
   not?: number;
   holds: Extract<MessageId, "news.hour" | "quietHours.from" | "quietHours.to">;
@@ -191,15 +203,14 @@ function Hour({
 }) {
   const intl = useIntl();
   const [failed, setFailed] = useState<{ problem: Problem; wanted: number } | null>(null);
-  const [saving, setSaving] = useState(false);
   const hours = hoursOfDay();
   const timeOf = (wanted: number) =>
     intl.formatTime(hours.find(({ utc }) => utc === wanted)?.at, { timeStyle: "short" });
   const choose = async (wanted: number) => {
-    setSaving(true);
+    onSaving(true);
     setFailed(null);
     const answer = await save(wanted);
-    setSaving(false);
+    onSaving(false);
     if (answer.ok) storesFor(api).announcer.say(holds, { time: timeOf(wanted) });
     else setFailed({ problem: answer.problem, wanted });
   };
@@ -215,7 +226,7 @@ function Hour({
       testID={testID}
     >
       {children}
-      {failed !== null && (
+      {failed !== null && failed.wanted !== not && !saving && (
         <ProblemNotice
           problem={failed.problem}
           action={{

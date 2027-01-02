@@ -61,7 +61,8 @@ pub(crate) async fn chosen(
 
 /// Lets go what waits for the end of the hours that the account `$1` has now,
 /// so that the next round asks again. What waits for it has exactly that time.
-/// A daily push for news at that very hour waits for its own. Each statement
+/// A wake-up has its hour for new tries from now on. A daily push for news at
+/// that very hour waits for its own. Each statement
 /// takes the row also when it changes nothing: a round that holds it may be
 /// writing the old end.
 const RELEASE: [&str; 2] = [
@@ -73,10 +74,11 @@ const RELEASE: [&str; 2] = [
      FROM notifications.quiet_hours q
      WHERE c.account = $1 AND q.account = $1",
     "UPDATE notifications.push_targets t
-     SET not_before = CASE
-         WHEN t.news_until IS NOT NULL
-             AND t.not_before = notifications.quiet_end(q.from_hour, q.to_hour, now())
-         THEN now() ELSE t.not_before END
+     SET (not_before, news_until) = (SELECT
+         CASE WHEN held THEN now() ELSE t.not_before END,
+         CASE WHEN held THEN now() + interval '1 hour' ELSE t.news_until END
+         FROM (SELECT t.news_until IS NOT NULL
+             AND t.not_before = notifications.quiet_end(q.from_hour, q.to_hour, now())) AS h (held))
      FROM notifications.quiet_hours q
      WHERE q.account = $1 AND t.device IN (
          SELECT device FROM notifications.push_targets
