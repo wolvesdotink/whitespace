@@ -847,6 +847,7 @@ export const HOSTILE_CRATES = [
   "crates/ws-protocol",
   "crates/ws-storage-http",
   "crates/ws-core",
+  "crates/ws-avif",
   "crates/ws-imaging",
   "crates/ws-video",
   "crates/ws-qr",

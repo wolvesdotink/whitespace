@@ -118,6 +118,7 @@ uuid = { version = "1.29.3", features = ["serde", "v7"] }
 # Exact: the wasm-bindgen CLI that builds packages/crypto must match it.
 wasm-bindgen = "=0.2.130"
 ws-app = { path = "crates/ws-app" }
+ws-avif = { path = "crates/ws-avif" }
 ws-core = { path = "crates/ws-core" }
 ws-costs = { path = "crates/modules/costs" }
 # Without default features, so no crate turns on ML-KEM-768 (see
