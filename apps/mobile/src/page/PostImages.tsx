@@ -58,6 +58,7 @@ const FAILURES: Record<ImageFailure, MessageId> = {
   format: "image.failed.format",
   undecodable: "image.failed.undecodable",
   too_large: "image.failed.tooLarge",
+  old_browser: "image.failed.oldBrowser",
   platform: "image.failed.platform",
 };
 

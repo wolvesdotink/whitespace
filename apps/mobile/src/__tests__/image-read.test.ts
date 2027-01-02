@@ -2,6 +2,7 @@
 // image says for each: the decoder sees only bytes that matched the
 // manifest, carry the header of the signed type and fit the hub's scan.
 
+import { waitFor } from "@testing-library/react-native";
 import { type DownloadAttempt, type DownloadResult, hintsFit } from "@whitespace/crypto";
 import { png } from "@whitespace/crypto/test-png";
 import { SMALLEST_AVIF } from "@whitespace/crypto/web-decoder";
@@ -13,10 +14,14 @@ import {
   type PostImage,
   readImage,
 } from "../images/read";
+import { filesFor } from "../images/versions";
+import { keptImages } from "../stories/localPicture";
 import { photo } from "../testing/memoryApi";
 
 const TYPES = ["image/jpeg", "image/png", "image/webp"];
 const PNG = png(16, 20, 3);
+/** The start of a JPEG of 16 by 20 pixels, which is all the app reads before the decoder. */
+const JPEG = Uint8Array.from(Buffer.from("ffd8ffc00011080014001003012200021101031101ffda", "hex"));
 
 function decoded(uri = "blob:one"): DecodedImage & { released: () => number } {
   let released = 0;
@@ -35,7 +40,7 @@ function decoded(uri = "blob:one"): DecodedImage & { released: () => number } {
 /** `decode` null stands for a platform without a decoder. */
 function setup(result: DownloadResult, decode: ImageDecoder | null = async () => decoded()) {
   const download = jest.fn(async (_: PostImage) => result);
-  const decoder = decode === null ? undefined : jest.fn(decode);
+  const decoder = decode === null ? undefined : Object.assign(jest.fn(decode), decode);
   return {
     download,
     decoder,
@@ -45,6 +50,11 @@ function setup(result: DownloadResult, decode: ImageDecoder | null = async () =>
     ) => readImage({ download, decode: decoder, types: TYPES, hintsFit }, image, signal),
   };
 }
+
+/** As in a browser from before AVIF. */
+const drawsNoAvif: ImageDecoder = Object.assign(async () => decoded(), {
+  draws: async (mediaType: string) => mediaType !== "image/avif",
+});
 
 const notServed = (...attempts: DownloadAttempt["outcome"][]): DownloadResult => ({
   ok: false,
@@ -93,6 +103,39 @@ it("shows a photo that came as AVIF", async () => {
   const AVIF = Uint8Array.from(Buffer.from(SMALLEST_AVIF, "base64"));
   const { run } = setup({ ok: true, bytes: AVIF, mediaType: null });
   expect(await run({ ...photo("c1"), mediaType: "image/avif" })).toMatchObject({ kind: "shown" });
+});
+
+it("fetches no original that this browser is too old to draw, and says so without another try", async () => {
+  const { run, download } = setup({ ok: true, bytes: PNG, mediaType: null }, drawsNoAvif);
+  const image = { ...photo("c1"), mediaType: "image/avif" };
+  expect(await run(image)).toEqual({ kind: "failed", failure: "old_browser" });
+  expect(download).not.toHaveBeenCalled();
+  expect(canRetry("old_browser")).toBe(false);
+});
+
+it("shows the largest version in place of an original that this browser is too old to draw", async () => {
+  const { run, download } = setup({ ok: true, bytes: JPEG, mediaType: null }, drawsNoAvif);
+  const made = { original: "c1", size: 9, mediaType: 1, locations: [] };
+  const versions = [
+    { ...made, contentId: "v720", width: 576, height: 720 },
+    { ...made, contentId: "v1440", width: 1152, height: 1440 },
+  ];
+  const image = { ...photo("c1"), mediaType: "image/avif", versions };
+  expect(await run(image)).toMatchObject({ kind: "shown" });
+  // One that did not arrive may on another try, so that is what the screen says.
+  download.mockResolvedValue(notServed("network"));
+  expect(await run(image)).toEqual({ kind: "failed", failure: "unreachable" });
+  expect(await run(filesFor(image, 500)[0])).toEqual({ kind: "failed", failure: "unreachable" });
+  expect(download.mock.calls.map(([file]) => file.original)).toEqual(["v1440", "v1440", "v720"]);
+});
+
+it("says the same of a kept story, whose photo is on this device", async () => {
+  const store = keptImages({ photo: async () => PNG }, drawsNoAvif);
+  const image = { ...photo("c1"), mediaType: "image/avif" };
+  store.want(image);
+  await waitFor(() =>
+    expect(store.stateOf(image)).toEqual({ kind: "failed", failure: "old_browser", retry: false }),
+  );
 });
 
 it("fetches no AVIF of a private message, which no hub has scanned", async () => {

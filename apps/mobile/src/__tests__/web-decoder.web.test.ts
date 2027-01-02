@@ -61,6 +61,15 @@ it("revokes the address once on release, however often it is released", async ()
   expect(revoked).toEqual(["blob:test/1"]);
 });
 
+it("says of every other type that the browser draws it, and asks it about AVIF once", async () => {
+  decodes = false;
+  expect(await webDecoder.draws?.("image/jpeg")).toBe(true);
+  expect(made).toEqual([]);
+  expect(await webDecoder.draws?.("image/avif")).toBe(false);
+  expect(await webDecoder.draws?.("image/avif")).toBe(false);
+  expect(made).toHaveLength(1);
+});
+
 it("says whether the browser draws AVIF, and keeps nothing of the question", async () => {
   expect(await webDrawsAvif()).toBe(true);
   decodes = false;

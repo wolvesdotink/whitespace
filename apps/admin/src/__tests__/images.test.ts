@@ -179,6 +179,18 @@ test.each<
   expect(asked).toEqual(fetched ? found.filter((address) => address === HUB) : null);
 });
 
+test("an AVIF original is not fetched where the browser is too old to draw it", async () => {
+  const download = jest.fn();
+  const deps = {
+    ...{ download, addresses: async () => [HUB], origin: HUB, types: ["image/avif"] },
+    decode: Object.assign(async () => decoded, { draws: async () => false }),
+  };
+  const avif = { ...image, mediaType: "image/avif" };
+  const frame = await openImage(deps, avif, new AbortController().signal);
+  expect(frame).toEqual(failed("old_browser"));
+  expect(download).not.toHaveBeenCalled();
+});
+
 // The header of a lossless WebP image of 4 by 4 pixels.
 const webp = new Uint8Array(30);
 webp.set(Buffer.from("RIFF\0\0\0\0WEBPVP8L\0\0\0\0"));

@@ -145,6 +145,7 @@ it("drops the hub's hints once the decoded image disagrees with them", async () 
 it.each<[ImageFailure, string, boolean]>([
   ["unreachable", en["image.failed.unreachable"], true],
   ["altered", en["image.failed.altered"], false],
+  ["old_browser", en["image.failed.oldBrowser"], false],
 ])("says in words why an image is not shown: %s", async (failure, words, again) => {
   const memory = memoryApi(world({ images: new Map([["c0", { kind: "failed", failure }]]) }));
   await renderFeed(memory.api);

@@ -29,11 +29,17 @@ export function localPicture(
 }
 
 /** The photos of the kept stories, read from `archive`. */
-export function keptImages(archive: StoryArchive, decode: AccountApi["decodeImage"]): ImageStore {
+export function keptImages(
+  archive: Pick<StoryArchive, "photo">,
+  decode: AccountApi["decodeImage"],
+): ImageStore {
   return new ImageStore(async ({ original, mediaType }) => {
     const bytes = await archive.photo(original);
     if (decode === undefined) return { kind: "failed", failure: "platform" };
     if (bytes === null) return { kind: "failed", failure: "unreachable" };
+    if ((await decode.draws?.(mediaType ?? "")) === false) {
+      return { kind: "failed", failure: "old_browser" };
+    }
     const image = await decode(bytes, mediaType ?? "");
     return image === null
       ? { kind: "failed", failure: "undecodable" }

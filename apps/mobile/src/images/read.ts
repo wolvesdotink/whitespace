@@ -13,6 +13,7 @@ import type {
 } from "@whitespace/crypto";
 import { headerSize, scannedSize, withinScanLimit } from "@whitespace/crypto/image-header";
 import type { DecodedImage, ImageDecoder } from "@whitespace/crypto/web-decoder";
+import { largestVersion } from "./versions";
 
 /** One image of a verified post, as the app needs it to fetch and frame it. */
 export type PostImage = {
@@ -82,6 +83,8 @@ export type ImageFailure =
   | "undecodable"
   /** A signed size, or a header's pixel count, above what the hub accepts for an image. */
   | "too_large"
+  /** A type the hub scans that this browser is too old to draw, which is AVIF. Nothing is fetched. */
+  | "old_browser"
   /** This platform cannot download within the signed size, or has no decoder. */
   | "platform";
 
@@ -129,6 +132,7 @@ export function canRetry(failure: ImageFailure): boolean {
  * whose size and content id match the manifest, whose own header states the
  * signed type, and whose pixel count the hub's scan accepts. A smaller version
  * that fails says nothing about the photo, so the original is read in its place.
+ * Where this browser cannot draw the original, its largest version stands in.
  */
 export async function readImage(
   deps: ReadImageDeps,
@@ -136,8 +140,12 @@ export async function readImage(
   signal: AbortSignal,
 ): Promise<ImageRead> {
   const read = await readFile(deps, image, signal);
-  if (read.kind !== "failed" || image.whole === undefined) return read;
-  return readFile(deps, image.whole, signal);
+  if (read.kind !== "failed") return read;
+  const other = read.failure === "old_browser" ? largestVersion(image) : image.whole;
+  if (other === undefined) return read;
+  const second = await readFile(deps, other, signal);
+  // Another try may bring the version, and never an original this browser cannot draw.
+  return second.kind === "failed" && second.failure === "old_browser" ? read : second;
 }
 
 async function readFile(
@@ -151,6 +159,7 @@ async function readFile(
   const types = image.open === undefined ? [...deps.types, AVIF] : deps.types;
   if (mediaType === null || !types.includes(mediaType)) return failed("format");
   if (deps.decode === undefined) return failed("platform");
+  if ((await deps.decode.draws?.(mediaType)) === false) return failed("old_browser");
   // No provider to ask: no try can find where the image is kept.
   if (image.locations.length === 0 && image.open === undefined) return failed("unlisted");
   const result = await deps.download(image, signal);

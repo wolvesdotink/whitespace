@@ -1196,6 +1196,7 @@
   "image.failed.format": "This image is in a format Whitespace does not show.",
   "image.failed.undecodable": "This image could not be opened.",
   "image.failed.tooLarge": "This image is not shown: it is larger than Whitespace allows.",
+  "image.failed.oldBrowser": "This browser is too old to show this picture. Update it, or open Whitespace in another browser.",
   "image.failed.platform": "This app can't show images here yet.",
   "image.enlarge": "Enlarge the image",
   "image.close": "Close the image",
