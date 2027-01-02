@@ -1,6 +1,22 @@
 /* tslint:disable */
 /* eslint-disable */
 
+/** The pictures that an encoder made of a video, which lie behind it in `CopyHost`. */
+export interface EncodedVideo {
+    readonly sourceLength: number;
+    /** The `description` of the encoder's `decoderConfig`. */
+    readonly description: Uint8Array;
+    readonly width: number;
+    readonly height: number;
+    /** The codes of primaries, transfer and matrix, and 1 for the full range. Empty if not known. */
+    readonly colour: Uint16Array;
+    readonly sizes: Uint32Array;
+    /** When each is shown, in microseconds. */
+    readonly times: Float64Array;
+}
+
+
+
 /** The two files of a clean copy. A method that throws has failed. */
 export interface CopyHost {
     readonly sourceLength: number;
@@ -1484,6 +1500,64 @@ export class VerifiedTermsSignature {
 }
 
 /**
+ * What a decoder needs of a video that no clean copy can hold. The lists have
+ * one entry for each picture, in the order of decoding.
+ */
+export class VideoSource {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The codec, as `VideoDecoderConfig` takes it.
+     */
+    readonly codec: string;
+    /**
+     * Whether a colour has more than 8 bits.
+     */
+    readonly deep: boolean;
+    /**
+     * The `description` of a `VideoDecoderConfig`.
+     */
+    readonly description: Uint8Array;
+    /**
+     * Whether the file says that it has a high dynamic range.
+     */
+    readonly hdr: boolean;
+    /**
+     * The height, as the width.
+     */
+    readonly height: number;
+    /**
+     * 1 for each where decoding can start, and 0 for the others.
+     */
+    readonly keys: Uint8Array;
+    /**
+     * How long it plays, in microseconds.
+     */
+    readonly micros: number;
+    /**
+     * Whether a player turns the picture onto its side.
+     */
+    readonly onItsSide: boolean;
+    /**
+     * Where each picture starts in the file.
+     */
+    readonly places: Float64Array;
+    /**
+     * How many bytes each has.
+     */
+    readonly sizes: Uint32Array;
+    /**
+     * When each is shown, in microseconds. Below 0 for one that only others need.
+     */
+    readonly times: Float64Array;
+    /**
+     * The width that shows, before the picture is turned.
+     */
+    readonly width: number;
+}
+
+/**
  * The directory state of one viewer.
  */
 export class ViewerState {
@@ -1685,6 +1759,11 @@ export function contentId(data: Uint8Array | number[]): Uint8Array;
 export function contentIdText(data: Uint8Array | number[]): string;
 
 /**
+ * Writes the clean copy of a converted video.
+ */
+export function convertedVideo(files: CopyHost, video: EncodedVideo, max_duration_secs: number): CleanVideo;
+
+/**
  * The modules of the QR code for an approval code.
  */
 export function drawCode(text: string): Uint8Array;
@@ -1749,6 +1828,11 @@ export function sha256Text(data: Uint8Array | number[]): string;
  */
 export function storyWordsFault(place: number, text: string): string | undefined;
 
+/**
+ * Reads what a decoder needs of the video in `files`.
+ */
+export function videoSource(files: CopyHost, max_duration_secs: number): VideoSource;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
@@ -1799,6 +1883,7 @@ export interface InitOutput {
     readonly __wbg_verifiedpost_free: (a: number, b: number) => void;
     readonly __wbg_verifiedstory_free: (a: number, b: number) => void;
     readonly __wbg_verifiedtermssignature_free: (a: number, b: number) => void;
+    readonly __wbg_videosource_free: (a: number, b: number) => void;
     readonly __wbg_viewerstate_free: (a: number, b: number) => void;
     readonly approveddevice_account: (a: number) => [number, number];
     readonly approveddevice_certificate: (a: number) => [number, number];
@@ -1837,6 +1922,7 @@ export interface InitOutput {
     readonly collaborationterms_title: (a: number) => [number, number];
     readonly contentId: (a: number, b: number) => [number, number];
     readonly contentIdText: (a: number, b: number) => [number, number];
+    readonly convertedVideo: (a: any, b: any, c: number) => [number, number, number];
     readonly derivedobject_contentId: (a: number) => [number, number];
     readonly derivedobject_locations: (a: number) => [number, number];
     readonly derivedobject_playlist: (a: number) => number;
@@ -2077,6 +2163,19 @@ export interface InitOutput {
     readonly verifiedstory_wordsText: (a: number) => [number, number];
     readonly verifiedtermssignature_forItself: (a: number) => number;
     readonly verifiedtermssignature_signedAt: (a: number) => number;
+    readonly videoSource: (a: any, b: number) => [number, number, number];
+    readonly videosource_codec: (a: number) => [number, number];
+    readonly videosource_deep: (a: number) => number;
+    readonly videosource_description: (a: number) => [number, number];
+    readonly videosource_hdr: (a: number) => number;
+    readonly videosource_height: (a: number) => number;
+    readonly videosource_keys: (a: number) => [number, number];
+    readonly videosource_micros: (a: number) => number;
+    readonly videosource_onItsSide: (a: number) => number;
+    readonly videosource_places: (a: number) => [number, number];
+    readonly videosource_sizes: (a: number) => [number, number];
+    readonly videosource_times: (a: number) => [number, number];
+    readonly videosource_width: (a: number) => number;
     readonly viewerstate_addHubKeyCertificate: (a: number, b: number, c: number, d: number) => [number, number];
     readonly viewerstate_backupKey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly viewerstate_clockFloor: (a: number) => [number, number, number];
@@ -2117,11 +2216,11 @@ export interface InitOutput {
     readonly viewerstate_verifyStoryDraft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => [number, number, number];
     readonly viewerstate_verifyStoryForCase: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
     readonly viewerstate_verifyTerms: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
+    readonly __wbindgen_malloc: (a: number, b: number) => number;
+    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
-    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
-    readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __externref_table_dealloc: (a: number) => void;
     readonly __externref_drop_slice: (a: number, b: number) => void;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

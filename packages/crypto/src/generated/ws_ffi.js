@@ -4798,6 +4798,144 @@ export class VerifiedTermsSignature {
 if (Symbol.dispose) VerifiedTermsSignature.prototype[Symbol.dispose] = VerifiedTermsSignature.prototype.free;
 
 /**
+ * What a decoder needs of a video that no clean copy can hold. The lists have
+ * one entry for each picture, in the order of decoding.
+ */
+export class VideoSource {
+    static __wrap(ptr) {
+        const obj = Object.create(VideoSource.prototype);
+        obj.__wbg_ptr = ptr;
+        VideoSourceFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        VideoSourceFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_videosource_free(ptr, 0);
+    }
+    /**
+     * The codec, as `VideoDecoderConfig` takes it.
+     * @returns {string}
+     */
+    get codec() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.videosource_codec(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Whether a colour has more than 8 bits.
+     * @returns {boolean}
+     */
+    get deep() {
+        const ret = wasm.videosource_deep(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * The `description` of a `VideoDecoderConfig`.
+     * @returns {Uint8Array}
+     */
+    get description() {
+        const ret = wasm.videosource_description(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * Whether the file says that it has a high dynamic range.
+     * @returns {boolean}
+     */
+    get hdr() {
+        const ret = wasm.videosource_hdr(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * The height, as the width.
+     * @returns {number}
+     */
+    get height() {
+        const ret = wasm.videosource_height(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * 1 for each where decoding can start, and 0 for the others.
+     * @returns {Uint8Array}
+     */
+    get keys() {
+        const ret = wasm.videosource_keys(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * How long it plays, in microseconds.
+     * @returns {number}
+     */
+    get micros() {
+        const ret = wasm.videosource_micros(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * Whether a player turns the picture onto its side.
+     * @returns {boolean}
+     */
+    get onItsSide() {
+        const ret = wasm.videosource_onItsSide(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * Where each picture starts in the file.
+     * @returns {Float64Array}
+     */
+    get places() {
+        const ret = wasm.videosource_places(this.__wbg_ptr);
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+    /**
+     * How many bytes each has.
+     * @returns {Uint32Array}
+     */
+    get sizes() {
+        const ret = wasm.videosource_sizes(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * When each is shown, in microseconds. Below 0 for one that only others need.
+     * @returns {Float64Array}
+     */
+    get times() {
+        const ret = wasm.videosource_times(this.__wbg_ptr);
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+    /**
+     * The width that shows, before the picture is turned.
+     * @returns {number}
+     */
+    get width() {
+        const ret = wasm.videosource_width(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+}
+if (Symbol.dispose) VideoSource.prototype[Symbol.dispose] = VideoSource.prototype.free;
+
+/**
  * The directory state of one viewer.
  */
 export class ViewerState {
@@ -6117,6 +6255,21 @@ export function contentIdText(data) {
 }
 
 /**
+ * Writes the clean copy of a converted video.
+ * @param {CopyHost} files
+ * @param {EncodedVideo} video
+ * @param {number} max_duration_secs
+ * @returns {CleanVideo}
+ */
+export function convertedVideo(files, video, max_duration_secs) {
+    const ret = wasm.convertedVideo(files, video, max_duration_secs);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return CleanVideo.__wrap(ret[0]);
+}
+
+/**
  * The modules of the QR code for an approval code.
  * @param {string} text
  * @returns {Uint8Array}
@@ -6323,6 +6476,20 @@ export function storyWordsFault(place, text) {
     }
     return v3;
 }
+
+/**
+ * Reads what a decoder needs of the video in `files`.
+ * @param {CopyHost} files
+ * @param {number} max_duration_secs
+ * @returns {VideoSource}
+ */
+export function videoSource(files, max_duration_secs) {
+    const ret = wasm.videoSource(files, max_duration_secs);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return VideoSource.__wrap(ret[0]);
+}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
@@ -6341,13 +6508,31 @@ function __wbg_get_imports() {
             const ret = arg0.buffer;
             return ret;
         },
+        __wbg_colour_d0e818a27cd7fded: function(arg0, arg1) {
+            const ret = arg1.colour;
+            const ptr1 = passArray16ToWasm0(ret, wasm.__wbindgen_malloc);
+            const len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+        },
         __wbg_derivedobject_new: function(arg0) {
             const ret = DerivedObject.__wrap(arg0);
             return ret;
         },
+        __wbg_description_0e0db4e0aa3ab86d: function(arg0, arg1) {
+            const ret = arg1.description;
+            const ptr1 = passArray8ToWasm0(ret, wasm.__wbindgen_malloc);
+            const len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+        },
         __wbg_getRandomValues_2dd18d196cda08aa: function() { return handleError(function (arg0, arg1) {
             globalThis.crypto.getRandomValues(getArrayU8FromWasm0(arg0, arg1));
         }, arguments); },
+        __wbg_height_72ef168aa87b57bc: function(arg0) {
+            const ret = arg0.height;
+            return ret;
+        },
         __wbg_imageversion_new: function(arg0) {
             const ret = ImageVersion.__wrap(arg0);
             return ret;
@@ -6387,12 +6572,34 @@ function __wbg_get_imports() {
             const ret = SealedToOpener.__wrap(arg0);
             return ret;
         },
+        __wbg_sizes_79f49c26409c25bd: function(arg0, arg1) {
+            const ret = arg1.sizes;
+            const ptr1 = passArray32ToWasm0(ret, wasm.__wbindgen_malloc);
+            const len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+        },
         __wbg_sourceLength_6978c31453ddc54a: function(arg0) {
+            const ret = arg0.sourceLength;
+            return ret;
+        },
+        __wbg_sourceLength_bc471105347e3a43: function(arg0) {
             const ret = arg0.sourceLength;
             return ret;
         },
         __wbg_termspart_new: function(arg0) {
             const ret = TermsPart.__wrap(arg0);
+            return ret;
+        },
+        __wbg_times_e8765b7a4c150c4a: function(arg0, arg1) {
+            const ret = arg1.times;
+            const ptr1 = passArrayF64ToWasm0(ret, wasm.__wbindgen_malloc);
+            const len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+        },
+        __wbg_width_6568a17f572c31c4: function(arg0) {
+            const ret = arg0.width;
             return ret;
         },
         __wbg_writeCopy_664c4827cf11e48c: function() { return handleError(function (arg0, arg1, arg2) {
@@ -6556,6 +6763,9 @@ const VerifiedStoryFinalization = (typeof FinalizationRegistry === 'undefined')
 const VerifiedTermsSignatureFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_verifiedtermssignature_free(ptr, 1));
+const VideoSourceFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_videosource_free(ptr, 1));
 const ViewerStateFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_viewerstate_free(ptr, 1));
@@ -6593,6 +6803,11 @@ function getArrayU16FromWasm0(ptr, len) {
     return getUint16ArrayMemory0().subarray(ptr / 2, ptr / 2 + len);
 }
 
+function getArrayU32FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getUint32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
+}
+
 function getArrayU8FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
@@ -6627,6 +6842,14 @@ function getUint16ArrayMemory0() {
     return cachedUint16ArrayMemory0;
 }
 
+let cachedUint32ArrayMemory0 = null;
+function getUint32ArrayMemory0() {
+    if (cachedUint32ArrayMemory0 === null || cachedUint32ArrayMemory0.byteLength === 0) {
+        cachedUint32ArrayMemory0 = new Uint32Array(wasm.memory.buffer);
+    }
+    return cachedUint32ArrayMemory0;
+}
+
 let cachedUint8ArrayMemory0 = null;
 function getUint8ArrayMemory0() {
     if (cachedUint8ArrayMemory0 === null || cachedUint8ArrayMemory0.byteLength === 0) {
@@ -6648,9 +6871,30 @@ function isLikeNone(x) {
     return x === undefined || x === null;
 }
 
+function passArray16ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 2, 2) >>> 0;
+    getUint16ArrayMemory0().set(arg, ptr / 2);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
+}
+
+function passArray32ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 4, 4) >>> 0;
+    getUint32ArrayMemory0().set(arg, ptr / 4);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
+}
+
 function passArray8ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 1, 1) >>> 0;
     getUint8ArrayMemory0().set(arg, ptr / 1);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
+}
+
+function passArrayF64ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 8, 8) >>> 0;
+    getFloat64ArrayMemory0().set(arg, ptr / 8);
     WASM_VECTOR_LEN = arg.length;
     return ptr;
 }
@@ -6745,6 +6989,7 @@ function __wbg_finalize_init(instance, module) {
     cachedDataViewMemory0 = null;
     cachedFloat64ArrayMemory0 = null;
     cachedUint16ArrayMemory0 = null;
+    cachedUint32ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
     wasm.__wbindgen_start();
     return wasm;
