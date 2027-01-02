@@ -96,22 +96,25 @@ pub fn source(
     } = read_source(input)?;
     cut(&mut pictures, timescale, 0)?;
     let lasts = Duration::new(pictures.edit.lasts, timescale)?;
+    let mut tracks = vec![(&pictures.edit, lasts)];
     if let Some(sound) = &mut sound {
         cut(sound, timescale, 1)?;
+        let end = sound.samples.last().map_or(0, Sample::end).unsigned_abs();
+        tracks.push((&sound.edit, Duration::new(end, sound.played.timescale)?));
     }
     // The copy keeps these times, so a device hears before the work and not
     // after it that the hub takes none with them.
-    for edit in [Some(&pictures.edit), sound.as_ref().map(|s| &s.edit)] {
-        let Some(edit) = edit else { continue };
+    for (edit, played) in tracks {
         let wait = Duration {
             ticks: edit.wait,
             timescale,
         };
         let ends = Duration::new(edit.wait.saturating_add(edit.lasts), timescale)?;
-        if ends.exceeds(max_duration_secs) {
+        let times = [played, Duration::new(edit.lasts, timescale)?, ends];
+        if times.iter().any(|time| time.exceeds(max_duration_secs)) {
             return Err(Refusal::OverLimit(Limit::Duration));
         }
-        if wait.exceeds(1) || !ends.agrees_with(lasts) {
+        if wait.exceeds(1) || !times.iter().all(|time| time.agrees_with(lasts)) {
             return Err(Refusal::Malformed("the durations disagree"));
         }
     }
@@ -151,7 +154,13 @@ pub fn source(
         rotation: codec.rotation,
         deep: codec.deep,
         colour: codec.colour,
-        micros: rescale(lasts.ticks, timescale, MICROS, false),
+        // Over the ticks of the pictures, as their own times and the copy go.
+        micros: rescale(
+            rescale(lasts.ticks, timescale, ticks, false),
+            ticks,
+            MICROS,
+            false,
+        ),
         pictures: places,
     })
 }

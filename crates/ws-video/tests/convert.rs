@@ -65,6 +65,11 @@ fn what_no_browser_converts_rightly_is_refused_or_named() {
         source(&fixture("rendition.mp4"), 9),
         Err(Refusal::OverLimit(Limit::Duration)),
     );
+    // The last frame of the sound ends a little after the pictures do.
+    assert_eq!(
+        source(&fixture("good.mp4"), 1),
+        Err(Refusal::OverLimit(Limit::Duration)),
+    );
     // Times that the copy would keep and the hub refuse: the track starts two
     // seconds after the other one.
     for track in ["trak:0/elst", "trak:1/elst"] {

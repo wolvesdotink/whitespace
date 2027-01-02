@@ -107,7 +107,9 @@ async function convert(
     ...{ codedWidth: video.width, codedHeight: video.height },
     ...coloursBeside(colour),
   };
-  if (!(await VideoDecoder.isConfigSupported(decoding)).supported) return null;
+  // It rejects colours that it has no name for.
+  const answered = await VideoDecoder.isConfigSupported(decoding).catch(() => null);
+  if (!answered?.supported) return null;
   context.imageSmoothingQuality = "high";
 
   const made: Record<"sizes" | "times", number[]> = { sizes: [], times: [] };
