@@ -84,7 +84,7 @@ jobs:
             'apps/mobile/e2e/phone/build-android.sh', 'apps/mobile/e2e/phone/hub.json',
             'packages/**', '!packages/*/test/**', '!packages/**/*.md',
             'crates/ws-native/**', 'crates/ws-ffi/**', 'crates/ws-crypto/**', 'crates/ws-protocol/**',
-            'crates/ws-mls/**', 'crates/ws-qr/**', 'crates/ws-video/**', '!crates/*/tests/**', '!crates/**/*.md',
+            'crates/ws-mls/**', 'crates/ws-qr/**', 'crates/ws-video/**', 'crates/ws-avif/**', '!crates/*/tests/**', '!crates/**/*.md',
             'pnpm-lock.yaml', 'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

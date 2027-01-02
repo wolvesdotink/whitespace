@@ -31,6 +31,7 @@ on:
       - crates/ws-mls/**
       - crates/ws-qr/**
       - crates/ws-video/**
+      - crates/ws-avif/**
       - "!crates/*/tests/**"
       - "!crates/**/*.md"
       - Cargo.toml
@@ -67,6 +68,7 @@ on:
       - crates/ws-mls/**
       - crates/ws-qr/**
       - crates/ws-video/**
+      - crates/ws-avif/**
       - "!crates/*/tests/**"
       - "!crates/**/*.md"
       - Cargo.toml
@@ -144,13 +146,23 @@ jobs:
         with:
           # See "Test speed in CI" in CONTRIBUTING.md.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Its folders are named after what they are built from, so one that is out
+      # of date is only not used.
+      - name: Cache libaom
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/whitespace/libaom
+          key: libaom-android-${{ env.NDK_SHA256 }}-${{ hashFiles('crates/ws-native/libaom/build.sh') }}
+      # A step of its own, so that its fault has a name. The next one finds it.
+      - name: Build libaom, the encoder of photos
+        run: crates/ws-native/libaom/build.sh build aarch64-linux-android
       - name: Build the native client core
         run: apps/mobile/scripts/build-native.sh android
       # Linked with Android's C library, so the tests need nothing of a phone
       # but its CPU. crates/ws-crypto/tests/vectors/README.md says what this
       # shows. Run expo prebuild in parallel since neither touches the other's
       # inputs or outputs.
-      - name: Test ws-crypto for Android and generate the Android project
+      - name: Test ws-crypto and the encoder for Android, and generate the Android project
         shell: bash
         run: |
           (
@@ -170,6 +182,15 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-feature=+crt-static"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUNNER="$RUNNER_TEMP/qemu/qemu-aarch64"
           cargo test -p ws-crypto --lib --test acvp --test vectors --locked --target aarch64-linux-android
+          # The encoder of photos, in the code for a phone's CPU. aomdec, which
+          # says what it wrote, runs beside QEMU.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends aom-tools
+          export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+          export AR_aarch64_linux_android="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+          WS_LIBAOM_DIR=$(crates/ws-native/libaom/build.sh build aarch64-linux-android)
+          export WS_LIBAOM_DIR
+          cargo test -p ws-native --test photo --locked --target aarch64-linux-android
           if ! wait "$prebuild_pid"; then
             cat "$RUNNER_TEMP/prebuild.log"
             exit 1
