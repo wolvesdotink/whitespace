@@ -1157,7 +1157,10 @@ pub async fn run(mut config: Config) -> Result<(), RunError> {
     }
     match config.avif {
         Some(encoder) => state = state.with_extension(encoder),
-        None => info!("smaller versions of photos are JPEG: WS_AVIF_SOCKET is not set"),
+        None => info!(
+            "smaller versions of photos are JPEG: WS_AVIF_SOCKET and WS_AVIF_DECODER_SOCKET are not \
+             both set"
+        ),
     }
     let mut converting = 0;
     match config.transcoders {

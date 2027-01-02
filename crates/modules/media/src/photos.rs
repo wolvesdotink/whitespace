@@ -1,7 +1,7 @@
 //! The smaller versions of a photo, which the hub makes after the post is out.
 //!
 //! [`make_next_photo_versions`] takes a photo from `store/photos.rs`, scales
-//! it with `ws-imaging`, has it encoded as AVIF (`avif.rs`), stores the versions
+//! it with `ws-imaging`, has it encoded as AVIF and compared (`avif.rs`), stores the versions
 //! for the account that posts and signs a derivation of them. Until then, and
 //! whenever the photo gets none, viewers show the original.
 
@@ -15,7 +15,7 @@ use ws_protocol::{MediaType, ObjectEntry, ObjectRole};
 use crate::avif::AvifEncoder;
 use crate::derivation::{DerivationError, hub, store_derived};
 use crate::error::{Code, Failure};
-use crate::hosted::{Fetched, ScanSize};
+use crate::hosted::{Fetched, HostedMedia, ScanSize};
 use crate::renditions::users;
 use crate::store::photos::{self as store, Photo, PhotoJob};
 use crate::store::{Attach, Hub, check_room_for, storage};
@@ -170,16 +170,17 @@ async fn versions(
     };
     let mut made = Vec::new();
     for picture in pictures {
-        let avif = encoder.is_some();
-        let asked = computed(move || Ok((avif.then(|| picture.for_av1()).flatten(), picture)));
-        let (frame, picture) = match asked.await {
-            Ok(asked) => asked,
-            Err(why) => return defect(why),
+        let picture = Arc::new(picture);
+        let version = match encoder {
+            Some(encoder) => as_avif(hosted, encoder, &picture, photo.size).await,
+            None => Ok(None),
         };
-        let version = match encoder.zip(frame) {
-            Some((encoder, frame)) => as_avif(encoder, &picture, &frame, photo.size).await,
-            None => None,
-        };
+        // A JPEG in its place is larger than it had to be, and the original
+        // would be larger still.
+        let version = version.unwrap_or_else(|why| {
+            warn!(%why, "media: a version of a photo is a JPEG, not an AVIF");
+            None
+        });
         let version = match version {
             Some(version) => version,
             None => match computed(move || picture.jpeg()).await {
@@ -194,22 +195,29 @@ async fn versions(
     Ok(made)
 }
 
-/// `picture`, which the encoder reads as `frame`, as an AVIF of fewer than
-/// `most` bytes. None when the encoder fails: a JPEG in its place is larger
-/// than it had to be, and the original would be larger still.
+/// `picture` as an AVIF of fewer than `most` bytes, which the decoder showed to
+/// be that picture, or why there is none. None for a photo in shades of grey.
 async fn as_avif(
+    hosted: &HostedMedia,
     encoder: &AvifEncoder,
-    picture: &Picture,
-    frame: &[u8],
+    picture: &Arc<Picture>,
     most: u64,
-) -> Option<Rendition> {
-    let stream = encoder.encode(frame, most).await;
-    let version = stream
-        .map_err(|error| error.to_string())
-        .and_then(|stream| picture.avif(&stream).map_err(|error| error.to_string()));
-    version
-        .inspect_err(|why| warn!(%why, "media: a version of a photo is a JPEG, not an AVIF"))
-        .ok()
+) -> Result<Option<Rendition>, String> {
+    let asked = Arc::clone(picture);
+    let Some(frame) = computed(move || Ok(asked.for_av1())).await? else {
+        return Ok(None);
+    };
+    let stream = encoder.encode(&frame, most).await;
+    drop(frame);
+    let stream = stream.map_err(|error| error.to_string())?;
+    // The decoder takes as many pictures at once as there are slots. Without
+    // one, this could turn away a photo that somebody is posting.
+    let slot = hosted.scans.slot().await;
+    let _slot = slot.map_err(|_| "the scan slots were closed")?;
+    let (picture, decoder) = (Arc::clone(picture), encoder.decoder.clone());
+    computed(move || picture.avif(&stream, &decoder))
+        .await
+        .map(Some)
 }
 
 /// What `work` gives on a thread that may be busy, or why it gave nothing.

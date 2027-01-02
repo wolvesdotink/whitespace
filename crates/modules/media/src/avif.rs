@@ -23,30 +23,34 @@ use ws_imaging::Av1Decoder;
 /// `RuntimeMaxSec` of the unit is the same.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-/// How long the hub waits for one picture to be decoded, inside the request
-/// that registers it. The largest takes 0.2 seconds of one core.
+/// How long the hub waits for one picture to be decoded, for a photo that comes
+/// inside the request that registers it. The largest takes 0.2 seconds of one core.
 /// `RuntimeMaxSec` of the unit is the same.
 const DECODER_PATIENCE: Duration = Duration::from_secs(15);
 
 /// Where the hub has photos encoded as AVIF. Without one in the state, and
 /// when it fails, the hub makes its smaller versions JPEG.
 #[derive(Debug, Clone)]
-pub struct AvifEncoder(PathBuf);
+pub struct AvifEncoder {
+    socket: PathBuf,
+    pub(crate) decoder: AvifDecoder,
+}
 
 impl AvifEncoder {
-    /// The encoder behind the Unix socket at `socket`.
-    pub const fn new(socket: PathBuf) -> Self {
-        Self(socket)
+    /// The encoder behind the Unix socket at `socket`. The hub stores nothing of
+    /// it before `decoder` showed the same picture, so there is none without.
+    pub const fn new(socket: PathBuf, decoder: AvifDecoder) -> Self {
+        Self { socket, decoder }
     }
 
     /// What the encoder makes of `picture`, at most `most` bytes of it.
     pub(crate) async fn encode(&self, picture: &[u8], most: u64) -> io::Result<Vec<u8>> {
-        exchange(&self.0, picture, most, PATIENCE).await
+        exchange(&self.socket, picture, most, PATIENCE).await
     }
 }
 
-/// Where the hub has a photo decoded that comes as AVIF. Without one it takes
-/// none.
+/// Where the hub has a photo decoded that comes as AVIF, and what its own
+/// encoder wrote. Without one it takes none and writes none.
 #[derive(Debug, Clone)]
 pub struct AvifDecoder(PathBuf);
 
@@ -65,7 +69,7 @@ impl Av1Decoder for AvifDecoder {
         let runtime = Handle::try_current().map_err(io::Error::other)?;
         runtime
             .block_on(exchange(&self.0, stream, most, DECODER_PATIENCE))
-            .inspect_err(|why| warn!(%why, "media: a photo was not decoded"))
+            .inspect_err(|why| warn!(%why, "media: an AVIF was not decoded"))
     }
 }
 

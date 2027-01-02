@@ -29,16 +29,6 @@ fn jpeg(seed: u8, quality: u8, grey: bool) -> Vec<u8> {
     bytes
 }
 
-/// A photo in one colour of `width` by `height` pixels.
-fn jpeg_of(width: u16, height: u16) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    let pixels = vec![90; usize::from(width) * usize::from(height) * 3];
-    jpeg_encoder::Encoder::new(&mut bytes, 50)
-        .encode(&pixels, width, height, jpeg_encoder::ColorType::Rgb)
-        .unwrap();
-    bytes
-}
-
 async fn start(pool: PgPool, max_stored_bytes: u64) -> (World, Creator) {
     let limits = Limits {
         max_stored_bytes,
@@ -110,31 +100,57 @@ async fn a_posted_photo_gets_its_smaller_versions(pool: PgPool) {
     assert_eq!(world.usage(quill.account).await.stored_bytes, paid);
 }
 
-/// The versions are AVIF where a process encodes them. What it breaks off, and
-/// a photo in shades of grey, becomes a JPEG at once.
+/// The versions are AVIF where a process encodes them and another one shows the
+/// same picture. What either breaks off, what shows another picture, and a
+/// photo in shades of grey, becomes a JPEG at once.
 #[sqlx::test(migrations = false)]
 async fn a_version_is_an_avif_and_a_jpeg_if_that_fails(pool: PgPool) {
     const STREAM: &[u8] = include_bytes!("../../../../ws-imaging/tests/fixtures/still-720x108.obu");
     let (mut world, quill) = start(pool, 10_000_000).await;
     let folder = TempDir::new();
-    let socket = folder.0.join("avif.sock");
-    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let encoder = AvifEncoder::new(socket);
-    world.site.state = world.site.state.clone().with_extension(encoder);
+    let sockets = ["avif.sock", "decoder.sock"].map(|name| folder.0.join(name));
+    let [encoder, decoder] = sockets
+        .each_ref()
+        .map(|path| tokio::net::UnixListener::bind(path).unwrap());
+    let [to_encoder, to_decoder] = sockets;
+    let encoding_at = AvifEncoder::new(to_encoder, AvifDecoder::new(to_decoder));
+    world.site.state = world.site.state.clone().with_extension(encoding_at);
     let encoding = tokio::spawn(async move {
-        for stream in [STREAM, &STREAM[..200]] {
-            let (mut asked, _) = listener.accept().await.unwrap();
+        for (stream, shown) in [
+            (STREAM, Some((0, 0))),
+            (STREAM, Some((60, 0))),
+            (STREAM, Some((0, 1))),
+            (&STREAM[..200], None),
+        ] {
+            let (mut asked, _) = encoder.accept().await.unwrap();
             let mut picture = Vec::new();
             asked.read_to_end(&mut picture).await.unwrap();
             assert!(picture.starts_with(b"YUV4MPEG2 W720 H108 "));
             asked.write_all(stream).await.unwrap();
+            drop(asked);
+            let Some((swapped, missing)) = shown else {
+                continue;
+            };
+            let (mut asked, _) = decoder.accept().await.unwrap();
+            let mut came = Vec::new();
+            asked.read_to_end(&mut came).await.unwrap();
+            assert_eq!(came, STREAM);
+            // The picture that the encoder got, with one corner in another shade.
+            let mut planes = picture.split_off(picture.len() - 720 * 108 * 3 / 2);
+            for row in planes.chunks_mut(720).take(12) {
+                row[..12].iter_mut().for_each(|pixel| *pixel ^= swapped);
+            }
+            let end = planes.len() - missing;
+            asked.write_all(&planes[..end]).await.unwrap();
         }
     });
     let colour = |seed| jpeg(seed, 90, false);
     for (case, bytes, expected) in [
         ("encoded", colour(0), MediaType::Avif),
-        ("broken off", colour(1), MediaType::Jpeg),
-        ("grey", photo(2), MediaType::Jpeg),
+        ("another picture", colour(1), MediaType::Jpeg),
+        ("shown in part", colour(2), MediaType::Jpeg),
+        ("broken off", colour(3), MediaType::Jpeg),
+        ("grey", photo(4), MediaType::Jpeg),
     ] {
         let envelope = world.photo(&quill, &bytes, None).await;
         world.show(&envelope).await;
@@ -159,9 +175,7 @@ async fn a_photo_that_comes_as_avif_is_decoded_elsewhere_and_scanned(pool: PgPoo
     const HEADER: [u8; 9] = [0x0a, 7, 0x18, 0x69, 0xec, 0xfd, 0x9b, 0x42, 0x10];
     let unread = [7; 20_000];
     let stream = [&HEADER[..], &[0x32, 0xa0, 0x9c, 1], &unread].concat();
-    let large = RustProcessor::default();
-    let large = large.renditions(&jpeg_of(1600, 200), ImageType::Jpeg);
-    let bytes = large.unwrap()[0].avif(&stream).unwrap().bytes;
+    let bytes = ws_avif::file(&stream, 1440, 180, &[]).unwrap();
 
     let (mut world, quill) = start(pool, 10_000_000).await;
     let folder = TempDir::new();
