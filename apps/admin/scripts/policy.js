@@ -1,9 +1,9 @@
 // Writes the hub's origin, and the operations service's if the build names
 // one, into the content security policy of an export: `connect-src` names
-// only those. Run after `expo export`, as `pnpm export:web` does:
+// those and the app's own files. Run after `expo export`, as `pnpm export:web` does:
 // `node scripts/policy.js <export folder>`, with `EXPO_PUBLIC_HUB_URL` and
 // `EXPO_PUBLIC_OPS_URL` set as for the export. A page whose placeholder
-// was not filled may connect nowhere, so a forgotten step fails closed.
+// was not filled reaches neither of them, so a forgotten step fails closed.
 
 const { readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");

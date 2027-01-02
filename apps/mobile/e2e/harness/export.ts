@@ -21,6 +21,9 @@ export interface WebBuild {
   readonly messengerFile: string;
 }
 
+/** A function of the client core, which only its glue names. */
+const CORE_FUNCTION = "rootkey_generate";
+
 export interface BuildOptions {
   /** The hub's root key, base64url. */
   readonly rootKey: string;
@@ -95,6 +98,15 @@ export async function buildExport({
     throw new Error(
       `The export in ${dir} does not hold the hub's root key, so Metro used a stale cache. ` +
         "Delete that folder and node_modules/.cache in apps/mobile, then run the suite again.",
+    );
+  }
+  // Any package could import the client core, and its scripts would arrive with every page.
+  const page = readFileSync(join(dir, "index.html"), "utf8");
+  const core = texts.filter(({ text }) => text.includes(CORE_FUNCTION));
+  if (core.length === 0 || core.some(({ name }) => page.includes(name))) {
+    throw new Error(
+      `Each page of ${dir} loads the scripts of the client core, which have to wait until it is needed. ` +
+        "If its glue changed, update CORE_FUNCTION in e2e/harness/export.ts.",
     );
   }
   return { dir, coreFile: moduleIn(dir, "ws_ffi"), messengerFile: moduleIn(dir, "messenger") };

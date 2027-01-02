@@ -1105,7 +1105,7 @@ A browser fetches each module as a file of its own and compiles it while it arri
 - **The module comes from the page's own origin.** It holds the checks of signatures. The address is a path in our script, and the request says `same-origin`, so the browser refuses an answer after a redirect to another origin. The content policy of the web app would not: its `connect-src` allows any HTTPS origin, for photos.
 - **Who could swap it.** Whoever can change what our origin serves, as with a script, and with the same effect: the module runs with the keys. Two things differ. A browser checks a script against `script-src` and this file against `connect-src`. And somebody who could change files below `/assets` alone, and not the scripts, could not touch the core before and can now. We serve both folders from one release on one server, so nobody has such access. Code that already runs in the page could always put its own module in the place of ours.
 
-Rejected: a hash of the module in the script (`integrity`), which helps only against a change below `/assets` alone, and for which a browser waits for the whole file before it compiles. Rejected: the module as text inside a script, as before, which is 31 KB more for the core and 53 for the messenger ([Performance](../../docs/performance.md)).
+Rejected: a hash of the module in the script (`integrity`), which helps only against a change below `/assets` alone, and for which a browser waits for the whole file before it compiles. Rejected: the module as text inside a script, as before, which is 32 KB more for the core and 53 for the messenger ([Performance](../../docs/performance.md)).
 
 CI compares the generated files byte for byte using the pinned Rust toolchain and wasm-bindgen CLI. What the script controls:
 

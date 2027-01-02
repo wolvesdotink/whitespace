@@ -7,7 +7,7 @@
 // That holds for the app's sources and for the design system's, which the
 // app bundles. Only the tests and their helpers may import values. A scan
 // of sources cannot see an import that reaches the core through another
-// package; the `slow-core` browser spec is the gate for that. Eight
+// package; `buildExport` of the browser suite is the gate for that. Eight
 // subpaths hold no core, the image header check, the frame's ratio, the web
 // decoder and the feed of the player, which the admin app shares, the
 // contract of the store of conversations, the passkeys, the encoder of photos
