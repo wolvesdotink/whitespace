@@ -91,6 +91,10 @@ const ONLY_WITH_A_PASS: &[(&str, &str, StatusCode)] = &[
     ),
 ];
 
+/// The unsigned operation that names several accounts, which
+/// [`Site::read_together`] reads.
+const TOGETHER: &str = "GET /profiles/by-account";
+
 /// The unsigned operations that read a collection, for the test
 /// `a_collection_shows_what_its_reader_may_read`: it takes staff to make one.
 const COLLECTIONS: [&str; 2] = ["GET /posts/collections", "GET /posts/collections/{id}"];
@@ -261,6 +265,39 @@ impl Site {
         ]
     }
 
+    /// Reads the profiles of everybody here and of an account that nobody has in
+    /// one request, and checks that each gets what its own route answers.
+    async fn read_together(&self, pass: Option<&str>) {
+        let accounts = self.people.iter().map(|one| hex(one.account.as_bytes()));
+        let accounts: Vec<_> = accounts.chain(["0".repeat(32)]).collect();
+        let (mut profiles, mut not_found, mut closed) = (Vec::new(), Vec::new(), Vec::new());
+        for account in &accounts {
+            let alone = format!("/profiles/by-account/{account}");
+            let one = self.read(&alone, pass).await.json();
+            match one["code"].as_str() {
+                None => profiles.push(one),
+                Some("profile_not_found") => not_found.push(json!(account)),
+                code => {
+                    assert_eq!(code, Some("sign_in_required"));
+                    closed.push(json!(account));
+                }
+            }
+        }
+        let list = accounts.join("&account=");
+        let list = format!("/profiles/by-account?account={list}");
+        let list = self.read(&list, pass).await.json();
+        for (member, mut alone) in [
+            ("profiles", profiles),
+            ("not_found", not_found),
+            ("sign_in_required", closed),
+        ] {
+            let mut together = list[member].as_array().cloned().unwrap_or_default();
+            together.sort_by_key(Value::to_string);
+            alone.sort_by_key(Value::to_string);
+            assert_eq!(together, alone, "{member} {pass:?}");
+        }
+    }
+
     /// The items of the list at `target`, read one by one: how many there
     /// are, and how many of them are the second account's.
     async fn walk(&self, target: &str, member: &str, pass: Option<&str>) -> (usize, usize) {
@@ -327,6 +364,7 @@ async fn every_unsigned_read_of_content_asks_who_may_read_it(pool: PgPool) {
     known.extend(site.lists().map(|read| read.0.to_owned()));
     known.extend(RELAYED.map(str::to_owned));
     known.extend(COLLECTIONS.map(str::to_owned));
+    known.insert(TOGETHER.to_owned());
     assert_eq!(unsigned, known);
 
     let pass = site.pass(&site.setup, 0).await;
@@ -341,6 +379,7 @@ async fn every_unsigned_read_of_content_asks_who_may_read_it(pool: PgPool) {
         site.set(readers).await;
         for pass in [None, Some(pass.as_str())] {
             let open = readers == "everybody" || pass.is_some();
+            site.read_together(pass).await;
             for (route, names, member) in site.lists() {
                 let target = target(route, &names);
                 let items = site.walk(&target, member, pass).await;
@@ -518,6 +557,7 @@ async fn what_a_closed_account_published_is_shown_to_nobody(pool: PgPool) {
         tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
         for pass in [None, Some(pass.as_str())] {
             let open = shown && pass.is_some();
+            site.read_together(pass).await;
             for (route, names, member) in site.lists() {
                 let items = site.walk(&target(route, &names), member, pass).await;
                 assert_eq!(

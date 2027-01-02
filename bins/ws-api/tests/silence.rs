@@ -56,6 +56,7 @@ const GONE: &[&str] = &[
     "/posts/search",
     "/posts/{post_id}",
     "/posts/{post_id}/in-project",
+    "/profiles/by-account",
     "/profiles/by-account/{account}",
     "/profiles/me",
     "/profiles/search",

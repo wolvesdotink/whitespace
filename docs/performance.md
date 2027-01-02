@@ -15,11 +15,15 @@ All numbers are counts or bytes, which a busy machine does not change, unless a 
 | 20 posts of one person | 289 KB | 211 KB | -27% |
 | A page of the feed for somebody who follows 50, pages of 8 KiB that the database reads | 1327 | 777 | -41% |
 | The same for somebody who follows 5000, its largest query alone | 120600 | 15000 | -88% |
+| The names of 20 authors of a page or writers of comments, requests | 20 | 1 | -95% |
+| The same, rounds of requests one after the other | 5 | 1 | -80% |
+| The same, statements | 80 | 4 | -95% |
 
 - **The hub's answers arrive packed.** Caddy sent them as they are. They are mostly keys and signatures, which do not pack, in base64, which adds a third. gzip takes that third away. Its level decides, because Go's gzip and zstd give up on text without repeats: level 6 takes 27 percent off a page of Explore, level 5 takes 9, level 1 takes 6 and zstd as Caddy sets it 15. Level 6 costs about 6 ms of processor time for a page of 527 KB. Rejected: zstd at its level `better`, which saves as much at the same cost and which Android's client does not take; packing in the hub, which adds a dependency for what the proxy does.
 - **A release packs the web apps once.** `deploy/compress.mjs` writes each script, page and font a second time with Brotli at its highest level. Caddy packed them anew for each visitor, less tightly. Fonts and pictures of a bundle now stay in the browser for a year as the scripts do, since their names carry their hash, which saves each later visit two questions.
 - **The WebAssembly modules stand in their scripts as hex.** Base64 puts three bytes into four characters, so the same bytes look different at each place, and Brotli finds fewer repeats: 555 KB for the client core in base64, 431 KB in hex, 393 KB as a file. It costs time: parsing and decoding the core took 41 to 60 ms in Chrome in place of 33 to 44, on a busy desktop, once for each start. `Uint8Array.fromHex`, which newer browsers have, decodes it in 2 ms in place of 15 to 22, and is not used yet. Rejected: a file of its own, for now, see below; a character for each byte, which packs 2 percent better, which Metro turns into escapes, and which takes longer to parse.
 - **A feed reads numbers first and posts last.** It took one batch of every followed account, fetched all those posts, and kept one batch. Now it reads their sequence numbers from an index that holds all it needs, and fetches the posts of one batch. The order, and who reads what, stay as they were. A profile costs 13 pages more than before, of 200. A page of the table counts for this only once a vacuum has seen it, so `posts.posts` asks for one after every hundredth new row. Without it a feed reads as much as before, and not more.
+- **The names of a page come in one request.** The app asked for the profile of each author, four at a time, and showed the page when it had all. `GET /profiles/by-account` takes up to 32 accounts and answers for each what the single route does, by the same code. So a page of Explore, of the feed or of comments waits for one round in place of five, and so does each list that shows people, such as notices and stories. 20 profiles weigh 3.1 KB as before, and 0.7 KB packed in place of 3.0. The hub learns nothing new: it served the page a moment before. Rejected: the profiles in each page itself, since the app has most of them already. A page whose authors the app knows still asks for none.
 
 ## What was fine
 
@@ -31,18 +35,19 @@ All numbers are counts or bytes, which a busy machine does not change, unless a 
 
 The gain of each is computed from the counts above, unless it says measured.
 
-1. **The names of a page's authors in one request.** The app asks for each author's profile, four at a time, and shows the page when it has all. 20 authors are 20 requests in five rounds and 80 statements, three times as many as the page of Explore itself. One route for a list of accounts makes that one round and about five statements. It has to answer for each account what the single route does, also for one that is closed or asks readers to sign in.
-2. **The root keys of unknown authors in one request.** The same, three at a time: 20 authors whom the device has not met are 20 requests in seven rounds, 180 statements and 160 KB. This is what somebody new waits for.
-3. **Fewer statements to check a signed request.** About 10 of the 15 statements of `GET /social/me` check the signature, and so do 10 of the 18 of each look for messages. One or two could do it.
-4. **Keys that the app has already.** 286 of the 527 KB of a page of Explore are what the directory says about the keys of its authors, sent anew with each page. To leave them out, the app has to tell the hub whose keys it knows, which is whose posts it has read. That is a question for the owner, since principle 3 stands against it.
-5. **One language.** Each visitor to the web app loads German and English, and one of them, 88 or 101 KB with Brotli, for nothing (measured).
-6. **The WebAssembly modules as files.** 38 KB less for the client core and 61 for the messenger (measured without their scripts), a browser compiles them while they arrive, and may keep the result for the next start. It needs a fetch in both apps, an entry in the admin app's content policy and another way for the tests.
-7. **The client core from the page itself.** The browser learns of it only once it has run the first script. A `preload` in the page loads both at the same time: the same bytes, less waiting.
-8. **Followed organisations and projects from an index alone**, as the timelines now, when people follow many.
+1. **The root keys of unknown authors in one request.** The app asks for the root key of each author whom the device has not met, three at a time: 20 of them are 20 requests in seven rounds, 180 statements and 160 KB. This is what somebody new waits for. One route for a list, as the profiles have it, makes that one round and 9 statements, and 22 in place of 400 where the hub has not signed the answers yet (measured). The bytes stay, 120 KB packed. It costs something: an HTTP cache keeps a single answer for up to 12 hours, and a list only for the same accounts again. The app keeps no root keys of other people over a start, by principle 3, so after one it would load some of them again.
+2. **Fewer statements to check a signed request.** About 10 of the 15 statements of `GET /social/me` check the signature, and so do 10 of the 18 of each look for messages. One or two could do it.
+3. **Keys that the app has already.** 286 of the 527 KB of a page of Explore are what the directory says about the keys of its authors, sent anew with each page. To leave them out, the app has to tell the hub whose keys it knows, which is whose posts it has read. That is a question for the owner, since principle 3 stands against it.
+4. **One language.** Each visitor to the web app loads German and English, and one of them, 88 or 101 KB with Brotli, for nothing (measured).
+5. **The WebAssembly modules as files.** 38 KB less for the client core and 61 for the messenger (measured without their scripts), a browser compiles them while they arrive, and may keep the result for the next start. It needs a fetch in both apps, an entry in the admin app's content policy and another way for the tests.
+6. **The client core from the page itself.** The browser learns of it only once it has run the first script. A `preload` in the page loads both at the same time: the same bytes, less waiting.
+7. **Followed organisations and projects from an index alone**, as the timelines now, when people follow many.
 
 ## Measure again
 
 **The hub.** Fill one and count as [Load tests](load-tests.md) says; the numbers above are the second `look` at 8000 accounts with real signatures (80,000 posts, 396,000 follows). The line of 5000 follows is `EXPLAIN (ANALYZE, BUFFERS)` of `PAGE_SQL` over 5000 accounts with 100 short posts each, after a vacuum. Of the times, trust the proportion: other work ran on the machine.
+
+**The names.** `curl` for 20 accounts of a filled hub of 300, one by one and as a list, with `pg_stat_statements` reset before each, and `gzip -6` for the packed bytes. `bins/ws-api/tests/authors.rs` counts the statements for one account and for five, and the test of 20 authors in `session-posts.test.ts` counts the requests.
 
 **The answers.** A fill copies twelve posts, whose signatures repeat and so pack too well. For the table above each got random bytes in place of its signature, and Caddy 2 with `deploy/files/Caddyfile` sent the answers.
 

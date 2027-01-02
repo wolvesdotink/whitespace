@@ -1,0 +1,63 @@
+//! What the app asks about the authors of a page costs the hub the same
+//! number of statements, however many authors there are. A test binary of its
+//! own, because it counts the statements that the hub logs.
+
+mod common;
+
+use std::io::Write;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use axum::http::StatusCode;
+use common::devices::{Setup, hex};
+use common::get;
+use sqlx::PgPool;
+use tracing::instrument::WithSubscriber;
+
+/// Counts the statements among the log lines that are written to it.
+#[derive(Clone, Default)]
+struct Statements(Arc<Mutex<usize>>);
+
+impl Write for Statements {
+    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        if String::from_utf8_lossy(line).contains("sqlx::query") {
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        }
+        Ok(line.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// How many statements the hub runs for a read of `target`.
+async fn statements(setup: &Setup, target: &str) -> usize {
+    let counted = Statements::default();
+    let writer = counted.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let answer = setup.send(get(target)).with_subscriber(subscriber).await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    *counted.0.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_authors_of_a_page_take_as_many_statements_as_one_author(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let mut accounts = Vec::new();
+    for n in 0..6 {
+        let device = setup.device().await;
+        let profile = format!(r#"{{"handle":"author{n}","display_name":"Author {n}"}}"#);
+        let saved = setup.signed(&device, "PUT", "/profiles/me", &profile);
+        assert_eq!(setup.send(saved).await.status, StatusCode::CREATED);
+        accounts.push(hex(device.account.as_bytes()));
+    }
+    let (one, many) = accounts.split_at(1);
+    let read = |of: &[String]| format!("/profiles/by-account?account={}", of.join("&account="));
+    let alone = statements(&setup, &read(one)).await;
+    assert!((1..=4).contains(&alone), "{alone}");
+    assert_eq!(statements(&setup, &read(many)).await, alone);
+}

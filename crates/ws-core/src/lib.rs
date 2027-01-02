@@ -173,6 +173,7 @@ mod failure;
 mod hex;
 mod known_images;
 mod limit;
+mod listed;
 mod mail;
 mod message_tagger;
 mod migrate;
@@ -252,6 +253,7 @@ pub use limit::{
     RATE_LIMITED, RateLimited, UnknownLimitClass, classify, limited, open_to_closed,
     open_to_paused, open_to_suspended, operation_class, operations,
 };
+pub use listed::{LISTED_ACCOUNTS, MAX_LISTED_ACCOUNTS, listed_accounts};
 pub use mail::{Mail, MailError, MailFuture, MailSender};
 pub use message_tagger::{MessageChecker, MessageTagger};
 #[cfg(any(test, feature = "testing"))]

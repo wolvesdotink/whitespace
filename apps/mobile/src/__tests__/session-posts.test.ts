@@ -14,7 +14,7 @@ import {
   type PostPlaces,
   type SessionState,
 } from "../session/controller";
-import { storesFor } from "../state/accountStores";
+import { bylinesOf, storesFor } from "../state/accountStores";
 import { readStatementsPage } from "../statements/read";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
@@ -46,6 +46,8 @@ jest.mock("../members/offered", () => ({ PLACES_OFFERED: true, VOICES_OFFERED: t
 
 const B = "b".repeat(32);
 const C = "c".repeat(32);
+/** Twenty accounts, as many as a page has authors. */
+const AUTHORS = Array.from({ length: 20 }, (_, i) => (i + 16).toString(16).repeat(16));
 const EMPTY = { key_standings: [], hub_key_certificates: [] };
 
 let crypto: WhitespaceCrypto;
@@ -1226,7 +1228,10 @@ describe("profiles", () => {
     const { hub, api } = await signedIn();
     hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
     hub.pages.set("feed", signedPage());
-    hub.queue("GET /profiles/by-account/{account}", { status: 200, body: profile(B, "bea") });
+    hub.queue("GET /profiles/by-account", {
+      status: 200,
+      body: { profiles: [profile(B, "bea")], not_found: [], sign_in_required: [] },
+    });
     const { feed } = storesFor(api);
     await feed.load();
     expect(feed.getSnapshot().items).toEqual([
@@ -1235,6 +1240,28 @@ describe("profiles", () => {
         byline: { kind: "unknown" },
       }),
     ]);
+  });
+
+  it("of the authors of a page come in one request, where one that fails fails alone", async () => {
+    const { hub, api } = await signedIn();
+    const [nobody = "", closed = "", lied = "", ...named] = AUTHORS;
+    const profiles = [null, {}, profile(B, "bea"), ...named.map((id) => profile(id, "fern"))];
+    const body = { profiles, not_found: [nobody, B], sign_in_required: [closed] };
+    hub.queue("GET /profiles/by-account", { status: 200, body });
+    const known = new Map([[C, { kind: "none" } as const]]);
+    const bylines = await bylinesOf(api, [...AUTHORS, ...AUTHORS, C], known, false);
+    expect(hub.count("GET /profiles/by-account")).toBe(1);
+    expect(hub.count("GET /profiles/by-account/{account}")).toBe(0);
+    expect(bylines.size).toBe(AUTHORS.length + 1);
+    expect(bylines.get(nobody)).toEqual({ kind: "none" });
+    for (const id of [closed, lied]) expect(bylines.get(id)).toEqual({ kind: "unknown" });
+    for (const account of named) {
+      expect(bylines.get(account)).toMatchObject({ kind: "profile", profile: { account } });
+    }
+    hub.queue("GET /profiles/by-account", { status: 200, body: null });
+    expect(await bylinesOf(api, [C], new Map(), false)).toEqual(
+      new Map([[C, { kind: "unknown" }]]),
+    );
   });
 });
 

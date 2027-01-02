@@ -138,6 +138,12 @@ fn documents_the_profiles_routes() {
             &["200", "401", "404", "429"][..],
         ),
         (
+            "/profiles/by-account",
+            "get",
+            false,
+            &["200", "400", "401", "429"][..],
+        ),
+        (
             "/profiles/by-account/{account}",
             "get",
             false,

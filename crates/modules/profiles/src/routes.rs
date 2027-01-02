@@ -2,7 +2,7 @@
 
 use axum::extract::path::ErrorKind;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, RawQuery, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{Next, from_fn, map_response};
 use axum::response::{IntoResponse, Response};
@@ -13,9 +13,11 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::text::{LINKS_RULE, parse_links};
 use ws_core::{
-    AccountStanding, AppState, LimitClass, Problem, ProfileField, READING_PASS_HEADER, Reader,
-    SignedRequest, limited, open_to_closed, shown_pictures,
+    AccountStanding, AppState, LISTED_ACCOUNTS, LimitClass, Problem, ProfileField,
+    READING_PASS_HEADER, Reader, SignedRequest, limited, listed_accounts, open_to_closed,
+    shown_pictures,
 };
+use ws_protocol::AccountId;
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Refused};
@@ -72,6 +74,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
     let public = OpenApiRouter::default()
         .routes(limited(LimitClass::HandleLookup, routes!(by_handle)))
         .routes(limited(LimitClass::HandleLookup, routes!(by_account)))
+        .routes(limited(LimitClass::HandleLookup, routes!(by_accounts)))
         .routes(limited(
             LimitClass::ProfileSearch,
             routes!(search::search_profiles),
@@ -234,6 +237,20 @@ pub struct ProfileView {
     pub created_at: u64,
 }
 
+/// The profiles of the accounts that a request named. Each account is in one of
+/// the three lists.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProfilesView {
+    /// The profiles, in no particular order.
+    pub profiles: Vec<ProfileView>,
+    /// The accounts without a profile to show, for which
+    /// `GET /profiles/by-account/{account}` answers `profile_not_found`.
+    pub not_found: Vec<String>,
+    /// The accounts that show their profile only to people who are signed in,
+    /// for which it answers `sign_in_required`.
+    pub sign_in_required: Vec<String>,
+}
+
 /// A handle held for the caller's account.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct HeldHandleView {
@@ -317,12 +334,29 @@ fn profile_view(profile: Profile, picture: Option<String>) -> ProfileView {
     }
 }
 
-/// The answer to a read of one profile, with its picture.
-async fn shown(state: &AppState, profile: Profile) -> Result<Json<ProfileView>, Failure> {
+/// `profiles` as a read answers them, with their pictures.
+async fn with_pictures(
+    state: &AppState,
+    profiles: Vec<Profile>,
+) -> Result<Vec<ProfileView>, Failure> {
+    if profiles.is_empty() {
+        return Ok(Vec::new());
+    }
+    let accounts: Vec<_> = profiles.iter().map(|profile| profile.account).collect();
     let mut conn = state.pool().acquire().await?;
-    let pictures = shown_pictures(state, &mut conn, &[profile.account]).await;
-    let picture = pictures.map_err(lookup_failure)?.remove(&profile.account);
-    Ok(Json(profile_view(profile, picture)))
+    let pictures = shown_pictures(state, &mut conn, &accounts).await;
+    let mut pictures = pictures.map_err(lookup_failure)?;
+    let view = |profile: Profile| {
+        let picture = pictures.remove(&profile.account);
+        profile_view(profile, picture)
+    };
+    Ok(profiles.into_iter().map(view).collect())
+}
+
+/// The answer to a read of one profile, if there is one.
+async fn shown(state: &AppState, profile: Option<Profile>) -> Result<Json<ProfileView>, Failure> {
+    let mut shown = with_pictures(state, profile.into_iter().collect()).await?;
+    shown.pop().map(Json).ok_or_else(Failure::not_found)
 }
 
 async fn own_view(state: &AppState, own: OwnProfile) -> Result<OwnProfileView, Failure> {
@@ -681,9 +715,7 @@ async fn by_handle(
     let Ok(handle) = Handle::parse(&handle) else {
         return Err(Failure::not_found());
     };
-    let profile = store::by_handle(state.pool(), standing(&state)?, &reader, &handle)
-        .await?
-        .ok_or_else(Failure::not_found)?;
+    let profile = store::by_handle(state.pool(), standing(&state)?, &reader, &handle).await?;
     shown(&state, profile).await
 }
 
@@ -737,10 +769,62 @@ async fn by_account(
     let refused = || Failure::refuse(Code::Malformed, "An account id is 32 lowercase hex digits.");
     let account = path_text(account, refused)?;
     let account = text::parse_account(&account).ok_or_else(refused)?;
-    let profile = store::by_account(state.pool(), standing(&state)?, &reader, &account)
-        .await?
-        .ok_or_else(Failure::not_found)?;
+    let profile = store::by_account(state.pool(), standing(&state)?, &reader, &account).await?;
     shown(&state, profile).await
+}
+
+/// Read the profiles of several accounts.
+///
+/// Public, no signature. For the authors of a page: each account gets what
+/// `GET /profiles/by-account/{account}` answers the same reader. The rate
+/// limit counts the request as one for each account.
+#[utoipa::path(
+    get,
+    path = "/by-account",
+    tag = "profiles",
+    params(("account" = Vec<String>, Query, description = LISTED_ACCOUNTS, min_items = 1, max_items = 32)),
+    security((), ("whitespace_reading_pass" = [])),
+    responses(
+        (
+            status = 200,
+            description = "What each account shows this reader.",
+            body = ProfilesView,
+            headers(
+                ("Cache-Control" = String, description = "`public, no-cache`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
+        ),
+        (
+            status = 400,
+            description = "`malformed`: the query is not a list of 1 to 32 different account ids.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(
+                ("Cache-Control" = String, description = "`public, max-age=60`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
+        ),
+        (status = 401, description = ws_core::READING_PASS_REFUSED, body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn by_accounts(
+    State(state): State<AppState>,
+    reader: Reader,
+    query: RawQuery,
+) -> Result<Json<ProfilesView>, Failure> {
+    let mut left = listed_accounts(query.0.as_deref())
+        .ok_or_else(|| Failure::refuse(Code::Malformed, LISTED_ACCOUNTS))?;
+    let found = store::by_accounts(state.pool(), standing(&state)?, &reader, &left).await?;
+    left.retain(|account| {
+        let is_shown = found.shown.iter().any(|one| one.account == *account);
+        !is_shown && !found.closed.contains(account)
+    });
+    let ids = |accounts: &[AccountId]| accounts.iter().map(|id| text::hex(id.as_bytes())).collect();
+    Ok(Json(ProfilesView {
+        not_found: ids(&left),
+        sign_in_required: ids(&found.closed),
+        profiles: with_pictures(&state, found.shown).await?,
+    }))
 }
 
 /// The text of a path parameter. A parameter that is not UTF-8 is the

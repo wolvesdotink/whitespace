@@ -104,6 +104,25 @@ async fn public_lookups_are_limited_per_client(pool: PgPool) {
         .send(from("198.51.100.2", get("/profiles/nobody.here")))
         .await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    // A list costs as much as its accounts do alone, and two reads are left.
+    let [one, two, three] = ["01", "02", "03"].map(|id| format!("account={}", id.repeat(16)));
+    let list = |names: &[&str]| get(&format!("/profiles/by-account?{}", names.join("&")));
+    let reply = setup.send(from("198.51.100.2", list(&[&one, &two, &three])));
+    assert_limited(&reply.await, 20);
+    let reply = setup.send(from("198.51.100.2", list(&[&one, &two])));
+    assert_eq!(reply.await.status, StatusCode::OK);
+    let reply = setup.send(from("198.51.100.2", list(&[&one])));
+    assert_limited(&reply.await, 20);
+    // One longer than the whole budget is refused and spends nothing, also where
+    // it is no list. On another route of the class a query costs nothing.
+    let four = list(&[&one, &two, &three, "account=04"]);
+    let reply = setup.send(from("198.51.100.3", four)).await;
+    assert_limited(&reply, 20);
+    let plain = get("/profiles/nobody.here?a=1&b=2&c=3&d=4");
+    let reply = setup.send(from("198.51.100.3", plain)).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let reply = setup.send(from("198.51.100.3", list(&["", &one, "", &two])));
+    assert_eq!(reply.await.status, StatusCode::OK);
     let reply = setup.send(from("198.51.100.1", get("/healthz"))).await;
     assert_eq!(reply.status, StatusCode::OK);
     // A refused request costs nothing: after the wait it passes.
@@ -552,6 +571,11 @@ async fn unmatched_paths_and_the_api_document_are_limited_too(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::OK);
     let reply = setup.send(from("198.51.100.1", get("/nowhere"))).await;
     assert_limited(&reply, 30);
+    // Only a read of a list counts as one for each of its accounts.
+    let mut request = get("/profiles/by-account?account=01&account=02&account=03");
+    *request.method_mut() = Method::POST;
+    let reply = setup.send(from("198.51.100.2", request)).await;
+    assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
 }
 
 /// Whether a 429 says that the budget of the signer can refuse too.

@@ -4,12 +4,12 @@ use axum::Json;
 use axum::extract::{RawQuery, State};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use ws_core::{AppState, Problem, Reader, search_text, shown_pictures};
+use ws_core::{AppState, Problem, Reader, search_text};
 use ws_protocol::identity::CanonicalQuery;
 
-use super::{ProfileView, profile_view, standing};
+use super::{ProfileView, standing, with_pictures};
 use crate::error::{Code, Failure};
-use crate::store::{self, SearchCursor, SearchSort, lookup_failure};
+use crate::store::{self, SearchCursor, SearchSort};
 
 /// A page of search results.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -158,21 +158,12 @@ pub(super) async fn search_profiles(
         limit,
     )
     .await?;
-    let accounts: Vec<_> = profiles.iter().map(|profile| profile.account).collect();
-    let mut conn = state.pool().acquire().await?;
-    let pictures = shown_pictures(&state, &mut conn, &accounts).await;
-    let mut pictures = pictures.map_err(lookup_failure)?;
+    let mut profiles = with_pictures(&state, profiles).await?;
+    for profile in &mut profiles {
+        profile.legal_notice = None;
+    }
     Ok(Json(SearchPage {
-        profiles: profiles
-            .into_iter()
-            .map(|profile| {
-                let picture = pictures.remove(&profile.account);
-                ProfileView {
-                    legal_notice: None,
-                    ..profile_view(profile, picture)
-                }
-            })
-            .collect(),
+        profiles,
         next_cursor: next.map(|cursor| cursor.encode()),
         rule: match sort {
             SearchSort::Newest => "Newest profile first.",
