@@ -95,11 +95,13 @@ class UnifiedPushReceiver : BroadcastReceiver() {
           .putString("distributor", UnifiedPush.ENDED).apply()
         PushModule.current?.ended()
       }
-      // No address now. One that it gave before still holds, and without one
-      // the next try needs another token.
+      // No address now. One that it gave before still holds. Without one, the
+      // next try after a failure needs another token, but a server that is only
+      // down gives its address to this one once it is back.
       "REGISTRATION_FAILED", "TEMP_UNAVAILABLE" -> {
         val known = store.getString("endpoint", null)
-        if (known == null) store.edit().remove("token").apply()
+        val failed = intent.action?.endsWith("REGISTRATION_FAILED") == true
+        if (known == null && failed) store.edit().remove("token").apply()
         PushModule.current?.noAnswer(known)
       }
     }
