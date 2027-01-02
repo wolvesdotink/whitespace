@@ -10,9 +10,10 @@ import {
 import { OwnWords } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
 import { LocaleProvider } from "expo-router";
-import { type ReactNode, useEffect, useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { IntlProvider } from "react-intl";
-import { Platform, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { useDocumentLanguage } from "./useDocumentLanguage";
 import { useWords, type Words } from "./words";
 
 /**
@@ -43,11 +44,7 @@ function WithWords({
   const direction = directionOf(locale);
   const own = useMemo(() => new Set(Object.values(messages)), [messages]);
 
-  useEffect(() => {
-    if (Platform.OS !== "web") return;
-    document.documentElement.lang = locale;
-    document.documentElement.dir = direction;
-  }, [locale, direction]);
+  useDocumentLanguage(locale);
 
   return (
     <IntlProvider

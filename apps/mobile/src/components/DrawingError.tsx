@@ -5,6 +5,7 @@ import { Component, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 import { Platform } from "react-native";
 import { localeNow } from "../i18n/localeNow";
+import { useDocumentLanguage } from "../i18n/useDocumentLanguage";
 import { NoWords } from "../i18n/words";
 import { readLegalText } from "../legal/useLegalText";
 
@@ -17,6 +18,7 @@ export function RootError({ error, retry }: ErrorBoundaryProps) {
   const locale = localeNow();
   const words = START_MESSAGES[locale];
   const wordless = error instanceof NoWords;
+  useDocumentLanguage(locale);
   return (
     <ErrorScreen
       words={{
@@ -27,8 +29,10 @@ export function RootError({ error, retry }: ErrorBoundaryProps) {
         noContact: words["drawingError.noContact"],
       }}
       onAgain={() => {
-        // No page failed: the same one may open once the words arrive.
-        if (wordless) return location.reload();
+        // No page failed, so the same one opens once the words arrive, for
+        // which the loader asks again. No reload: it would lose what only this
+        // document holds, such as the token of a stop link (src/stop/token.ts).
+        if (wordless) return void retry();
         // A new document also drops what this one holds in memory.
         if (Platform.OS === "web") return location.assign("/");
         router.replace("/");
