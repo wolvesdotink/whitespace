@@ -467,6 +467,10 @@ struct Sends {
 }
 
 impl Sends {
+    fn under_way(&self) -> i64 {
+        i64::try_from(self.hosts.len()).unwrap_or(BATCH)
+    }
+
     /// The hosts that [`HOST_BATCH`] or more of them go to.
     fn busy(&self) -> Vec<&str> {
         let mut counts: HashMap<&str, i64> = HashMap::new();
@@ -495,6 +499,20 @@ impl Sends {
         }
         Some(())
     }
+
+    /// Waits until a claim can find more than the last one did: until one ends
+    /// where 32 are under way, or until fewer than [`HOST_BATCH`] go to a host
+    /// that was busy. The rest of what waits for that host is then claimed in
+    /// eights, and not searched once for each push.
+    async fn make_room(&mut self) {
+        let (full, busy) = (self.under_way() >= BATCH, self.busy().len());
+        while self.next().await.is_some() {
+            if full || self.busy().len() < busy {
+                return;
+            }
+        }
+        std::future::pending().await
+    }
 }
 
 /// Starts to send at most `most` of the wake-ups of `wanted` that are due, until
@@ -508,10 +526,9 @@ async fn send_due(
     let kinds: Vec<&str> = kinds(state)
         .filter(|kind| wanted.iter().any(|wanted| wanted.code() == *kind))
         .collect();
-    let under_way = i64::try_from(sends.hosts.len()).unwrap_or(BATCH);
     let claims: Vec<Claim> = sqlx::query_as(CLAIM)
         .bind(&kinds)
-        .bind(most.min(BATCH.saturating_sub(under_way)))
+        .bind(most.min(BATCH.saturating_sub(sends.under_way())))
         .bind(sends.busy())
         .fetch_all(state.pool())
         .await
@@ -624,14 +641,15 @@ pub(crate) async fn wake_distributors(state: AppState, shutdown: CancellationTok
     let mut sends = Sends::default();
     loop {
         match send_due(&state, &[PushKind::UnifiedPush], HOST_BATCH, &mut sends).await {
-            Ok(HOST_BATCH) => continue,
+            Ok(HOST_BATCH) if !shutdown.is_cancelled() => continue,
             Ok(_) => {}
             Err(why) => warn!(why, "notifications: no push to a distributor can be sent"),
         }
         tokio::select! {
+            biased;
             () = shutdown.cancelled() => return TaskExit::ShutDown,
+            () = sends.make_room() => {}
             () = tokio::time::sleep(POLL) => {}
-            Some(()) = sends.next() => {}
         }
     }
 }

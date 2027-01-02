@@ -234,7 +234,9 @@ impl WebPush {
             .all(|b| b.is_ascii_alphanumeric() || b"/-._~:%?=&+".contains(&b));
         let taken = match self.reach {
             Reach::Browsers => SERVICES.contains(&host) || is_edge(host),
-            Reach::Distributors(_) => true,
+            // The notifications module counts the pushes to a host by its name,
+            // so there is one way to write it.
+            Reach::Distributors(_) => !host.contains(':'),
         };
         if !(named && plain && taken) {
             return None;
@@ -412,6 +414,7 @@ mod tests {
             ("http://push.example/upAbc123", false),
             ("https://push.example/", false),
             ("https://push.example:8443/upAbc123", false),
+            ("https://push.example:443/upAbc123", false),
             ("https://me@push.example/upAbc123", false),
             ("https://192.168.1.2/upAbc123", false),
             ("https://[::1]/upAbc123", false),

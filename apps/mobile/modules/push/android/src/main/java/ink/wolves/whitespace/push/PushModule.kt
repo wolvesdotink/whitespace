@@ -88,7 +88,9 @@ class PushModule : Module() {
       FirebaseApp.initializeApp(context)
       registration(context).createNewFile()
       FirebaseMessaging.getInstance().register().addOnFailureListener { error ->
-        for (asked in take()) asked.reject(CodedException(error.message, error))
+        // What waits by now may have asked a distributor.
+        val waits = synchronized(waiting) { waiting.remove(promise) }
+        if (waits) promise.reject(CodedException(error.message, error))
       }
     }
 

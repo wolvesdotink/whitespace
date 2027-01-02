@@ -231,10 +231,6 @@ it.each<[string, (w: ReturnType<typeof world>["w"]) => void]>([
     expect(store.getSnapshot()).toMatchObject({ state: { kind: "ended" }, offered: true });
     expect([w.subscription, w.target]).toEqual([null, null]);
   }
-  // Before the phone's settings allow one, no way can be picked.
-  w.permission = "denied";
-  expect(kind(await start())).toBe("denied");
-  w.permission = "granted";
   const store = await start();
   await store.press("turn_on", TEXTS, GOOGLE);
   expect([kind(store), w.taken?.kind]).toEqual(["on", "google"]);
@@ -249,16 +245,40 @@ it("offers the push to a phone that has no way yet, where the hub sends to distr
   expect(kind(await start())).toBe("unsupported");
 });
 
-it("turns on through Google after the hub gave up the distributors", async () => {
+it.each([
+  ["turned off", "off"],
+  ["on", "ended"],
+] as const)("leads to Google when the hub gives up a distributor that is %s", async (was, then) => {
   const { w, start } = world("google", WAYS);
   const first = await start();
   await first.press("turn_on", TEXTS, "org.example.distributor");
-  await first.press("turn_off", TEXTS);
+  if (was === "turned off") await first.press("turn_off", TEXTS);
   [w.kinds, w.key] = [["google"], null];
   const store = await start();
-  expect(kind(store)).toBe("off");
+  expect([kind(store), w.target]).toEqual([then, null]);
   await store.press("turn_on", TEXTS);
   expect([kind(store), w.taken?.kind]).toEqual(["on", "google"]);
+});
+
+it("offers nothing where the hub sends through Google alone and the phone has no Google", async () => {
+  const { w, start } = world("google", WAYS.slice(0, 1));
+  [w.kinds, w.key] = [["google"], null];
+  expect((await start()).getSnapshot()).toMatchObject({
+    state: { kind: "unsupported" },
+    offered: false,
+  });
+});
+
+it.each([
+  ["a distributor", "org.example.distributor", "ended"],
+  ["Google", GOOGLE, "unsupported"],
+])("leads to the phone's settings before another way when %s is gone", async (_, way, then) => {
+  const { w, start } = world("google", WAYS);
+  await (await start()).press("turn_on", TEXTS, way);
+  [w.ways, w.permission] = [WAYS.filter(({ id }) => id !== way), "denied"];
+  expect(kind(await start())).toBe("denied");
+  w.permission = "granted";
+  expect(kind(await start())).toBe(then);
 });
 
 it("keeps what the person wants while Google's services are away for a moment", async () => {

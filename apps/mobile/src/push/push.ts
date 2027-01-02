@@ -272,9 +272,12 @@ export class PushStore {
     }
     this.#holds(answer.value);
     const { kinds } = answer.value;
+    const all = await push.choice?.ways();
+    const usable = all?.filter(({ id }) =>
+      kinds.includes(id === GOOGLE ? "google" : "unified_push"),
+    );
     // A hub that sends to no distributor leaves no choice.
-    const all = kinds.includes("unified_push") ? await push.choice?.ways() : undefined;
-    const ways = all?.filter(({ id }) => id !== GOOGLE || kinds.includes("google")) ?? null;
+    const ways = (kinds.includes("unified_push") && usable) || null;
     this.#set({ ways });
     if (permission === "unsupported" && ways === null) return { kind: "unsupported" };
     const registered = (answer.value.registered ?? null) !== null;
@@ -288,7 +291,8 @@ export class PushStore {
     const signed = push.kind === "web" || push.kind === "unified_push";
     const key = signed ? (answer.value.application_server_key ?? null) : phone;
     const picked = push.choice?.picked();
-    if (wanted && all?.every(({ id }) => id !== picked)) {
+    const there = picked === GOOGLE ? all : usable;
+    if (wanted && permission !== "denied" && there?.every(({ id }) => id !== picked)) {
       // Google's services come back by themselves, after an update for one.
       return picked === GOOGLE ? { kind: "unsupported" } : this.#end(registered);
     }
@@ -301,6 +305,7 @@ export class PushStore {
       if (key === null && ways === null) return { kind: "no_key" };
       // No way can be picked before the settings allow one.
       if (permission === "denied" || permission === "home_screen") return { kind: permission };
+      if (ways === null && usable?.length === 0) return { kind: "unsupported" };
       // Without a way yet, the person can install a distributor.
       return { kind: choice === ENDED ? "ended" : "off" };
     }

@@ -37,7 +37,7 @@ const STATES = {
   no_key: { says: "push.noKey", press: null },
   denied: { says: "push.denied", press: null },
   refused: { says: "push.refused", press: { what: "check", label: "common.tryAgain" } },
-  ended: { says: "push.ended", press: null },
+  ended: { says: "push.ended", press: { what: "turn_on", label: "push.turnOn" } },
   failed: { says: null, press: null },
 } as const;
 
