@@ -70,7 +70,10 @@ ws-ffi.workspace = true
 ws-imaging.workspace = true
 # The load tests' tool, tried against the real routes in tests/load.rs.
 ws-load = { path = "../ws-load" }
-# The test hub's converter, whose ffmpeg is a script.
+
+# The test hub's converter, whose ffmpeg is a script. Its files without a name
+# and its limits are Linux's, and the test hub also runs on a Mac.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 ws-transcode = { path = "../ws-transcode" }
 
 [lints]

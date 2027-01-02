@@ -3,16 +3,14 @@
 
 import { text } from "../../support/messages";
 import { signUp } from "../account";
-import { expect, test } from "../phone";
+import { expect, isIPhone, type Phone, test } from "../phone";
 
 /** `TYPE_CLASS_TEXT` with `TYPE_TEXT_VARIATION_VISIBLE_PASSWORD`. */
 const SHOWN_PASSWORD = 0x91;
 const SECRET = { kind: SHOWN_PASSWORD, mayLearn: false };
 
-test("the 24 words sign in on a phone that knows nothing", async ({ phone }) => {
-  const { handle, words } = await signUp(phone);
-  await phone.run("install");
-  await phone.run("open-words-field");
+/** An iPhone does not say what its keyboard was told. */
+async function keyboardHears(phone: Phone): Promise<void> {
   const first = await phone.keyboard();
   expect.soft(first, "the field as it opens").toMatchObject(SECRET);
 
@@ -28,6 +26,13 @@ test("the 24 words sign in on a phone that knows nothing", async ({ phone }) => 
   const second = await phone.keyboard();
   expect.soft(second, "the field shown again").toMatchObject(SECRET);
   expect(second.field, "a new field").not.toBe(first.field);
+}
+
+test("the 24 words sign in on a phone that knows nothing", async ({ phone }) => {
+  const { handle, words } = await signUp(phone);
+  await phone.run("install");
+  await phone.run("open-words-field");
+  if (!isIPhone) await keyboardHears(phone);
 
   await phone.type(words);
   await phone.run("sign-in", { LAST: words.slice(words.lastIndexOf(" ") + 1) });

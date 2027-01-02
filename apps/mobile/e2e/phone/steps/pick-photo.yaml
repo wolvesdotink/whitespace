@@ -1,0 +1,24 @@
+# The app asks for no permission, as the picker gives it one photo alone.
+appId: ink.wolves.whitespace
+---
+- tapOn:
+    id: tab-create
+- tapOn:
+    id: compose-text
+- inputText: ${WORDS}
+- scrollUntilVisible:
+    element:
+      id: compose-add-photos
+- tapOn:
+    id: compose-add-photos
+- extendedWaitUntil:
+    visible: Photo, .*
+    timeout: 30000
+- tapOn:
+    text: Photo, .*
+    index: 0
+- tapOn: Add
+- extendedWaitUntil:
+    visible:
+      id: compose-photo-1
+    timeout: 30000

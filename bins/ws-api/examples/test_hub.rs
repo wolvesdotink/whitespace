@@ -58,7 +58,8 @@
 //! due. This process itself fetches from the nodes, by the rules of `ws-fetch`,
 //! and relays what lies there to viewers. It also converts videos, with the
 //! service of `ws-transcode` in this process, without the walls its unit gives
-//! it: `test_hub/ffmpeg.sh` stands in for ffmpeg, and knows one video. Its
+//! it: `test_hub/ffmpeg.sh` stands in for ffmpeg, and knows one video. That
+//! service runs on Linux alone, so a test hub on a Mac converts none. Its
 //! storage removes once a second what nobody keeps, not every five minutes.
 //! Without it nobody can connect a node.
 //! `WS_TEST_HUB_AVIF=yes` takes photos as AVIF, which `aomdec` of the package
@@ -766,8 +767,9 @@ fn with_nodes(
     let state = state
         .with_extension(egress)
         .with_extension(nodes)
-        .with_extension(relay)
-        .with_extension(converter()?);
+        .with_extension(relay);
+    #[cfg(target_os = "linux")]
+    let state = state.with_extension(converter()?);
     tokio::spawn(renew_node_leases(state.clone()));
     tokio::spawn(convert_videos(state.clone()));
     Ok(state)
@@ -800,6 +802,7 @@ fn avif_decoder() -> Result<ws_media::AvifDecoder, Error> {
 }
 
 /// The service that makes smaller versions, on a port of this process.
+#[cfg(target_os = "linux")]
 fn converter() -> Result<ws_media::Transcoders, Error> {
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let address = format!("http://{}", listener.local_addr()?);

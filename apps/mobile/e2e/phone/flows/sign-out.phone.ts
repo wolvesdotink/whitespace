@@ -3,7 +3,7 @@
 
 import { basename } from "node:path";
 import { signUp } from "../account";
-import { expect, type Phone, test } from "../phone";
+import { expect, isIPhone, type Phone, test } from "../phone";
 
 /** What the app stored and what it kept of the hub's answers. */
 async function kept(phone: Phone): Promise<string[]> {
@@ -16,7 +16,8 @@ test("signing out takes the account off the phone", async ({ phone }) => {
   expect(await kept(phone)).toContain("account");
   await phone.run("sign-out");
   await phone.run("open-new");
-  // The key of the store, which is empty now, wrapped by Android's. The other
-  // one is made when it has to seal a key to an account, and none is here.
-  expect(await kept(phone)).toEqual(["journal", ".key-device"]);
+  // The store, which is empty now, and on an Android its key, wrapped by
+  // Android's. An iPhone has it in the Keychain. The other key is made when it
+  // has to seal a key to an account, and none is here.
+  expect(await kept(phone)).toEqual(["journal", ...(isIPhone ? [] : [".key-device"])]);
 });

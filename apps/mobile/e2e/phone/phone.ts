@@ -16,8 +16,9 @@ const CLASS_AND_VARIATION = 0xfff;
 /** `IME_FLAG_NO_PERSONALIZED_LEARNING` of `imeOptions`. */
 const NO_PERSONALIZED_LEARNING = 0x1000000;
 const run = promisify(execFile);
+const { WS_PHONE } = process.env;
 /** Whether the flows drive an iPhone in the simulator of this Mac, and not an Android. */
-const isIPhone = process.env.WS_PHONE === "ios";
+export const isIPhone = WS_PHONE === "ios";
 
 /**
  * Maestro starts anew for each step. Its own helper stays on the phone, and
@@ -315,6 +316,26 @@ class IPhone extends Phone {
   override async stop(): Promise<void> {
     // It fails where the app does not run.
     await simctl("terminate", APP).catch(() => "");
+  }
+
+  override async keep(file: string): Promise<void> {
+    await simctl("addmedia", file);
+  }
+
+  override async encodedPhoto(): Promise<void> {
+    // A process of the simulator is one of the Mac, which names its threads.
+    const encodes = `sample ${await this.process()} 1 -file /dev/stdout | grep -q ws-photo`;
+    const look = `until ${encodes}; do :; done; while ${encodes}; do :; done`;
+    await run("bash", ["-c", look], { timeout: 120_000 });
+  }
+
+  override async files(): Promise<string[]> {
+    const folder = (await simctl("get_app_container", APP, "data")).trim();
+    const entries = readdirSync(folder, { recursive: true, withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name))
+      .sort();
   }
 
   protected override log(): Promise<string> {
