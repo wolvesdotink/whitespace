@@ -63,8 +63,11 @@ size_t ws_photo_encode(const uint8_t *planes, unsigned width, unsigned height, i
   // By hand and not with aom_img_wrap, which would want rows of an even length.
   memset(&image, 0, sizeof(image));
   image.fmt = AOM_IMG_FMT_I420;
-  image.w = image.d_w = width;
-  image.h = image.d_h = height;
+  image.cp = AOM_CICP_CP_UNSPECIFIED;
+  image.tc = AOM_CICP_TC_UNSPECIFIED;
+  image.mc = AOM_CICP_MC_UNSPECIFIED;
+  image.w = image.d_w = image.r_w = width;
+  image.h = image.d_h = image.r_h = height;
   image.x_chroma_shift = image.y_chroma_shift = 1;
   image.bps = 12;
   image.bit_depth = 8;
