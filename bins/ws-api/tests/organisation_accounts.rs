@@ -1405,7 +1405,7 @@ async fn a_moderator_sees_what_a_persons_organisations_had_removed(pool: PgPool)
         .execute(&pool)
         .await
         .unwrap();
-    let cleared = ws_moderation::clear_contacts_now(&site.setup.state).await;
+    let cleared = common::reports::hourly_round(&site.setup.state).await;
     assert_eq!((cleared, owners().await), (Ok(0), 1));
     assert_eq!(owned_removals(&site, owner).await, gone[1..]);
     site.delete_account(owner).await;

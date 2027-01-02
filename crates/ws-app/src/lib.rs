@@ -128,7 +128,9 @@ pub fn registry_with(
 /// the moderation module's answer which of them a case needs and the
 /// collaborations module's drafts, which take the last numbers of a part, and
 /// for the places with posts the identity module's answer whose posts everybody
-/// reads.
+/// reads, and for the moderation module's hourly round, which lets authors
+/// read the removals that waited, what every decision asks for: the identity
+/// module's suspensions and the profiles module's published profiles.
 ///
 /// It holds no comment reviewer: the worker adds the one its settings name
 /// ([`config::comment_reviewer`]). Without one, the review of comments
@@ -148,6 +150,8 @@ pub fn handler_state(pool: PgPool) -> AppState {
         .with_published_stories(published_stories())
         .with_manifest_users(manifest_users(ws_identity::IdentityDirectory::new()))
         .with_content_cases(ws_moderation::Cases)
+        .with_account_suspension(ws_identity::IdentityDirectory::new())
+        .with_published_profiles(ws_profiles::ProfileRecords::new(ws_moderation::Cases))
         .with_media_delisting(ws_media::Delister(manifest_users(
             ws_identity::IdentityDirectory::new(),
         )))

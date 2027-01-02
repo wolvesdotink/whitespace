@@ -510,7 +510,7 @@ async fn reported_messages_stay_as_long_as_a_decision_needs_them(pool: PgPool) {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(
-            ws_moderation::clear_contacts_now(&site.setup.state).await,
+            common::reports::hourly_round(&site.setup.state).await,
             Ok(0)
         );
         assert_eq!(held(&case_id).await, count, "{days} days, {step}");
@@ -778,7 +778,7 @@ async fn a_reported_photo_stays_for_moderators_alone_while_its_case_needs_it(poo
         .execute(&pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    let cleared = ws_moderation::clear_contacts_now(&site.setup.state).await;
+    let cleared = common::reports::hourly_round(&site.setup.state).await;
     assert_eq!(cleared, Ok(0));
     left(&dir, 0).await;
 }

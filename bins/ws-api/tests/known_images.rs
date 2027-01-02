@@ -265,7 +265,7 @@ async fn later(site: &Site, seconds: i64) {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
     }
-    let round = ws_moderation::clear_contacts_now(&site.setup.state).await;
+    let round = common::reports::hourly_round(&site.setup.state).await;
     round.unwrap_or_else(|err| panic!("{err}"));
 }
 
