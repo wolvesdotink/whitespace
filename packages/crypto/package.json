@@ -15,6 +15,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./core-module": "./src/modules.web.ts",
     "./clean-copy": "./src/cleanCopy.ts",
     "./phone-copy": "./src/phoneCopy.ts",
     "./phone-photo": "./src/phonePhoto.ts",

@@ -1,18 +1,18 @@
-// The client core is a chunk of its own that the app loads beside its start
-// (ahead.ts and `loadCore` in session/environment.ts), so the first script does
-// not wait for 1.63 MB of WebAssembly. Any import of `@whitespace/crypto`,
+// The client core is a script and a module of its own that the app loads beside its
+// start (ahead.ts and `loadCore` in session/environment.ts), so the first script
+// does not wait for them. Any import of `@whitespace/crypto`,
 // or of a subpath of it, that is not a type import puts the core into the
 // bundle every start loads: a value import, a bare or side-effect import,
 // a `require`, or a dynamic `import(` anywhere but in those two files.
 // That holds for the app's sources and for the design system's, which the
 // app bundles. Only the tests and their helpers may import values. A scan
 // of sources cannot see an import that reaches the core through another
-// package; the `slow-core` browser spec is the gate for that. Seven
+// package; the `slow-core` browser spec is the gate for that. Eight
 // subpaths hold no core, the image header check, the frame's ratio, the web
 // decoder and the feed of the player, which the admin app shares, the
-// contract of the store of conversations, the passkeys and the encoder of
-// photos, whose module is a file of its own: they may be imported, and the
-// last test names every file they bring along.
+// contract of the store of conversations, the passkeys, the encoder of photos
+// and what fetches the modules, which are files of their own: they may be
+// imported, and the last test names every file they bring along.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -34,6 +34,7 @@ function sources(directory: string): string[] {
 
 /** The subpaths of the package that hold no core, and their files. */
 const CORE_FREE = {
+  "core-module": "modules.web.ts",
   feed: "feed.ts",
   "image-header": "imageHeader.ts",
   "image-ratio": "imageRatio.ts",
@@ -90,10 +91,14 @@ it("keeps the core-free subpaths free of the core", () => {
   expect([...brought].sort()).toEqual([
     "choice.ts",
     "feed.ts",
+    "fetchModule.ts",
+    "generated/messenger.wasm",
     "generated/photo.wasm",
+    "generated/ws_ffi.wasm",
     "imageHeader.ts",
     "imageRatio.ts",
     "messageStore.ts",
+    "modules.web.ts",
     "newSecret.ts",
     "once.ts",
     "passkey.ts",
