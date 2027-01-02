@@ -12,20 +12,22 @@ use ws_imaging::{Av1Decoder, ImageType, MediaProcessor, Picture, Refusal, RustPr
 
 static PICTURE: LazyLock<Picture> = LazyLock::new(ws_fuzz::picture);
 static READER: LazyLock<RustProcessor> =
-    LazyLock::new(|| RustProcessor::default().with_av1(Arc::new(Grey)));
+    LazyLock::new(|| RustProcessor::default().with_av1(Arc::new(Flat)));
 
-/// Stands for the process that decodes: every picture is grey.
+/// Stands for the process that decodes: every picture is the one of `PICTURE`,
+/// in one shade of grey.
 #[derive(Debug)]
-struct Grey;
+struct Flat;
 
-impl Av1Decoder for Grey {
+impl Av1Decoder for Flat {
     fn decode(&self, _: &[u8], most: usize) -> io::Result<Vec<u8>> {
-        Ok(vec![128; most])
+        let bright = most / 3 * 2;
+        Ok([vec![90; bright], vec![128; most - bright]].concat())
     }
 }
 
 fuzz_target!(|data: &[u8]| {
-    if let Ok(version) = PICTURE.avif(data) {
+    if let Ok(version) = PICTURE.avif(data, &Flat) {
         let stream = data.strip_prefix(&[0x12, 0]).unwrap_or(data);
         assert!(version.bytes.ends_with(stream));
     }

@@ -12,7 +12,7 @@
 //! | `WS_HUB_FRANKING_KEY` | required | The secret key that tags encrypted messages, 64 lowercase hex digits. See [`Config::franking_keys`] |
 //! | `WS_HUB_RETIRED_FRANKING_KEYS` | unset | The franking keys before it, separated by commas. Secret. See [`Config::franking_keys`] |
 //! | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | The storage providers the directory answers for. See [`Config::providers`] |
-//! | `WS_AVIF_SOCKET` | unset: smaller versions of photos are JPEG | The Unix socket of the process that encodes AVIF. See [`Config::avif`] |
+//! | `WS_AVIF_SOCKET` | unset: smaller versions of photos are JPEG | The Unix socket of the process that encodes AVIF. Needs `WS_AVIF_DECODER_SOCKET`. See [`Config::avif`] |
 //! | `WS_AVIF_DECODER_SOCKET` | unset: the hub takes no photo as AVIF | The Unix socket of the process that decodes AVIF. See [`Config::avif_decoder`] |
 //! | `WS_FETCH_SOCKET` | unset: the hub fetches itself | The Unix socket of the fetch process. See [`Config::egress`] |
 //! | `WS_API_LEGAL_TEXTS_DIR` | required | The folder with the operator's legal texts, or `none`. See [`Config::legal_texts`] |
@@ -584,11 +584,13 @@ pub struct Config {
     /// and nothing but its own check keeps it off the private network.
     pub egress: Egress,
     /// `WS_AVIF_SOCKET`: the socket of the process that encodes the smaller
-    /// versions of photos as AVIF, see [`AvifEncoder`]. Unset: this process
-    /// makes them JPEG, which takes about half as many bytes again.
+    /// versions of photos as AVIF, see [`AvifEncoder`]. Unset, or without
+    /// `avif_decoder`, which shows what it wrote: this process makes them JPEG,
+    /// which takes about half as many bytes again.
     pub avif: Option<AvifEncoder>,
     /// `WS_AVIF_DECODER_SOCKET`: the socket of the process that decodes the
-    /// photos that come as AVIF, see [`AvifDecoder`]. Unset: the hub refuses
+    /// photos that come as AVIF, and the versions that the hub has encoded, see
+    /// [`AvifDecoder`]. Unset: the hub refuses
     /// them with `media_type_not_supported`.
     pub avif_decoder: Option<AvifDecoder>,
     /// `WS_API_LEGAL_TEXTS_DIR`: the operator's legal texts, see
@@ -764,6 +766,9 @@ impl Config {
         let payments = Payments::from_vars(vars, legal_texts.as_ref())?;
         let open_parts = OpenParts::from_vars(vars, &payments)?;
         let hosted = hosted(vars, grant_key.as_ref(), &media_key)?;
+        let avif_decoder = vars
+            .get("WS_AVIF_DECODER_SOCKET")
+            .map(|path| AvifDecoder::new(path.into()));
         Ok(Self {
             common,
             audience,
@@ -778,10 +783,9 @@ impl Config {
             egress: egress(vars),
             avif: vars
                 .get("WS_AVIF_SOCKET")
-                .map(|path| AvifEncoder::new(path.into())),
-            avif_decoder: vars
-                .get("WS_AVIF_DECODER_SOCKET")
-                .map(|path| AvifDecoder::new(path.into())),
+                .zip(avif_decoder.clone())
+                .map(|(path, decoder)| AvifEncoder::new(path.into(), decoder)),
+            avif_decoder,
             legal_texts,
             sign_up: sign_up(vars)?,
             video_stories: video_stories(vars)?,

@@ -5090,6 +5090,7 @@ dependencies = [
  "tracing",
  "utoipa",
  "utoipa-axum",
+ "ws-avif",
  "ws-core",
  "ws-crypto",
  "ws-fetch",

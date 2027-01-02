@@ -156,8 +156,7 @@ fn main() {
     );
     // A stream as the encoder answers it, and the file around it.
     let mut streams = files("ws-imaging/tests/fixtures", &["obu"]);
-    let file = ws_fuzz::picture().avif(&streams[0]).expect("a stream");
-    streams.push(file.bytes);
+    streams.push(ws_avif::file(&streams[0], 720, 108, &[]).expect("a stream"));
     write("avif", streams);
     write("mls", Scene::new().inputs());
 }

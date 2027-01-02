@@ -1,11 +1,12 @@
 //! Smaller versions of a photo, from the pixels as shown, so without an
 //! orientation, and with the photo's ICC profile.
 
-use ws_avif::div_round;
+use ws_avif::{Still, div_round};
 
 use crate::raster::{self, Frame, Layout};
 use crate::{
-    DeriveError, ImageType, Orientation, RENDITION_QUALITY, RENDITION_SIDES, Rendition, avif,
+    Av1Decoder, DeriveError, ImageType, Orientation, RENDITION_QUALITY, RENDITION_SIDES, Rendition,
+    avif,
 };
 
 fn failed(reason: impl ToString) -> DeriveError {
@@ -65,15 +66,24 @@ impl Picture {
     }
 
     /// The picture as an AVIF around `av1`, what an encoder made of
-    /// [`for_av1`](Self::for_av1).
+    /// [`for_av1`](Self::for_av1), once `decoder` found this picture in it.
     ///
     /// # Errors
     ///
     /// [`DeriveError::Rendition`] if `av1` is not one whole picture of this
-    /// size. What it shows is not compared.
-    pub fn avif(&self, av1: &[u8]) -> Result<Rendition, DeriveError> {
-        let bytes = ws_avif::file(av1, self.width, self.height, &self.profile);
+    /// size, if it shows another one, or if `decoder` does not say what it
+    /// shows.
+    pub fn avif(&self, av1: &[u8], decoder: &dyn Av1Decoder) -> Result<Rendition, DeriveError> {
+        let (width, height) = (self.width, self.height);
+        let bytes = ws_avif::file(av1, width, height, &self.profile);
         let bytes = bytes.ok_or_else(|| failed("the encoder wrote no picture of this size"))?;
+        let sent = ws_avif::planes(width, height, self.pixels.as_chunks::<3>().0);
+        let still = Still::find(&bytes);
+        let shown = still.and_then(|still| avif::shown(&still, sent.len(), decoder));
+        let shown = shown.ok_or_else(|| failed("nothing decoded what the encoder wrote"))?;
+        if !avif::alike(&sent, &shown, width, height) {
+            return Err(failed("the encoder wrote another picture"));
+        }
         Ok(self.version(ImageType::Avif, bytes))
     }
 
