@@ -88,22 +88,24 @@ async function convert(
   const { width, height } = fitted(video.width, video.height);
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext("2d", { alpha: false });
-  const decoding: VideoDecoderConfig = {
-    ...{ codec, description: new Uint8Array(video.description) },
-    ...{ codedWidth: video.width, codedHeight: video.height },
-  };
   const sourceBits = sizes.reduce((sum, size) => sum + size, 0) * 8;
   const bitrate = Math.floor(Math.min(VIDEO_BITRATE, (2 * sourceBits) / (micros / 1e6)));
   const encoding = await encoderConfig(width, height, bitrate, Math.min(rate, PICTURES_PER_SECOND));
   if (context === null || encoding === null) return null;
+  const hardwareAcceleration = await rightDecoder(encoding);
+  if (hardwareAcceleration === null) return null;
+  const decoding: VideoDecoderConfig = {
+    ...{ codec, description: new Uint8Array(video.description), hardwareAcceleration },
+    ...{ codedWidth: video.width, codedHeight: video.height },
+  };
   if (!(await VideoDecoder.isConfigSupported(decoding)).supported) return null;
   context.imageSmoothingQuality = "high";
 
   const made = { sizes: [] as number[], times: [] as number[] };
-  const inRgb = await matrixOf(encoding, painted(video.width, video.height));
+  const inRgb = await matrixOf(encoding, painted(video.width, video.height), hardwareAcceleration);
   const inYuv = isBright
     ? null
-    : await matrixOf(encoding, numbered(video.width, video.height, "bt709"));
+    : await matrixOf(encoding, numbered(video.width, video.height, "bt709"), hardwareAcceleration);
   let matrix: Matrix | null = null;
   let [written, seen, percent, lastKept, lastKey] = [0, 0, 0, -Infinity, -Infinity];
   let stated: VideoDecoderConfig | undefined;
@@ -248,18 +250,28 @@ type Matrix = "bt709" | "smpte170m";
 
 const MATRICES: readonly Matrix[] = ["bt709", "smpte170m"];
 
-/** Red and green, and below them blue and white: in words, and as the numbers of each matrix. */
-const PAINTS = ["#f00", "#0f0", "#00f", "#fff"];
+/**
+ * Red and green, and below them blue and grey: as light, and as the numbers of each
+ * matrix. They are pale, since the wrong matrix only makes a strong colour stronger
+ * than a screen shows. Of these it moves the green by 22 of 255.
+ */
+const PAINTS = [
+  [192, 64, 64],
+  [64, 192, 64],
+  [64, 64, 192],
+  [192, 192, 192],
+] as const;
+const NEAR = 10;
 const NUMBERS: Readonly<Record<Matrix, readonly (readonly number[])[]>> = {
   bt709: [
-    [63, 173, 32, 235],
-    [102, 42, 240, 128],
-    [240, 26, 118, 128],
+    [94, 150, 79, 181],
+    [115, 85, 184, 128],
+    [184, 77, 123, 128],
   ],
   smpte170m: [
-    [81, 145, 41, 235],
-    [90, 54, 240, 128],
-    [240, 34, 110, 128],
+    [104, 135, 83, 181],
+    [109, 91, 184, 128],
+    [184, 81, 119, 128],
   ],
 };
 
@@ -268,7 +280,7 @@ function painted(width: number, height: number): VideoFrame {
   const context = canvas.getContext("2d", { alpha: false });
   for (const [place, paint] of PAINTS.entries()) {
     if (context === null) break;
-    context.fillStyle = paint;
+    context.fillStyle = `rgb(${paint})`;
     context.fillRect((place % 2) * (width / 2), place < 2 ? 0 : height / 2, width / 2, height / 2);
   }
   return new VideoFrame(canvas, { timestamp: 0 });
@@ -296,7 +308,11 @@ function numbered(width: number, height: number, matrix: Matrix): VideoFrame {
 }
 
 /** The four colours of `picture`, which this closes, after the encoder and a decoder. */
-async function roundTrip(encoding: VideoEncoderConfig, picture: VideoFrame): Promise<number[]> {
+async function roundTrip(
+  encoding: VideoEncoderConfig,
+  picture: VideoFrame,
+  hardwareAcceleration: HardwareAcceleration,
+): Promise<number[]> {
   const canvas = new OffscreenCanvas(4, 4);
   const context = canvas.getContext("2d", { alpha: false });
   const chunks: EncodedVideoChunk[] = [];
@@ -321,7 +337,8 @@ async function roundTrip(encoding: VideoEncoderConfig, picture: VideoFrame): Pro
     encoder.encode(picture, { keyFrame: true });
     await encoder.flush();
     if (config?.description === undefined || context === null) throw new Error("no picture");
-    decoder.configure({ ...config, description: mended(bytesOf(config.description)) });
+    const description = mended(bytesOf(config.description));
+    decoder.configure({ ...config, description, hardwareAcceleration });
     for (const chunk of chunks) decoder.decode(chunk);
     await decoder.flush();
     const { data } = context.getImageData(0, 0, 4, 4);
@@ -334,6 +351,27 @@ async function roundTrip(encoding: VideoEncoderConfig, picture: VideoFrame): Pro
   }
 }
 
+const isNear = (some: readonly number[], others: readonly number[]) =>
+  some.every((value, at) => Math.abs(value - (others[at] ?? 0)) < NEAR);
+
+/**
+ * Which decoders show colours as they are, or `null` if none does. Chrome 159 on
+ * Linux took the pictures of a graphics chip from AMD for those of the older matrix.
+ * Its frames held the wrong colours then, so nothing but a picture whose colours are
+ * known tells. Its own decoder is right, but has no HEVC.
+ */
+async function rightDecoder(encoding: VideoEncoderConfig): Promise<HardwareAcceleration | null> {
+  for (const which of ["no-preference", "prefer-software"] as const) {
+    try {
+      const known = numbered(encoding.width, encoding.height, "bt709");
+      if (isNear(await roundTrip(encoding, known, which), PAINTS.flat())) return which;
+    } catch {
+      // It has no such decoder.
+    }
+  }
+  return null;
+}
+
 /**
  * With which matrix the encoder writes the colours of `picture`, a test picture
  * of the source's size, or `null` if it changes them or does not make the picture
@@ -341,14 +379,17 @@ async function roundTrip(encoding: VideoEncoderConfig, picture: VideoFrame): Pro
  * 159 names one and takes the other, and then every player shows wrong colours.
  * What a decoder makes of pictures whose numbers are known tells them apart.
  */
-async function matrixOf(encoding: VideoEncoderConfig, picture: VideoFrame): Promise<Matrix | null> {
+async function matrixOf(
+  encoding: VideoEncoderConfig,
+  picture: VideoFrame,
+  decoder: HardwareAcceleration,
+): Promise<Matrix | null> {
   try {
-    const seen = await roundTrip(encoding, picture);
+    const seen = await roundTrip(encoding, picture, decoder);
     for (const matrix of MATRICES) {
       const known = numbered(encoding.width, encoding.height, matrix);
-      const wanted = await roundTrip(encoding, known);
-      // The wrong matrix moves the green by 39 of 255.
-      if (wanted.every((value, at) => Math.abs(value - (seen[at] ?? 0)) < 16)) return matrix;
+      const wanted = await roundTrip(encoding, known, decoder);
+      if (isNear(wanted, seen)) return matrix;
     }
   } catch {
     // It cannot encode the picture at all.

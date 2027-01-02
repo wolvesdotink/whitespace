@@ -71,6 +71,11 @@ export function copySound(
 /** The share of the work that a conversion is. The clean copy of its result is the rest. */
 const CONVERTING = 0.9;
 
+/** The refusals that are about the disk and not about what was written. */
+const DEVICE: ReadonlySet<CopyRefusal> = new Set<CopyRefusal>([
+  ...(["unreadable", "not_written", "changed"] as const),
+]);
+
 export type ConvertResult =
   | CopyResult<VideoFacts>
   /** The video has a shape that `fits` refuses. */
@@ -119,7 +124,7 @@ export async function convertVideo(
   }
   try {
     const both = new Blob([source, result.pictures]);
-    return await run<VideoFacts>(
+    const made = await run<VideoFacts>(
       crypto,
       both,
       maxDurationSecs,
@@ -129,6 +134,9 @@ export async function convertVideo(
       },
       result.encoded,
     );
+    // What is wrong with the pictures of the encoder is nothing of the file.
+    const isOurs = made.kind === "refused" && !DEVICE.has(made.code);
+    return isOurs ? { kind: "unable" } : made;
   } finally {
     await release();
   }
