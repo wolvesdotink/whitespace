@@ -38,6 +38,17 @@ it("reports a browser without IndexedDB", () => {
   expect(defaultEnvironment()).toEqual({ kind: "unavailable", reason: "no_storage" });
 });
 
+it("says that a browser is too old when it refuses to start a module, as Safari 15 does under the policy", () => {
+  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+  mockSettings = { url: "/", rootKey: hubRootKey };
+  const refuse = jest.spyOn(WebAssembly, "Instance").mockImplementation(() => {
+    throw new WebAssembly.CompileError("Refused to create a WebAssembly object");
+  });
+  expect(defaultEnvironment()).toEqual({ kind: "unavailable", reason: "old_browser" });
+  refuse.mockRestore();
+  expect(defaultEnvironment().kind).toBe("available");
+});
+
 it("reports a build without a hub", () => {
   (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
   mockSettings = { rootKey: hubRootKey };

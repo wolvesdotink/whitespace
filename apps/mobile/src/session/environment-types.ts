@@ -126,6 +126,8 @@ export type CryptoCore = Pick<
 export type Unavailable =
   /** The engine has no WebAssembly at all. */
   | "no_webassembly"
+  /** The browser is too old for the client core, or for the policy the page is served with. */
+  | "old_browser"
   /**
    * The client core did not load, for example offline or after a deploy
    * replaced its chunk. Trying again can help.
