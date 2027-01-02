@@ -74,7 +74,8 @@ impl PhotoEncoding {
             let ended = catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(ErrorCode::Unexpected));
             shared.end(ended);
         };
-        thread::Builder::new().spawn(work).map_err(failed)?;
+        let named = thread::Builder::new().name("ws-photo".into());
+        named.spawn(work).map_err(failed)?;
         Ok(encoding)
     }
 

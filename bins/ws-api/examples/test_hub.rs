@@ -61,6 +61,9 @@
 //! it: `test_hub/ffmpeg.sh` stands in for ffmpeg, and knows one video. Its
 //! storage removes once a second what nobody keeps, not every five minutes.
 //! Without it nobody can connect a node.
+//! `WS_TEST_HUB_AVIF=yes` takes photos as AVIF, which `aomdec` of the package
+//! `aom-tools` decodes, one process for each, without the walls its unit gives
+//! it. Without it the hub refuses them, as `ws-api` without a decoder.
 //! `WS_TEST_HUB_PAYMENTS` holds the origin of the app, and gives the hub
 //! the payment provider of `test_hub/payments.rs`, which sends the browser
 //! back there: the double of `ws-core` with its pages and the controls of
@@ -522,6 +525,10 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     )
     .await?;
     let stored = started.hosted.ok_or("hosted storage did not start")?;
+    let media = match std::env::var("WS_TEST_HUB_AVIF").as_deref() {
+        Ok("yes") => stored.media.clone().with_avif_decoder(avif_decoder()?),
+        _ => stored.media.clone(),
+    };
     let reviewer = comment_reviewer()?;
     let state = ws_api::with_hosted_media(
         ws_api::state(
@@ -532,7 +539,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
             ws_api::FrankingKeys::new(ws_crypto::SymmetricKey::generate()?, Vec::new()),
             started.directory,
         ),
-        stored.media.clone(),
+        media,
     );
     let state = match reviewer {
         Some(reviewer) => state.with_comment_reviewer(reviewer),
@@ -764,6 +771,32 @@ fn with_nodes(
     tokio::spawn(renew_node_leases(state.clone()));
     tokio::spawn(convert_videos(state.clone()));
     Ok(state)
+}
+
+/// What decodes a photo that comes as AVIF, on a socket of this process.
+fn avif_decoder() -> Result<ws_media::AvifDecoder, Error> {
+    let name = format!("ws-test-hub-{}-aomdec.sock", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    // One that an earlier process of this number left.
+    let _ = std::fs::remove_file(&path);
+    let listener = std::os::unix::net::UnixListener::bind(&path)?;
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let done = connection.and_then(|connection| {
+                let input = std::os::fd::OwnedFd::from(connection.try_clone()?);
+                // The command of deploy/files/ws-avif-decoder@.service.
+                std::process::Command::new("aomdec")
+                    .args(["--codec=av1", "--rawvideo", "--threads=1", "-o", "-", "-"])
+                    .stdin(input)
+                    .stdout(std::os::fd::OwnedFd::from(connection))
+                    .status()
+            });
+            if !matches!(done, Ok(status) if status.success()) {
+                eprintln!("a photo was not decoded: {done:?}");
+            }
+        }
+    });
+    Ok(ws_media::AvifDecoder::new(path))
 }
 
 /// The service that makes smaller versions, on a port of this process.
