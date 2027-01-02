@@ -1,8 +1,7 @@
 // The question of Android, its camera app, and the photo that comes back as a
 // file, also to an app that Android ended meanwhile. The copy that leaves the
-// phone is written by the phone's own encoder.
+// phone is an AVIF, which the app writes from the pixels alone.
 
-import { COPY_MARKERS, segments } from "../../support/jpeg";
 import { signUp } from "../account";
 import { expect, test } from "../phone";
 import { publishedFile } from "../published";
@@ -18,9 +17,14 @@ test("a photo from the camera becomes a post, also when Android ended the app", 
   await phone.run("open-camera");
   const before = await phone.process();
   await phone.ended();
+  const encoded = phone.encodedPhoto();
   await phone.run("late-photo");
   expect(await phone.process(), "the app is a new process").not.toBe(before);
 
-  const kinds = segments(await publishedFile(hub, handle)).map(({ marker }) => marker);
-  expect(kinds.filter((marker) => !COPY_MARKERS.has(marker))).toEqual([]);
+  await encoded;
+  await phone.run("post-photo");
+
+  // The hub took it, and it takes no AVIF with anything beside the picture.
+  const file = await publishedFile(hub, handle);
+  expect(file.toString("latin1", 4, 12)).toBe("ftypavif");
 });

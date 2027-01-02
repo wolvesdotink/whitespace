@@ -174,6 +174,17 @@ export class Phone {
     return (await adb("shell", "pidof", APP)).trim();
   }
 
+  /**
+   * Resolves once the app began a photo as AVIF and is done with it. Call it
+   * before the step that gives the app the photo: nothing on the screen tells.
+   */
+  async encodedPhoto(): Promise<void> {
+    // The phone looks by itself: a small photo is done before `adb` asks twice.
+    const encodes = "ps -A -T -o CMD | grep -qx ws-photo";
+    const look = `until ${encodes}; do :; done; while ${encodes}; do :; done`;
+    await adb("shell", `timeout 120 sh -c '${look}'`);
+  }
+
   /** Android ends the app behind others, as it does to free memory. */
   async endedBehindOthers(): Promise<void> {
     await adb("shell", "input", "keyevent", "KEYCODE_HOME");
@@ -235,7 +246,7 @@ export const test = base.extend<{ phone: Phone }, { hub: TestHub }>({
     // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the names from the pattern.
     async ({}, use) => {
       const hub = await startHub({
-        env: { WS_TEST_HUB_ROOT_SEED: seed, WS_TEST_HUB_PORT: `${port}` },
+        env: { WS_TEST_HUB_ROOT_SEED: seed, WS_TEST_HUB_PORT: `${port}`, WS_TEST_HUB_AVIF: "yes" },
       });
       // The app finds the hub at the phone's own address.
       await adb("reverse", `tcp:${port}`, `tcp:${port}`);

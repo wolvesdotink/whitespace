@@ -15,8 +15,3 @@ appId: ink.wolves.whitespace
     visible:
       id: compose-photo-1
     timeout: 30000
-- tapOn: ${compose_post}
-- extendedWaitUntil:
-    visible:
-      id: own-timeline
-    timeout: 60000
