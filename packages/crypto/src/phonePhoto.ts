@@ -32,15 +32,35 @@ export type PhotoResult =
   /** The signal came first. What the encoder still makes is dropped. */
   | { readonly kind: "aborted" };
 
-/** Encodes `photo` as AVIF. It never rejects: a photo always has its JPEG. */
-export async function encodePhoto(
+const failed = (error: unknown): PhotoResult => {
+  const text = native.Failure.hasInner(error) ? String(error.inner) : "";
+  return { kind: "failed", code: isErrorCode(text) ? text : "unexpected" };
+};
+
+/**
+ * Encodes `photo` as AVIF. It never rejects: a photo always has its JPEG. The
+ * encoder has its own copy of the pixels, and nothing here keeps them meanwhile.
+ */
+export function encodePhoto(
   { pixels, width, height, profile }: PhotoPixels,
   signal?: AbortSignal,
 ): Promise<PhotoResult> {
-  if (signal?.aborted) return { kind: "aborted" };
-  let encoding: native.PhotoEncodingLike | undefined;
+  if (signal?.aborted) return Promise.resolve({ kind: "aborted" });
   try {
-    encoding = native.PhotoEncoding.start(pixels, width, height, profile ?? new Uint8Array());
+    return taken(
+      native.PhotoEncoding.start(pixels, width, height, profile ?? new Uint8Array()),
+      signal,
+    );
+  } catch (error) {
+    return Promise.resolve(failed(error));
+  }
+}
+
+async function taken(
+  encoding: native.PhotoEncodingLike,
+  signal: AbortSignal | undefined,
+): Promise<PhotoResult> {
+  try {
     for (;;) {
       await new Promise((resolve) => setTimeout(resolve, LOOK));
       if (signal?.aborted) return { kind: "aborted" };
@@ -48,11 +68,10 @@ export async function encodePhoto(
       if (file !== undefined) return { kind: "encoded", file };
     }
   } catch (error) {
-    const text = native.Failure.hasInner(error) ? String(error.inner) : "";
-    return { kind: "failed", code: isErrorCode(text) ? text : "unexpected" };
+    return failed(error);
   } finally {
     // Stops it too, and frees what it holds without waiting for Hermes to collect
     // it. The threads of the encoder keep what they still need.
-    encoding?.uniffiDestroy();
+    encoding.uniffiDestroy();
   }
 }

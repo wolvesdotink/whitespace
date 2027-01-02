@@ -58,7 +58,8 @@ export class AvifPhotos {
         return null;
       }
     });
-    this.#queue = made;
+    const done = () => {};
+    this.#queue = made.then(done, done);
     return made;
   }
 }
@@ -83,12 +84,12 @@ export class PhotoFile {
     return this.#sent;
   }
 
-  /** Whether one of its files is `contentId`. */
   /** Whether the one that goes out has a JPEG beside it. */
   get hasOther(): boolean {
     return this.#sent !== this.shown;
   }
 
+  /** Whether one of its files is `contentId`. */
   isOf(contentId: string): boolean {
     return [this.shown, this.#sent, this.#avif].some((file) => file?.contentId === contentId);
   }

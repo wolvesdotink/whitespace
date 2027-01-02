@@ -857,8 +857,10 @@ export class DraftStore {
     this.#made += 1;
     const ticket = this.#made;
     this.#making.set(key, ticket);
-    this.#copyQueue = this.#copyQueue.then(() => this.#makeCopy(key, ticket));
-    return this.#copyQueue;
+    const made = this.#copyQueue.then(() => this.#makeCopy(key, ticket));
+    // One that failed holds up no other.
+    this.#copyQueue = made.catch(() => {});
+    return made;
   }
 
   async #makeCopy(key: string, ticket: number): Promise<void> {
@@ -1153,10 +1155,10 @@ export class DraftStore {
       pending,
       save: this.#pending.save,
       bytes: this.#bytesOf,
-      signal: controller.signal,
-      onProgress: (progress) => {
       hasOther: (contentId) =>
         [...this.#copies.values()].some((f) => f.hasOther && f.sent.contentId === contentId),
+      signal: controller.signal,
+      onProgress: (progress) => {
         if (this.#abort === controller && !this.#ended) {
           if (report.told(progress)) this.#streak = 0;
           if (isStep(step, progress)) {

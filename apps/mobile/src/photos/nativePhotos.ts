@@ -278,15 +278,18 @@ let decoding: Promise<unknown> = Promise.resolve();
 /**
  * Gives `use` the copy that `crop` asks for of `source`, and frees every bitmap
  * after it. One photo at a time, since a decoded one takes up to 56 MB: the
- * next JPEG can come while an AVIF is made. `null` where it cannot be decoded.
+ * next JPEG can come while an AVIF is made. `null` where it cannot be decoded,
+ * and where `signal` came before its turn.
  */
 function withCopy<T>(
-  ...[source, mediaType, crop, use]: [
+  ...[source, mediaType, crop, use, signal]: [
     ...Parameters<PhotoEncoder>,
     use: (copy: ImageRef) => Promise<T | null>,
+    signal?: AbortSignal,
   ]
 ): Promise<T | null> {
   const made = decoding.then(async () => {
+    if (signal?.aborted) return null;
     const stated = scannedSize(source, mediaType);
     if (stated === null) return null;
     const bitmaps: ImageRef[] = [];
@@ -314,7 +317,9 @@ function withCopy<T>(
       if (input !== undefined) discard(input);
     }
   });
-  decoding = made;
+  // A photo that failed holds up no other, and the queue keeps nothing of one.
+  const done = () => {};
+  decoding = made.then(done, done);
   return made;
 }
 
@@ -344,15 +349,20 @@ export const nativeAvifEncoder =
   (load: () => Promise<Pick<typeof PhoneEncoder, "encodePhoto">>): AvifEncoder =>
   async (source, mediaType, crop, signal) => {
     const { encodePhoto } = await load();
-    const pixels = await withCopy(source, mediaType, crop, async (copy) =>
-      signal.aborted ? null : requireNativeModule<Pixels>("WhitespacePixels").of(copy),
-    );
-    if (pixels === null) return null;
-    const made = await encodePhoto(pixels, signal);
-    if (made.kind !== "encoded") return null;
-    const { width, height } = pixels;
-    // The screen draws the JPEG.
-    return { blob: inMemory(made.file), width, height, uri: "", release: () => {} };
+    const read = async (copy: ImageRef) =>
+      signal.aborted ? null : requireNativeModule<Pixels>("WhitespacePixels").of(copy);
+    // Nothing here keeps the pixels while the encoder works, which has its own copy.
+    const encode = (pixels: PhoneEncoder.PhotoPixels | null) => {
+      if (pixels === null) return null;
+      const { width, height } = pixels;
+      return encodePhoto(pixels, signal).then((made) =>
+        // The screen draws the JPEG.
+        made.kind === "encoded"
+          ? { blob: inMemory(made.file), width, height, uri: "", release: () => {} }
+          : null,
+      );
+    };
+    return withCopy(source, mediaType, crop, read, signal).then(encode);
   };
 
 /**

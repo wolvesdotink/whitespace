@@ -48,8 +48,8 @@ it("frees every bitmap before the encoder starts, which gets the pixels alone", 
   expect(encodePhoto).toHaveBeenCalledWith(pixels, signal);
 });
 
-it("reads no pixels of a photo that has left", async () => {
+it("decodes no photo that has left", async () => {
   expect(await encode(AbortSignal.abort())).toBeNull();
   expect(mockPixels).not.toHaveBeenCalled();
-  expect(mockFreed).toHaveBeenCalledTimes(2);
+  expect(mockFreed).not.toHaveBeenCalled();
 });
