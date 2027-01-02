@@ -534,6 +534,10 @@ for _ in $(seq 60); do
 done
 [ "$avif" = 2 ]
 say "the poster of the video has its two smaller versions as AVIF, from a process without a network"
+# A byte of brightness for each pixel, and two of colour for each four.
+pixels=$(on hub perl -MIO::Socket::UNIX -e 'my $s = IO::Socket::UNIX->new(shift) or die; local $/; print $s <STDIN>; shutdown $s, 1; print length <$s>' /run/ws-avif-decoder.sock <../../crates/ws-imaging/tests/fixtures/still-720x108.obu)
+[ "$pixels" = $((720 * 108 * 3 / 2)) ]
+say "a photo that comes as AVIF is decoded, in a process like that"
 echo "WS_TRANSCODER_URLS=http://$net.5:8090" >>"$work/site.env"
 ../keys.sh pack "$keys" "$work/site.env"
 # The files of a job need a file system of the kind a server has.

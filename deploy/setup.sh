@@ -278,7 +278,7 @@ EOF
   install -m 644 "$here/files/ws-fetch.nft" /opt/whitespace/
   install -m 644 "$here"/files/ws-fetch{.socket,@.service} /etc/systemd/system/
   install -D -m 644 "$here/files/ws-fetch.conf" /etc/systemd/system/ws@api.service.d/fetch.conf # check-allow(email): the name of a unit
-  install -m 644 "$here"/files/ws-avif{.socket,@.service} /etc/systemd/system/
+  install -m 644 "$here"/files/ws-avif{,-decoder}{.socket,@.service} /etc/systemd/system/
   install -D -m 644 "$here/files/ws-avif.conf" /etc/systemd/system/ws@api.service.d/avif.conf # check-allow(email): the name of a unit
 fi
 if has transcoder; then
@@ -301,7 +301,7 @@ if [ ${#services[@]} -gt 0 ]; then
   ! has worker || systemctl stop ws@worker
   ! has hub || systemctl stop ws@ops
   ln -sfn "$target" /opt/whitespace/current
-  ! has hub || { systemctl enable -q ws-{fetch,avif}.socket; systemctl restart ws-{fetch,avif}.socket; }
+  ! has hub || { systemctl enable -q ws-{fetch,avif,avif-decoder}.socket; systemctl restart ws-{fetch,avif,avif-decoder}.socket; }
   started=$(date +%s)
   for service in "${services[@]}"; do systemctl enable -q "ws@$service"; systemctl restart "ws@$service"; done
 fi

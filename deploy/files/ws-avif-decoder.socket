@@ -1,0 +1,15 @@
+# Where ws-api has the photos decoded that come as AVIF.
+[Unit]
+Description=Whitespace photo decoding
+
+[Socket]
+ListenStream=/run/ws-avif-decoder.sock
+SocketUser=ws-api
+SocketMode=0600
+Accept=yes
+# The hub scans two pictures at a time. The third place is for one that it gave
+# up and that has not ended yet.
+MaxConnections=3
+
+[Install]
+WantedBy=sockets.target
