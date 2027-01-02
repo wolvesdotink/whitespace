@@ -571,6 +571,11 @@ async fn unmatched_paths_and_the_api_document_are_limited_too(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::OK);
     let reply = setup.send(from("198.51.100.1", get("/nowhere"))).await;
     assert_limited(&reply, 30);
+    // Only a read of a list counts as one for each of its accounts.
+    let mut request = get("/profiles/by-account?account=01&account=02&account=03");
+    *request.method_mut() = Method::POST;
+    let reply = setup.send(from("198.51.100.2", request)).await;
+    assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
 }
 
 /// Whether a 429 says that the budget of the signer can refuse too.

@@ -817,9 +817,10 @@ pub async fn limit(
         .get::<ConnectInfo<SocketAddr>>()
         .map(|info| info.0.ip());
     let client = client_key(peer, request.headers(), limiter.limits.trusted_proxy_hops);
-    let cost = match class {
-        LimitClass::Preflight => 1,
-        _ => cost_of(matched, request.uri().query()),
+    // Only a read gets to the list that its query names.
+    let cost = match *request.method() {
+        Method::GET | Method::HEAD => cost_of(matched, request.uri().query()),
+        _ => 1,
     };
     if let Err(refused) = limiter.admit_client(class, client, cost) {
         return refused.into_response();
