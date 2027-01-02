@@ -20,6 +20,16 @@
 //! the first statement of the transaction, or held because the transaction
 //! inserted the row.
 //!
+//! For a request that step is the database function `identity.accept_request`.
+//! Called outside a transaction it is one by itself, at the database's default
+//! level, so it does nothing at a level other than `READ COMMITTED`. There each
+//! statement of a `VOLATILE` function takes its own snapshot, so what it reads
+//! after the key's lock is as new as with a statement of our own. It tries the
+//! lock and does not wait for it, because the system time is an argument and
+//! would be stale after a wait: [`accept_request`] then waits in a transaction
+//! and calls it again. Its decisions are those of [`key_state`],
+//! [`record_nonce`], [`hub_clock`] and [`suspended`]: change them together.
+//!
 //! A statement that waits for a row lock reads nothing else. At `READ
 //! COMMITTED` a statement takes its snapshot when it starts. If it then
 //! waits for a lock, Postgres reads the newest version of the locked row
@@ -81,7 +91,8 @@
 //! |---|---|---|---|---|---|
 //! | [`create_account`] | | inserts it | inserts one | last | |
 //! | [`add_device`] | | `FOR SHARE` first | inserts one, or one `FOR NO KEY UPDATE` | last | |
-//! | [`accept_request`], [`record_revocation`] of a sign-out, each key of [`write_due_revocations`] | | | one `FOR NO KEY UPDATE` | last | |
+//! | [`accept_request`] | | | one `FOR NO KEY UPDATE`, with `SKIP LOCKED` first and then, in a new transaction, with a wait | last | |
+//! | [`record_revocation`] of a sign-out, each key of [`write_due_revocations`] | | | one `FOR NO KEY UPDATE` | last | |
 //! | [`sharing::put_receiving_key`] | | | one `FOR NO KEY UPDATE` | | |
 //! | [`sharing::put_share`] | | `FOR SHARE`, in id order, then the organisation's row in its module | the recipient's `FOR SHARE` | no; then the share | |
 //! | [`record_revocation`] of a device revocation | | `FOR SHARE` first | the revoked one and the one that asks `FOR NO KEY UPDATE`, in key id order | last | |
@@ -187,7 +198,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     ActingRole, ExportHeaderSigner, LookupError, Problem, RecordedDevice, RecordedRevocation,
     RecordedRootKey, Suspended,
@@ -363,13 +374,13 @@ fn key_id(bytes: &[u8]) -> Result<KeyId, Failure> {
         .map_err(|_| Failure::Internal("key id of the wrong length in the database"))
 }
 
+/// Begins a transaction at `READ COMMITTED`, whatever the database's default,
+/// in one round trip.
+const BEGIN: &str = "BEGIN ISOLATION LEVEL READ COMMITTED";
+
 /// Begins a transaction at `READ COMMITTED`, see the module docs.
 pub(crate) async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
+    Ok(pool.begin_with(BEGIN).await?)
 }
 
 /// Reads the hub clock: the larger of the system time from `env` and the
@@ -385,6 +396,8 @@ pub(crate) async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres
 /// new value, and the second statement reads the latest committed value.
 /// So a reading is never below a value that was committed before it was
 /// taken.
+///
+/// `identity.accept_request` in the database does the same: change both.
 pub(crate) async fn hub_clock(conn: &mut PgConnection, env: &Env) -> Result<UnixTime, Failure> {
     hub_clock_at_least(conn, env, UnixTime::from_secs(0)).await
 }
@@ -680,6 +693,8 @@ enum KeyState {
 /// The state of `key` at `clock`. A caller that holds the key's lock calls
 /// this in a statement of its own after the statement that took the lock, so
 /// it sees every revocation committed before it got the lock.
+///
+/// `identity.accept_request` in the database does the same: change both.
 async fn key_state(
     conn: &mut PgConnection,
     key: &KeyId,
@@ -770,6 +785,14 @@ fn expired() -> Failure {
     )
 }
 
+fn replayed() -> Failure {
+    Failure::refuse(
+        Code::Replayed,
+        Place::Signature,
+        "The hub has already accepted a request with this nonce.",
+    )
+}
+
 /// Step 2 of the atomic step of section 11: `expired` if the hub clock is
 /// after the request's expiry.
 fn check_fresh(request: &VerifiedRequest, clock: UnixTime) -> Result<(), Failure> {
@@ -779,6 +802,8 @@ fn check_fresh(request: &VerifiedRequest, clock: UnixTime) -> Result<(), Failure
 /// Step 4 of the atomic step of section 11, with the key's lock held and
 /// `clock` read after it was taken: deletes the key's expired replay
 /// records and records the request's nonce, or refuses with `replayed`.
+///
+/// `identity.accept_request` in the database does the same: change both.
 async fn record_nonce(
     conn: &mut PgConnection,
     request: &VerifiedRequest,
@@ -802,11 +827,7 @@ async fn record_nonce(
     .await?
     .rows_affected();
     if inserted == 0 {
-        return Ok(Err(Failure::refuse(
-            Code::Replayed,
-            Place::Signature,
-            "The hub has already accepted a request with this nonce.",
-        )));
+        return Ok(Err(replayed()));
     }
     Ok(Ok(()))
 }
@@ -1142,7 +1163,7 @@ pub(crate) async fn add_device(
 /// send nothing for the organisation with it but its enrolment (section 20.1
 /// of the identity protocol).
 pub(crate) async fn device_key(
-    pool: &PgPool,
+    executor: impl sqlx::PgExecutor<'_>,
     account: &AccountId,
     key_id: &KeyId,
 ) -> Result<Option<(Vec<u8>, bool)>, Failure> {
@@ -1155,7 +1176,7 @@ pub(crate) async fn device_key(
     )
     .bind(&key_id.as_bytes()[..])
     .bind(&account.as_bytes()[..])
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await?)
 }
 
@@ -2172,47 +2193,91 @@ pub(super) fn check_change_time(
 /// with `replayed`. The transaction commits also when it refuses, so the
 /// clock reading it acted on is stored. Returns whether the account is
 /// suspended or closed.
+///
+/// The database function `identity.accept_request` does all of it. Where
+/// nobody holds the key, that is one call, which is a transaction by itself.
+/// Otherwise the lock is waited for first, so that the system time is read
+/// after the wait.
+///
+/// `conn` is outside a transaction.
 pub(crate) async fn accept_request(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     request: &VerifiedRequest,
     open_to_paused: bool,
     env: &Env,
 ) -> Result<Option<Suspended>, Failure> {
     hook!(env, RequestVerified);
-    let mut tx = begin(pool).await?;
-    let owner: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT account FROM identity.device_keys WHERE key_id = $1 FOR NO KEY UPDATE",
-    )
-    .bind(&request.key_id().as_bytes()[..])
-    .fetch_optional(&mut *tx)
-    .await?;
-    let clock = hub_clock(&mut tx, env).await?;
-
-    // The root key that signed the key's certificate may have been replaced
-    // since. A root key change is recorded as the revocation of every key that
-    // does not go on (section 9.6), so a key without one was kept by all.
-    let state = if owner.as_deref() == Some(&request.account().as_bytes()[..]) {
-        key_state(&mut tx, &request.key_id(), clock).await?
-    } else {
-        KeyState::Revoked
-    };
-    let outcome = match (check_fresh(request, clock), state) {
-        (Err(refusal), _) => Err(refusal),
-        (_, KeyState::Revoked) => Err(signer_ended()),
-        (_, KeyState::Paused) if !open_to_paused => Err(device_paused()),
-        _ => record_nonce(&mut tx, request, clock).await?,
-    };
-    let suspended = suspended(&mut tx, &request.account(), clock).await?;
+    // A test that stops the step before its commit needs a transaction to
+    // stop in.
+    #[cfg(test)]
+    let at_once = !env.stops_at(crate::hooks::Point::RequestAccepted);
+    #[cfg(not(test))]
+    let at_once = true;
+    if at_once {
+        let step = call_accept_request(conn, request, open_to_paused, false, env).await?;
+        if step.0 != "locked" {
+            return accepted(step);
+        }
+    }
+    let mut tx = conn.begin_with(BEGIN).await?;
+    sqlx::query("SELECT 1 FROM identity.device_keys WHERE key_id = $1 FOR NO KEY UPDATE")
+        .bind(&request.key_id().as_bytes()[..])
+        .execute(&mut *tx)
+        .await?;
+    let step = call_accept_request(&mut tx, request, open_to_paused, true, env).await?;
+    let outcome = accepted(step);
     if outcome.is_ok() {
         hook!(env, RequestAccepted);
     }
     tx.commit().await?;
-    outcome.map(|()| suspended)
+    outcome
+}
+
+/// What `identity.accept_request` answers: the outcome and, if it accepted,
+/// whether the account is closed and until when it is suspended.
+type Step = (String, Option<bool>, Option<i64>);
+
+/// Calls `identity.accept_request` with the system time of now. `waited` if the
+/// caller's transaction waited for the key's lock.
+async fn call_accept_request(
+    conn: &mut PgConnection,
+    request: &VerifiedRequest,
+    open_to_paused: bool,
+    waited: bool,
+    env: &Env,
+) -> Result<Step, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT outcome, closed, suspended_until
+         FROM identity.accept_request($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(&request.key_id().as_bytes()[..])
+    .bind(&request.account().as_bytes()[..])
+    .bind(&request.nonce().as_bytes()[..])
+    .bind(to_db(request.replay_record_expires_at().as_secs())?)
+    .bind(to_db(env.now().as_secs())?)
+    .bind(open_to_paused)
+    .bind(waited)
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
+/// The suspension of an accepted request's account, or the refusal.
+fn accepted((outcome, closed, ends_at): Step) -> Result<Option<Suspended>, Failure> {
+    match (outcome.as_str(), closed) {
+        ("accepted", Some(closed)) => suspension(closed, ends_at),
+        ("expired", _) => Err(expired()),
+        ("revoked", _) => Err(signer_ended()),
+        ("paused", _) => Err(device_paused()),
+        ("replayed", _) => Err(replayed()),
+        _ => Err(Failure::Internal("an unknown outcome of accept_request")),
+    }
 }
 
 /// Whether `account` is closed, or until when it is suspended, or `None` if
 /// neither is in force at `clock`: of several, the last end counts. Read it
 /// after the lock on a key of the account, which [`suspend`] waits for.
+///
+/// `identity.accept_request` in the database does the same: change both.
 pub(crate) async fn suspended(
     conn: &mut PgConnection,
     account: &AccountId,
@@ -2226,6 +2291,10 @@ pub(crate) async fn suspended(
     .bind(to_db(clock.as_secs())?)
     .fetch_one(&mut *conn)
     .await?;
+    suspension(closed, ends_at)
+}
+
+fn suspension(closed: bool, ends_at: Option<i64>) -> Result<Option<Suspended>, Failure> {
     if closed {
         return Ok(Some(Suspended::Closed));
     }

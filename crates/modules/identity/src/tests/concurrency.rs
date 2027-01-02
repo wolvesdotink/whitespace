@@ -209,6 +209,171 @@ async fn a_revocation_committed_while_a_request_waits_for_the_lock_refuses_it(po
     assert_eq!(accepted, 0);
 }
 
+/// What commits after a request's call began and before it got the key's lock
+/// counts, although nobody holds the key by then: each statement of
+/// `identity.accept_request` reads anew. A lock on the whole table keeps the
+/// call at that place.
+#[sqlx::test(migrations = false)]
+async fn what_commits_just_before_a_request_gets_a_free_lock_counts(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    what_commits_before_the_lock_counts(&pool, hub).await;
+}
+
+/// The same where the database defaults to `REPEATABLE READ`, at which the
+/// statements of the function would share the snapshot from before the lock.
+#[sqlx::test(migrations = false)]
+async fn what_commits_just_before_the_lock_counts_at_repeatable_read_too(pool: PgPool) {
+    let hub = Hub::start(repeatable_read_pool(&pool).await).await;
+    what_commits_before_the_lock_counts(&pool, hub).await;
+}
+
+async fn what_commits_before_the_lock_counts(pool: &PgPool, hub: Hub) {
+    let nonce = [3; 16];
+    for (meanwhile, status, code) in [
+        (
+            "INSERT INTO identity.revocations VALUES ($1, 'sign_out', 'x', 7)",
+            StatusCode::UNAUTHORIZED,
+            "wrong_signer",
+        ),
+        (
+            "INSERT INTO identity.waiting_revocations VALUES ($1, 'x', 7)",
+            StatusCode::UNAUTHORIZED,
+            "wrong_signer",
+        ),
+        (
+            "INSERT INTO identity.replay_records
+             VALUES ($1, decode(repeat('03', 16), 'hex'), 9000000000)",
+            StatusCode::UNAUTHORIZED,
+            "replayed",
+        ),
+        (
+            "INSERT INTO identity.suspensions
+             SELECT account, decode(repeat('04', 16), 'hex'), 9000000000
+             FROM identity.device_keys WHERE key_id = $1",
+            StatusCode::FORBIDDEN,
+            "account_suspended",
+        ),
+    ] {
+        let account = hub.create_account().await;
+        let mut table = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query("LOCK TABLE identity.device_keys IN EXCLUSIVE MODE")
+            .execute(&mut *table)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let path = keys_path(account.id);
+        let (key, audience) = (&account.device, &hub.audience);
+        let header = sign(
+            key,
+            account.id,
+            audience,
+            "GET",
+            &path,
+            "",
+            b"",
+            T0,
+            Some(nonce),
+        );
+        let request = tokio::spawn({
+            let hub = hub.clone();
+            async move { hub.send(request_with(&path, &header)).await }
+        });
+        hub.wait_for_lock_waiters(1).await;
+        sqlx::query(meanwhile)
+            .bind(&key_id(&account.device).as_bytes()[..])
+            .execute(&mut *table)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        table.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        let reply = request.await.unwrap_or_else(|err| panic!("{err}"));
+        reply.assert_refused(status, code);
+    }
+}
+
+/// A request that waits for its key until it is expired is refused, although no
+/// other transaction stored that time: the system time is read after the wait.
+#[sqlx::test(migrations = false)]
+async fn a_request_that_expires_while_it_waits_for_its_key_is_refused(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let account = hub.create_account().await;
+    let lock = hold_key_lock(&pool, key_id(&account.device)).await;
+    let request = tokio::spawn({
+        let hub = hub.clone();
+        let request = hub.signed_keys_request(account.id, &account.device, account.id, T0);
+        async move { hub.send(request).await }
+    });
+    hub.wait_for_lock_waiters(1).await;
+    hub.clock.set(T0 + 301);
+    lock.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    let request = request.await.unwrap_or_else(|err| panic!("{err}"));
+    request.assert_refused(StatusCode::UNAUTHORIZED, "expired");
+    // The refusal stores the time that it acted on.
+    assert_eq!(stored_clock(&pool).await, T0 + 301);
+}
+
+/// A request that waits for the hub clock acts on the time that the other
+/// writer stored, and not on its own.
+#[sqlx::test(migrations = false)]
+async fn a_request_that_waits_for_the_clock_acts_on_the_later_time(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let account = hub.create_account().await;
+    let mut clock = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("UPDATE identity.clock SET value = value + 301")
+        .execute(&mut *clock)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    hub.clock.set(T0 + 1);
+    let request = tokio::spawn({
+        let hub = hub.clone();
+        let request = hub.signed_keys_request(account.id, &account.device, account.id, T0);
+        async move { hub.send(request).await }
+    });
+    hub.wait_for_lock_waiters(1).await;
+    clock.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    let request = request.await.unwrap_or_else(|err| panic!("{err}"));
+    request.assert_refused(StatusCode::UNAUTHORIZED, "expired");
+}
+
+/// A request accepted in one call holds its key until the call ends, so a
+/// sign-out at the same moment comes after it. Another transaction that holds
+/// the clock keeps the call between the two.
+#[sqlx::test(migrations = false)]
+async fn a_sign_out_waits_for_a_request_that_is_accepted_in_one_call(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let account = hub.create_account().await;
+    let mut clock = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("SELECT 1 FROM identity.clock FOR NO KEY UPDATE")
+        .execute(&mut *clock)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    hub.clock.set(T0 + 1);
+    let request = tokio::spawn({
+        let hub = hub.clone();
+        let request = hub.signed_keys_request(account.id, &account.device, account.id, T0);
+        async move { hub.send(request).await }
+    });
+    hub.wait_for_lock_waiters(1).await;
+    // Waiting for the clock, the request holds its key.
+    sqlx::query("SELECT 1 FROM identity.device_keys FOR NO KEY UPDATE NOWAIT")
+        .execute(&pool)
+        .await
+        .expect_err("the request holds its key");
+    let sign_out = tokio::spawn({
+        let hub = hub.clone();
+        let envelope = sign_out(&account.device, account.id, T0);
+        let path = format!("/identity/accounts/{}/sign-outs", account.hex());
+        async move {
+            hub.post(&path, serde_json::json!({"sign_out": b64(&envelope)}))
+                .await
+        }
+    });
+    hub.wait_for_lock_waiters(2).await;
+    clock.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    let request = request.await.unwrap_or_else(|err| panic!("{err}"));
+    request.assert_status(StatusCode::OK);
+    let sign_out = sign_out.await.unwrap_or_else(|err| panic!("{err}"));
+    sign_out.assert_status(StatusCode::CREATED);
+}
+
 /// Two overlapping sets of keys, each asked for in descending order, wait
 /// for a writer that holds the lowest key they share. They hold no other key
 /// meanwhile, so the writer gets the rest and nobody waits in a circle, and

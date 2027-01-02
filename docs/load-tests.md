@@ -99,6 +99,7 @@ No request reads a whole table of profiles, posts, follows, likes, comments, not
 5. **The draw of Explore reads every post of the last day**, once an hour: 1046 pages at 4000 posts a day in the thin fill, and fewer with real signatures, which it does not read. This grows with the posts of a day, not with the table.
 
 6. **A feed fetched about 50 posts for each that it showed**, one batch of every followed account. **Changed since this measurement:** it reads the numbers of the posts from an index, and a page takes 41 percent fewer pages in all. [Performance](performance.md) has the numbers.
+7. **Every signed request took eleven statements to check its signature.** **Changed since this measurement:** it takes two, so the signed requests of the table take nine fewer.
 
 ## Play people
 

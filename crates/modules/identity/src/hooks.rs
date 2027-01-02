@@ -93,5 +93,8 @@ mod points {
         /// Called when an operation reaches `point`. The operation goes on
         /// once the returned future completes.
         fn reached(&self, point: Point) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
+
+        /// Whether the next operation to reach `point` is held there.
+        fn armed(&self, point: Point) -> bool;
     }
 }

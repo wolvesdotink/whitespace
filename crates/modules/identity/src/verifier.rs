@@ -105,7 +105,10 @@ impl IdentityVerifier {
         let account = signature.claimed_account();
         let key_id = signature.signer_key_id();
 
-        let device_key = match store::device_key(pool, &account, &key_id).await? {
+        // One connection for both steps: the pool asks the database whether a
+        // connection still works each time it hands one out.
+        let mut conn = pool.acquire().await.map_err(Failure::from)?;
+        let device_key = match store::device_key(&mut *conn, &account, &key_id).await? {
             Some((bytes, false)) => VerifyingKey::from_bytes(&bytes)
                 .map_err(|_| Failure::Internal("a stored device key does not parse"))?,
             _ => {
@@ -119,7 +122,9 @@ impl IdentityVerifier {
 
         let verified = self.verify_with_key(&signature, &device_key, &account, &request)?;
         let suspended =
-            store::accept_request(pool, &verified, request.open_to_paused, &self.env).await?;
+            store::accept_request(&mut conn, &verified, request.open_to_paused, &self.env).await?;
+        // The route takes one of its own.
+        drop(conn);
         hook!(self.env, RequestPassed);
         let caller = Caller::new(verified.account(), verified.key_id()).with_suspension(suspended);
         let open = match suspended {

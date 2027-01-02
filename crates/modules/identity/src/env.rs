@@ -114,6 +114,12 @@ impl Env {
         self.clock.now()
     }
 
+    /// Whether a test waits for an operation at `point`.
+    #[cfg(test)]
+    pub(crate) fn stops_at(&self, point: crate::hooks::Point) -> bool {
+        self.hooks.as_ref().is_some_and(|hooks| hooks.armed(point))
+    }
+
     #[cfg(test)]
     pub(crate) async fn reached(&self, point: crate::hooks::Point) {
         if let Some(hooks) = &self.hooks {
