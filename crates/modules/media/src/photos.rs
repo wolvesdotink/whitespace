@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use tracing::{error, warn};
 use ws_core::AppState;
-use ws_imaging::{DeriveError, ImageType, Picture, Rendition};
+use ws_imaging::{DeriveError, ImageType, Picture, Refusal, Rendition};
 use ws_protocol::{MediaType, ObjectEntry, ObjectRole};
 
 use crate::avif::AvifEncoder;
@@ -156,10 +156,16 @@ async fn versions(
             return Ok(Vec::new());
         };
         let scanner = Arc::clone(&hosted.scanner);
-        computed(move || scanner.renditions(&bytes)).await
+        let scale = move || match scanner.renditions(&bytes, photo.image) {
+            Err(DeriveError::Refused(Refusal::NotDecoded)) => Ok(None),
+            made => made.map(Some),
+        };
+        computed(scale).await
     };
     let pictures = match scaled {
-        Ok(pictures) => pictures,
+        Ok(Some(pictures)) => pictures,
+        // It was decoded before, when its post came.
+        Ok(None) => return Err(Failure::Internal("an AVIF was not decoded this time").into()),
         Err(why) => return defect(why),
     };
     let mut made = Vec::new();
