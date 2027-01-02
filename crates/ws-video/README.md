@@ -12,6 +12,7 @@ The crate answers a description of the file or a refusal with a code. It decodes
 - `repackage` accepts what `inspect` accepts and gives the caller, one by one, the objects a player streams. The hub stores and signs them.
 - `repackage_with` is `repackage` with smaller versions, the renditions, for a player to choose from.
 - `cuts` says where a rendition needs its key pictures.
+- `convert::source` lists the pictures of a video for a decoder of the device, with their places and times, also of one in HEVC, in 4K or in HDR that `describe` refuses. `convert::clean_copy` then writes the clean copy of the pictures an encoder made of them, with the sound, the edit and the turn of the source, and refuses them where the encoder's parameter set and its label name two colour matrices. Only the web app uses them. They read HEVC no further than `hvcC`, and refuse Dolby Vision without a picture for other decoders, interlaced video and a second track of pictures. Of several tracks of sound the first stays: an iPhone writes its spatial sound as a second one.
 
 All share one reader.
 

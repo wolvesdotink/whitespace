@@ -1,6 +1,6 @@
 # 0018: How good videos look, and what they weigh
 
-Status: proposed, 2027-01-01. The owner asked for the best quality for whoever wants it, good-looking videos at few bytes for everybody else, and work on people's own devices where that saves energy. It carries out principle 10 of the [plan](../PLAN.md) for videos. Changes section 2 of [0008](0008-transcoding-service.md). Applies to `packages/crypto`, `apps/mobile` and, from step 2 on, `bins/ws-transcode` and `crates/modules/media`. Steps 1 and 2 are built.
+Status: proposed, 2027-01-01. The owner asked for the best quality for whoever wants it, good-looking videos at few bytes for everybody else, and work on people's own devices where that saves energy. It carries out principle 10 of the [plan](../PLAN.md) for videos. Changes section 2 of [0008](0008-transcoding-service.md). Applies to `packages/crypto`, `apps/mobile`, from step 2 on `bins/ws-transcode` and `crates/modules/media`, and from step 3 on `crates/ws-video` and `crates/ws-ffi`. Steps 1, 2 and 3 are built.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source in the last days of 2026, **[?]** assumed and not checked. Everything else is a decision or follows from the marked facts.
 
@@ -75,7 +75,42 @@ VMAF [M]; the clips were harder than their target rate and came out between 21 %
 
 **It makes the original, as today.** A phone turns HEVC, HDR and 4K into 1080p H.264 at 8 Mbit/s with its own hardware before it uploads ([`convert.ts`](../../apps/mobile/src/recordings/convert.ts)). That is the device's best contribution: a 4K file of 25 Mbit/s becomes a third, so the upload, the storage and each view shrink with it. Rejected: 6 Mbit/s, which 0008 suggested. It lost 2 and 9 points against 10 Mbit/s [M], in the one file that the best quality is made of.
 
-**A browser should do the same** (step 3). Today it refuses an HEVC or 4K file. WebCodecs is in Chrome, in Firefox on a desk and in Safari from 26 on ([support](https://caniuse.com/webcodecs)) [R].
+**A browser does the same where it can** (step 3), see "What a browser converts".
+
+### What a browser converts
+
+A picked file goes to the clean copy first. Only if that refuses it for its codec, its colours, the size of its picture, its bits per second or the size of the file does the browser convert it. `ws-video` in the client core reads the MP4 or QuickTime file, and a worker ([`convertVideo.worker.ts`](../../packages/crypto/src/convertVideo.worker.ts)) hands the pictures one by one to WebCodecs: at most 1080p, H.264 with at most 8 Mbit/s and twice the rate of the source, and 60 pictures a second. The clean copy then takes the new pictures, and the sound, the times and the turn from the picked file. The hub checks the result like every upload.
+
+**Who gets it.** 92 % of browsers by use have WebCodecs and 4 % in part: Chrome and Edge from 94, Firefox on a desk from 130, Safari from 26, and from 16.4 in part ([support](https://caniuse.com/webcodecs)) [R]. That covers 4K and high rates in H.264. HEVC and the HDR of phones also need a decoder for HEVC, which most browsers have only where the device has one (section 1). So a file straight from an iPhone is converted on some computers and refused on others.
+
+**What came of it** [M], on a busy Ryzen 5800X, always with the browser's own encoder in software:
+
+| File | Browser | Time | Size |
+|---|---|---|---|
+| 4K H.264, 6 s, 49 Mbit/s | Chrome 159, decoded in software | 4.5 to 12 s | 37 to 6.0 MB |
+| The same | Firefox 159, in software | 11 to 18 s | 37 to 6.0 MB |
+| 4K HEVC, 6 s | Chrome 159, decoded by the graphics chip | 4.5 to 17 s | 34 to 6.0 MB |
+| 4K H.264, 18 s, 3.1 GB | Chrome 159, decoded in software | 30 to 85 s | 3,078 to 18 MB |
+
+The two times are of a calmer and a busier moment; with a load of 50 on 16 threads Firefox once took 55 seconds for 4. During the file of 3.1 GB all processes of Chrome together held 1.1 GB from the fifth second to the last, half of it before the work began. VMAF against the 4K clip at 1080p, average and low end: 92 and 89 for the close-up, 59 and 44 for the marathon, 90 and 86 for a night club. x264 with `veryfast`, at 6.7 to 8.2 Mbit/s, made 93 and 85, 69 and 47, 90 and 81. Chrome's encoder in software is weak on the marathon, where everything moves.
+
+**The colours are tried first.** Two of the three set-ups that we tried got them wrong without a word:
+
+- Firefox 159 writes a canvas and its own decoded pictures in the matrix of older video (BT.601) and says BT.709. Its file now says BT.601, and Chrome then shows it as it was.
+- Chrome 159 on Linux read what an AMD graphics chip had decoded as BT.601. The frames themselves hold the wrong colours then. Its decoder in software is right, so H.264 goes there, and HEVC is refused on such a computer. The HEVC row above is from before this check.
+- Firefox draws HDR as if it were normal range, so it comes out grey. It refuses such files.
+
+So before each conversion the worker sends four known colours through the encoder and the decoder, and a strong red in HDR through the canvas. If they come back changed in a way that a label cannot mend, the browser says that it cannot convert the file.
+
+Rejected:
+
+- **An npm package that reads MP4**, such as `mp4box` or `mediabunny`. `ws-video` already reads these files with strict limits, and the client core ships it. A second reader would be a second opinion on hostile bytes and a licence more.
+- **Writing the result as an MP4 in TypeScript, or a second file with the sound.** The worker writes nothing but pictures, and Rust puts them beside the sound of the picked file, so the sound is never copied twice and the rules of the copy stay in one place.
+- **A canvas for every picture.** It gave Chrome's file full range instead of the usual one. Only HDR goes through it, since the encoder does not bring that into normal range.
+- **ffmpeg as WebAssembly.** Megabytes to load and no hardware. Not tried.
+- **Trusting the name of the colours that a browser gives.** See above.
+- **Converting the sound too.** The phones do. WebCodecs has no encoder for AAC in Firefox [?], and nearly every phone records AAC. Other sound is refused as today.
+- **10 Mbit/s.** 8 is what the phones send, for the same reasons.
 
 ### Why not the smaller versions too
 
@@ -207,7 +242,7 @@ In the order of gain for the effort. The sizes are estimates.
 |---|---|---|---|
 | 1 | **Done.** The setting, the player's choice, the system's signal, save data and best quality for videos, and the wish for photos | Nothing | 900 |
 | 2 | **Done.** `crf` under the same highest rate in `ws-transcode`, as the recipe `h264 r2`, tried on 24 clips | Nothing | 100 |
-| 3 | The browser turns a file that the hub refuses into 1080p H.264 with WebCodecs, as the phones do | A reader for HEVC in MP4, and a trial of each browser's encoder | 600 |
+| 3 | **Done.** The browser turns a file that the hub refuses into 1080p H.264 with WebCodecs, as the phones do. Tried in Chrome and Firefox on Linux alone | A reader for HEVC in MP4, and a trial of each browser's encoder | 1,500 |
 | 4 | The AV1 version: `ws-video` reads AV1 in MP4, the service gets SVT-AV1 and its decoder for the check, the hub asks for it at a hundred views, the players take it where it is `powerEfficient` | The lawyer. Real phones | 1,200 |
 | 5 | 1440p originals, with a 1080p version beside them | The owner's word on the costs in section 2 | 500 |
 | 6 | HDR | 4, 5 | 1,500 |
@@ -220,6 +255,8 @@ In the order of gain for the effort. The sizes are estimates.
 ## Not checked
 
 - No real phone was used: neither how VideoToolbox or MediaCodec encode, nor what decoding takes from a battery, nor whether Low Data Mode and Data Saver are reported as the systems document it.
+- The conversion in Safari, on macOS, Windows or Android, and with an encoder in hardware anywhere: on this computer the browsers used their own. Nor a file from a real phone: ffmpeg wrote ours.
+- Whether a graphics chip that decodes H.264 rightly does so for HEVC too. The four colours go through it as H.264.
 - The energy of our own server. We computed it from CPU seconds and an assumed 5 watts.
 - What people will post, and so the mix of section 4, and the share of each version in what is watched.
 - Clips longer than 36 seconds, and VMAF on any longer than 6. With one rate for all, a short clip may look worse at its start than a long one does on average, which flatters the change.
