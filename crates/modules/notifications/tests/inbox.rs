@@ -518,6 +518,48 @@ impl Site {
         .expect("updates");
     }
 
+    /// The quiet hours that begin and end so many hours from this one.
+    async fn quiet(&self, from: i32, to: i32) -> Value {
+        let hours: (i32, i32) = sqlx::query_as(
+            "SELECT (hour + $1) % 24, (hour + $2) % 24
+             FROM (SELECT 24 + extract(hour FROM now() AT TIME ZONE 'UTC')::integer AS hour) h",
+        )
+        .bind(from)
+        .bind(to)
+        .fetch_one(&self.pool)
+        .await
+        .expect("an hour");
+        json!({"when": "daily", "from": hours.0, "to": hours.1})
+    }
+
+    /// Chooses quiet hours with the device 1 of the account 1.
+    async fn choose_quiet(&self, choice: Value) {
+        let body = Body::from(choice.to_string());
+        let answer = self.call("PUT", "push/quiet-hours", (1, 1), body).await;
+        assert_eq!(answer, (StatusCode::OK, choice));
+    }
+
+    /// The quiet hours of the one account that has them end: what waits for
+    /// that very time goes, and nothing else does.
+    async fn quiet_hours_end(&self) {
+        for statement in [
+            "UPDATE notifications.push_choices c SET next_at = now() FROM notifications.quiet_hours q
+             WHERE c.next_at = notifications.quiet_end(q.from_hour, q.to_hour, now())",
+            "UPDATE notifications.push_targets t SET not_before = now(),
+                 news_until = t.news_until - (t.not_before - now()),
+                 message_next = t.message_next - (t.not_before - now())
+             FROM notifications.quiet_hours q
+             WHERE t.not_before = notifications.quiet_end(q.from_hour, q.to_hour, now())",
+            "UPDATE notifications.quiet_hours
+             SET from_hour = (to_hour + 1) % 24, to_hour = (to_hour + 2) % 24",
+        ] {
+            sqlx::query(statement)
+                .execute(&self.pool)
+                .await
+                .expect("updates");
+        }
+    }
+
     async fn has_target(&self, signer: (u8, u8)) -> bool {
         let (status, body) = self.call("GET", "push", signer, Body::empty()).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -768,11 +810,14 @@ async fn the_list_keeps_the_newest_in_pages_and_gives_what_is_newer(pool: PgPool
 async fn an_account_deletion_erases_its_notifications(pool: PgPool) {
     let site = Site::start(pool).await;
     site.choose((1, 1), json!({"when": "as_it_happens"})).await;
+    site.choose_quiet(json!({"when": "daily", "from": 22, "to": 7}))
+        .await;
     site.deliver([removal(1, 1), removal(2, 1)]).await;
     site.deliver([AccountDeleted::new(&account(1))]).await;
     assert_eq!(site.ids(1, 0).await, Vec::<i64>::new());
     let (_, settings) = site.call("GET", "push", (1, 1), Body::empty()).await;
     assert_eq!(settings["news"], json!({"when": "off"}));
+    assert_eq!(settings["quiet_hours"], json!({"when": "off"}));
     assert_eq!(site.ids(2, 0).await, vec![1]);
 }
 
@@ -846,6 +891,8 @@ async fn a_revoked_device_gets_one_last_push_and_leaves_the_export(pool: PgPool)
     let daily = json!({"when": "daily", "hour": 17});
     site.choose((1, 2), daily.clone()).await;
     site.choose_messages((1, 2), true).await;
+    let quiet = json!({"when": "daily", "from": 22, "to": 7});
+    site.choose_quiet(quiet.clone()).await;
 
     let (mut sink, mut chunks) = ExportSink::channel(8, 1 << 16);
     let header = ws_core::BundleHeader {
@@ -878,6 +925,7 @@ async fn a_revoked_device_gets_one_last_push_and_leaves_the_export(pool: PgPool)
         ("push_target", target),
         ("push_choice", choice),
         ("message_push_choice", json!({"on": true})),
+        ("quiet_hours", quiet),
     ]
     .map(|(kind, data)| {
         json!({"type": "record", "section": "notifications", "kind": kind, "data": data})
@@ -989,7 +1037,7 @@ async fn a_target_the_hub_cannot_wake_is_refused(pool: PgPool) {
     let (_, settings) = site.call("GET", "push", (1, 1), Body::empty()).await;
     assert_eq!(
         settings,
-        json!({"kinds": ["web"], "application_server_key": "the-key", "registered": null, "news": {"when": "off"}, "messages": false})
+        json!({"kinds": ["web"], "application_server_key": "the-key", "registered": null, "news": {"when": "off"}, "messages": false, "quiet_hours": {"when": "off"}})
     );
     let elsewhere = json!({"kind": "web", "endpoint": "https://a.example/"});
     let iphone = json!({"kind": "apple", "token": "00fc"});
@@ -1271,4 +1319,164 @@ async fn reading_messages_drops_no_push_for_a_sign_in_or_for_news(pool: PgPool) 
     site.reads_queue(1).await;
     site.pauses_end().await;
     assert_eq!(site.round().await, ["news 1"]);
+}
+
+/// Of whole days, so that the test does not depend on when it runs.
+#[sqlx::test(migrations = false)]
+async fn quiet_hours_hold_from_their_first_minute_to_their_last_also_across_midnight(pool: PgPool) {
+    let site = Site::start(pool).await;
+    for (from, to, at, end) in [
+        (22_i16, 7_i16, "01 21:59:59", None),
+        (22, 7, "01 22:00:00", Some("02 07:00:00")),
+        (22, 7, "02 00:00:00", Some("02 07:00:00")),
+        (22, 7, "02 06:59:59", Some("02 07:00:00")),
+        (22, 7, "02 07:00:00", None),
+        (9, 12, "01 08:59:59", None),
+        (9, 12, "01 09:00:00", Some("01 12:00:00")),
+        (9, 12, "01 12:00:00", None),
+        (23, 0, "01 23:30:00", Some("02 00:00:00")),
+        (1, 0, "01 00:30:00", None),
+    ] {
+        let day = |time: &str| format!("2027-06-{time}+00");
+        let ends: bool = sqlx::query_scalar(
+            "SELECT notifications.quiet_end($1, $2, $3::timestamptz)
+                 IS NOT DISTINCT FROM $4::timestamptz",
+        )
+        .bind(from)
+        .bind(to)
+        .bind(day(at))
+        .bind(end.map(day))
+        .fetch_one(&site.pool)
+        .await
+        .expect("an end");
+        assert!(ends, "{from} to {to} at {at}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn quiet_hours_that_are_none_are_refused(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let hours = |from, to| json!({"when": "daily", "from": from, "to": to});
+    for (device, choice, status, code) in [
+        (1, hours(7, 7), 400, "malformed"),
+        (1, hours(24, 7), 400, "malformed"),
+        (1, hours(22, 24), 400, "malformed"),
+        (1, json!({"when": "daily", "from": 22}), 400, "malformed"),
+        (1, json!({}), 400, "malformed"),
+        (9, hours(22, 7), 409, "revoked"),
+    ] {
+        let body = Body::from(choice.to_string());
+        let (got, answer) = site
+            .call("PUT", "push/quiet-hours", (1, device), body)
+            .await;
+        let got = (got.as_u16(), &answer["code"]);
+        assert_eq!(got, (status, &json!(code)), "{choice}");
+    }
+    let (_, settings) = site.call("GET", "push", (1, 1), Body::empty()).await;
+    assert_eq!(settings["quiet_hours"], json!({"when": "off"}));
+    site.choose_quiet(hours(22, 7)).await;
+    let (_, settings) = site.call("GET", "push", (1, 2), Body::empty()).await;
+    assert_eq!(settings["quiet_hours"], hours(22, 7));
+}
+
+#[sqlx::test(migrations = false)]
+async fn messages_in_quiet_hours_wake_a_device_once_when_they_end_unless_it_read_them(
+    pool: PgPool,
+) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1), (1, 2), (3, 5)]).await;
+    site.choose_messages((1, 1), true).await;
+    site.choose_messages((3, 5), true).await;
+    site.choose_quiet(site.quiet(-1, 2).await).await;
+    assert_eq!(site.message(4, &[1, 2, 5]).await, ["news 5"]);
+    assert_eq!(site.message(4, &[1, 2]).await, [""; 0]);
+    site.reads_queue(2).await;
+    site.quiet_hours_end().await;
+    assert_eq!(site.round().await, ["news 1"]);
+    // The hour until the next one counts from this push.
+    assert_eq!(site.message(4, &[1]).await, [""; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn news_in_quiet_hours_wakes_once_when_they_end_unless_a_device_showed_it(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1), (1, 2)]).await;
+    let quiet = site.quiet(-1, 2).await;
+    let daily = json!({"when": "daily", "hour": quiet["from"]});
+    for (n, choice) in [(1, json!({"when": "as_it_happens"})), (4, daily)] {
+        site.choose((1, 1), choice.clone()).await;
+        for showed in [false, true] {
+            site.choose_quiet(quiet.clone()).await;
+            let n = if showed { n + 2 } else { n };
+            site.deliver([removal(1, n), removal(1, n + 1)]).await;
+            site.next_news(0).await;
+            assert_eq!(site.round().await, [""; 0], "{choice}");
+            if showed {
+                site.read(1, "").await;
+            }
+            site.quiet_hours_end().await;
+            let told: &[&str] = if showed { &[] } else { &["news 1", "news 2"] };
+            assert_eq!(site.round().await, told, "{choice}, showed: {showed}");
+            assert_eq!(site.round().await, [""; 0], "{choice}, once");
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_sign_in_and_a_revocation_wake_at_once_in_quiet_hours(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1), (1, 2)]).await;
+    site.choose_messages((1, 1), true).await;
+    site.choose_quiet(site.quiet(-1, 2).await).await;
+    // Also in place of a message that waits for the end.
+    assert_eq!(site.message(2, &[1]).await, [""; 0]);
+    site.deliver([sign_in(3)]).await;
+    assert_eq!(site.round().await, ["news 1", "news 2"]);
+    // The person looks. The pause after that push ends in the quiet hours.
+    site.reads_queue(1).await;
+    assert_eq!(site.message(2, &[1]).await, [""; 0]);
+    site.deliver([DeviceRevoked::new(&account(1), &device(2))])
+        .await;
+    assert_eq!(site.round().await, ["news 2"]);
+    site.quiet_hours_end().await;
+    assert_eq!(site.round().await, ["news 1"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_waits_for_the_end_of_quiet_hours_follows_a_new_choice(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1), (1, 2)]).await;
+    site.choose_messages((1, 1), true).await;
+    let (quiet, longer) = (site.quiet(-1, 2).await, site.quiet(-1, 4).await);
+    let later = site.quiet(3, 5).await;
+    let off = json!({"when": "off"});
+    let as_it_happens = json!({"when": "as_it_happens"});
+    for (n, choice, goes) in [(1, &longer, false), (2, &later, true), (3, &off, true)] {
+        // The message alone, then the news alone.
+        site.choose_quiet(quiet.clone()).await;
+        assert_eq!(site.message(2, &[1]).await, [""; 0]);
+        site.choose_quiet(choice.clone()).await;
+        let told: &[&str] = if goes { &["news 1"] } else { &[] };
+        assert_eq!(site.round().await, told, "a message, {choice}");
+        site.quiet_hours_end().await;
+        let told: &[&str] = if goes { &[] } else { &["news 1"] };
+        assert_eq!(site.round().await, told, "a message, later, {choice}");
+        site.reads_queue(1).await;
+
+        site.choose((1, 1), as_it_happens.clone()).await;
+        site.choose_quiet(quiet.clone()).await;
+        site.deliver([removal(1, n)]).await;
+        assert_eq!(site.round().await, [""; 0]);
+        site.choose_quiet(choice.clone()).await;
+        let told: &[&str] = if goes { &["news 1", "news 2"] } else { &[] };
+        assert_eq!(site.round().await, told, "news, {choice}");
+        site.choose((1, 1), off.clone()).await;
+    }
+    // A daily push at the hour at which they end waits for its own hour.
+    site.choose((1, 1), json!({"when": "daily", "hour": quiet["to"]}))
+        .await;
+    site.choose_quiet(quiet.clone()).await;
+    site.deliver([removal(1, 9)]).await;
+    site.choose_quiet(off).await;
+    assert_eq!(site.round().await, [""; 0]);
 }

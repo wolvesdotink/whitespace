@@ -19611,7 +19611,7 @@
           "notifications"
         ],
         "summary": "Whether the hub wakes the caller's device.",
-        "description": "Says which kinds of push target the hub takes, the key a browser needs\nto subscribe, whether the device that signed has a target, and what the\naccount chose about pushes for news. A target ends when its push service\nsays so, so an app asks when it opens.",
+        "description": "Says which kinds of push target the hub takes, the key a browser needs\nto subscribe, whether the device that signed has a target, and what the\naccount chose about pushes. A target ends when its push service\nsays so, so an app asks when it opens.",
         "operationId": "read_push",
         "responses": {
           "200": {
@@ -19900,6 +19900,84 @@
           },
           "400": {
             "description": "`malformed`: the body is no choice, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`revoked`: the device was signed out meanwhile.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "push_target"
+      }
+    },
+    "/notifications/push/quiet-hours": {
+      "put": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Choose the hours in which your devices stay quiet.",
+        "description": "For every device of the account. Inside them no push for news and none for\na message goes out. When they end, a device gets one if there still is\nsomething new. A push for a sign-in or another change of the account's\nkeys, for another bank account, and the last one of a revoked device go at\nonce all the same. What waits follows a new choice: with `off` it goes now.",
+        "operationId": "choose_quiet_hours",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuietHours"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The choice as the hub now holds it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuietHours"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is no choice, both hours are the same, or the request has a query. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -52767,7 +52845,8 @@
         "required": [
           "kinds",
           "news",
-          "messages"
+          "messages",
+          "quiet_hours"
         ],
         "properties": {
           "application_server_key": {
@@ -52791,6 +52870,10 @@
           "news": {
             "$ref": "#/components/schemas/News",
             "description": "When the account's devices are woken for something new in its list."
+          },
+          "quiet_hours": {
+            "$ref": "#/components/schemas/QuietHours",
+            "description": "The hours in which neither wakes them."
           },
           "registered": {
             "type": [
@@ -52920,6 +53003,57 @@
             "description": "Devices that wait to be added again to a group in which this device can\ncommit, at most 100, in no order. The hub's word alone: a device adds\none only to a group in which, by its own state, the account belongs."
           }
         }
+      },
+      "QuietHours": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "There are none.",
+            "required": [
+              "when"
+            ],
+            "properties": {
+              "when": {
+                "type": "string",
+                "enum": [
+                  "off"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Every day, also across midnight.",
+            "required": [
+              "from",
+              "to",
+              "when"
+            ],
+            "properties": {
+              "from": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The hour of the day in UTC at which they begin, 0 to 23.",
+                "maximum": 23,
+                "minimum": 0
+              },
+              "to": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The hour of the day in UTC at which they end, 0 to 23 and not\n`from`.",
+                "maximum": 23,
+                "minimum": 0
+              },
+              "when": {
+                "type": "string",
+                "enum": [
+                  "daily"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "The hours in which nothing but a warning wakes the account's devices.\n`when` names the choice. Every account starts with `off`."
       },
       "Raising": {
         "type": "object",

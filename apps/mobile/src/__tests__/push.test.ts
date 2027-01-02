@@ -102,6 +102,7 @@ function world(kind: Target["kind"] = "web", ways?: PushWay[]) {
         registered: w.target === null ? null : kindNow(),
         news: w.news,
         messages: w.messages,
+        quiet_hours: { when: "off" },
       }),
     registerPush: async (target) => {
       if (w.takes) [w.target, w.taken] = [w.subscription, target];

@@ -511,7 +511,13 @@ it("follows the browser's settings when the app comes to the front", async () =>
     ...memoryApi({ devices: [own] }).api,
     readPush: async () => ({
       ok: true,
-      value: { kinds: [], application_server_key: "k", news: { when: "off" }, messages: false },
+      value: {
+        kinds: [],
+        application_server_key: "k",
+        news: { when: "off" },
+        messages: false,
+        quiet_hours: { when: "off" },
+      },
     }),
     push: { ...NO_PUSH, permission: async () => permission },
   };
@@ -540,7 +546,12 @@ it("says who learns what of each way on Android, and what a distributor is where
     ...memoryApi().api,
     readPush: async () => ({
       ok: true,
-      value: { kinds: ["google", "unified_push"], news: { when: "off" }, messages: false },
+      value: {
+        kinds: ["google", "unified_push"],
+        news: { when: "off" },
+        messages: false,
+        quiet_hours: { when: "off" },
+      },
     }),
     push: {
       ...NO_PUSH,
@@ -577,6 +588,7 @@ it("leads to another way on Android, or to none, after one that did not work", a
         application_server_key: "key",
         news: { when: "off" },
         messages: false,
+        quiet_hours: { when: "off" },
       },
     }),
     registerPush: async () => ({ ok: true, value: false }),

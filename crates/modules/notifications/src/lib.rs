@@ -111,7 +111,8 @@
 //! content through a [`ws_core::PushProvider`]. An account that chose so
 //! ([`News`]) gets one also for something new in its list, and one that chose
 //! so ([`MessageChoice`]) when somebody writes to it, which the messaging
-//! module tells through [`MessageTargets`].
+//! module tells through [`MessageTargets`]. In its [`QuietHours`] it gets
+//! neither.
 //!
 //! The module asks [`ws_core::AccountStanding`] whether the account
 //! exists before it writes. It depends on no other module crate and reads
@@ -146,6 +147,7 @@ mod events;
 mod messages;
 mod news;
 mod push;
+mod quiet;
 mod routes;
 mod store;
 
@@ -168,6 +170,7 @@ use ws_core::{
 pub use messages::{MessageChoice, MessageTargets};
 pub use news::News;
 pub use push::{NewPushTarget, PushSettings, wake_due};
+pub use quiet::QuietHours;
 pub use routes::{About, Notification, NotificationList};
 pub use store::{ACTIVITY_KEPT, KEPT, PAGE};
 
@@ -449,6 +452,11 @@ impl Module for Notifications {
                 55,
                 "unified_push",
                 include_str!("../migrations/0055_unified_push.sql"),
+            ),
+            Migration::new(
+                56,
+                "quiet_hours",
+                include_str!("../migrations/0056_quiet_hours.sql"),
             ),
         ]
     }

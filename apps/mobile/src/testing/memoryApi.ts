@@ -76,7 +76,7 @@ import type {
 } from "../passkeys/passkeys";
 import { storedWish } from "../passkeys/wish";
 import type { PostRecording } from "../player/read";
-import { type News, NO_PUSH, storedPushChoice } from "../push/push";
+import { type News, NO_PUSH, type QuietHours, storedPushChoice } from "../push/push";
 import type { RecordingKit } from "../recordings/prepare";
 import { subjectOf } from "../reports/reports";
 import { type ExportSummary, exportFileName } from "../session/accountExport";
@@ -706,6 +706,7 @@ export function memoryApi(
   let readers: Readers = "everybody";
   let news: News = { when: "off" };
   let messagePushes = false;
+  let quietHours: QuietHours = { when: "off" };
   let node: OwnNode | null = null;
   let signed = 0;
   let runs = 0;
@@ -2234,7 +2235,10 @@ export function memoryApi(
     passkeyWish: () => passkeyWish.of(OWN),
     takeoverStorage: () => takeover.of(OWN),
     // A hub that sends no push. The push tests bring their own.
-    readPush: async () => ({ ok: true, value: { kinds: [], news, messages: messagePushes } }),
+    readPush: async () => ({
+      ok: true,
+      value: { kinds: [], news, messages: messagePushes, quiet_hours: quietHours },
+    }),
     registerPush: async () => ({ ok: true, value: false }),
     removePush: async () => ({ ok: true, value: null }),
     chooseNews: async (wanted) => {
@@ -2248,6 +2252,11 @@ export function memoryApi(
       requests.push(`PUT /notifications/push/messages ${JSON.stringify({ on })}`);
       messagePushes = on;
       return { ok: true, value: on };
+    },
+    chooseQuietHours: async (hours) => {
+      requests.push(`PUT /notifications/push/quiet-hours ${JSON.stringify(hours)}`);
+      quietHours = hours;
+      return { ok: true, value: hours };
     },
     pushChoice: () => pushChoice.of(OWN),
     keptWords: () => options.kept ?? null,

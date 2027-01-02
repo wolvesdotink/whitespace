@@ -1385,6 +1385,10 @@ export interface AccountApi extends BlocksApi {
   chooseNews(news: components["schemas"]["News"]): Promise<Outcome<components["schemas"]["News"]>>;
   /** Chooses whether the account's devices are told of messages. Answers what the hub holds now. */
   chooseMessages(on: boolean): Promise<Outcome<boolean>>;
+  /** Chooses the hours in which neither wakes the account's devices. Answers what the hub holds now. */
+  chooseQuietHours(
+    hours: components["schemas"]["QuietHours"],
+  ): Promise<Outcome<components["schemas"]["QuietHours"]>>;
   /** What the person chose about pushes on this device (`push/push.ts`). */
   pushChoice(): AccountValue<string>;
   /** The words not sent, where this device keeps them (`state/keptWords.ts`). */
@@ -5196,6 +5200,12 @@ export class SessionController {
         const answer = await hub.put("/notifications/push/messages", { body: { on } });
         return answer.ok
           ? { ok: true, value: answer.data.on }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      chooseQuietHours: async (hours) => {
+        const answer = await hub.put("/notifications/push/quiet-hours", { body: hours });
+        return answer.ok
+          ? { ok: true, value: answer.data }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
       pushChoice: () => whileLive(env.pushChoice.of(account)),
