@@ -293,9 +293,9 @@ export class Messenger {
      *
      * # Errors
      *
-     * [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) and
-     * [`OverLimit`](ErrorCode::OverLimit) by the limits of a post, so that
-     * every receiver loads and shows it.
+     * [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) for another
+     * type than JPEG, PNG and WebP, and [`OverLimit`](ErrorCode::OverLimit) by
+     * the limit of a post, so that every receiver loads and shows it.
      * @param {string} media_type
      * @param {Uint8Array | number[]} photo
      * @returns {Uint8Array}

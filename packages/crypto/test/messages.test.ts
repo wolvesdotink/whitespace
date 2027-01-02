@@ -103,7 +103,9 @@ test("a photo that no receiver would load or show is refused before it is sealed
   const messages = await opening(session, new MemoryMessageStore());
   const send = (mediaType: string, size: number) =>
     messages.sendPhoto("00".repeat(32), { bytes: new Uint8Array(size), mediaType });
-  await expect(send("image/gif", 1)).rejects.toMatchObject({ code: "media_type_not_supported" });
+  for (const type of ["image/gif", "image/avif"]) {
+    await expect(send(type, 1)).rejects.toMatchObject({ code: "media_type_not_supported" });
+  }
   const largest = (await loadCrypto()).hubImageMaxBytes - 40;
   await expect(send("image/png", largest + 1)).rejects.toMatchObject({ code: "over_limit" });
 });

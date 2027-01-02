@@ -41,7 +41,7 @@ use ws_protocol::{AccountId, ContentId, KeyId, MediaType, ProviderId, UnixTime};
 use crate::Session;
 use crate::encoding::{self, base64url, hex};
 use crate::error::{ClientError, ErrorCode, Result};
-use crate::media::{HUB_IMAGE_MAX_BYTES, hub_accepts_media_type, media_type_code, media_type_mime};
+use crate::media::{HUB_IMAGE_MAX_BYTES, media_type_code, media_type_mime};
 
 mod backup;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -49,6 +49,10 @@ mod wasm;
 
 /// The context string of the key that hides the names of rows.
 const NAME_KEY: &str = "whitespace/messaging/v1/device-row-name";
+
+/// The types of a photo in a message: JPEG, PNG and WebP. No hub scans it, so
+/// it is no AVIF, which the decoder of every receiver would read unchecked.
+const PHOTO_TYPES: [u16; 3] = [1, 2, 3];
 
 /// The records of the state, as the platform's store holds them.
 #[derive(Clone, Default)]
@@ -506,11 +510,11 @@ impl Messenger {
     ///
     /// # Errors
     ///
-    /// [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) and
-    /// [`OverLimit`](ErrorCode::OverLimit) by the limits of a post, so that
-    /// every receiver loads and shows it.
+    /// [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) for another
+    /// type than JPEG, PNG and WebP, and [`OverLimit`](ErrorCode::OverLimit) by
+    /// the limit of a post, so that every receiver loads and shows it.
     pub fn enclose(&self, media_type: &str, photo: &[u8]) -> Result<Vec<u8>> {
-        if !media_type_code(media_type).is_some_and(hub_accepts_media_type) {
+        if !media_type_code(media_type).is_some_and(|code| PHOTO_TYPES.contains(&code)) {
             return Err(ErrorCode::MediaTypeNotSupported.into());
         }
         if photo.is_empty() {
@@ -964,7 +968,7 @@ fn said(content: &MessageContent) -> Option<(&str, Option<Photo>, Option<Reply>)
         MessageContent::Attachment {
             attachment,
             caption,
-        } if hub_accepts_media_type(attachment.media_type().code()) => {
+        } if PHOTO_TYPES.contains(&attachment.media_type().code()) => {
             Some((caption, Some(Photo::of(attachment)), None))
         }
         MessageContent::Attachment { .. }
@@ -1074,4 +1078,29 @@ fn decode(text: &str) -> Result<Vec<u8>> {
 
 fn decode_all(texts: &[String]) -> Result<Vec<Vec<u8>>> {
     texts.iter().map(|text| decode(text)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_shows_a_photo_of_the_types_of_a_message_and_no_avif() {
+        for (code, shows) in [(1, true), (2, true), (3, true), (4, false), (5, false)] {
+            let attachment = Attachment::new(
+                ContentId::of(b"photo"),
+                SymmetricKey::from_random_bytes(&[2; 32]),
+                10,
+                MediaType::from_code(code).unwrap(),
+                vec![ProviderId::from_bytes([3; 32])],
+            )
+            .unwrap();
+            let caption = "The garden.".into();
+            let content = MessageContent::Attachment {
+                attachment,
+                caption,
+            };
+            assert_eq!(said(&content).is_some(), shows, "{code}");
+        }
+    }
 }
