@@ -1538,6 +1538,8 @@ mod tests {
             ws_media::NODE_FETCHES,
             ws_media::RELAY_FETCHES,
             ws_organisations::WEBSITE_FETCHES,
+            // Made by ws-worker, which shares the socket.
+            ws_web_push::DISTRIBUTOR_FETCHES,
         ];
         let modules = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/modules");
         let mut found = Vec::new();

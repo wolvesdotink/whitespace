@@ -445,6 +445,11 @@ impl Module for Notifications {
                 "payout_bank",
                 include_str!("../migrations/0054_payout_bank.sql"),
             ),
+            Migration::new(
+                55,
+                "unified_push",
+                include_str!("../migrations/0055_unified_push.sql"),
+            ),
         ]
     }
 
@@ -510,7 +515,10 @@ impl Module for Notifications {
     }
 
     fn tasks(&self) -> Vec<Task> {
-        vec![Task::new("wake_devices", push::wake_devices)]
+        vec![
+            Task::new("wake_devices", push::wake_devices),
+            Task::new("wake_distributors", push::wake_distributors),
+        ]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {

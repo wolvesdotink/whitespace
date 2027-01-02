@@ -18,14 +18,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::Mutex as Gate;
+use tokio::task::JoinSet;
 use tower::ServiceExt;
 use ws_core::{
     AccountDeleted, AccountKeysChanged, AccountStanding, AppState, BlockCheck, Caller,
-    CommentRemoved, ComplaintDecided, DeviceKeyRecord, DeviceRevoked, Dispatcher, DispatcherConfig,
-    Event, ExportSink, KeyDirectory, LookupFuture, MessagePushes, Module, ModuleRegistry,
-    OrganisationKeyChanged, OrganisationRemoved, PostRemoved, Problem, ProfileRemoved, PushError,
-    PushKind, PushProvider, PushText, ReportDecided, RequestVerifier, Standing, StoryRemoved,
-    UnverifiedRequest, VerifyFuture, Wake, WakeFuture,
+    CancellationToken, CommentRemoved, ComplaintDecided, DeviceKeyRecord, DeviceRevoked,
+    Dispatcher, DispatcherConfig, Event, ExportSink, KeyDirectory, LookupFuture, MessagePushes,
+    Module, ModuleRegistry, OrganisationKeyChanged, OrganisationRemoved, PostRemoved, Problem,
+    ProfileRemoved, PushError, PushKind, PushProvider, PushText, ReportDecided, RequestVerifier,
+    Standing, StoryRemoved, TaskExit, UnverifiedRequest, VerifyFuture, Wake, WakeFuture,
 };
 use ws_notifications::{MessageTargets, Notifications, wake_due};
 use ws_protocol::{AccountId, KeyId, UnixTime};
@@ -138,7 +139,8 @@ fn not_needed<'a, T>() -> LookupFuture<'a, T> {
 
 /// A push service that keeps whom it was asked to wake, with `news` before
 /// those that show the text of an account with news, and answers with
-/// `answer`. A push waits for `gate`.
+/// `answer`. A push waits for `gate`, and one to the address `silent` for
+/// ever.
 #[derive(Clone)]
 struct Service {
     kind: PushKind,
@@ -168,6 +170,9 @@ impl PushProvider for Service {
                 PushText::News => format!("news {name}"),
             };
             self.woken.lock().expect("no panic").push(woken);
+            if address == "silent" {
+                return std::future::pending().await;
+            }
             let _open = self.gate.lock().await;
             self.answer.lock().expect("no panic").clone()
         })
@@ -522,7 +527,9 @@ impl Site {
 
     /// Runs one round, and returns the addresses it sent to.
     async fn round(&self) -> Vec<String> {
-        wake_due(&self.state).await.expect("a round");
+        wake_due(&self.state, &PushKind::ALL)
+            .await
+            .expect("a round");
         let mut woken = std::mem::take(&mut *self.service.woken.lock().expect("no panic"));
         woken.sort();
         woken
@@ -1012,15 +1019,65 @@ async fn a_phone_is_woken_through_the_service_of_its_kind(pool: PgPool) {
     site.devices(&[(1, 1)]).await;
     let iphone = json!({"kind": "apple", "token": "00fc"});
     let android = json!({"kind": "google", "installation_id": "dQw4"});
-    for (device, kind, target) in [(2, "apple", iphone), (3, "google", android)] {
+    let distributor = json!({"kind": "unified_push", "endpoint": "up"});
+    for (device, kind, target) in [
+        (2, "apple", iphone),
+        (3, "google", android),
+        (5, "unified_push", distributor),
+    ] {
         let (status, _) = site.register((1, device), target).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
         let (_, settings) = site.call("GET", "push", (1, device), Body::empty()).await;
-        assert_eq!(settings["kinds"], json!(["web", "apple", "google"]));
+        assert_eq!(
+            settings["kinds"],
+            json!(["web", "apple", "google", "unified_push"])
+        );
         assert_eq!(settings["registered"], kind);
     }
     site.deliver([sign_in(4)]).await;
-    assert_eq!(site.round().await, ["00fc", "1", "dQw4"]);
+    assert_eq!(site.round().await, ["00fc", "1", "dQw4", "up"]);
+}
+
+/// It runs the tasks as the worker does, so it waits the seconds between two
+/// looks at the table.
+#[sqlx::test(migrations = false)]
+async fn a_distributor_that_does_not_answer_holds_up_nobody(pool: PgPool) {
+    let site = Site::start_with(pool, &PushKind::ALL).await;
+    let stop = CancellationToken::new();
+    let mut tasks = JoinSet::new();
+    for task in Notifications::new().tasks() {
+        tasks.spawn(task.run(site.state.clone(), stop.clone()));
+    }
+    let woken = async |count: usize| {
+        let all = async {
+            while site.service.woken.lock().expect("no panic").len() < count {
+                tokio::task::yield_now().await;
+            }
+        };
+        let most = std::time::Duration::from_secs(20);
+        assert!(
+            tokio::time::timeout(most, all).await.is_ok(),
+            "{count} pushes"
+        );
+    };
+    let up = |endpoint| json!({"kind": "unified_push", "endpoint": endpoint});
+    for (signer, target) in [
+        ((1, 1), up("silent")),
+        ((2, 2), up("quick")),
+        ((2, 3), web("3")),
+    ] {
+        let (status, _) = site.register(signer, target).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    site.deliver([sign_in(8)]).await;
+    woken(1).await;
+    site.deliver([AccountKeysChanged::new(&account(2), &device(8))])
+        .await;
+    woken(3).await;
+    stop.cancel();
+    while let Some(ended) = tasks.join_next().await {
+        assert!(matches!(ended, Ok(TaskExit::ShutDown)), "{ended:?}");
+    }
 }
 
 #[sqlx::test(migrations = false)]
@@ -1036,7 +1093,10 @@ async fn news_wakes_an_account_that_chose_it_once_an_hour_until_a_device_showed_
     assert_eq!(site.round().await, [""; 0], "what was there before");
 
     site.deliver([removal(1, 2), removal(2, 2)]).await;
-    let (one, two) = tokio::join!(wake_due(&site.state), wake_due(&site.state));
+    let (one, two) = tokio::join!(
+        wake_due(&site.state, &PushKind::ALL),
+        wake_due(&site.state, &PushKind::ALL)
+    );
     assert!(one.is_ok() && two.is_ok());
     assert_eq!(site.round().await, ["news 1", "news 2"]);
     site.deliver([removal(1, 3)]).await;

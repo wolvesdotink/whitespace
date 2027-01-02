@@ -4768,6 +4768,7 @@ dependencies = [
  "ws-core",
  "ws-costs",
  "ws-directory",
+ "ws-fetch",
  "ws-identity",
  "ws-mail",
  "ws-media",
@@ -5620,6 +5621,7 @@ version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
+ "bytes",
  "serde_json",
  "thiserror",
  "tokio",

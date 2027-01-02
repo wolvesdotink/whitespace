@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Uuid;
 use sqlx::{PgConnection, PgPool};
-use tokio::task::JoinSet;
+use tokio::task::{JoinError, JoinSet};
 use tracing::{error, warn};
 use utoipa::ToSchema;
 use ws_core::{
@@ -73,16 +73,24 @@ pub enum NewPushTarget {
         /// registered the app with. A registration token is refused.
         installation_id: String,
     },
+    /// The app on an Android phone, through a distributor that the person
+    /// picked.
+    UnifiedPush {
+        /// The `https` address that the distributor gave the app, asked for
+        /// with the `application_server_key` of this hub.
+        endpoint: String,
+    },
 }
 
 /// What the hub can wake, whether it wakes the caller's device, and when for
 /// something new.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PushSettings {
-    /// The kinds of target the hub takes, `web`, `apple` and `google`, or none.
+    /// The kinds of target the hub takes, `web`, `apple`, `google` and
+    /// `unified_push`, or none.
     pub kinds: Vec<String>,
-    /// The key a browser needs for its subscription, in base64url without
-    /// padding, or null when the hub does not take `web`.
+    /// The key a browser or a distributor needs for its subscription, in
+    /// base64url without padding, or null when the hub takes neither.
     pub application_server_key: Option<String>,
     /// The kind of the target of the device that signed, or null without
     /// one.
@@ -99,6 +107,9 @@ fn kinds(state: &AppState) -> impl Iterator<Item = &'static str> {
         .filter(|kind| state.push_provider(*kind).is_some())
         .map(PushKind::code)
 }
+
+/// The kinds whose servers the hub's own code names.
+const SERVICES: [PushKind; 3] = [PushKind::Web, PushKind::Apple, PushKind::Google];
 
 const MALFORMED: Failure = Failure::Refused {
     code: Code::Malformed,
@@ -205,6 +216,7 @@ pub(crate) async fn register_push(
         NewPushTarget::Web { endpoint } => (PushKind::Web, endpoint),
         NewPushTarget::Apple { token } => (PushKind::Apple, token),
         NewPushTarget::Google { installation_id } => (PushKind::Google, installation_id),
+        NewPushTarget::UnifiedPush { endpoint } => (PushKind::UnifiedPush, endpoint),
     };
     let provider = state.push_provider(kind).ok_or(Failure::Refused {
         code: Code::PushKindUnavailable,
@@ -440,38 +452,60 @@ SET wake = NULL, news_until = NULL, tries = 0, not_before = '-infinity'
 WHERE device = $1 AND address = $2 AND wake = $3 AND NOT ending
 ";
 
-/// One round of the task: marks the devices of accounts whose news is due,
-/// and sends the wake-ups that are due, at most 32 of each. Returns the larger
+/// The sends that are under way.
+type Sends = JoinSet<Result<(), sqlx::Error>>;
+
+/// Starts to send the wake-ups of `wanted` that are due, until 32 are under
+/// way in `sends`. Returns how many it took on.
+async fn send_due(
+    state: &AppState,
+    wanted: &[PushKind],
+    sends: &mut Sends,
+) -> Result<usize, String> {
+    let kinds: Vec<&str> = kinds(state)
+        .filter(|kind| wanted.iter().any(|wanted| wanted.code() == *kind))
+        .collect();
+    let under_way = i64::try_from(sends.len()).unwrap_or(BATCH);
+    let claims: Vec<Claim> = sqlx::query_as(CLAIM)
+        .bind(&kinds)
+        .bind(BATCH.saturating_sub(under_way))
+        .fetch_all(state.pool())
+        .await
+        .map_err(|err| loggable_database_error(&err).to_string())?;
+    let claimed = claims.len();
+    for claim in claims {
+        sends.spawn(send(state.clone(), claim));
+    }
+    Ok(claimed)
+}
+
+/// Logs a send that ended otherwise than it should.
+fn note(sent: Result<Result<(), sqlx::Error>, JoinError>) {
+    match sent {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            let error = loggable_database_error(&err);
+            warn!(%error, "notifications: the result of a push was not recorded");
+        }
+        Err(err) => error!(panicked = err.is_panic(), "notifications: a push broke off"),
+    }
+}
+
+/// One round: marks the devices of accounts whose news is due, and sends the
+/// wake-ups of `kinds` that are due, at most 32 of each. Returns the larger
 /// number that it took on. The log names no device and no account.
 ///
 /// # Errors
 ///
 /// A description of the database error that kept it from starting.
-pub async fn wake_due(state: &AppState) -> Result<usize, String> {
+pub async fn wake_due(state: &AppState, kinds: &[PushKind]) -> Result<usize, String> {
     let settled = news::mark_due(state)
         .await
         .map_err(|err| loggable_database_error(&err).to_string())?;
-    let kinds: Vec<&str> = kinds(state).collect();
-    let claims: Vec<Claim> = sqlx::query_as(CLAIM)
-        .bind(&kinds)
-        .bind(BATCH)
-        .fetch_all(state.pool())
-        .await
-        .map_err(|err| loggable_database_error(&err).to_string())?;
-    let claimed = claims.len();
-    let mut sends = JoinSet::new();
-    for claim in claims {
-        sends.spawn(send(state.clone(), claim));
-    }
+    let mut sends = Sends::new();
+    let claimed = send_due(state, kinds, &mut sends).await?;
     while let Some(sent) = sends.join_next().await {
-        match sent {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) => {
-                let error = loggable_database_error(&err);
-                warn!(%error, "notifications: the result of a push was not recorded");
-            }
-            Err(err) => error!(panicked = err.is_panic(), "notifications: a push broke off"),
-        }
+        note(sent);
     }
     Ok(claimed.max(settled))
 }
@@ -525,14 +559,15 @@ async fn send(
     ended.execute(state.pool()).await.map(drop)
 }
 
-/// The task: rounds of [`wake_due`] until shutdown.
+/// The task: rounds of [`wake_due`] until shutdown, for the services that the
+/// hub's own code names.
 pub(crate) async fn wake_devices(state: AppState, shutdown: CancellationToken) -> TaskExit {
     if kinds(&state).next().is_none() {
         return TaskExit::NothingToRun;
     }
     loop {
         let round = async {
-            match wake_due(&state).await {
+            match wake_due(&state, &SERVICES).await {
                 Ok(claimed) if i64::try_from(claimed) == Ok(BATCH) => return,
                 Ok(_) => {}
                 Err(why) => warn!(why, "notifications: no push can be sent"),
@@ -542,6 +577,30 @@ pub(crate) async fn wake_devices(state: AppState, shutdown: CancellationToken) -
         tokio::select! {
             () = shutdown.cancelled() => return TaskExit::ShutDown,
             () = round => {}
+        }
+    }
+}
+
+/// The task for distributors, whose servers anybody may run. It waits for no
+/// round to end: while one server is slow, every free place takes the next
+/// push. [`wake_devices`] marks their targets for news.
+pub(crate) async fn wake_distributors(state: AppState, shutdown: CancellationToken) -> TaskExit {
+    if state.push_provider(PushKind::UnifiedPush).is_none() {
+        return TaskExit::NothingToRun;
+    }
+    let mut sends = Sends::new();
+    loop {
+        if let Err(why) = send_due(&state, &[PushKind::UnifiedPush], &mut sends).await {
+            warn!(why, "notifications: no push to a distributor can be sent");
+        }
+        let full = i64::try_from(sends.len()) == Ok(BATCH);
+        tokio::select! {
+            () = shutdown.cancelled() => return TaskExit::ShutDown,
+            () = tokio::time::sleep(POLL) => {}
+            Some(sent) = sends.join_next(), if full => note(sent),
+        }
+        while let Some(sent) = sends.try_join_next() {
+            note(sent);
         }
     }
 }

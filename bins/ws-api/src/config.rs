@@ -72,7 +72,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::{FrankingKeys, HubMediaKey};
-use ws_app::config::{CommonConfig, ConfigError, PushSenders, Vars};
+use ws_app::config::{CommonConfig, ConfigError, PushSenders, Vars, egress};
 use ws_app::legal::{LEGAL_TEXTS_DIR, LegalTexts};
 use ws_app::open_parts::OpenParts;
 use ws_app::payments::Payments;
@@ -579,7 +579,8 @@ pub struct Config {
     /// Unset: the directory answers for no provider.
     pub providers: Vec<ProviderSetting>,
     /// `WS_FETCH_SOCKET`: the socket of the process that fetches from the
-    /// addresses strangers name, see [`ws_fetch`]. Unset: this process does,
+    /// addresses strangers name, see [`ws_fetch`]. `ws-worker` reads it too,
+    /// for the servers of distributors. Unset: this process does,
     /// and nothing but its own check keeps it off the private network.
     pub egress: Egress,
     /// `WS_AVIF_SOCKET`: the socket of the process that encodes the smaller
@@ -774,9 +775,7 @@ impl Config {
             media_key,
             grant_key: grant_key.map(|key| key.verifying_key().clone()),
             providers: providers(vars)?,
-            egress: vars
-                .get("WS_FETCH_SOCKET")
-                .map_or(Egress::Own, |path| Egress::Process(path.into())),
+            egress: egress(vars),
             avif: vars
                 .get("WS_AVIF_SOCKET")
                 .map(|path| AvifEncoder::new(path.into())),

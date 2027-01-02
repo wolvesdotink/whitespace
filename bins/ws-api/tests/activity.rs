@@ -181,11 +181,19 @@ async fn what_the_list_leaves_out_wakes_nobody(pool: PgPool) {
     ok(&setup, &moss, "PUT", &follow).await;
     run_outbox(setup.state.pool()).await;
     ok(&setup, &quill, "PUT", &on("blocks", &moss)).await;
-    assert!(ws_notifications::wake_due(&worker).await.is_ok());
+    assert!(
+        ws_notifications::wake_due(&worker, &[PushKind::Web])
+            .await
+            .is_ok()
+    );
     assert_eq!(pushes.0.load(Ordering::Relaxed), 0);
     ok(&setup, &wren, "PUT", &follow).await;
     run_outbox(setup.state.pool()).await;
-    assert!(ws_notifications::wake_due(&worker).await.is_ok());
+    assert!(
+        ws_notifications::wake_due(&worker, &[PushKind::Web])
+            .await
+            .is_ok()
+    );
     assert_eq!(pushes.0.load(Ordering::Relaxed), 1);
 }
 

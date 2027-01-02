@@ -51,11 +51,13 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use tracing::{error, info, warn};
-use ws_app::config::{CommonConfig, ConfigError, ContactRetention, Emails, PushSenders, Vars};
+use ws_app::config::{
+    CommonConfig, ConfigError, ContactRetention, Egress, Emails, PushSenders, Vars, egress,
+};
 use ws_app::legal::LegalTexts;
 use ws_app::open_parts::OpenParts;
 use ws_app::payments::Payments;
-use ws_core::{Dispatcher, DispatcherConfig, Task, TaskExit, loggable_database_error};
+use ws_core::{Dispatcher, DispatcherConfig, PushKind, Task, TaskExit, loggable_database_error};
 use ws_reviewer_http::HttpReviewer;
 
 /// How long the pool may take to close after the dispatcher stopped.
@@ -106,6 +108,7 @@ struct Settings {
     config: CommonConfig,
     reviewer: Option<HttpReviewer>,
     push: PushSenders,
+    fetches_itself: bool,
     emails: Option<Emails>,
     contacts: ContactRetention,
     texts: Option<LegalTexts>,
@@ -121,6 +124,7 @@ impl Settings {
             config: CommonConfig::from_vars(vars)?,
             reviewer: ws_app::config::comment_reviewer(vars)?,
             push: PushSenders::from_vars(vars)?,
+            fetches_itself: egress(vars) == Egress::Own,
             emails: ws_app::config::emails(vars)?,
             contacts: ws_app::config::contact_retention(vars)?,
             parts: OpenParts::from_vars(vars, &payments)?,
@@ -135,6 +139,7 @@ async fn run(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
         config,
         reviewer,
         push,
+        fetches_itself,
         emails,
         contacts,
         texts,
@@ -190,6 +195,12 @@ async fn run(settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
                 .with_extension(app);
         }
         state = parts.install(payments.install(push.install(state)));
+        if fetches_itself && state.push_provider(PushKind::UnifiedPush).is_some() {
+            warn!(
+                "this process itself sends to the servers of distributors, which strangers name: \
+                 set WS_FETCH_SOCKET to have one without its network and secrets do it"
+            );
+        }
         let dispatcher = Dispatcher::new(state.clone(), &registry, dispatcher_config)?;
         let program = ws_app::this_program("ws-worker", parts.names());
         let reporting = tokio::spawn(program.keep_reporting(pool.clone()));
