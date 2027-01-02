@@ -32,9 +32,10 @@ impl Write for Statements {
     }
 }
 
-/// Makes every thread of this binary listen to the log. Otherwise a statement
-/// of a test that counts nothing can be the first to ask whether anybody wants
-/// the line, and `tracing` keeps its no for the test that counts.
+/// Makes every thread of this binary listen to the log, before its first
+/// statement. Otherwise a test that counts nothing can be the first to ask
+/// whether anybody wants such a line, and `tracing` keeps its no for the test
+/// that counts.
 fn listen_everywhere() {
     static LISTENING: Once = Once::new();
     LISTENING.call_once(|| {
@@ -48,7 +49,6 @@ fn listen_everywhere() {
 /// How many statements the hub runs for `request`, which it answers with
 /// `status`.
 async fn statements(setup: &Setup, request: Request<Body>, status: StatusCode) -> usize {
-    listen_everywhere();
     let counted = Statements::default();
     let writer = counted.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -63,6 +63,7 @@ async fn statements(setup: &Setup, request: Request<Body>, status: StatusCode) -
 
 #[sqlx::test(migrations = false)]
 async fn the_authors_of_a_page_take_as_many_statements_as_one_author(pool: PgPool) {
+    listen_everywhere();
     let setup = Setup::start(pool).await;
     let mut accounts = Vec::new();
     for n in 0..6 {
@@ -94,6 +95,7 @@ async fn the_authors_of_a_page_take_as_many_statements_as_one_author(pool: PgPoo
 /// the query before it asks the database anything, so these are all.
 #[sqlx::test(migrations = false)]
 async fn a_signature_takes_two_statements(pool: PgPool) {
+    listen_everywhere();
     let setup = Setup::start(pool).await;
     let device = setup.device().await;
     let request = setup.signed(&device, "GET", "/social/me?unknown=1", "");

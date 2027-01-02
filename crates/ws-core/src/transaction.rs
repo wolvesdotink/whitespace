@@ -1,4 +1,4 @@
-//! The transactions a module's store runs in, begun for a caller.
+//! The transactions a module's store runs in.
 //!
 //! Each names its isolation level, so it does not depend on the settings of
 //! the server. The level is part of `BEGIN`: a `SET TRANSACTION` after it
