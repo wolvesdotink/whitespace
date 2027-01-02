@@ -108,7 +108,7 @@ export type ReadImageDeps = {
     signal: AbortSignal,
   ) => Promise<DownloadResult | PhotoResult>;
   readonly decode: ImageDecoder | undefined;
-  /** The MIME types every hub scans (`hubImageTypes`). */
+  /** The MIME types the hub scans (`hubImageTypes`). */
   readonly types: readonly string[];
   /**
    * The client core's `hintsFit`. It comes in here, from the core the
