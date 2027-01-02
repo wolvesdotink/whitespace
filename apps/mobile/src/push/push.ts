@@ -278,6 +278,8 @@ export class PushStore {
     );
     // A hub that sends to no distributor leaves no choice.
     const ways = (kinds.includes("unified_push") && usable) || null;
+    // Nothing that the person could install changes it.
+    const never = ways === null && usable?.length === 0;
     this.#set({ ways });
     if (permission === "unsupported" && ways === null) return { kind: "unsupported" };
     const registered = (answer.value.registered ?? null) !== null;
@@ -291,10 +293,11 @@ export class PushStore {
     const signed = push.kind === "web" || push.kind === "unified_push";
     const key = signed ? (answer.value.application_server_key ?? null) : phone;
     const picked = push.choice?.picked();
-    const there = picked === GOOGLE ? all : usable;
-    if (wanted && permission !== "denied" && there?.every(({ id }) => id !== picked)) {
+    const isPicked = ({ id }: PushWay) => id === picked;
+    if (wanted && permission !== "denied" && usable?.some(isPicked) === false) {
       // Google's services come back by themselves, after an update for one.
-      return picked === GOOGLE ? { kind: "unsupported" } : this.#end(registered);
+      if (picked === GOOGLE && !all?.some(isPicked)) return { kind: "unsupported" };
+      if (!never) return this.#end(registered);
     }
     if (!wanted || key === null || permission !== "granted") {
       // Also ends what an account that left this browser may have left behind.
@@ -302,10 +305,10 @@ export class PushStore {
       await push.end().catch(() => {});
       const removed = registered ? await this.#api.removePush() : null;
       if (removed?.ok === false) return { kind: "failed", problem: removed.problem };
-      if (key === null && ways === null) return { kind: "no_key" };
+      if (never && kinds.includes("google")) return { kind: "unsupported" };
+      if (never || (key === null && !push.choice)) return { kind: "no_key" };
       // No way can be picked before the settings allow one.
       if (permission === "denied" || permission === "home_screen") return { kind: permission };
-      if (ways === null && usable?.length === 0) return { kind: "unsupported" };
       // Without a way yet, the person can install a distributor.
       return { kind: choice === ENDED ? "ended" : "off" };
     }

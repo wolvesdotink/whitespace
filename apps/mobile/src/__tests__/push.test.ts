@@ -260,12 +260,32 @@ it.each([
   expect([kind(store), w.taken?.kind]).toEqual(["on", "google"]);
 });
 
-it("offers nothing where the hub sends through Google alone and the phone has no Google", async () => {
-  const { w, start } = world("google", WAYS.slice(0, 1));
-  [w.kinds, w.key] = [["google"], null];
+it.each<[string, PushWay[], Target["kind"][], PushState["kind"], PushState["kind"]]>([
+  ["Google, which the phone has not", WAYS.slice(0, 1), ["google"], "unsupported", "unsupported"],
+  ["nothing", WAYS, [], "no_key", "no_key"],
+  ["Google, which the phone has", WAYS, ["google"], "ended", "denied"],
+])(
+  "says what is left where the hub sends through %s alone",
+  async (_, ways, kinds, then, denied) => {
+    const { w, start } = world("google", ways);
+    await (await start()).press("turn_on", TEXTS, "org.example.distributor");
+    [w.kinds, w.key] = [kinds, null];
+    w.permission = "denied";
+    expect(kind(await start())).toBe(denied);
+    w.permission = "granted";
+    const store = await start();
+    expect(store.getSnapshot()).toMatchObject({ state: { kind: then }, offered: then === "ended" });
+    expect([w.target, w.subscription]).toEqual([null, null]);
+  },
+);
+
+it("says that Google's way ended when the hub sends through distributors alone", async () => {
+  const { w, start } = world("google", WAYS);
+  await (await start()).press("turn_on", TEXTS, GOOGLE);
+  w.kinds = ["web", "unified_push"];
   expect((await start()).getSnapshot()).toMatchObject({
-    state: { kind: "unsupported" },
-    offered: false,
+    state: { kind: "ended" },
+    ways: WAYS.slice(0, 1),
   });
 });
 
