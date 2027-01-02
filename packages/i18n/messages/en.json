@@ -772,7 +772,7 @@
   "push.turnOnGoogle": "Turn on through Google",
   "push.distributorLearns": "Whoever runs the server of {name} learns when a notification comes, and Whitespace learns the address of that server, which can point to you if it is your own.",
   "push.turnOnDistributor": "Turn on through {name}",
-  "push.noDistributor": "It also works without Google, with an app called a distributor. It keeps one connection open for all your apps and passes their notifications on, through a server that you choose and can even run yourself. There are several. Look for “UnifiedPush” where you get your apps, install one, open it once and come back. A few of them use Google themselves, and their description says so.",
+  "push.noDistributor": "Without Google, it works with an app called a distributor. It keeps one connection open for all your apps and passes their notifications on, through a server that you choose and can even run yourself. There are several. Look for “UnifiedPush” where you get your apps, install one, open it once and come back. A few of them use Google themselves, and their description says so.",
   "push.ended": "What carried the notifications to this phone stopped, so none tells you of a new sign-in any more. The app for it may be gone, or its server no longer knows this phone. You can choose again.",
   "push.turnOn": "Turn on notifications",
   "push.turnOff": "Turn off notifications",

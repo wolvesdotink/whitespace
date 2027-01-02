@@ -772,7 +772,7 @@
   "push.turnOnGoogle": "Über Google einschalten",
   "push.distributorLearns": "Wer den Server von {name} betreibt, erfährt, wann eine Benachrichtigung kommt, und Whitespace erfährt die Adresse dieses Servers, die auf dich hinweisen kann, wenn es dein eigener ist.",
   "push.turnOnDistributor": "Über {name} einschalten",
-  "push.noDistributor": "Es geht auch ohne Google, mit einer App, die man Verteiler nennt. Sie hält eine einzige Verbindung für alle deine Apps offen und gibt deren Benachrichtigungen weiter, über einen Server, den du wählst und sogar selbst betreiben kannst. Es gibt mehrere. Suche dort, wo du deine Apps bekommst, nach „UnifiedPush“, installiere eine, öffne sie einmal und komm zurück. Einige wenige nutzen selbst Google, das steht dann in ihrer Beschreibung.",
+  "push.noDistributor": "Ohne Google geht es mit einer App, die man Verteiler nennt. Sie hält eine einzige Verbindung für alle deine Apps offen und gibt deren Benachrichtigungen weiter, über einen Server, den du wählst und sogar selbst betreiben kannst. Es gibt mehrere. Suche dort, wo du deine Apps bekommst, nach „UnifiedPush“, installiere eine, öffne sie einmal und komm zurück. Einige wenige nutzen selbst Google, das steht dann in ihrer Beschreibung.",
   "push.ended": "Was die Benachrichtigungen zu diesem Telefon gebracht hat, ist weggefallen. Von einer neuen Anmeldung erfährst du so nichts mehr. Vielleicht ist die App dafür weg, oder ihr Server kennt dieses Telefon nicht mehr. Du kannst neu wählen.",
   "push.turnOn": "Benachrichtigungen einschalten",
   "push.turnOff": "Benachrichtigungen ausschalten",
