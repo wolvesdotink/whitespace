@@ -1938,8 +1938,9 @@ async fn serve_one(
 /// that the read of a timeline names, so that read fetches no row.
 ///
 /// A post withheld for a moderation decision is left out like a deleted
-/// one. Such rows stay in the index, which they pass as a filter: they are
-/// few, since each needs a moderator's decision.
+/// one. `posts_by_timeline_seq` holds no such row. In the other indexes they
+/// stay and pass as a filter: they are few, since each needs a moderator's
+/// decision.
 ///
 /// Every `ORDER BY` clause is the rule's, see `Rule::sql_order`, and a
 /// unit test holds them together. Without a cursor the page starts below
