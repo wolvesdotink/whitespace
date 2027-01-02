@@ -46,7 +46,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use tracing::debug;
 use utoipa::openapi::OpenApi as OpenApiDocument;
-use ws_core::{AccountLimit, LimitClass, OpenToSuspended, RateLimited};
+use ws_core::{AccountLimit, LimitClass, MAX_LISTED_ACCOUNTS, OpenToSuspended, RateLimited};
 use ws_protocol::{AccountId, KeyId};
 
 use crate::config::{Quota, RateLimits};
@@ -113,7 +113,7 @@ impl Clock for ManualClock {
 /// All times are nanoseconds of the monotonic clock. Returns the new
 /// theoretical arrival time for an admitted request, or how long the
 /// client must wait for a refused one, which leaves the state as it was. A
-/// cost above the burst counts as the whole burst.
+/// cost above the burst is always refused.
 ///
 /// The quota allows a burst of `burst` requests and one more every
 /// `interval`. A request at `now` is admitted when the bucket, after
@@ -121,7 +121,6 @@ impl Clock for ManualClock {
 pub fn gcra(tat: Option<u64>, now: u64, quota: &Quota, cost: u32) -> Result<u64, u64> {
     let tolerance = quota.tolerance_nanos();
     let interval = quota.interval_nanos().saturating_mul(cost.into());
-    let interval = interval.min(tolerance);
     let next = tat.unwrap_or(now).max(now).saturating_add(interval);
     // `next` is at least `now`. A debt within the tolerance is admitted.
     match next
@@ -191,9 +190,10 @@ impl<K: Copy + Ord + Hash> Table<K> {
         self.admit_all(&[(key, *quota)], now)
     }
 
-    /// [`Table::admit`] for what counts as `cost` requests.
+    /// [`Table::admit`] for what counts as `cost` requests, and as the whole
+    /// burst if that is less.
     pub fn admit_cost(&mut self, key: K, now: u64, quota: &Quota, cost: u32) -> Result<(), u64> {
-        self.spend(&[(key, *quota)], now, cost)
+        self.spend(&[(key, *quota)], now, cost.min(quota.requests()))
     }
 
     /// Whether [`Table::admit`] would admit a request of `key` at `now`,
@@ -775,12 +775,19 @@ fn refuse(class: LimitClass, scope: &'static str, wait: u64) -> RateLimited {
     RateLimited::new(Duration::from_nanos(wait))
 }
 
-/// As how many requests `request` counts in `class`. It goes by the raw query,
-/// so no spelling of a list counts as less than the accounts in it.
-fn cost_of(class: LimitClass, request: &Request) -> u32 {
-    let query = request.uri().query().filter(|_| class.counts_accounts());
-    let pairs = query.map_or(1, |query| query.split('&').count());
-    u32::try_from(pairs).unwrap_or(u32::MAX)
+/// The routes that take a list of accounts, see [`ws_core::listed_accounts`].
+const LISTS: [&str; 1] = ["/profiles/by-account"];
+
+/// As how many requests one to the route `matched` with `query` counts: a list
+/// as one for each account it names. A query that is no list, which the route
+/// refuses, counts as the longest list at most, so that nobody spends the
+/// budget of a whole address with one request.
+fn cost_of(matched: Option<&str>, query: Option<&str>) -> u32 {
+    let query = query.filter(|_| matched.is_some_and(|path| LISTS.contains(&path)));
+    let pairs = query.map_or(1, |query| {
+        query.split('&').filter(|pair| !pair.is_empty()).count()
+    });
+    u32::try_from(pairs.clamp(1, MAX_LISTED_ACCOUNTS)).unwrap_or(u32::MAX)
 }
 
 /// The middleware: finds the class of the matched route, or
@@ -810,7 +817,11 @@ pub async fn limit(
         .get::<ConnectInfo<SocketAddr>>()
         .map(|info| info.0.ip());
     let client = client_key(peer, request.headers(), limiter.limits.trusted_proxy_hops);
-    if let Err(refused) = limiter.admit_client(class, client, cost_of(class, &request)) {
+    let cost = match class {
+        LimitClass::Preflight => 1,
+        _ => cost_of(matched, request.uri().query()),
+    };
+    if let Err(refused) = limiter.admit_client(class, client, cost) {
         return refused.into_response();
     }
     if limiter.limits.class(class).account.is_some() || limiter.bytes_of(class).is_some() {

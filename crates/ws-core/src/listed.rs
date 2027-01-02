@@ -1,9 +1,10 @@
 //! Unsigned reads of what several accounts show, with one request for all of
 //! them.
 //!
-//! Each account gets what its own route answers. A rate limit class that
-//! [counts accounts](crate::LimitClass::counts_accounts) charges a request for
-//! each account it names, so a list is no cheaper way to collect accounts.
+//! Each account gets what its own route answers. The rate limit counts a list as
+//! one request for each account it names, so it is no cheaper way to collect
+//! accounts: a new route with a list belongs in `LISTS` of the hub's
+//! `rate_limit.rs`.
 
 use ws_protocol::AccountId;
 use ws_protocol::identity::CanonicalQuery;

@@ -16,6 +16,7 @@
 //! | `DELETE /profiles/me` | yes | Deletes the caller's profile and holds its handle |
 //! | `GET /profiles/{handle}` | no | A profile by handle, in any case |
 //! | `GET /profiles/by-account/{account}` | no | A profile by account id, 32 lowercase hex digits |
+//! | `GET /profiles/by-account` | no | The profiles of up to 32 accounts |
 //! | `GET /profiles/search` | no | Profiles whose handle or display name matches a query |
 //!
 //! The account of a signed route is always the one that signed it. No body

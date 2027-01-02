@@ -1258,6 +1258,10 @@ describe("profiles", () => {
     for (const account of named) {
       expect(bylines.get(account)).toMatchObject({ kind: "profile", profile: { account } });
     }
+    hub.queue("GET /profiles/by-account", { status: 200, body: null });
+    expect(await bylinesOf(api, [C], new Map(), false)).toEqual(
+      new Map([[C, { kind: "unknown" }]]),
+    );
   });
 });
 

@@ -288,13 +288,6 @@ impl LimitClass {
         matches!(self, LimitClass::OwnKeys)
     }
 
-    /// Whether a request of the class counts as one for each account it names:
-    /// for each pair of its query, which only a route of
-    /// [`listed_accounts`](crate::listed_accounts) takes.
-    pub const fn counts_accounts(self) -> bool {
-        matches!(self, LimitClass::HandleLookup)
-    }
-
     /// Whether a suspended account may send a signed request with `method`
     /// to a route of the class. The identity module's
     /// [`RequestVerifier`](crate::RequestVerifier) refuses every other one,

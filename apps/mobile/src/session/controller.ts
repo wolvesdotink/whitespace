@@ -3200,9 +3200,9 @@ export class SessionController {
         const lists = accountLists([...new Set(accounts)].filter(isAccountId));
         const readList = async (list: string[]) => {
           const answer = await client.get("/profiles/by-account", { query: { account: list } });
-          if (!answer.ok) return;
-          const { profiles, not_found } = answer.data;
           // An answer of another shape names nobody.
+          if (!answer.ok || typeof answer.data !== "object" || answer.data === null) return;
+          const { profiles, not_found } = answer.data;
           if (!Array.isArray(profiles) || !Array.isArray(not_found)) return;
           for (const profile of profiles) {
             // One that is not of this list names nobody, and the others stay.

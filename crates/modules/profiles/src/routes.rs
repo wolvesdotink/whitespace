@@ -339,6 +339,9 @@ async fn with_pictures(
     state: &AppState,
     profiles: Vec<Profile>,
 ) -> Result<Vec<ProfileView>, Failure> {
+    if profiles.is_empty() {
+        return Ok(Vec::new());
+    }
     let accounts: Vec<_> = profiles.iter().map(|profile| profile.account).collect();
     let mut conn = state.pool().acquire().await?;
     let pictures = shown_pictures(state, &mut conn, &accounts).await;

@@ -11,6 +11,7 @@ use axum::http::StatusCode;
 use common::devices::{Setup, hex};
 use common::get;
 use sqlx::PgPool;
+use tracing::instrument::WithSubscriber;
 
 /// Counts the statements among the log lines that are written to it.
 #[derive(Clone, Default)]
@@ -38,9 +39,7 @@ async fn statements(setup: &Setup, target: &str) -> usize {
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
-    let guard = tracing::subscriber::set_default(subscriber);
-    let answer = setup.send(get(target)).await;
-    drop(guard);
+    let answer = setup.send(get(target)).with_subscriber(subscriber).await;
     assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
     *counted.0.lock().unwrap_or_else(PoisonError::into_inner)
 }

@@ -113,6 +113,16 @@ async fn public_lookups_are_limited_per_client(pool: PgPool) {
     assert_eq!(reply.await.status, StatusCode::OK);
     let reply = setup.send(from("198.51.100.2", list(&[&one])));
     assert_limited(&reply.await, 20);
+    // One longer than the whole budget is refused and spends nothing, also where
+    // it is no list. On another route of the class a query costs nothing.
+    let four = list(&[&one, &two, &three, "account=04"]);
+    let reply = setup.send(from("198.51.100.3", four)).await;
+    assert_limited(&reply, 20);
+    let plain = get("/profiles/nobody.here?a=1&b=2&c=3&d=4");
+    let reply = setup.send(from("198.51.100.3", plain)).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let reply = setup.send(from("198.51.100.3", list(&["", &one, "", &two])));
+    assert_eq!(reply.await.status, StatusCode::OK);
     let reply = setup.send(from("198.51.100.1", get("/healthz"))).await;
     assert_eq!(reply.status, StatusCode::OK);
     // A refused request costs nothing: after the wait it passes.
