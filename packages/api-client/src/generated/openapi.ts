@@ -1257,6 +1257,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/directory/root-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The root key statements of several accounts.
+         * @description For the authors of a page: each account gets what
+         *     `GET /directory/accounts/{account}/root-key` answers, all of one moment.
+         *     One that does not exist is left out. The rate limit counts the request as
+         *     one for each account.
+         */
+        get: operations["root_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -12015,6 +12038,15 @@ export interface components {
         ListedPartPayment: components["schemas"]["PartPaymentView"] & {
             work?: components["schemas"]["AgreedWork"] | null;
         };
+        /** @description The root key statement of one account of a list. */
+        ListedRootKeyView: {
+            /** @description The account, 32 lowercase hex digits. */
+            account: string;
+            /** @description As `GET /directory/accounts/{account}/root-key` answers. */
+            changes: string[];
+            /** @description As `GET /directory/accounts/{account}/root-key` answers. */
+            statement: string;
+        };
         /** @description A provider that serves an object. */
         LocationView: {
             /** @description The provider's base URL. */
@@ -15835,6 +15867,11 @@ export interface components {
              *     hub directory key, in base64url without padding.
              */
             statement: string;
+        };
+        /** @description The root key statements of the accounts that a request named. */
+        RootKeysView: {
+            /** @description One for each account that exists, in no particular order. */
+            root_keys: components["schemas"]["ListedRootKeyView"][];
         };
         /**
          * @description A rule that sorts a list, by name.
@@ -21019,6 +21056,49 @@ export interface operations {
             };
             /** @description `unknown_provider`: the hub answers for no provider with this id. A suspended node gets the same answer. */
             404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the process cannot serve with its current directory configuration or key. `busy`: the lookup reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    root_keys: {
+        parameters: {
+            query: {
+                /** @description An account id, 32 lowercase hex digits. Once for each account, 1 to 32, each another one. */
+                account: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The statements. `Cache-Control` as for one account, by the oldest statement, and `no-store` when an account was left out. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["RootKeysView"];
+                };
+            };
+            /** @description `malformed`: the query is not a list of 1 to 32 different account ids. */
+            400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

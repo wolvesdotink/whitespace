@@ -424,22 +424,23 @@ impl KeyRecords for TestIdentity {
     }
 
     /// As the identity module does, with the account row locked shared.
-    fn lock_root_key<'a>(
+    fn lock_root_keys<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        account: &'a AccountId,
-    ) -> LookupFuture<'a, Option<RecordedRootKey>> {
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<(AccountId, RecordedRootKey)>> {
         Box::pin(async move {
-            let found =
+            let mut found = Vec::new();
+            for account in accounts {
                 sqlx::query("SELECT 1 FROM test_identity.accounts WHERE account = $1 FOR SHARE")
                     .bind(&account.as_bytes()[..])
-                    .fetch_optional(&mut *conn)
+                    .execute(&mut *conn)
                     .await
                     .map_err(lookup)?;
-            match found {
-                Some(_) => self.root_key(conn, account).await,
-                None => Ok(None),
+                let root_key = self.root_key(conn, account).await?;
+                found.extend(root_key.map(|root_key| (*account, root_key)));
             }
+            Ok(found)
         })
     }
 }

@@ -188,10 +188,10 @@ async fn a_root_key_lookup_and_a_deletion_exclude_each_other(pool: PgPool) {
 
     let mut lookup = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
     let recorded = directory
-        .lock_root_key(&mut lookup, &first.id)
+        .lock_root_keys(&mut lookup, &[first.id])
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    assert!(recorded.is_some());
+    assert_eq!(recorded.len(), 1);
     let deletion = spawn_deletion(&hub, &first);
     hub.wait_for_lock_waiters(1).await;
     lookup.commit().await.unwrap_or_else(|err| panic!("{err}"));
@@ -219,7 +219,7 @@ async fn a_root_key_lookup_and_a_deletion_exclude_each_other(pool: PgPool) {
             let directory = IdentityDirectory::with_clock(clock);
             let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
             directory
-                .lock_root_key(&mut tx, &id)
+                .lock_root_keys(&mut tx, &[id])
                 .await
                 .unwrap_or_else(|err| panic!("{err}"))
         }
@@ -227,7 +227,7 @@ async fn a_root_key_lookup_and_a_deletion_exclude_each_other(pool: PgPool) {
     hub.wait_for_lock_waiters(1).await;
     locked.release();
     joined(deletion).await.assert_status(StatusCode::ACCEPTED);
-    assert!(joined(lookup).await.is_none());
+    assert_eq!(joined(lookup).await, []);
 }
 
 #[sqlx::test(migrations = false)]

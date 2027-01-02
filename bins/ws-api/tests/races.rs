@@ -155,12 +155,12 @@ impl KeyRecords for InterjectingRecords {
         self.inner.root_key(conn, account)
     }
 
-    fn lock_root_key<'a>(
+    fn lock_root_keys<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        account: &'a AccountId,
-    ) -> LookupFuture<'a, Option<RecordedRootKey>> {
-        self.inner.lock_root_key(conn, account)
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<(AccountId, RecordedRootKey)>> {
+        self.inner.lock_root_keys(conn, accounts)
     }
 }
 
@@ -209,12 +209,12 @@ impl KeyRecords for LockedRecords {
         self.inner.root_key(conn, account)
     }
 
-    fn lock_root_key<'a>(
+    fn lock_root_keys<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        account: &'a AccountId,
-    ) -> LookupFuture<'a, Option<RecordedRootKey>> {
-        self.inner.lock_root_key(conn, account)
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<(AccountId, RecordedRootKey)>> {
+        self.inner.lock_root_keys(conn, accounts)
     }
 }
 

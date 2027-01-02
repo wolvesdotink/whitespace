@@ -776,7 +776,7 @@ fn refuse(class: LimitClass, scope: &'static str, wait: u64) -> RateLimited {
 }
 
 /// The routes that take a list of accounts, see [`ws_core::listed_accounts`].
-const LISTS: [&str; 1] = ["/profiles/by-account"];
+const LISTS: [&str; 2] = ["/directory/root-keys", "/profiles/by-account"];
 
 /// As how many requests one to the route `matched` with `query` counts: a list
 /// as one for each account it names. A query that is no list, which the route
@@ -1174,6 +1174,29 @@ mod tests {
         // 4 + 12 requests spent the /48.
         let last = ClientKey::of(ip("2001:db8:9:ff00::1"));
         assert!(limiter.admit_client(class, last, 1).is_err());
+    }
+
+    #[test]
+    fn every_list_of_accounts_counts_each_of_them() {
+        let spec: serde_json::Value =
+            serde_json::from_str(include_str!("../../../api/openapi.json"))
+                .unwrap_or_else(|err| panic!("{err}"));
+        let takes_a_list = |item: &serde_json::Value| {
+            let parameters = item["get"]["parameters"].as_array();
+            parameters.into_iter().flatten().any(|parameter| {
+                parameter["name"] == "account" && parameter["schema"]["type"] == "array"
+            })
+        };
+        let paths = spec["paths"].as_object().into_iter().flatten();
+        let lists: Vec<_> = paths.filter(|(_, item)| takes_a_list(item)).collect();
+        assert_eq!(lists.len(), LISTS.len());
+        for (path, _) in lists {
+            assert_eq!(
+                cost_of(Some(path), Some("account=1&account=2")),
+                2,
+                "{path}"
+            );
+        }
     }
 
     fn forwarded(values: &[&[u8]]) -> HeaderMap {

@@ -12,7 +12,8 @@ use ws_protocol::identity::CanonicalQuery;
 use crate::usage::parse_account;
 
 /// The most accounts one request names: above a page of posts or comments,
-/// which has 20 authors at most.
+/// which has 20 authors at most, and no more than the directory signs in one
+/// transaction.
 pub const MAX_LISTED_ACCOUNTS: usize = 32;
 
 /// What a list route documents for its parameter.

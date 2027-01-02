@@ -479,6 +479,14 @@ export const operationTable = {
       }
     }
   },
+  "/directory/root-keys": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/healthz": {
     "get": {
       "signed": false,

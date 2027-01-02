@@ -333,19 +333,21 @@ impl KeyRecords for IdentityDirectory {
         account: &'a AccountId,
     ) -> LookupFuture<'a, Option<RecordedRootKey>> {
         Box::pin(async move {
-            store::recorded_root_key(conn, account)
-                .await
-                .map_err(lookup_error)
+            let found = store::recorded_root_keys(conn, std::slice::from_ref(account)).await;
+            Ok(found
+                .map_err(lookup_error)?
+                .pop()
+                .map(|(_, root_key)| root_key))
         })
     }
 
-    fn lock_root_key<'a>(
+    fn lock_root_keys<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        account: &'a AccountId,
-    ) -> LookupFuture<'a, Option<RecordedRootKey>> {
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<(AccountId, RecordedRootKey)>> {
         Box::pin(async move {
-            store::lock_recorded_root_key(conn, account)
+            store::lock_recorded_root_keys(conn, accounts)
                 .await
                 .map_err(lookup_error)
         })

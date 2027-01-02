@@ -224,6 +224,41 @@ async fn a_root_key_statement_pins_the_recorded_root_key(pool: PgPool) {
     .assert_refused(StatusCode::NOT_FOUND, "unknown_account");
 }
 
+/// The statements are of one moment, and the next read of one account gets the
+/// one that the list stored.
+#[sqlx::test(migrations = false)]
+async fn a_list_of_accounts_gets_what_each_gets_alone(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let mut ids = Vec::new();
+    for seed in [1, 2, 3] {
+        ids.push(hex(site.account(seed).await.id.as_bytes()));
+    }
+    let alone = |id: &String| format!("/directory/accounts/{id}/root-key");
+    let list = format!("/directory/root-keys?account={}", ids.join("&account="));
+    // The first has a fresh statement, and the others have none yet.
+    let first = site.get(&alone(&ids[0])).await.ok()["statement"].clone();
+    site.set_clock(START + 600).await;
+    let reply = site.get(&list).await;
+    assert_eq!(reply.cache_control(), "public, max-age=42600, s-maxage=300");
+    let listed = reply.ok()["root_keys"].clone();
+    for id in &ids {
+        let mut one = site.get(&alone(id)).await.ok().clone();
+        assert_eq!(one["statement"] == first, *id == ids[0]);
+        one["account"] = serde_json::json!(id);
+        let is_listed = listed.as_array().is_some_and(|all| all.contains(&one));
+        assert!(is_listed, "{id}: {listed:#}");
+    }
+    // One that does not exist is left out, and no cache keeps that.
+    let reply = site
+        .get(&format!("{list}&account={}", "9".repeat(32)))
+        .await;
+    assert_eq!(reply.cache_control(), "no-store");
+    assert_eq!(reply.ok()["root_keys"].as_array().map(Vec::len), Some(3));
+    site.get("/directory/root-keys")
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_provider_entry_comes_from_the_settings(pool: PgPool) {
     let identity = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[0x66; 32]);
@@ -421,6 +456,7 @@ fn every_directory_route_is_described() {
             "/directory/hub-root-key",
             "/directory/key-standings/{key_id}",
             "/directory/providers/{provider_id}",
+            "/directory/root-keys",
         ]
     );
     for (path, item) in paths {
@@ -448,7 +484,8 @@ fn every_directory_route_is_described() {
     }
 }
 
-/// Every route refuses a query, a bare `?` included, before anything else.
+/// Every route but the one with a list refuses a query, a bare `?` included,
+/// before anything else.
 #[sqlx::test(migrations = false)]
 async fn every_route_refuses_any_query(pool: PgPool) {
     let site = Site::start(pool).await;
