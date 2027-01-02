@@ -41,7 +41,7 @@ choose() {
   settings=(-DCMAKE_C_FLAGS=-g0 -DAOM_TARGET_CPU="$(case $1 in x86_64-*) echo generic ;; *) echo arm64 ;; esac)")
   local sdk=iphoneos end=
   case $1 in
-    *-linux-android)
+    aarch64-linux-android | x86_64-linux-android)
       : "${ANDROID_NDK_HOME:?names the NDK}"
       settings+=(-DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_PLATFORM=android-24
         -DANDROID_ABI="$(case $1 in x86_64-*) echo x86_64 ;; *) echo arm64-v8a ;; esac)")
@@ -64,19 +64,21 @@ choose() {
 
 # It says what is missing before it starts, and the end of the log if it fails.
 build() {
-  local tool out work key
+  local tool out work name key
   for tool in cmake make perl curl; do
     command -v "$tool" >/dev/null || fail "needs $tool. Without WS_LIBAOM_DIR, ws-native builds without the encoder."
   done
   choose "$1"
   key=$(printf '%s\n' "$1" "$compiler" "$IOS" | cat "$script" - | sha256 | cut -c1-16)
-  out=${XDG_CACHE_HOME:-$HOME/.cache}/whitespace/libaom/$VERSION-$1-$key
+  name=$VERSION-$1-$key
+  out=${XDG_CACHE_HOME:-$HOME/.cache}/whitespace/libaom/$name
   if [ ! -d "$out" ]; then
     echo "libaom: building $VERSION for $1, for one to three minutes" >&2
     mkdir -p "$(dirname "$out")"
     work=$(mktemp -d "$(dirname "$out")/build.XXXXXX")
     # shellcheck disable=SC2064
     trap "rm -rf '$work'" EXIT
+    trap 'exit 130' INT TERM HUP
     curl --proto '=https' --tlsv1.2 --retry 4 -sSfL -o "$work/source.tar.gz" \
       "https://storage.googleapis.com/aom-releases/libaom-$VERSION.tar.gz"
     [ "$(sha256 "$work/source.tar.gz" | cut -d' ' -f1)" = "$SHA256" ] || fail "the sources are not the pinned ones"
@@ -91,11 +93,12 @@ build() {
       tail -n 60 "$work/log" >&2
       fail "the build for $1 failed, see the lines above"
     }
-    mkdir -p "$work/out/include"
-    cp "$work/make/libaom.a" "$work/out/"
-    cp -R "$work/libaom-$VERSION/aom" "$work/out/include/"
-    # Another checkout may have been as fast.
-    [ -d "$out" ] || mv "$work/out" "$out"
+    mkdir -p "$work/$name/include"
+    cp "$work/make/libaom.a" "$work/$name/"
+    cp -R "$work/libaom-$VERSION/aom" "$work/$name/include/"
+    # Under its final name, so that mv fails where another checkout was faster
+    # and does not put one folder into the other.
+    mv "$work/$name" "$(dirname "$out")/" 2>/dev/null || [ -f "$out/libaom.a" ] || fail "cannot write $out"
   fi
   echo "$out"
 }
