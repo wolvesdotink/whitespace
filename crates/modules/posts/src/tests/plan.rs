@@ -216,9 +216,9 @@ async fn reads(pool: &PgPool, statement: &Statement, mode: &str) -> Reads {
 
 const MODES: [&str; 2] = ["force_custom_plan", "force_generic_plan"];
 
-/// Checks that a page reads `batch` through the index of each kind of source
-/// only, the timelines without a look at a post, and at most one batch per
-/// followed account and page and then the posts of one, under both plans.
+/// Checks that the plan of a page reads `batch` from the index of each kind of
+/// source alone, and that it reads at most one batch per followed account and
+/// page and then the posts of one, under both plans.
 async fn assert_bounded(pool: &PgPool, name: &str, batch: &Batch) {
     for mode in MODES {
         let reads = reads(pool, &batch.page(), mode).await;
@@ -227,8 +227,8 @@ async fn assert_bounded(pool: &PgPool, name: &str, batch: &Batch) {
             reads.indexes,
             [
                 "posts_by_timeline_seq alone",
-                "posts_by_organisation_seq",
-                "posts_by_project_seq",
+                "posts_by_organisation_seq alone",
+                "posts_by_project_seq alone",
                 "posts_seq_unique",
             ],
             "{name}, {mode}"

@@ -1926,8 +1926,8 @@ async fn serve_one(
 /// keeps the sort small.
 ///
 /// Up to there it reads numbers alone, and fetches only the posts of the batch:
-/// of 50 authors it would fetch 50 batches. `posts_by_timeline_seq` holds all
-/// that the read of a timeline names, so that read fetches no row.
+/// of 50 authors it would fetch 50 batches. Each of the three indexes holds all
+/// that its read names, so these reads fetch no row.
 ///
 /// A post withheld for a moderation decision is left out like a deleted
 /// one. `posts_by_timeline_seq` holds no such row. In the other indexes they

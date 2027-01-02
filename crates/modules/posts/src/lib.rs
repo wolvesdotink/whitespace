@@ -443,6 +443,11 @@ impl Module for Posts {
                 "a feed from the index alone",
                 include_str!("../migrations/0030_timeline_index_only.sql"),
             ),
+            Migration::new(
+                31,
+                "organisations and projects in a feed from the index alone",
+                include_str!("../migrations/0031_pages_index_only.sql"),
+            ),
         ]
     }
 
