@@ -21,8 +21,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * An Android phone's side of a push, for `src/push/nativePush.ts`: the
- * permission, the Firebase installation id, and that a notification was
- * pressed.
+ * permission, the ways a push can take, the Firebase installation id or the
+ * address of a distributor, and that a notification was pressed.
  */
 class PushModule : Module() {
   private val waiting = mutableListOf<Promise>()
@@ -35,7 +35,7 @@ class PushModule : Module() {
 
     AsyncFunction("permission") { promise: Promise ->
       when {
-        !takesPushes() -> promise.resolve("unsupported")
+        picked().isEmpty() && ways().isEmpty() -> promise.resolve("unsupported")
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || granted() ->
           promise.resolve(if (shows()) "granted" else "denied")
         else -> permissions.getPermissions({ answers ->
@@ -55,13 +55,21 @@ class PushModule : Module() {
       }
     }
 
+    AsyncFunction("ways") { ways() }
+
+    Function("picked") { picked() }
+
+    AsyncFunction("pick") { way: String -> UnifiedPush.pick(context, way) }
+
+    AsyncFunction("registerAtDistributor") { key: String, title: String, body: String, promise: Promise ->
+      openChannel()
+      synchronized(waiting) { waiting.add(promise) }
+      UnifiedPush.register(context, key, title, body)
+    }
+
     // Firebase hands the id to `onRegistered` each time, also when nothing changed.
     AsyncFunction("register") { promise: Promise ->
-      // Again each time, so that its name follows the person's language.
-      val high = NotificationManagerCompat.IMPORTANCE_HIGH
-      val channel = NotificationChannelCompat.Builder(CHANNEL, high)
-        .setName(context.getString(R.string.push_channel))
-      manager.createNotificationChannel(channel.build())
+      openChannel()
       synchronized(waiting) { waiting.add(promise) }
       FirebaseApp.initializeApp(context)
       registration(context).createNewFile()
@@ -74,6 +82,7 @@ class PushModule : Module() {
       pressed.set(false)
       for (asked in take()) asked.reject(CodedException("ended", null))
       manager.cancelAll()
+      UnifiedPush.end(context)
       // Firebase notes each day on which it starts, so not without need.
       if (!registration(context).exists() || !takesPushes()) return@AsyncFunction promise.resolve(null)
       FirebaseApp.initializeApp(context)
@@ -88,11 +97,38 @@ class PushModule : Module() {
     Function("takePress") { pressed.getAndSet(false) }
   }
 
-  /** Called on Firebase's thread. */
+  /** Called on Firebase's thread, and on the main one for a distributor. */
   internal fun registered(id: String) {
     val asked = take()
     if (asked.isEmpty()) sendEvent("changed")
     for (promise in asked) promise.resolve(id)
+  }
+
+  /** The distributor has no address now, but may have given out `known` before. */
+  internal fun noAnswer(known: String?) {
+    for (promise in take()) {
+      if (known != null) promise.resolve(known) else promise.reject(CodedException("no address", null))
+    }
+  }
+
+  /** The distributor ended the registration. */
+  internal fun ended() {
+    noAnswer(null)
+    sendEvent("changed")
+  }
+
+  private fun picked() = UnifiedPush.picked(context)
+
+  /** Google's way has no id and no name: the app has words of its own for it. */
+  private fun ways() = UnifiedPush.distributors(context) +
+    if (takesPushes()) listOf(mapOf("id" to "", "name" to "")) else emptyList()
+
+  /** Again each time, so that its name follows the person's language. */
+  private fun openChannel() {
+    val high = NotificationManagerCompat.IMPORTANCE_HIGH
+    val channel = NotificationChannelCompat.Builder(CHANNEL, high)
+      .setName(context.getString(R.string.push_channel))
+    manager.createNotificationChannel(channel.build())
   }
 
   private fun take() = synchronized(waiting) { waiting.toList().also { waiting.clear() } }

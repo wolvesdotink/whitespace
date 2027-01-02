@@ -36,18 +36,37 @@ export type PushMessage = "pressed" | "subscription_changed";
 
 type Target = components["schemas"]["NewPushTarget"];
 
+/** The id of Google's way. */
+export const GOOGLE = "";
+
+/**
+ * A way that a push can take to an Android phone: Google's, or a distributor,
+ * an app for the pushes of others, by its id and the name it shows.
+ */
+export type PushWay = { readonly id: string; readonly name: string };
+
 /** The platform's side of a push: `webPush.ts` in the web build, `nativePush.ts` on a phone. */
 export type PushPlatform = {
-  /** The service that delivers it, as the hub names it. */
+  /** The service that delivers it, as the hub names it. It follows the picked way. */
   readonly kind: Target["kind"];
+  /** On Android alone, where the person picks the way. */
+  readonly choice?: {
+    /** The ways that this phone and this build have now. */
+    readonly ways: () => Promise<readonly PushWay[]>;
+    /** The id of the picked one. One that is not among `ways` ended. */
+    readonly picked: () => string;
+    /** Registers nowhere yet. */
+    readonly pick: (way: string) => Promise<void>;
+  };
   /** `home_screen`: only the app on the home screen can ask, as in a browser on an iPhone. */
   readonly permission: () => Promise<NotificationPermission | "unsupported" | "home_screen">;
   /** Asks the person, and resolves whether they allow it. Only in a press. */
   readonly ask: () => Promise<boolean>;
   /**
    * Makes sure that this device has a subscription, and resolves its
-   * address. A browser's is for the hub's `key`, and its notification says
-   * `words`; a phone has them in its own files (app.config.js).
+   * address. That of a browser or a distributor is for the hub's `key`, and
+   * the notification says `words`. For Apple and Google a phone has them in its
+   * own files (app.config.js).
    */
   readonly subscribe: (key: string, words: PushWords) => Promise<string>;
   /** Ends the subscription, if there is one, and closes what this device still shows. */
@@ -66,9 +85,12 @@ export const NO_PUSH: PushPlatform = {
   listen: () => () => {},
 };
 
+const ENDED = "ended";
+
 /**
  * What the person chose on this device: `off`, `on`, or, once the hub took
- * it, the address of the subscription. Nothing is stored before they choose.
+ * it, the address of the subscription. `ended` once the way they picked is
+ * gone, until they choose again. Nothing is stored before they choose.
  */
 export function storedPushChoice(storage: KeyValue | undefined): DeviceValue<string> {
   return storedValue(storage, "whitespace.push", (value) =>
@@ -82,7 +104,8 @@ export type PushState =
    * the browser, the phone or this build takes no push. `home_screen`: the
    * browser takes one only for the app on the home screen. `no_key`: the hub
    * sends none of this kind. `denied`: the device's settings forbid it.
-   * `refused`: the device or the hub did not take the subscription.
+   * `refused`: the device or the hub did not take the subscription. `ended`:
+   * the way the person picked is gone, and only they can pick another.
    */
   | {
       readonly kind:
@@ -93,7 +116,8 @@ export type PushState =
         | "home_screen"
         | "no_key"
         | "denied"
-        | "refused";
+        | "refused"
+        | "ended";
     }
   /** A request failed, so nobody knows. */
   | { readonly kind: "failed"; readonly problem: Problem };
@@ -106,6 +130,8 @@ export type PushSnapshot = {
   readonly offered: boolean;
   /** What the hub last said that the account chose. Null before it said so. */
   readonly choices: PushChoices | null;
+  /** The ways the person can pick from, or null where there is no choice. */
+  readonly ways: readonly PushWay[] | null;
 };
 
 function targetOf(kind: Target["kind"], address: string): Target {
@@ -116,6 +142,8 @@ function targetOf(kind: Target["kind"], address: string): Target {
       return { kind, token: address };
     case "google":
       return { kind, installation_id: address };
+    case "unified_push":
+      return { kind, endpoint: address };
   }
 }
 
@@ -135,6 +163,7 @@ export class PushStore {
     busy: false,
     offered: false,
     choices: null,
+    ways: null,
   };
   /** The last check, so that two never run at once. */
   #last: Promise<void> = Promise.resolve();
@@ -157,19 +186,29 @@ export class PushStore {
         (): PushState => ({ kind: "failed", problem: { kind: "unexpected" } }),
       );
       // The offer also shows why turning it on did not work.
-      const possible = state.kind === "off" || state.kind === "home_screen";
+      const possible = ["off", "home_screen", "ended"].includes(state.kind);
       const open = possible || (state.kind !== "on" && this.#snapshot.offered);
       this.#set({ state, offered: open && this.#chosen() !== "off" });
     });
     return this.#last;
   }
 
-  /** What a press does. Browsers let a page ask for the permission only in the press itself. */
-  async press(what: "turn_on" | "turn_off" | "check", texts: PushTexts): Promise<void> {
+  /**
+   * What a press does, and for `turn_on` the way where there is a choice.
+   * Browsers let a page ask for the permission only in the press itself.
+   */
+  async press(
+    what: "turn_on" | "turn_off" | "check",
+    texts: PushTexts,
+    way: string = GOOGLE,
+  ): Promise<void> {
     if (this.#snapshot.busy) return;
     this.#set({ busy: true });
     // Without a yes nothing is chosen, and the check says why.
-    if (what === "turn_on" && (await this.#api.push.ask().catch(() => false))) this.#choose("on");
+    if (what === "turn_on" && (await this.#api.push.ask().catch(() => false))) {
+      await this.#api.push.choice?.pick(way);
+      this.#choose("on");
+    }
     if (what === "turn_off") this.#choose("off");
     await this.check(texts);
     this.#set({ busy: false });
@@ -224,7 +263,7 @@ export class PushStore {
   async #converge(texts: PushTexts): Promise<PushState> {
     const { push } = this.#api;
     const permission = await push.permission();
-    if (permission === "unsupported") return { kind: "unsupported" };
+    if (permission === "unsupported" && !push.choice) return { kind: "unsupported" };
     const answer = await this.#api.readPush();
     if (!answer.ok) {
       // A blocked device: its last push has done its work.
@@ -232,25 +271,41 @@ export class PushStore {
       return { kind: "failed", problem: answer.problem };
     }
     this.#holds(answer.value);
-    // Only a browser needs the hub's key. `null`: no push of this kind comes.
-    const phone = answer.value.kinds.includes(push.kind) ? "" : null;
-    const key = push.kind === "web" ? (answer.value.application_server_key ?? null) : phone;
+    const { kinds } = answer.value;
+    // A hub that sends to no distributor leaves no choice.
+    const all = kinds.includes("unified_push") ? await push.choice?.ways() : undefined;
+    const ways = all?.filter(({ id }) => id !== GOOGLE || kinds.includes("google")) ?? null;
+    this.#set({ ways });
+    if (permission === "unsupported" && ways === null) return { kind: "unsupported" };
+    // Only a browser and a distributor need the hub's key. `null`: no push of this kind comes.
+    const phone = kinds.includes(push.kind) ? "" : null;
+    const signed = push.kind === "web" || push.kind === "unified_push";
+    const key = signed ? (answer.value.application_server_key ?? null) : phone;
     const registered = (answer.value.registered ?? null) !== null;
     const choice = this.#chosen();
     // A device with a target and no choice lost its storage, not its wish.
-    const wanted = choice === null ? registered : choice !== "off";
+    const wanted = choice === null ? registered : choice !== "off" && choice !== ENDED;
+    const picked = push.choice?.picked();
+    if (wanted && all?.every(({ id }) => id !== picked)) {
+      // Google's services come back by themselves, after an update for one.
+      return picked === GOOGLE ? { kind: "unsupported" } : this.#end(registered);
+    }
     if (!wanted || key === null || permission !== "granted") {
       // Also ends what an account that left this browser may have left behind.
       // The hub's target goes also when the browser fails here.
       await push.end().catch(() => {});
       const removed = registered ? await this.#api.removePush() : null;
       if (removed?.ok === false) return { kind: "failed", problem: removed.problem };
-      if (key === null) return { kind: "no_key" };
-      const barred = permission === "denied" || permission === "home_screen";
-      return { kind: barred ? permission : "off" };
+      if (key === null && ways === null) return { kind: "no_key" };
+      if (choice === ENDED) return { kind: "ended" };
+      return { kind: permission === "default" || permission === "granted" ? "off" : permission };
     }
     const endpoint = await push.subscribe(key, wordsOf(answer.value, texts)).catch(() => null);
     if (endpoint === null) return { kind: "refused" };
+    // The hub dropped the address that the distributor still gives out.
+    if (push.kind === "unified_push" && !registered && choice === endpoint) {
+      return this.#end(registered);
+    }
     if (!registered || choice !== endpoint) {
       const taken = await this.#api.registerPush(targetOf(push.kind, endpoint));
       if (!taken.ok) return { kind: "failed", problem: taken.problem };
@@ -259,6 +314,19 @@ export class PushStore {
       if (this.#chosen() !== "off") this.#choose(endpoint);
     }
     return { kind: "on" };
+  }
+
+  /**
+   * Ends what is left of a way that is gone, the hub's target first. Then
+   * nothing registers again until the person chooses: a server that took no
+   * push would get one more address for each start of the app.
+   */
+  async #end(registered: boolean): Promise<PushState> {
+    const removed = registered ? await this.#api.removePush() : null;
+    if (removed?.ok === false) return { kind: "failed", problem: removed.problem };
+    this.#choose(ENDED);
+    await this.#api.push.end().catch(() => {});
+    return { kind: "ended" };
   }
 
   #chosen(): string | null {

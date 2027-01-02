@@ -4,11 +4,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MESSAGES } from "@whitespace/i18n";
+import { Platform } from "react-native";
 import appConfig from "../../app.config.js";
 import { nativePush } from "../push/nativePush";
 import type { PushMessage } from "../push/push";
 
 let pressed = false;
+let picked = "";
 let answer = (_address: string) => {};
 const events = new Map<string, () => void>();
 const mockModule = {
@@ -25,6 +27,8 @@ const mockModule = {
     new Promise<string>((resolve) => {
       answer = resolve;
     }),
+  picked: () => picked,
+  registerAtDistributor: async (...told: string[]) => told.join(),
 };
 jest.mock("expo", () => ({ requireNativeModule: () => mockModule }));
 
@@ -52,6 +56,16 @@ it("does not wait for ever for an address, and tells the app of a late one", asy
   answer("late");
   await Promise.resolve();
   expect(heard).toEqual(["subscription_changed"]);
+});
+
+it("asks the picked distributor for an address, with the hub's key and the words", async () => {
+  jest.replaceProperty(Platform, "OS", "android");
+  const push = nativePush();
+  expect(push.kind).toBe("google");
+  picked = "org.example.distributor";
+  expect(push.kind).toBe("unified_push");
+  const words = { title: "title", body: "body", opens: "/inbox" } as const;
+  expect(await push.subscribe("key", words)).toBe("key,title,body");
 });
 
 it("gives a phone the texts that the hub names, in en", () => {
