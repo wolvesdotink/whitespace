@@ -265,9 +265,9 @@ export function complete(bytes: Uint8Array, mediaType: DecodedType): boolean {
     case "image/webp":
       return data.getUint32(4, true) + 8 <= bytes.length;
     case "image/avif": {
-      // The box with the picture is the last one.
+      // The box with the picture ends the file. `scannedSize` found its head, so it is there.
       const picture = 32 + data.getUint32(32);
-      return picture + data.getUint32(picture) <= bytes.length;
+      return picture + data.getUint32(picture) === bytes.length;
     }
   }
 }
