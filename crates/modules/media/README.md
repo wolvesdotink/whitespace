@@ -233,7 +233,7 @@ Decisions:
 
 A service converts videos after they are out, see [decision 0008](../../../docs/decisions/0008-transcoding-service.md). `src/store/renditions.rs` keeps the queue and `src/renditions.rs` runs the jobs. The binary names the servers (`Transcoders`, from `WS_TRANSCODER_URLS`) and calls `convert_next_video` in `CONVERSIONS_PER_SERVER` tasks for each. Without servers no job begins.
 
-**A job.** The hub asks for up to three sizes: 720, 480 and 360 lines at 2.5, 1.1 and 0.5 Mbit/s, none larger than the video, and its own size only where that saves bytes. It sends the original with these sizes and the places to cut at, and nothing that says whose it is. What comes back goes into files without a name. Then:
+**A job.** The hub asks for up to three sizes: 720, 480 and 360 lines, each at a quality and under a highest rate (`SIZES` in `src/renditions.rs`), none larger than the video, and its own size only where that saves bytes. It sends the original with these sizes and the places to cut at, and nothing that says whose it is. What comes back goes into files without a name. Then:
 
 1. The original's bytes are checked against its content id.
 2. `ws-video` checks every file against the original and against what was asked for, and adds the original's sound. One file that fails ends the job, before anything is stored.
@@ -274,6 +274,7 @@ Decisions:
 - The time of a job is metered by the hub's own clock (`transcode_milliseconds`), also when the job failed. Rejected: the time a server says it took, a number from a machine the hub does not believe.
 - Turns by the last hour. Rejected: newest first alone, where one person who posts a video a minute keeps the only server; turns by the day, where a person's second video of the day would wait for the old videos of everybody else; and turns kept apart from the videos, a record of what a person did with videos they deleted.
 - The pause of a job that was no try doubles. Rejected: always 30 seconds, with which a video that no server ever takes would come back as the first again and again.
+- A video that an older recipe made keeps its versions, for later posts of it too. Rejected: converting all of them anew when the recipe changes, for the reasons in [decision 0018](../../../docs/decisions/0018-video-quality.md#bits-where-the-picture-needs-them).
 - A finished row goes with the last manifest. Rejected: keeping it as the verdict of a scan is kept, a list of objects that the provider has deleted, and a trace of a video its owner took away.
 
 ## Storage nodes

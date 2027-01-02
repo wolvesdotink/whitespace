@@ -69,7 +69,7 @@ fn job(size: usize) -> Job {
     let asked = |height: u32| Asked {
         width: height * 2,
         height,
-        average_bps: 500_000,
+        crf: 23,
         max_bps: 750_000,
     };
     Job {
@@ -143,7 +143,7 @@ async fn the_hub_gets_a_clean_copy_of_each_file_ffmpeg_writes() {
              -profile:v main -pix_fmt yuv420p -threads 2 -sc_threshold 0 -g 9999 \
              -force_key_frames 0,6.000000,11.933333 \
              -vf setpts=PTS-STARTPTS,fps='min(30,source_fps)',scale={size}:reset_sar=1 \
-             -b:v 500000 -maxrate 750000 -bufsize 1500000 -f mp4 -fd N fd:"
+             -crf 23 -maxrate 750000 -bufsize 1500000 -f mp4 -fd N fd:"
         )
     };
     let input = "-nostdin -v quiet -protocol_whitelist fd -ignore_editlist 1 -f mov -threads 2 \
@@ -222,22 +222,23 @@ fn a_request_with_a_value_this_version_does_not_know_gets_no_yes() {
         answer.starts_with(YES)
     };
     #[rustfmt::skip]
-    let cases: [(&str, Change, bool); 11] = [
+    let cases: [(&str, Change, bool); 12] = [
         ("the most of everything", |j| {
-            j.renditions = vec![Asked { width: 1920, height: 1920, average_bps: 25_000_000, max_bps: 25_000_000 }; 4];
+            j.renditions = vec![Asked { width: 1920, height: 1920, crf: 51, max_bps: 25_000_000 }; 4];
             j.cuts = vec![u64::MAX; 2047];
         }, true),
         ("cuts that run backwards", |j| j.cuts.reverse(), true),
         ("the least", |j| {
-            j.renditions = vec![Asked { width: 16, height: 16, average_bps: 1, max_bps: 1 }];
+            j.renditions = vec![Asked { width: 16, height: 16, crf: 1, max_bps: 1 }];
             j.cuts.clear();
         }, true),
         ("nothing to convert", |j| j.size = 0, false),
         ("a byte too many", |j| j.size = (1 << 30) + 1, false),
         ("no rendition", |j| j.renditions.clear(), false),
         ("five renditions", |j| j.renditions = vec![j.renditions[0]; 5], false),
-        ("no rate", |j| j.renditions[1].average_bps = 0, false),
-        ("more on average than at most", |j| j.renditions[1].average_bps = 750_001, false),
+        ("no loss", |j| j.renditions[1].crf = 0, false),
+        ("a quality below the lowest", |j| j.renditions[1].crf = 52, false),
+        ("no rate", |j| j.renditions[1].max_bps = 0, false),
         ("too high a rate", |j| j.renditions[1].max_bps = 25_000_001, false),
         ("too many cuts", |j| j.cuts = (1..=2048).collect(), false),
     ];
@@ -300,8 +301,9 @@ fn where_a_network_or_another_job_is_in_reach_no_job_is_taken() {
     assert_eq!(place.note("process"), None);
 }
 
-/// The ffmpeg that ships makes what the hub accepts, also of a turned video,
-/// and holds no other way to read a file and no other decoder.
+/// The ffmpeg that ships makes what the hub accepts, also of a turned video
+/// and where the quality asked for would take more than the highest rate. It
+/// holds no other way to read a file and no other decoder.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs WS_FFMPEG: the whole path of what deploy/ffmpeg.sh built"]
 async fn the_hub_accepts_what_the_ffmpeg_that_ships_makes() {
@@ -328,22 +330,26 @@ async fn the_hub_accepts_what_the_ffmpeg_that_ships_makes() {
     }
 
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates");
-    let sizes = [(1280, 720), (854, 480), (640, 360)];
-    for (name, sizes) in [
-        ("modules/media/tests/fixtures/posted.mp4", &sizes[..]),
-        ("ws-video/tests/fixtures/rotated.mp4", &[(160, 120)]),
+    let usual = [(1280, 720), (854, 480), (640, 360)];
+    let usual = usual.map(|(width, height)| (width, height, 23, 750_000));
+    // At its highest quality the second would take ten times its rate.
+    let turned = [(160, 120, 23, 750_000), (640, 480, 1, 100_000)];
+    let mut made_sizes = Vec::new();
+    for (name, asked) in [
+        ("modules/media/tests/fixtures/posted.mp4", &usual[..]),
+        ("ws-video/tests/fixtures/rotated.mp4", &turned),
     ] {
         let mut video = Vec::new();
         clean_copy(&fs::read(crates.join(name)).unwrap(), 60, &mut video).unwrap();
-        let asked = |&(width, height): &(u32, u32)| Asked {
+        let asked = asked.iter().map(|&(width, height, crf, max_bps)| Asked {
             width,
             height,
-            average_bps: 500_000,
-            max_bps: 750_000,
-        };
+            crf,
+            max_bps,
+        });
         let job = Job {
             size: video.len() as u64,
-            renditions: sizes.iter().map(asked).collect(),
+            renditions: asked.collect(),
             cuts: cuts(&video, 60).unwrap(),
         };
         let files = converted(Service::new(ffmpeg.clone()), &job, video.clone()).await;
@@ -358,5 +364,8 @@ async fn the_hub_accepts_what_the_ffmpeg_that_ships_makes() {
             Ok([1; 33])
         });
         checked.unwrap_or_else(|refusal| panic!("{name}: {refusal}"));
+        made_sizes.push(files[0].len());
     }
+    // A second of a calm picture takes what it needs, and not what it may.
+    assert!(made_sizes[1] < 750_000 / 8 / 10, "{made_sizes:?}");
 }

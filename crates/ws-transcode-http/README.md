@@ -7,10 +7,10 @@ What the hub and the service that converts videos say to each other, and the hub
 1. The hub sends `POST /jobs` over HTTP/1.1, with a `content-length`. The body is one line of JSON of at most 64 KiB, then the original:
 
    ```json
-   {"size":7500000,"renditions":[{"width":1280,"height":720,"average_bps":2500000,"max_bps":3750000}],"cuts":[6000000]}
+   {"size":7500000,"renditions":[{"width":1280,"height":720,"crf":24,"max_bps":3750000}],"cuts":[6000000]}
    ```
 
-   `cuts` are microseconds from the first picture the file holds, also where its edit list starts later: ffmpeg does that with `-ignore_editlist 1` and `setpts=PTS-STARTPTS`. The line names no account, post or content id.
+   `crf` is the quality that x264 holds, and `max_bps` the rate above which it gives way. `cuts` are microseconds from the first picture the file holds, also where its edit list starts later: ffmpeg does that with `-ignore_editlist 1` and `setpts=PTS-STARTPTS`. The line names no account, post or content id.
 2. The service answers `200` once it has read the line. **Only then does the hub send the original.** A server with no place left closes the connection, and no byte of the video has left the hub.
 3. The answer is a row of frames until the connection ends. A frame is a head of 6 bytes, and after that of a rendition its MP4:
 

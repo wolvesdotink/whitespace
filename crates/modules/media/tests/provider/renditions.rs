@@ -205,6 +205,9 @@ async fn a_posted_video_gets_its_smaller_versions(pool: PgPool) {
         assert_eq!(event[whose][0]["kind"], "transcode_milliseconds");
     }
 
+    // What an older recipe made is as good.
+    let older = "UPDATE media.renditions SET recipe = 'h264 r1'";
+    world.sql(older).await;
     let wren = world.site.creator(account(2), 2).await;
     let theirs = world.post(&wren, &bytes, START).await;
     assert_eq!(world.derived(&wren, &theirs).await, objects);

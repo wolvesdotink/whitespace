@@ -2,6 +2,7 @@
 //! this reads what it writes and refuses all else.
 
 use std::io::{BufRead, Read};
+use std::ops::RangeInclusive;
 
 use ws_transcode_http::{Job, MAX_LINE_BYTES, PATH};
 use ws_video::{MAX_BITRATE_BPS, MAX_DIMENSION, MAX_FILE_BYTES, MAX_OBJECTS};
@@ -11,6 +12,9 @@ const MAX_HEAD_BYTES: u64 = 4 * 1024;
 
 /// For three, ffmpeg took 260 of the 1024 megabytes a job may have.
 const MAX_RENDITIONS: usize = 4;
+
+/// What x264 takes at 8 bits. 0 is lossless, which the Main profile has not.
+const CRF: RangeInclusive<u8> = 1..=51;
 
 /// Reads the head and the line, and leaves the video. `None` if they are not
 /// those of a job.
@@ -42,9 +46,10 @@ pub(crate) fn read(input: &mut impl BufRead) -> Option<Job> {
 fn is_possible(job: &Job) -> bool {
     (1..=MAX_FILE_BYTES).contains(&job.size)
         && (1..=MAX_RENDITIONS).contains(&job.renditions.len())
-        && job.renditions.iter().all(|asked| {
-            (1..=asked.max_bps).contains(&asked.average_bps) && asked.max_bps <= MAX_BITRATE_BPS
-        })
+        && job
+            .renditions
+            .iter()
+            .all(|asked| CRF.contains(&asked.crf) && (1..=MAX_BITRATE_BPS).contains(&asked.max_bps))
         && job.cuts.len() < MAX_OBJECTS
 }
 
