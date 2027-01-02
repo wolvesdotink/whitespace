@@ -89,9 +89,15 @@ it("shows a smaller version behind the same blur, and the original where the ver
   expect(download.mock.calls.map(([image]) => image.original)).toEqual(["v1", "c1"]);
 });
 
+it("shows a photo that came as AVIF", async () => {
+  const AVIF = Uint8Array.from(Buffer.from(SMALLEST_AVIF, "base64"));
+  const { run } = setup({ ok: true, bytes: AVIF, mediaType: null });
+  expect(await run({ ...photo("c1"), mediaType: "image/avif" })).toMatchObject({ kind: "shown" });
+});
+
 it.each<[string, string | null]>([
   ["a type this version does not know", null],
-  ["a type the hub does not scan", "image/avif"],
+  ["a type the hub does not scan", "image/heic"],
 ])("fetches nothing for %s and says so", async (_, mediaType) => {
   const { run, download } = setup({ ok: true, bytes: PNG, mediaType: "image/png" });
   expect(await run({ ...photo("c1"), mediaType })).toEqual({ kind: "failed", failure: "format" });

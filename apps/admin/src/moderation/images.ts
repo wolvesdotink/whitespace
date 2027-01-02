@@ -77,7 +77,7 @@ export type OpenDeps = {
   /** The only origin the page may connect to: the hub's. */
   readonly origin: string;
   readonly decode: ImageDecoder;
-  /** The MIME types the hub scans (`hubImageTypes`). */
+  /** The MIME types the hub scans (`hubImageTypes`, and AVIF where it is set up for it). */
   readonly types: readonly string[];
   /**
    * The hub's WebP preview of an image of the case, or `null` if it keeps

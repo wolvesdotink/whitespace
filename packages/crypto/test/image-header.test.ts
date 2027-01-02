@@ -5,12 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-  HUB_IMAGE_MAX_PIXELS,
-  headerSize,
-  versionSize,
-  withinScanLimit,
-} from "../src/imageHeader.ts";
+import { HUB_IMAGE_MAX_PIXELS, headerSize, withinScanLimit } from "../src/imageHeader.ts";
 import { SMALLEST_AVIF } from "../src/webDecoder.ts";
 import { png } from "./png.ts";
 
@@ -72,15 +67,10 @@ it.each([
   ["a progressive JPEG", jpeg(800, 1000, 0xc2), "image/jpeg", { width: 800, height: 1000 }],
   ["a lossy WebP", lossy(720, 1280), "image/webp", { width: 720, height: 1280 }],
   ["a lossless WebP", lossless(300, 400), "image/webp", { width: 300, height: 400 }],
+  ["an AVIF", avif, "image/avif", { width: 8, height: 8 }],
   ["an extended WebP", extended(10922, 6144), "image/webp", { width: 10922, height: 6144 }],
 ])("reads the size of %s", (_, image, type, size) => {
   expect(headerSize(image, type)).toEqual(size);
-  expect(versionSize(image, type)).toEqual(size);
-});
-
-it("reads the size of an AVIF only as a version that the hub made", () => {
-  expect(versionSize(avif, "image/avif")).toEqual({ width: 8, height: 8 });
-  expect(headerSize(avif, "image/avif")).toBeNull();
 });
 
 it.each([
@@ -96,8 +86,9 @@ it.each([
     "image/avif",
   ],
   ["an AVIF with a width of 0", changed("ispe", 8, 0), "image/avif"],
-  ["an AVIF with a box of length 0", changed("hdlr", -4, 0), "image/avif"],
-  ["an AVIF whose size stands outside its box", changed("ipco", -4, 12), "image/avif"],
+  ["an AVIF whose picture has another size than it says", changed("ispe", 8, 9), "image/avif"],
+  ["an AVIF whose picture starts elsewhere", changed("iloc", 18, 271), "image/avif"],
+  ["an AVIF whose picture does not start with its header", changed("mdat", 0, 0), "image/avif"],
   [
     "a JPEG that starts its scan before any frame",
     bytes([0xff, 0xd8, 0xff, 0xda, 0, 2]),
@@ -120,7 +111,7 @@ it.each([
   ["a JPEG that states a height of 0", jpeg(16, 0), "image/jpeg"],
   ["a lossy WebP that states a width of 0", lossy(0, 9), "image/webp"],
 ])("refuses %s", (_, image, type) => {
-  expect(versionSize(image, type)).toBeNull();
+  expect(headerSize(image, type)).toBeNull();
 });
 
 it.each([
@@ -132,8 +123,8 @@ it.each([
   ["image/avif", avif],
 ])("never throws on any prefix of %s", (type, image) => {
   for (let length = 0; length <= image.length; length++) {
-    const size = versionSize(image.subarray(0, length), type);
-    if (size !== null) expect(size).toEqual(versionSize(image, type));
+    const size = headerSize(image.subarray(0, length), type);
+    if (size !== null) expect(size).toEqual(headerSize(image, type));
   }
 });
 
@@ -155,7 +146,7 @@ it("never throws on bytes a stranger chose", () => {
     const tail = Array.from({ length: round % 97 }, next);
     const image = Uint8Array.from([...start, ...tail]);
     for (const type of ["image/png", "image/jpeg", "image/webp", "image/avif"]) {
-      expect(() => versionSize(image, type)).not.toThrow();
+      expect(() => headerSize(image, type)).not.toThrow();
     }
   }
 });
