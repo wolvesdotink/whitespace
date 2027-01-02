@@ -8,6 +8,9 @@
 // - `shoot(page, name)`: screenshots of the screen in light and dark.
 // - `newContext()`: another browser profile with the same viewport and
 //   locale, such as for a second account.
+// - `encodesAvif`: whether the browsers can run the encoder of AVIF. Only the
+//   spec about it says `true`: whether a photo goes out as AVIF depends on how
+//   soon somebody posts, and the other specs read JPEGs.
 // - `guard`: the checks after every test. Every browser profile of the test
 //   reaches the network only through `gate`, which refuses every origin but
 //   the app's and the hub's, and the test fails on a refused request, on a
@@ -69,6 +72,7 @@ export interface Fixtures {
   /** The proxy every browser profile of the test sends through. */
   gate: Gate;
   guard: Guard;
+  encodesAvif: boolean;
   checks: undefined;
 }
 
@@ -192,6 +196,11 @@ export function guardFor(gate: Gate, origins: readonly string[], requests: strin
   };
 }
 
+/** Makes the browser one without SIMD, the one thing that the app asks `validate` about. */
+const withoutEncoder = () => {
+  WebAssembly.validate = () => false;
+};
+
 export const test = base.extend<Fixtures, WorkerFixtures>({
   hubEnv: [{}, { scope: "worker", option: true }],
   hubOrigin: ["same", { scope: "worker", option: true }],
@@ -258,9 +267,11 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   guard: async ({ stack, gate, requests }, use) => {
     await use(guardFor(gate, allowedOrigins(stack), requests));
   },
+  encodesAvif: [false, { option: true }],
   newContext: async (
     {
       browser,
+      encodesAvif,
       guard,
       gate,
       baseURL,
@@ -292,6 +303,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       });
       made.push(context);
       guard.watch(context);
+      if (!encodesAvif) await context.addInitScript(withoutEncoder);
       return context;
     });
     await Promise.all(made.map((context) => context.close()));
@@ -320,8 +332,9 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     });
   },
   checks: [
-    async ({ context, guard }, use) => {
+    async ({ context, encodesAvif, guard }, use) => {
       guard.watch(context);
+      if (!encodesAvif) await context.addInitScript(withoutEncoder);
       await use(undefined);
       expect(await guard.settle(), "what left the app's origins or went wrong in the page").toEqual(
         {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The AV1 encoder of the phone app: libaom from pinned sources, without its
-# decoder, its programs and what no photo needs.
+# The AV1 encoder of the apps: libaom from pinned sources, without its decoder,
+# its programs and what no photo needs.
 #
 #   build.sh build <target>   builds it for a target of Rust, unless that is
 #                             done, and prints the folder for WS_LIBAOM_DIR
@@ -10,8 +10,10 @@
 #     cargo test --locked -p ws-native --test photo
 #
 # Needs cmake, make, perl, curl and a C and C++ compiler: on Android the NDK in
-# ANDROID_NDK_HOME, on iOS Xcode. The builds lie in the cache folder of the
-# person, 3 to 5 MB each, so all checkouts on a machine share them.
+# ANDROID_NDK_HOME, on iOS Xcode, and for the web (wasm32-wasip1) the WASI SDK in
+# WASI_SDK_PATH, as packages/crypto/scripts/build-photo-wasm.sh sets it. The builds
+# lie in the cache folder of the person, 3 to 5 MB each, so all checkouts on a
+# machine share them.
 set -euo pipefail
 
 # To update: take the new release, check its signature (the same address with
@@ -58,6 +60,14 @@ choose() {
         -DCMAKE_C_FLAGS="-g0 -target arm64-apple-ios$IOS$end"
         -DCMAKE_CXX_FLAGS="-target arm64-apple-ios$IOS$end")
       compiler=$(clang --version)
+      ;;
+    wasm32-wasip1)
+      : "${WASI_SDK_PATH:?names the WASI SDK}"
+      # For size: as fast as Release here, and 135 KB less for a visitor. One
+      # thread, since the page is not isolated from other origins.
+      settings=(-DCMAKE_TOOLCHAIN_FILE="$WASI_SDK_PATH/share/cmake/wasi-sdk-p1.cmake" -DCMAKE_BUILD_TYPE=MinSizeRel
+        -DCMAKE_C_FLAGS="-g0 -msimd128 -I$(dirname "$script")/wasm" -DAOM_TARGET_CPU=generic -DCONFIG_MULTITHREAD=0)
+      compiler=$(cat "$WASI_SDK_PATH/VERSION" "$(dirname "$script")/wasm/setjmp.h")
       ;;
     "$(rustc -vV | sed -n 's/^host: //p')") compiler=$(cc --version) ;;
     *) fail "no build for $1" ;;
@@ -117,7 +127,7 @@ case ${1:-} in
   build) build "${2:?a target of Rust}" ;;
   outdated) outdated ;;
   *)
-    sed -n '2,15s/^# \{0,1\}//p' "$script" >&2
+    sed -n '2,17s/^# \{0,1\}//p' "$script" >&2
     exit 2
     ;;
 esac

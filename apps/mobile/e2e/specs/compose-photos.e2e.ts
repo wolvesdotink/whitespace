@@ -39,14 +39,13 @@ import {
   CHROMIUM_JFIF,
   CHROMIUM_SRGB,
   COPY_MARKERS,
-  type Colour,
   cameraFile,
   halfTransparent,
   huffmanTables,
   iccProfile,
   ijgTables,
   quadrants,
-  RGB,
+  quadrantsOf,
   segments,
   thumbnailOf,
   UPRIGHT,
@@ -187,60 +186,6 @@ function expectBrowserCopy(body: Buffer): void {
       .flatMap(({ payload }) => huffmanTables(payload))
       .sort((a, b) => a - b),
   ).toEqual([0x00, 0x01, 0x10, 0x11]);
-}
-
-/** The colour nearest to `rgb` among the quadrants' colours, white and black. */
-function nearest(rgb: readonly number[]): Colour | "black" {
-  const named: [Colour | "black", readonly number[]][] = [
-    ["red", RGB.red],
-    ["green", RGB.green],
-    ["blue", RGB.blue],
-    ["yellow", RGB.yellow],
-    ["white", RGB.white],
-    ["black", [0, 0, 0]],
-  ];
-  let best: Colour | "black" = "black";
-  let distance = Number.POSITIVE_INFINITY;
-  for (const [name, value] of named) {
-    const d = value.reduce((sum, channel, index) => sum + (channel - (rgb[index] ?? 0)) ** 2, 0);
-    if (d < distance) {
-      best = name;
-      distance = d;
-    }
-  }
-  return best;
-}
-
-/**
- * The size of the JPEG `body` as Chromium decodes it, and the colours at
- * the middle of its quadrants: top left, top right, bottom left, bottom
- * right.
- */
-async function quadrantsOf(
-  page: Page,
-  body: Buffer,
-): Promise<{ width: number; height: number; colours: (Colour | "black")[] }> {
-  const read = await page.evaluate(async (base64) => {
-    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
-    const canvas = document.createElement("canvas");
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    const context = canvas.getContext("2d");
-    if (context === null) throw new Error("no canvas");
-    context.drawImage(bitmap, 0, 0);
-    const at = (x: number, y: number) => [
-      ...context
-        .getImageData(Math.floor(bitmap.width * x), Math.floor(bitmap.height * y), 1, 1)
-        .data.subarray(0, 3),
-    ];
-    return {
-      width: bitmap.width,
-      height: bitmap.height,
-      rgb: [at(0.25, 0.25), at(0.75, 0.25), at(0.25, 0.75), at(0.75, 0.75)],
-    };
-  }, body.toString("base64"));
-  return { width: read.width, height: read.height, colours: read.rgb.map(nearest) };
 }
 
 test("each copy holds only what the browser's encoder writes: upright, white where the file was transparent, nothing of a camera's metadata", async ({

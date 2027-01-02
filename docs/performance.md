@@ -56,7 +56,7 @@ All numbers are counts or bytes, which a busy machine does not change, unless a 
 The gain of each is computed from the counts above, unless it says measured.
 
 1. **Keys that the app has already.** 286 of the 527 KB of a page of Explore are what the directory says about the keys of its authors, sent anew with each page. To leave them out, the app has to tell the hub whose keys it knows, which is whose posts it has read. That is a question for the owner, since principle 3 stands against it.
-2. **The WebAssembly modules as files.** 38 KB less for the client core and 61 for the messenger (measured without their scripts), a browser compiles them while they arrive, and may keep the result for the next start. It needs a fetch in both apps, an entry in the admin app's content policy and another way for the tests.
+2. **The WebAssembly modules as files**, as the encoder of photos is, whose 708 KB arrive with the first photo that somebody picks and never before ([decision 0017](decisions/0017-modern-photo-formats.md#the-web-app-sends-it)). 38 KB less for the client core and 61 for the messenger (measured without their scripts), a browser compiles them while they arrive, and may keep the result for the next start. It needs a fetch in both apps, an entry in the admin app's content policy and another way for the tests.
 
 ## Measure again
 

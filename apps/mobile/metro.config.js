@@ -1,6 +1,8 @@
-// Metro, as Expo configures it, plus one thing for development on the web:
-// with WS_HUB_PROXY set, the dev server forwards the hub's routes to that
-// hub, and the page calls its own origin, as it does where one origin
+// Metro, as Expo configures it, plus two things. A `.wasm` file is an asset: the
+// web build serves the encoder of photos under a name with its hash, and only
+// the web build imports it. And for development on the web: with WS_HUB_PROXY
+// set, the dev server forwards the hub's routes to that hub, and the page calls
+// its own origin, as it does where one origin
 // serves the app and the hub. The path stays as it is, because each
 // request's signature covers it. Exported web builds do not include this:
 // they call the hub on their own origin or on another one, which the hub's
@@ -18,6 +20,7 @@ const { getDefaultConfig } = require("expo/metro-config");
 const { forwardToHub, hubTarget } = require("./hubProxy");
 
 const config = getDefaultConfig(__dirname);
+config.resolver.assetExts.push("wasm");
 
 const target = hubTarget(process.env.WS_HUB_PROXY);
 

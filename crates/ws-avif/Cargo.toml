@@ -1,6 +1,6 @@
 [package]
 name = "ws-avif"
-description = "The AVIF file of a photo around the stream of an AV1 encoder, as the phone app and the hub write it and the hub reads it."
+description = "The AVIF file of a photo around the stream of an AV1 encoder, as the apps and the hub write it and the hub reads it."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

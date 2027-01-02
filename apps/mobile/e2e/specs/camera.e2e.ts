@@ -3,11 +3,8 @@
 // allows it without a question. The page runs under the policies that deploy/ sends, so a policy
 // that forbids our own page the camera fails here.
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
-import { appDir } from "../harness/paths";
 import {
   openComposer,
   openProfile,
@@ -16,19 +13,11 @@ import {
   signedInAccount,
 } from "../support/app";
 import { expectAccessible, expectDrawn, expectNoHorizontalOverflow } from "../support/checks";
+import { deployed } from "../support/deployed";
 import { COPY_MARKERS, segments } from "../support/jpeg";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 import { showScheme } from "../support/scheme";
-
-const caddyfile = readFileSync(join(appDir, "../../deploy/files/Caddyfile"), "utf8");
-const header = (pattern: RegExp) => {
-  const [, value] = pattern.exec(caddyfile) ?? [];
-  if (value === undefined) throw new Error(`the Caddyfile holds no ${pattern}`);
-  return value;
-};
-const CONTENT = header(/Content-Security-Policy "(default-src[^"]+)"/);
-const PERMISSIONS = header(/Permissions-Policy "([^"]+)"/);
 
 test.use({
   // The hosted provider that takes the upload needs the hub at an origin of its own.
@@ -44,22 +33,9 @@ test.use({
   },
 });
 
-/** Serves the page as the web server does, but for the test hub, which has no HTTPS. */
-async function deployed(page: Page, hubUrl: string, permissions = PERMISSIONS) {
-  await page.route("**/*", async (route) => {
-    if (route.request().resourceType() !== "document") return route.fallback();
-    const response = await route.fetch();
-    const policy = CONTENT.replace("connect-src 'self'", `connect-src 'self' ${hubUrl}`);
-    return route.fulfill({
-      response,
-      headers: {
-        ...response.headers(),
-        "content-security-policy": policy,
-        "permissions-policy": permissions,
-      },
-    });
-  });
-  // The page's own streams, to ask later whether the camera still runs.
+/** As `deployed`, and keeps the page's own streams, to ask later whether the camera still runs. */
+async function withCamera(...[page, ...policies]: Parameters<typeof deployed>) {
+  await deployed(page, ...policies);
   await page.addInitScript(() => {
     const held: MediaStream[] = [];
     Object.assign(window, { held });
@@ -106,7 +82,7 @@ test("a photo from the camera becomes a post, with the camera off after it and n
   stack,
   shoot,
 }) => {
-  await deployed(page, stack.hubUrl);
+  await withCamera(page, stack.hubUrl);
   await signedInAccount(page);
   await openComposer(page);
   const sent: Buffer[] = [];
@@ -155,7 +131,7 @@ test("a photo from the camera becomes a story, and a page that may not use the c
   guard,
   shoot,
 }) => {
-  await deployed(page, stack.hubUrl);
+  await withCamera(page, stack.hubUrl);
   await signedInAccount(page);
   await openProfile(page);
   await openStoryWriter(page);
@@ -169,7 +145,7 @@ test("a photo from the camera becomes a story, and a page that may not use the c
 
   const context = await newContext();
   const refused = await context.newPage();
-  await deployed(refused, stack.hubUrl, "camera=()");
+  await withCamera(refused, stack.hubUrl, "camera=()");
   await signedInAccount(refused);
   await openComposer(refused);
   await askForCamera(refused);

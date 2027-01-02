@@ -37,7 +37,8 @@ const RUST_READ_DOCS = [
 /**
  * Workspace crates and client files that crypto-targets and crypto-aarch64
  * build or test (`ws-ffi --features messenger` and its transitive workspace
- * dependencies). scripts/ci-changes.test.mjs checks this list against Cargo.toml.
+ * dependencies, and the encoder of photos for the web).
+ * scripts/ci-changes.test.mjs checks this list against Cargo.toml.
  */
 const CRYPTO_PATHS = [
   "crates/ws-crypto/",
@@ -46,6 +47,10 @@ const CRYPTO_PATHS = [
   "crates/ws-ffi/",
   "crates/ws-qr/",
   "crates/ws-video/",
+  "crates/ws-avif/",
+  "crates/ws-photo-web/",
+  "crates/ws-native/libaom/",
+  "crates/ws-native/src/libaom.rs",
   "packages/crypto/scripts/",
   "packages/crypto/src/generated/",
   "packages/crypto/test/fixtures/",
@@ -93,6 +98,7 @@ const CRYPTO_APART_FILES = new Set([
  * path that is missing here.
  */
 const JS_READ_RUST = [
+  "crates/ws-native/libaom/build.sh",
   "crates/ws-phone-push/src/lib.rs",
   "crates/ws-ffi/src/media.rs",
   "crates/ws-ffi/src/clean.rs",

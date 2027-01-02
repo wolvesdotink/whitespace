@@ -276,7 +276,7 @@ export type SessionEnvironment =
       readonly encodePhoto?: PhotoEncoder;
       /**
        * Writes the same copy as AVIF, for posts and stories. Without it they go
-       * out as JPEG, as from the web app.
+       * out as JPEG.
        */
       readonly encodeAvif?: AvifEncoder;
       /**

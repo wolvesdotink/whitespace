@@ -11,18 +11,25 @@
 
 #ifdef __APPLE__
 #include <pthread/qos.h>
-#else
+#elif !defined(__wasm__)
 #include <sys/resource.h>
+#endif
+
+// What was measured for the web and for the phones: docs/decisions/0017, section 5.
+#ifdef __wasm__
+enum { SPEED = 9, LEVEL = 14 };
+#else
+enum { SPEED = 8, LEVEL = 15 };
 #endif
 
 // Behind everything that somebody waits for. On Linux the number is that of this
 // thread, and the threads it starts inherit it: 10 is Android's own for work in
 // the background. On iOS the threads that libaom starts get the default class,
-// which is still behind the one that draws.
+// which is still behind the one that draws. A browser lets nobody choose.
 static void step_back(void) {
 #ifdef __APPLE__
   pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
-#else
+#elif !defined(__wasm__)
   setpriority(PRIO_PROCESS, 0, 10);
 #endif
 }
@@ -80,10 +87,10 @@ size_t ws_photo_encode(const uint8_t *planes, unsigned width, unsigned height, i
   image.stride[AOM_PLANE_U] = image.stride[AOM_PLANE_V] = (int)across;
 
   const int done =
-      !aom_codec_control(&codec, AOME_SET_CPUUSED, 8) &&
+      !aom_codec_control(&codec, AOME_SET_CPUUSED, SPEED) &&
       // The tuning sets a level of its own for some things, so it comes first.
       !aom_codec_control(&codec, AOME_SET_TUNING, AOM_TUNE_IQ) &&
-      !aom_codec_control(&codec, AOME_SET_CQ_LEVEL, 15) &&
+      !aom_codec_control(&codec, AOME_SET_CQ_LEVEL, LEVEL) &&
       !aom_codec_control(&codec, AV1E_SET_COLOR_RANGE, AOM_CR_FULL_RANGE) &&
       !aom_codec_encode(&codec, &image, 0, 1, 0) && collect(&codec, out, room, &written) &&
       !aom_codec_encode(&codec, NULL, 0, 0, 0) && collect(&codec, out, room, &written);

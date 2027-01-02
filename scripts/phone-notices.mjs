@@ -10,21 +10,19 @@
 // ios.yml and android.yml run this, after `pod install` and after the task of
 // apps/mobile/scripts/libraries.gradle. It needs no network.
 //
-// What an npm package brings itself is in notices.json (scripts/notices.mjs).
-// A library that is compiled into another one can lack here: no list names
-// it. packages/ui/licenses/libraries has a folder for each one we know, and for
-// libaom, which our own library for the phones holds.
+// What an npm package brings itself is in notices.json (scripts/notices.mjs), and
+// so is libaom, which all our apps hold. A library that is compiled into another
+// one can lack here: no list names it. packages/ui/licenses/libraries has a folder
+// for each one we know.
 
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { grouped, noticesUnder, OWN, read, root, standardText } from "./notices.mjs";
+import { grouped, kept, known, noticesUnder, OWN, read, root, standardText } from "./notices.mjs";
 
 const LICENSES = join(root, "packages/ui/licenses");
-/** Upstream's texts for the libraries that come without theirs, by name or by Maven group. */
-const KEPT = join(LICENSES, "libraries");
 
 /** The pods whose code is ours, or that of an npm package. */
 const NPM = /(^|\/)node_modules\/|^\.\.\/modules\/|^build\/(rncore-facades|generated)\//;
@@ -42,27 +40,6 @@ const IN_REACT_ANDROID = {
   fmt: "fmt",
   folly: "RCT-Folly",
   glog: "glog",
-};
-
-/** The folder with the texts kept for the library `name`, if there is one. */
-function kept(name) {
-  // One engine for both phones.
-  if (name === "com.facebook.hermes:hermes-android") return kept("hermes-engine");
-  const [group] = name.split(":");
-  const folders = [name.replace(":", "/"), group].map((folder) => join(KEPT, folder));
-  return folders.find((folder) => fs.existsSync(join(folder, "LICENSE")));
-}
-
-/** A library that is known by its kept texts alone. Without them `grouped` refuses it. */
-const known = (name, version) => {
-  const dir = kept(name);
-  return { name, version, dir, files: dir && noticesUnder(dir) };
-};
-
-/** The encoder in our own library for both phones, which no build tool of theirs knows. */
-const libaom = () => {
-  const script = read(join(root, "crates/ws-native/libaom/build.sh"));
-  return known("libaom", /^VERSION=(.+)$/m.exec(script)[1]);
 };
 
 /** Each pod that the `Podfile.lock` with the text `lock` installs, and where it is from. */
@@ -180,14 +157,14 @@ function android(list) {
       const [, version] = new RegExp(`^${key} *= *"(.+)"`, "m").exec(catalogue);
       return known(name, version.replaceAll("_", "."));
     });
-    return grouped([...libraries, ...inside, libaom()]);
+    return grouped([...libraries, ...inside]);
   } finally {
     fs.rmSync(out, { recursive: true });
   }
 }
 
 function main([platform, list]) {
-  const notices = platform === "ios" ? grouped([...ios(list), libaom()]) : android(list);
+  const notices = platform === "ios" ? grouped(ios(list)) : android(list);
   const file = join(LICENSES, `generated/${platform}.json`);
   const before = fs.existsSync(file) && read(file);
   const wanted = `${JSON.stringify(notices, null, 1)}\n`;

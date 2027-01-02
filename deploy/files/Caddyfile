@@ -41,8 +41,8 @@
 	}
 }
 
-# A release holds each text file a second time, packed by compress.mjs, for a
-# browser that takes Brotli. For others Caddy packs it.
+# A release holds each text file and WebAssembly module a second time, packed by
+# compress.mjs, for a browser that takes Brotli. For others Caddy packs it.
 (files) {
 	file_server {
 		precompressed br

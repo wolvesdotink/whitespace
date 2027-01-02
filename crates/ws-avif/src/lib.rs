@@ -1,7 +1,7 @@
 //! The AVIF file of a photo, without an AV1 encoder or decoder: the picture as
 //! an encoder takes it, and the file around the stream that it answers with.
 //!
-//! The phone app and the hub write their files with this crate, and the hub
+//! The apps and the hub write their files with this crate, and the hub
 //! takes no other form, see `docs/decisions/0017-modern-photo-formats.md`. What
 //! an encoder answers is read here as bytes from a stranger: one whole picture,
 //! of the kind and the size that was asked for.

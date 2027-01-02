@@ -1,0 +1,34 @@
+[package]
+name = "ws-photo-web"
+description = "The WebAssembly module that encodes a photo as AVIF in a worker of the web app: libaom as in ws-native, and the file of ws-avif around it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ws-avif.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+
+# As in ws-native: the workspace's `forbid` cannot be lowered, and JavaScript
+# calls unmangled symbols. The rest is the workspace's.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+allow_attributes = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+match_wildcard_for_single_variants = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+disallowed_methods = "allow"
+disallowed_macros = "allow"

@@ -35,7 +35,8 @@ crates/       Rust library crates
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      MLS with the pure post-quantum suite through OpenMLS: signer, leaf and commit checks, a group as the hub sees it, the conversations of a device
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
-  ws-avif     The AVIF file around the stream of an AV1 encoder, as the phone app and the hub write it and the hub reads it
+  ws-avif     The AVIF file around the stream of an AV1 encoder, as the apps and the hub write it and the hub reads it
+  ws-photo-web The encoder of photos for the web app: libaom and ws-avif as a WebAssembly module
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints, previews, fingerprints and smaller versions
   ws-video    Reads untrusted MP4 and QuickTime files for the hub and the client core, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
   ws-qr       Draws the QR code between two devices and finds it in a camera's picture, for the client core

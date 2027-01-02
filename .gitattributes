@@ -8,3 +8,5 @@ packages/ui/licenses/generated/*.json -diff linguist-generated
 packages/crypto/src/generated/messengerWasm.ts -diff linguist-generated
 packages/crypto/src/generated/messenger.js linguist-generated
 packages/crypto/src/generated/messenger.d.ts linguist-generated
+# The encoder of photos for the web; CI checks that it matches a rebuild.
+packages/crypto/src/generated/photo.wasm linguist-generated

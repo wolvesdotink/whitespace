@@ -21,6 +21,7 @@
     "./image-header": "./src/imageHeader.ts",
     "./image-ratio": "./src/imageRatio.ts",
     "./web-decoder": "./src/webDecoder.ts",
+    "./web-photo": "./src/webPhoto.ts",
     "./passkey": "./src/passkey.ts",
     "./message-store": "./src/messageStore.ts",
     "./test-author": "./test/author.ts",
@@ -32,6 +33,7 @@
   },
   "scripts": {
     "build:wasm": "scripts/build-wasm.sh",
+    "build:photo-wasm": "scripts/build-photo-wasm.sh",
     "typecheck": "../../node_modules/.bin/tsc --noEmit && ../../node_modules/.bin/tsc --noEmit -p tsconfig.test.json && ../../node_modules/.bin/tsc --noEmit -p tsconfig.worker.json",
     "test": "jest",
     "test:hub": "jest --config jest.hub.config.cjs",
