@@ -99,10 +99,14 @@ it("shows a smaller version behind the same blur, and the original where the ver
   expect(download.mock.calls.map(([image]) => image.original)).toEqual(["v1", "c1"]);
 });
 
-it("shows a photo that came as AVIF", async () => {
+it.each([
+  ["a post", {}],
+  ["a private message", { open: jest.fn() }],
+])("shows a photo of %s that came as AVIF", async (_, how) => {
   const AVIF = Uint8Array.from(Buffer.from(SMALLEST_AVIF, "base64"));
   const { run } = setup({ ok: true, bytes: AVIF, mediaType: null });
-  expect(await run({ ...photo("c1"), mediaType: "image/avif" })).toMatchObject({ kind: "shown" });
+  const image = { ...photo("c1"), mediaType: "image/avif", ...how };
+  expect(await run(image)).toMatchObject({ kind: "shown" });
 });
 
 it("fetches no original that this browser is too old to draw, and says so without another try", async () => {
@@ -144,13 +148,6 @@ it("says the same of a kept story, whose photo is on this device", async () => {
   await waitFor(() =>
     expect(store.stateOf(image)).toEqual({ kind: "failed", failure: "old_browser", retry: false }),
   );
-});
-
-it("fetches no AVIF of a private message, which no hub has scanned", async () => {
-  const { run, download } = setup({ ok: true, bytes: PNG, mediaType: null });
-  const image = { ...photo("c1"), mediaType: "image/avif", open: jest.fn() };
-  expect(await run(image)).toEqual({ kind: "failed", failure: "format" });
-  expect(download).not.toHaveBeenCalled();
 });
 
 it.each<[string, string | null]>([

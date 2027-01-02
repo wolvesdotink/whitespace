@@ -7,7 +7,7 @@
 // `@whitespace/crypto/test-png`.
 
 import { createHash } from "node:crypto";
-import { scannedSize } from "@whitespace/crypto/image-header";
+import { headerSize } from "@whitespace/crypto/image-header";
 import { avifClaiming } from "@whitespace/crypto/test-png";
 import { type AvifEncoder, AvifPhotos } from "../photos/photoFile";
 import {
@@ -34,7 +34,7 @@ export function memoryPhotos({ avif = false } = {}) {
 
   const encode: PhotoEncoder = async (bytes, mediaType, crop) => {
     if ([...failing].some((blob) => blob.size === bytes.length)) return null;
-    const size = scannedSize(bytes, mediaType);
+    const size = headerSize(bytes, mediaType);
     if (size === null) return null;
     const plan = crop(size.width, size.height);
     const digest = createHash("sha256").update(bytes).digest("hex");

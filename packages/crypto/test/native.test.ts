@@ -13,7 +13,7 @@ import {
 } from "../src/account.ts";
 import { deviceStore } from "../src/deviceStore.ts";
 import { PieceServer } from "../src/generated/native/index";
-import { scannedSize } from "../src/imageHeader.ts";
+import { headerSize } from "../src/imageHeader.ts";
 import {
   CryptoError,
   discardPendingAccount,
@@ -386,7 +386,7 @@ test("a photo comes back as an AVIF, or with the reason why not", async () => {
   if (process.env["WS_LIBAOM_DIR"] === undefined) {
     expect(made).toEqual({ kind: "failed", code: "media_type_not_supported" });
   } else {
-    expect(made.kind === "encoded" && scannedSize(made.file, "image/avif")).toEqual(
+    expect(made.kind === "encoded" && headerSize(made.file, "image/avif")).toEqual(
       expect.objectContaining({ width, height }),
     );
   }

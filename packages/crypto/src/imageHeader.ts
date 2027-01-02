@@ -19,23 +19,15 @@ export type HeaderSize = { readonly width: number; readonly height: number };
  * The size the header of `bytes` states, read as `mediaType` and nothing
  * else, or `null` when the bytes do not start as that type says or state
  * no size, as a side of 0 states none. Never sniffs: PNG bytes under
- * `image/jpeg` give `null`.
+ * `image/jpeg` give `null`. Of an AVIF it reads only the size. Whether the file
+ * holds anything beside one picture, others have checked before: the hub for what
+ * it scans, makes or shows to moderators, and the client core for the photo of a
+ * private message (`openPhoto`).
  */
 export function headerSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
-  return positive(statedSize(bytes, mediaType));
+  const size = statedSize(bytes, mediaType);
+  return size === null || size.width === 0 || size.height === 0 ? null : size;
 }
-
-/**
- * As `headerSize`, for an image that a hub scanned or made. Only such a one may
- * be an AVIF: what a decoder reads of one is checked on the hub, and this reads
- * only its size. Never for the photo of a private message, which no hub scans.
- */
-export function scannedSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
-  return mediaType === "image/avif" ? positive(avifSize(bytes)) : headerSize(bytes, mediaType);
-}
-
-const positive = (size: HeaderSize | null): HeaderSize | null =>
-  size === null || size.width === 0 || size.height === 0 ? null : size;
 
 function statedSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
   switch (mediaType) {
@@ -45,6 +37,8 @@ function statedSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
       return jpegSize(bytes);
     case "image/webp":
       return webpSize(bytes);
+    case "image/avif":
+      return avifSize(bytes);
     default:
       return null;
   }
