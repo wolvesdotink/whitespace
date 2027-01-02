@@ -4,8 +4,14 @@
 // failed. Rejected: a `preload` in the page, see docs/performance.md.
 import { localeNow } from "./i18n/localeNow";
 import { loadWords } from "./i18n/words";
+import { whyNoAccount } from "./session/browser";
+
+/** Async, since Metro's `import()` can throw at once, which would end the app's entry here. */
+async function askForCore(): Promise<void> {
+  if (whyNoAccount() === null) await import("@whitespace/crypto");
+}
 
 const ignore = () => undefined;
 
 void loadWords(localeNow()).catch(ignore);
-void import("@whitespace/crypto").catch(ignore);
+void askForCore().catch(ignore);

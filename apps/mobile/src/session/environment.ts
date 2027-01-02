@@ -21,6 +21,7 @@ import { removeCopies, webRecordings } from "../recordings/webRecordings";
 import { storedNodes } from "../state/nodeChoices";
 import { storedQuality } from "../state/quality";
 import { storedOpened } from "../stories/opened";
+import { whyNoAccount } from "./browser";
 import { buildHubSettings, buildWebUrl, readHubConfig } from "./config";
 import type { OneTab, SessionChannel, SessionEnvironment } from "./environment-types";
 import { IndexedDbMessageStore } from "./indexedDbMessages";
@@ -31,40 +32,12 @@ import { timedFetch } from "./transport";
 /** The name of the channel the tabs of this origin tell each other about record changes on. */
 export const CHANNEL_NAME = "whitespace.session";
 
-/**
- * A module of one function that takes an `externref`, as the client core has
- * them: the newest thing the core needs of a browser.
- */
-const NEWEST_NEED = Uint8Array.from([
-  0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 1, 111, 0, 3, 2, 1, 0, 10, 4, 1, 2, 0, 11,
-]);
-
-/**
- * Whether this browser can start the client core. One that does not know the
- * policy's `'wasm-unsafe-eval'`, as Safari before 16, reads the module and
- * refuses to start it.
- */
-function startsModules(): boolean {
-  try {
-    return new WebAssembly.Instance(new WebAssembly.Module(NEWEST_NEED)) !== null;
-  } catch {
-    return false;
-  }
-}
-
 const loadCleanCopy = () => import("@whitespace/crypto/clean-copy");
 
 export function defaultEnvironment(): SessionEnvironment {
-  if (typeof WebAssembly === "undefined") return { kind: "unavailable", reason: "no_webassembly" };
-  if (!startsModules()) return { kind: "unavailable", reason: "old_browser" };
-  if (typeof indexedDB === "undefined") return { kind: "unavailable", reason: "no_storage" };
-  let storage: Storage | undefined;
-  try {
-    storage = typeof localStorage === "undefined" ? undefined : localStorage;
-  } catch {
-    // A browser that blocks all cookies throws at the name alone, and opens no IndexedDB either.
-    return { kind: "unavailable", reason: "no_storage" };
-  }
+  const reason = whyNoAccount();
+  if (reason !== null) return { kind: "unavailable", reason };
+  const storage = typeof localStorage === "undefined" ? undefined : localStorage;
   const origin = typeof location === "undefined" ? undefined : location.origin;
   const hub = readHubConfig(buildHubSettings(), origin);
   if (!hub.ok) return { kind: "unavailable", reason: "no_hub" };

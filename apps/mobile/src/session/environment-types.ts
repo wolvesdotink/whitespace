@@ -166,9 +166,9 @@ export type SessionEnvironment =
   | {
       readonly kind: "available";
       /**
-       * Loads the client core. The web build loads it as its own bundle
-       * after the first paint, so its WebAssembly does not hold up the
-       * screen.
+       * Loads the client core. The web build loads it as its own bundle,
+       * asked for before the first paint (src/ahead.ts), and draws before it
+       * is here.
        */
       readonly loadCore: () => Promise<CryptoCore>;
       readonly store: SecretStore;
