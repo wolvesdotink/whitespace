@@ -1,10 +1,17 @@
 // The web build's videos and sound: the browser's file input, the clean copy
-// of the client core's worker, and a picture drawn from the video.
+// of the client core's worker, which first converts a video that the hub would
+// refuse, and a picture drawn from the video.
 
 import type { WhitespaceCrypto } from "@whitespace/crypto";
 import type * as CleanCopies from "@whitespace/crypto/clean-copy";
 import { pickFiles, takesFromCamera, writeJpeg } from "../photos/webPhotos";
-import { MAX_SECONDS, type RecordingKit, refusalOfCopy, shapeFits } from "./prepare";
+import {
+  CURED_BY_BROWSER,
+  MAX_SECONDS,
+  type RecordingKit,
+  refusalOfCopy,
+  shapeFits,
+} from "./prepare";
 
 const VIDEO = "video/mp4,video/quicktime,.mp4,.m4v,.mov";
 const ACCEPT = { post: `${VIDEO},audio/mp4,.m4a`, story: VIDEO };
@@ -20,6 +27,7 @@ export const webRecordings = (
   crypto: WhitespaceCrypto,
   stories: boolean,
 ): RecordingKit => ({
+  converts: "VideoDecoder" in globalThis && "VideoEncoder" in globalThis,
   stories,
   pick: async (use) => (await pickFiles(ACCEPT[use], false))[0] ?? null,
   ...(takesFromCamera() && {
@@ -36,8 +44,22 @@ export const webRecordings = (
   copy: async (source, use, signal, onProgress) => {
     // How every MP4, MOV and M4A file starts.
     if (!(source instanceof Blob) || (await source.slice(4, 8).text()) !== "ftyp") return "format";
-    const { copySound, copyVideo } = await load();
-    const video = await copyVideo(crypto, source, MAX_SECONDS[use], { signal, onProgress });
+    const { convertVideo, copySound, copyVideo } = await load();
+    const most = MAX_SECONDS[use];
+    let video = await copyVideo(crypto, source, most, { signal, onProgress });
+    const why = video.kind === "refused" ? refusalOfCopy(video.code) : null;
+    if (why !== null && CURED_BY_BROWSER.has(why)) {
+      const fits = (width: number, height: number) => shapeFits(width, height, use);
+      const converted = await convertVideo(crypto, source, most, fits, {
+        signal,
+        onProgress: (share) => onProgress(share, true),
+      });
+      if (converted.kind === "misfit") return "shape";
+      if (converted.kind === "unable") return why;
+      // A converter that broke says nothing of the file.
+      if (converted.kind === "refused" && converted.code === "unexpected") return why;
+      video = converted;
+    }
     const made =
       use === "post" && video.kind === "refused" && video.code === "no_video_track"
         ? await copySound(crypto, source, { signal, onProgress })

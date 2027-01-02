@@ -37,26 +37,16 @@ pub(crate) fn read_stsd(body: &[u8], noted: &mut Noted) -> Result<Format, Refusa
     c.bytes(50)?; // resolution, frame count, compressor name, depth
     let ([avcc], [colr, pasp]) = walk(c.0, [b"avcC"], [b"colr", b"pasp"], noted)?;
     let mut format = read_avcc(avcc, size)?;
-    if let Some(pasp) = pasp {
-        let mut c = Cursor(pasp);
-        let (across, down) = (c.u32()?, c.u32()?);
-        c.finish()?;
-        // Players ignore a shape without a side.
-        let shown = u64::from(format.width).saturating_mul(across.into());
-        if let Some(shown) = shown.checked_div(down.into())
-            && across > 0
-        {
-            if !(1..=0xFFFF).contains(&shown) {
-                return Err(Refusal::Malformed("pixels of an impossible shape"));
-            }
-            format.spacing = Some([across, down]);
-        }
-    }
+    format.spacing = pasp
+        .map(|pasp| read_pasp(pasp, format.width))
+        .transpose()?
+        .flatten();
     format.colour = colr.map(read_colr).transpose()?;
     Ok(format)
 }
 
-fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<Format, Refusal> {
+/// Reads `avcC`, whose pictures have this width and height.
+pub(crate) fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<Format, Refusal> {
     let mut c = Cursor(body);
     if c.u8()? != 1 {
         return Err(Refusal::Malformed("unknown avcC version"));
@@ -80,7 +70,7 @@ fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<Format, Refusal> {
         if nal.u8()? & 0x9F != 7 {
             return Err(Refusal::Malformed("not a sequence parameter set"));
         }
-        if read_sps(nal.0, stated, profile)? != size {
+        if read_sps(nal.0, stated, profile)?.0 != size {
             return Err(Refusal::Malformed(
                 "the parameter set and avc1 state another size",
             ));
@@ -123,8 +113,12 @@ fn read_avcc(body: &[u8], size: (u32, u32)) -> Result<Format, Refusal> {
 
 /// Reads a sequence parameter set after its first byte, up to the cropping.
 /// It must start with the `stated` profile, constraint flags and level.
-/// Returns the cropped width and height.
-fn read_sps(rest: &[u8], stated: [u8; 3], profile: H264Profile) -> Result<(u32, u32), Refusal> {
+/// Returns the cropped width and height, and the bits that follow.
+fn read_sps(
+    rest: &[u8],
+    stated: [u8; 3],
+    profile: H264Profile,
+) -> Result<((u32, u32), Bits), Refusal> {
     let bytes = unescape(rest)?.into_iter();
     let bits = bytes.flat_map(|byte| MASKS.map(|mask| byte & mask != 0));
     let mut r = Bits(bits.collect::<Vec<_>>().into_iter());
@@ -183,9 +177,42 @@ fn read_sps(rest: &[u8], stated: [u8; 3], profile: H264Profile) -> Result<(u32, 
         let whole = blocks.checked_add(1)?.checked_mul(16)?;
         whole.checked_sub(cropped).filter(|side| *side > 0)
     };
-    side(blocks.0, left, right)
-        .zip(side(blocks.1, top, bottom))
-        .ok_or(Refusal::Malformed("the parameter set has no picture"))
+    let size = side(blocks.0, left, right).zip(side(blocks.1, top, bottom));
+    let size = size.ok_or(Refusal::Malformed("the parameter set has no picture"))?;
+    Ok((size, r))
+}
+
+/// The matrix coefficients code that the sequence parameter sets state, if they
+/// do. Chrome goes by it, and not by `colr`.
+pub(crate) fn stated_matrix(format: &Format) -> Result<Option<u32>, Refusal> {
+    for set in &format.sequence_sets {
+        let rest = set.get(1..).unwrap_or_default();
+        let (_, mut r) = read_sps(rest, format.stated, format.profile)?;
+        if !r.bit()? {
+            continue;
+        }
+        // The shape of a pixel, where 255 stands for two numbers that follow.
+        if r.bit()? && r.number(8)? == 255 {
+            r.number(32)?;
+        }
+        if r.bit()? {
+            r.bit()?; // overscan
+        }
+        if has_colours(&mut r)? {
+            r.number(16)?; // primaries, transfer
+            return r.number(8).map(Some);
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the colours follow the video format and the range.
+fn has_colours(r: &mut Bits) -> Result<bool, Refusal> {
+    if !r.bit()? {
+        return Ok(false);
+    }
+    r.number(4)?;
+    r.bit()
 }
 
 fn skip_scaling_list(r: &mut Bits, size: u32) -> Result<(), Refusal> {
@@ -220,6 +247,10 @@ impl Bits {
         self.0.next().ok_or(Refusal::Truncated)
     }
 
+    fn number(&mut self, bits: u32) -> Result<u32, Refusal> {
+        (0..bits).try_fold(0, |number, _| Ok(number << 1 | u32::from(self.bit()?)))
+    }
+
     /// An unsigned Exp-Golomb code: as many zeros as bits follow the first
     /// one. A signed code has the same length.
     fn ue(&mut self) -> Result<u32, Refusal> {
@@ -238,8 +269,28 @@ impl Bits {
     }
 }
 
+/// Reads `pasp`: the spacing of the pixels of a picture of this width, or `None`
+/// for a shape without a side, which players ignore.
+pub(super) fn read_pasp(body: &[u8], width: u32) -> Result<Option<[u32; 2]>, Refusal> {
+    let mut c = Cursor(body);
+    let (across, down) = (c.u32()?, c.u32()?);
+    c.finish()?;
+    match u64::from(width)
+        .saturating_mul(across.into())
+        .checked_div(down.into())
+    {
+        Some(shown) if across > 0 => {
+            if !(1..=0xFFFF).contains(&shown) {
+                return Err(Refusal::Malformed("pixels of an impossible shape"));
+            }
+            Ok(Some([across, down]))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// Reads `colr`: colour codes only, no ICC profile.
-fn read_colr(body: &[u8]) -> Result<ColourDesc, Refusal> {
+pub(super) fn read_colr(body: &[u8]) -> Result<ColourDesc, Refusal> {
     let mut c = Cursor(body);
     let ranged = match &c.array()? {
         b"nclx" => true,

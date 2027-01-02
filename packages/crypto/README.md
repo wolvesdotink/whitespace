@@ -622,9 +622,10 @@ A recording holds where and with what it was taken. The device uploads a copy th
 |---|---|
 | `copyVideo(crypto, source, maxDurationSecs, options?)` | The clean copy of a video in a `Blob`. The limit is 600 seconds for a post and 60 for a story. |
 | `copySound(crypto, source, options?)` | The clean copy of a file of sound, or of the sound of a video. |
+| `convertVideo(crypto, source, maxDurationSecs, fits, options?)` | The clean copy of a video that `copyVideo` refuses for its picture, after the browser turned it into H.264 of at most 1080p. `fits(width, height)` hears the size it shows at before the work begins. |
 | `removeLeftovers()` | Deletes the copies that closed tabs left on the disk. |
 
-Both answer one of three results:
+All answer one of three results:
 
 - `copied`, with `copy.file`, a `Blob` that the browser reads from the disk; `contentId` and `size`, taken while the copy was written, so an upload can state them without reading the file; `durationMillis`; and for a video `width` and `height` after its rotation, `hasSound`, and `hiddenStart`: whether up to a second of pictures from before the start of a trim is still in it. Call `copy.release()` once the upload is done or given up: it deletes the file.
 - `refused`, with one code of `copyRefusals`. `CopyRefusal` in `crates/ws-ffi/src/clean.rs` says what each means. `unreadable`, `not_written` and `changed` are about this device, `unexpected` is a bug, and the rest are about the file. A browser without room or without an origin private file system, as in some private windows, gives `not_written`.
@@ -634,7 +635,9 @@ Both answer one of three results:
 
 The browser needs module workers, Web Locks and the origin private file system with `createSyncAccessHandle`. The app may import the subpath without loading the core. It is not in the package entry, because CommonJS tools such as Jest cannot read its `import.meta`.
 
-On a phone, `@whitespace/crypto/phone-copy` has the same functions. They take the paths of the source and of a folder in the place of a `Blob`, and `copy.file` is a `FileInParts` with a `path`, see "The clean copy on a phone".
+`convertVideo` knows two more results. `misfit`: `fits` said no. `unable`: this browser has no WebCodecs or no decoder for the file, changes its colours, or its encoder broke; the file itself may be good. It writes the new pictures to a file beside the copies, which is gone once the copy is there, refused or stopped. At most eight pictures wait for the decoder and eight for the encoder. [Decision 0018](../../docs/decisions/0018-video-quality.md#what-a-browser-converts) says what it cost and what was rejected.
+
+On a phone, `@whitespace/crypto/phone-copy` has the same functions but `convertVideo`, for which the app has code of its own. They take the paths of the source and of a folder in the place of a `Blob`, and `copy.file` is a `FileInParts` with a `path`, see "The clean copy on a phone".
 
 Decision: the core asks its host for blocks of the source and hands out the copy piece by piece, in calls that block (`CopyHost`). The browser runs it in a worker with `FileReaderSync`, a phone on a background thread. Rejected: fetching ahead what the parser will ask for, which only the parser knows; and a parser that yields, which would make `ws-video` asynchronous for the hub too and still share the page's thread.
 

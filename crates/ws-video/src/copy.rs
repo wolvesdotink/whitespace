@@ -74,7 +74,11 @@ pub(crate) fn plan(movie: &mut Movie) -> Result<Plan<'_>, Refusal> {
 /// Leaves of a track what its edit shows and what a decoder needs for that:
 /// the samples from the last sync sample at or before the start, and `lead`
 /// more, up to the last one in decoding order that is shown before the end.
-fn cut(track: &mut Track, movie_timescale: u32, lead: usize) -> Result<(), Refusal> {
+pub(crate) fn cut<C>(
+    track: &mut Track<C>,
+    movie_timescale: u32,
+    lead: usize,
+) -> Result<(), Refusal> {
     const NOTHING: Refusal = Refusal::Malformed("the edit shows no sample");
     let (timescale, start) = (track.played.timescale, i64::from(track.edit.start));
     // Rounding down here and up below gives the same edit when the copy is

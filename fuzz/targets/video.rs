@@ -3,7 +3,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use ws_video::{POST_MAX_DURATION_SECS as SECS, audio, clean_copy, inspect, repackage};
+use ws_video::{POST_MAX_DURATION_SECS as SECS, audio, clean_copy, convert, inspect, repackage};
 
 fuzz_target!(|data: &[u8]| {
     let _ = inspect(data, SECS);
@@ -14,6 +14,11 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(inspect(&copy, SECS).as_ref(), Ok(&video));
         let streamed = repackage(&copy, &[0; 33], SECS, |_| Ok([0; 33]));
         assert_eq!(streamed, Ok(video));
+    }
+    // A device gives these places to its own decoder.
+    if let Ok(source) = convert::source(data, SECS) {
+        let len = data.len() as u64;
+        assert!(source.pictures.iter().all(|p| p.at + u64::from(p.size) <= len));
     }
     copy.clear();
     if let Ok(sound) = audio::clean_copy(data, &mut copy) {

@@ -1,5 +1,7 @@
-// What the page and the worker of a clean copy share: the messages between
-// them and the folder of the copies.
+// What the page, the worker of a clean copy and the one that converts a video
+// share: the messages between them and the folder of their files.
+
+import type { EncodedVideo } from "./generated/ws_ffi.js";
 
 /**
  * Every code of a file that gets no clean copy, in the order of
@@ -60,7 +62,30 @@ export interface CopyJob {
   readonly name: string;
   /** The longest duration of a video, or `null` for a file of sound. */
   readonly maxDurationSecs: number | null;
+  /** For a converted video, whose pictures lie behind the source in `source`. */
+  readonly encoded?: EncodedFile;
 }
+
+/** What is known of the pictures that an encoder made. */
+export type EncodedFile = EncodedVideo;
+
+/** What the worker that converts a video is asked for. Its file is one of `copiesFolder` too. */
+export interface ConvertJob {
+  readonly module: WebAssembly.Module;
+  readonly source: Blob;
+  readonly name: string;
+  readonly maxDurationSecs: number;
+}
+
+/** What that worker answers. The last three end its work, and it only holds its lock then. */
+export type ConvertAnswer =
+  | { readonly kind: "progress"; readonly share: number }
+  /** The size the video shows at, before the work begins. */
+  | { readonly kind: "shape"; readonly width: number; readonly height: number }
+  | { readonly kind: "converted"; readonly pictures: File; readonly encoded: EncodedFile }
+  | { readonly kind: "refused"; readonly code: CopyRefusal }
+  /** This browser cannot do it, or not rightly. */
+  | { readonly kind: "unable" };
 
 /** What the worker answers. After `copied` or `refused` it only holds its lock. */
 export type CopyAnswer<Facts extends CopyFacts> =
@@ -70,6 +95,22 @@ export type CopyAnswer<Facts extends CopyFacts> =
 
 /** The folder of the origin private file system that holds the copies. */
 export const copiesFolder = "clean-copies";
+
+/** Makes the file `name` among the copies, and deletes what closed tabs left there. For a worker. */
+export async function copyFile(name: string): Promise<FileSystemFileHandle> {
+  const root = await navigator.storage.getDirectory();
+  const folder = await root.getDirectoryHandle(copiesFolder, { create: true });
+  await removeLeftovers();
+  return folder.getFileHandle(name, { create: true });
+}
+
+/** The code of what a function of the client core, or a file of the browser, threw in a worker. */
+export function refusalOf(error: unknown): CopyRefusal {
+  // The browser gave no room.
+  if (error instanceof DOMException) return "not_written";
+  const message = error instanceof Error ? error.message : "";
+  return copyRefusals.find((code) => code === message) ?? "unexpected";
+}
 
 /** Deletes a copy, unless it is gone already or still in use by a worker. */
 export async function removeCopy(name: string): Promise<void> {

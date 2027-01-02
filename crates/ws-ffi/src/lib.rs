@@ -36,6 +36,8 @@
 //!   the hub's sealed answer once.
 //! - [`clean_video`] and [`clean_sound`]: the clean copy of a file the host
 //!   holds, which is what a device uploads.
+//! - [`video_source`] and [`converted_video`]: the same for a video that a
+//!   browser converts first.
 //! - [`read_terms`]: the terms of a collaboration, from the bytes a side
 //!   signs.
 //! - [`content_id`], [`content_id_text`] and [`post_id_text`].
@@ -128,7 +130,10 @@ pub use approval::{
     UnconfirmedDevice, draw_code, read_approval_code, read_code,
 };
 pub use backup::{BackupKeys, HeldBackupKey};
-pub use clean::{CleanFile, CleanVideo, CopyHost, CopyRefusal, clean_sound, clean_video};
+pub use clean::{
+    CleanFile, CleanVideo, CopyHost, CopyRefusal, clean_sound, clean_video, converted_video,
+    video_source,
+};
 pub use error::{ClientError, ErrorCode, Result};
 pub use export::ExportRequest;
 pub use media::{

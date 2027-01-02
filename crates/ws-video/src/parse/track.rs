@@ -36,9 +36,10 @@ impl Duration {
     }
 }
 
-/// What the tables of a video or an audio track say.
+/// What the tables of a video or an audio track say. `C` is how a player
+/// decodes it, or what stands for that before somebody read it.
 #[derive(Clone)]
-pub(crate) struct Track {
+pub(crate) struct Track<C = Codec> {
     /// The sum of the sample durations.
     pub played: Duration,
     /// The duration `mdhd` states.
@@ -49,7 +50,28 @@ pub(crate) struct Track {
     pub language: u16,
     pub edit: Edit,
     pub samples: Vec<Sample>,
-    pub codec: Codec,
+    pub codec: C,
+}
+
+impl<C> Track<C> {
+    /// The track with what `read` makes of its codec.
+    pub fn with<D>(self, read: impl FnOnce(C) -> Result<D, Refusal>) -> Result<Track<D>, Refusal> {
+        Ok(Track {
+            played: self.played,
+            media: self.media,
+            others: self.others,
+            language: self.language,
+            edit: self.edit,
+            samples: self.samples,
+            codec: read(self.codec)?,
+        })
+    }
+}
+
+/// The codec of a track as the file states it, not read yet.
+pub(crate) struct Stated<'a> {
+    pub rotation: Rotation,
+    pub stsd: &'a [u8],
 }
 
 /// How a player decodes a track.
@@ -94,9 +116,7 @@ pub(crate) struct Wants {
 }
 
 /// Reads one `trak`: its handler, and the track if it is of a kind that
-/// `wants` names. `movie_timescale` is the unit of `tkhd` and `elst`.
-/// A caller wants no second track of a kind: with every one read, a small
-/// `moov` of many tracks with large tables could keep the hub busy for minutes.
+/// `wants` names, with a codec of the clean copy.
 pub(crate) fn read(
     trak: &[u8],
     movie_timescale: u32,
@@ -104,6 +124,29 @@ pub(crate) fn read(
     wants: Wants,
     noted: &mut Noted,
 ) -> Result<(Kind, Option<Track>), Refusal> {
+    let (handler, track) = open(trak, movie_timescale, mdat, wants, noted)?;
+    let codec = |Stated { rotation, stsd }: Stated<'_>| {
+        Ok(if handler == *b"vide" {
+            let format = avc::read_stsd(stsd, noted)?;
+            Codec::Picture(Picture { rotation, format })
+        } else {
+            Codec::Sound(aac::read_stsd(stsd, noted)?)
+        })
+    };
+    let track = track.map(|track| track.with(codec)).transpose()?;
+    Ok((handler, track))
+}
+
+/// [`read`] for a track of any codec. `movie_timescale` is the unit of `tkhd`
+/// and `elst`. A caller wants no second track of a kind: with every one read, a small
+/// `moov` of many tracks with large tables could keep the hub busy for minutes.
+pub(crate) fn open<'a>(
+    trak: &'a [u8],
+    movie_timescale: u32,
+    mdat: &Range<u64>,
+    wants: Wants,
+    noted: &mut Noted,
+) -> Result<(Kind, Option<Track<Stated<'a>>>), Refusal> {
     let ([tkhd, mdia], [edts]) = walk(trak, [b"tkhd", b"mdia"], [b"edts"], noted)?;
     let ([mdhd, hdlr, minf], []) = walk(mdia, [b"mdhd", b"hdlr", b"minf"], [], noted)?;
     let handler = read_hdlr(hdlr)?;
@@ -157,14 +200,6 @@ pub(crate) fn read(
         let ([elst], []) = walk(edts, [b"elst"], [], noted)?;
         edit = read_elst(elst, movie_timescale, played, &mut others)?;
     }
-    let codec = if video {
-        Codec::Picture(Picture {
-            rotation,
-            format: avc::read_stsd(stsd, noted)?,
-        })
-    } else {
-        Codec::Sound(aac::read_stsd(stsd, noted)?)
-    };
     let track = Track {
         played,
         media,
@@ -172,7 +207,7 @@ pub(crate) fn read(
         language,
         edit,
         samples,
-        codec,
+        codec: Stated { rotation, stsd },
     };
     Ok((handler, Some(track)))
 }

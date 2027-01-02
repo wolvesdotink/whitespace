@@ -13,7 +13,7 @@ use std::io::{self, Read, Write};
 
 use ws_crypto::{ContentHash, ContentHasher};
 use ws_protocol::ContentId;
-use ws_video::{Limit, Refusal, VideoDesc, VideoInput, audio};
+use ws_video::{Limit, Refusal, VideoDesc, VideoInput, audio, convert};
 
 /// How many bytes of the source come from the host at once, and about how many
 /// of the copy go to it: only what stands before its samples can be more, up
@@ -178,15 +178,52 @@ pub struct CleanVideo {
 ///
 /// Every [`CopyRefusal`] but [`NoAudioTrack`](CopyRefusal::NoAudioTrack).
 pub fn clean_video(host: &dyn CopyHost, max_duration_secs: u32) -> Result<CleanVideo, CopyRefusal> {
-    let (desc, content_id_text, size) = write(host, BLOCK_BYTES, |source, out| {
+    let made = write(host, BLOCK_BYTES, |source, out| {
         ws_video::clean_copy(source, max_duration_secs, out)
     })?;
+    Ok(clean(made))
+}
+
+/// Reads what a decoder needs of the video the host holds, which no clean copy
+/// can hold as it is. The host gets nothing to write.
+///
+/// # Errors
+///
+/// Those of [`CopyRefusal`] that the tables of a file can cause.
+pub fn video_source(
+    host: &dyn CopyHost,
+    max_duration_secs: u32,
+) -> Result<convert::Source, CopyRefusal> {
+    let source = Source::new(host, BLOCK_BYTES);
+    convert::source(&source, max_duration_secs).map_err(|refusal| source.refusal(refusal))
+}
+
+/// Writes the clean copy of a video whose pictures the device encoded anew, with
+/// the sound it had. The host holds the source, of `source_len` bytes, and the
+/// pictures of `encoded` behind it. Otherwise as [`clean_video`].
+///
+/// # Errors
+///
+/// As [`clean_video`].
+pub fn converted_video(
+    host: &dyn CopyHost,
+    source_len: u64,
+    encoded: &convert::Encoded,
+    max_duration_secs: u32,
+) -> Result<CleanVideo, CopyRefusal> {
+    let made = write(host, BLOCK_BYTES, |source, out| {
+        convert::clean_copy(source, source_len, encoded, max_duration_secs, out)
+    })?;
+    Ok(clean(made))
+}
+
+fn clean((desc, content_id_text, size): (VideoDesc, String, u64)) -> CleanVideo {
     let VideoDesc {
         display_width: width,
         display_height: height,
         ..
     } = desc;
-    Ok(CleanVideo {
+    CleanVideo {
         file: CleanFile {
             content_id_text,
             size,
@@ -196,7 +233,7 @@ pub fn clean_video(host: &dyn CopyHost, max_duration_secs: u32) -> Result<CleanV
         height,
         has_sound: desc.audio.is_some(),
         hidden_start: desc.hidden_start,
-    })
+    }
 }
 
 /// Writes the clean copy of the sound in the file the host holds, and leaves
@@ -230,13 +267,7 @@ pub(crate) fn write<D>(
     block_bytes: usize,
     copy: impl FnOnce(&Source<'_>, &mut Out<'_>) -> Result<D, Refusal>,
 ) -> Result<(D, String, u64), CopyRefusal> {
-    let source = Source {
-        host,
-        len: host.source_len(),
-        block_bytes,
-        read: Cell::default(),
-        changed: Cell::new(false),
-    };
+    let source = Source::new(host, block_bytes);
     let mut out = Out {
         host,
         piece: Vec::new(),
@@ -246,10 +277,8 @@ pub(crate) fn write<D>(
         failed: false,
     };
     let desc = copy(&source, &mut out).map_err(|refusal| match refusal {
-        Refusal::Io(_) if source.changed.get() => CopyRefusal::Changed,
-        Refusal::Io(_) if out.failed => CopyRefusal::NotWritten,
-        Refusal::Io(_) => CopyRefusal::Unreadable,
-        refusal => refusal.into(),
+        Refusal::Io(_) if !source.changed.get() && out.failed => CopyRefusal::NotWritten,
+        refusal => source.refusal(refusal),
     })?;
     let id = ContentId::from_hash(out.hasher.finalize());
     Ok((desc, id.to_text(), out.size))
@@ -278,7 +307,26 @@ struct Blocks {
     seen: BTreeMap<u64, ContentHash>,
 }
 
-impl Source<'_> {
+impl<'a> Source<'a> {
+    fn new(host: &'a dyn CopyHost, block_bytes: usize) -> Self {
+        Self {
+            host,
+            len: host.source_len(),
+            block_bytes,
+            read: Cell::default(),
+            changed: Cell::new(false),
+        }
+    }
+
+    /// The code of a refusal while nothing but this was at work.
+    fn refusal(&self, refusal: Refusal) -> CopyRefusal {
+        match refusal {
+            Refusal::Io(_) if self.changed.get() => CopyRefusal::Changed,
+            Refusal::Io(_) => CopyRefusal::Unreadable,
+            refusal => refusal.into(),
+        }
+    }
+
     /// Fills `buf` from `offset` on, block by block.
     fn fill(&self, blocks: &mut Blocks, mut offset: u64, mut buf: &mut [u8]) -> Option<()> {
         let size = u64::try_from(self.block_bytes).ok()?;
