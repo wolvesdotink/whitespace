@@ -1,6 +1,7 @@
 // How the pages of the messages ask for new ones, and what they join. What
 // `Messages` itself does is tested in packages/crypto against the hub.
 
+import { waitFor } from "@testing-library/react-native";
 import { ApiProblem } from "@whitespace/api-client";
 import type {
   Conversation,
@@ -265,6 +266,33 @@ it("stops the upload and frees every copy of a photo when the session ends", asy
   await late;
   expect(stopped?.aborted).toBe(true);
   expect(kit.made).toHaveLength(2);
+  expect(kit.revoked).toEqual(kit.made);
+});
+
+it("sends the AVIF of a photo if it is done at the press, and else the JPEG", async () => {
+  const kit = memoryPhotos({ avif: true });
+  const { store, messages } = opened([conversation("1")], {}, kit.kit);
+  const sent: string[] = [];
+  Object.assign(messages, {
+    sendPhoto: async (_: string, { bytes, mediaType }: { bytes: Uint8Array; mediaType: string }) =>
+      sent.push(`${mediaType} ${bytes.subarray(4, 12).join()}`),
+  });
+  await store.look();
+  const blob = Object.assign(new Blob([png(800, 1000, 1)]), { release: jest.fn() });
+  const avif = `image/avif ${Buffer.from("ftypavif").join()}`;
+
+  await store.choosePhoto(ADA, { name: "a.png", blob });
+  // The picked file goes once the encoder has read it.
+  await waitFor(() => expect(blob.release).toHaveBeenCalledTimes(1));
+  expect(await store.sendPhoto("1", ADA, "")).toBeNull();
+  expect(sent).toEqual([avif]);
+
+  kit.avifSteps.push(() => new Promise(() => {}));
+  await store.choosePhoto(ADA, { name: "a.png", blob });
+  await waitFor(() => expect(kit.begun).toHaveLength(2));
+  expect(await store.sendPhoto("1", ADA, "")).toBeNull();
+  expect(sent).toEqual([avif, expect.stringMatching(/^image\/jpeg /)]);
+  expect(kit.begun[1]?.aborted).toBe(true);
   expect(kit.revoked).toEqual(kit.made);
 });
 

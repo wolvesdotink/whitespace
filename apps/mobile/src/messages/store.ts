@@ -18,7 +18,8 @@ import type {
 import { graphemes } from "@whitespace/ui";
 import { AppState } from "react-native";
 import type { PostImage } from "../images/read";
-import type { PhotoRefusal, PickedPhoto, PreparedPhoto } from "../photos/prepare";
+import { PhotoFile } from "../photos/photoFile";
+import type { PhotoRefusal, PickedPhoto } from "../photos/prepare";
 import { type AccountApi, constructText, type NewReport } from "../session/controller";
 import { isCommentTextCode, type Problem, problemOf, problemOfThrown } from "../session/problems";
 import type { Byline } from "../state/accountStores";
@@ -124,7 +125,7 @@ export type Picture = {
 /** The photo that goes with the next message to an account or a group, or why there is none. */
 export type ChosenPhoto =
   | { readonly kind: "making" }
-  | { readonly kind: "ready"; readonly photo: PreparedPhoto }
+  | { readonly kind: "ready"; readonly file: PhotoFile }
   | { readonly kind: "refused"; readonly name: string; readonly refusal: PhotoRefusal };
 
 /** What became of an answer to a story, or why it is not written down. */
@@ -525,22 +526,28 @@ export class ConversationStore {
     this.dropPhoto(place);
     const making: ChosenPhoto = { kind: "making" };
     this.#choose(place, making);
-    const prep = await this.#api.photos?.prepare(blob, null).catch(() => undefined);
-    blob.release?.();
+    const { photos } = this.#api;
+    const prep = await photos?.prepare(blob, null).catch(() => undefined);
     // Another photo, or none, took its place.
     if (this.#photos.get(place) !== making) {
       if (prep?.ok) prep.photo.release();
-    } else if (prep?.ok) this.#choose(place, { kind: "ready", photo: prep.photo });
-    else {
+    } else if (prep?.ok) {
+      const file = new PhotoFile(prep.photo, photos?.avif);
+      this.#choose(place, { kind: "ready", file });
+      // The message can go meanwhile.
+      void file.encode(blob).then(() => blob.release?.());
+      return;
+    } else {
       const refusal = prep?.refusal ?? { kind: "undecodable" };
       this.#choose(place, { kind: "refused", name, refusal });
     }
+    blob.release?.();
   }
 
   dropPhoto(page: string): void {
     const place = this.#keptFor(page);
     const chosen = this.#photos.get(place);
-    if (chosen?.kind === "ready") chosen.photo.release();
+    if (chosen?.kind === "ready") chosen.file.release();
     this.#choose(place, null);
   }
 
@@ -975,7 +982,8 @@ export class ConversationStore {
   async sendPhoto(id: string, place: string, caption: string): Promise<Problem | "over" | null> {
     const chosen = this.photoOf(place);
     if (chosen?.kind !== "ready") return { kind: "unexpected" };
-    const { blob, mediaType } = chosen.photo;
+    chosen.file.choose();
+    const { blob, mediaType } = chosen.file.sent;
     const line = await this.#take(place, caption, (words) =>
       this.#write(async (messages) => {
         const bytes = new Uint8Array(await blob.arrayBuffer());
