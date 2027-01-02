@@ -230,12 +230,12 @@ ARM's code for SVE is 0.03 MB of that, packed, so it stays: libaom chooses it on
 
 A photo of a post or a story goes up as AVIF if that is done and smaller when the person posts, and else as the JPEG. Nobody waits, and nothing on the screen speaks of it. **Built**, apart from the measurement on real phones, below.
 
-- **The pixels.** Once the JPEGs of all picked photos are there, the app decodes the picked file again, crops it in the same way and frees the bitmaps. `WhitespacePixels`, in Kotlin and in Swift in `apps/mobile/modules/vault`, gives red, green and blue of each pixel over white, 14 MB at most. Nothing else of the file comes along, so no place and no name of a camera can. Android gives them in sRGB, without a profile. iOS gives them in the picture's own colours, such as Display P3, with that profile, and in sRGB where the picture has no colours of red, green and blue.
+- **The pixels.** Once the JPEGs of all picked photos are there, the app decodes the picked file again, crops it in the same way and frees the bitmaps. `WhitespacePixels`, in Kotlin and in Swift in `apps/mobile/modules/vault`, gives red, green and blue of each pixel over white, 14 MB at most. Nothing else of the file comes along, so no place and no name of a camera can. Android gives them in sRGB, without a profile. iOS gives a picture with wide colours in Display P3, with the profile of Apple's own Display P3, and every other one in sRGB, without a profile. The profile of the picture itself never goes along: that of a camera, a scanner or a calibrated screen can name a device or a person, and the hub refuses some of them (`image_personal_metadata`). Wide is also what comes in extended sRGB, as an iPhone with a wide screen scales every picture, so there a photo in sRGB goes out in Display P3 too, which costs 548 bytes.
 - **One photo at a time**, for decoding and for encoding (`AvifPhotos` in `src/photos/photoFile.ts`). Removing the photo, another frame, the post itself and the end of the session stop the work and free it.
 - **The choice** falls once for each photo, at the press and before anything is signed. What is not done by then stops for good, so another press sends the same file again and uploads nothing twice. A signed post or story keeps its files.
-- **The way back.** On `media_type_not_supported`, `image_malformed` or `scan_failed` for an AVIF, the app sends the same post again by itself, with the JPEG of every photo, and sends JPEG until it starts again. That is the next value of the same pending post (`revisePost`): photos that stay are not uploaded again, and nothing was published yet, since the hub takes the files before the post. A story is signed anew in the same way.
-- **`scan_failed` settles the try.** The hub says it with 503 and keeps nothing. Before, the app asked again with the same file, and the next value of the post had to wait up to 641 seconds for a late copy of the first one. Now it counts as an answer. If a late copy still arrives and the hub takes it, no post names that manifest, and the hub deletes it after seven days.
-- **A draft that comes back** takes an AVIF with its own type and bytes. It has no JPEG beside it, so if the hub refuses it, the person reads that the photo could not be read. Another frame makes a JPEG of it again.
+- **The way back.** On `media_type_not_supported`, `image_malformed` or `scan_failed` for an AVIF with a JPEG beside it, the app sends the same post again by itself, with the JPEG of every photo, and sends JPEG until it starts again. That is the next value of the same pending post (`revisePost`): photos that stay are not uploaded again, and nothing was published yet, since the hub takes the files before the post. A story is signed anew in the same way.
+- **`scan_failed` settles the try.** The hub says it with 503 and keeps nothing. Before, the app asked again with the same file, and the next value of the post had to wait up to 641 seconds for a late copy of the first one. Now it counts as an answer. But it is no verdict on the file, since the hub's decoder may only be busy. So it ends the try only for a photo that the app has as a JPEG too (`hasOther` in `packages/crypto`), and only while nothing is signed. Without a JPEG it is what it was: another try later, and the words for a server that fails. If a late copy still arrives and the hub takes it, no post names that manifest, and the hub deletes it after seven days.
+- **A draft that comes back** takes an AVIF with its own type and bytes. It has no JPEG beside it, so if the hub says that it is malformed, the person reads that the photo could not be read. Another frame makes a JPEG of it again.
 - **The kept stories** on the phone hold the file that was published, so that a highlight made of one names the same photo. Saved to the phone, it is called `.avif`.
 - **Phones could not show an AVIF until now.** Their decoder asked for the size with the function that reads none of AVIF (`headerSize`), so each smaller version failed and the original was loaded after it. It reads them now, and a test keeps it so.
 
@@ -270,14 +270,43 @@ A photo of a post or a story goes up as AVIF if that is done and smaller when th
 For one person with an old Android phone, in about ten minutes once the app is built. What decides: if the time is longer than people write, speed 9 at level 14 is the next choice.
 
 1. Build the library for the phone: `apps/mobile/scripts/build-native.sh android`.
-2. In `nativeAvifEncoder` of `apps/mobile/src/photos/nativePhotos.ts`, put `const began = performance.now();` above `const pixels`, and `console.warn("AVIF", source.length, performance.now() - began, pixels.width, pixels.height, made.kind === "encoded" && made.file.length);` after the line with `encodePhoto`. Do not commit that.
-3. Start a test hub that takes AVIF: `WS_TEST_HUB_AVIF=yes WS_TEST_HUB_PORT=20080 cargo run --locked -p ws-api --example test_hub`. It needs Postgres and the package `aom-tools`, and prints its root key.
+2. In `apps/mobile/src/photos/nativePhotos.ts`, put this line above the last `return` of `asJpeg`:
+
+   ```ts
+   console.warn("JPEG", new Date().toISOString(), width, height, bytes.length);
+   ```
+
+   And change `nativeAvifEncoder` like this. Do not commit either.
+
+   ```diff
+   -    const read = async (copy: ImageRef) =>
+   -      signal.aborted ? null : requireNativeModule<Pixels>("WhitespacePixels").of(copy);
+   +    let began = 0;
+   +    const read = async (copy: ImageRef) => {
+   +      began = Date.now();
+   +      return requireNativeModule<Pixels>("WhitespacePixels").of(copy);
+   +    };
+   ```
+
+   ```diff
+          const { width, height } = pixels;
+   -      return encodePhoto(pixels, signal).then((made) =>
+   +      const had = Date.now();
+   +      const told = (made: PhoneEncoder.PhotoResult) => {
+   +        const bytes = made.kind === "encoded" ? made.file.length : made.kind;
+   +        const times = [had - began, Date.now() - had];
+   +        console.warn("AVIF", new Date().toISOString(), width, height, bytes, ...times);
+   +        return made;
+   +      };
+   +      return encodePhoto(pixels, signal).then(told).then((made) =>
+   ```
+3. Start a test hub that takes AVIF: `DATABASE_URL=postgres://whitespace:whitespace@localhost:54320/whitespace WS_TEST_HUB_AVIF=yes WS_TEST_HUB_PORT=20080 cargo run --locked -p ws-api --example test_hub`. It needs the Postgres of `CONTRIBUTING.md` and the package `aom-tools`, and prints its root key.
 4. Connect the phone, and run `adb reverse tcp:20080 tcp:20080`. Then, in `apps/mobile`, with the key from step 3: `EXPO_PUBLIC_HUB_URL=http://127.0.0.1:20080 EXPO_PUBLIC_HUB_ROOT_KEY=<key> pnpm exec expo run:android --device`.
-5. Sign up, and add one photo of the phone's own camera to a post. The terminal prints its bytes, the milliseconds until the AVIF was done, its size in pixels and the bytes of the AVIF. Write them down.
-6. Add ten photos at once. Write down the time from the first to the last line, and whether the phone is warm in the hand, and read `adb shell dumpsys battery` (`temperature`, in tenths of a degree) before and after.
+5. Sign up, and add one photo of the phone's own camera to a post. The terminal prints two lines, each with the time of day, the two sides and the bytes of the file: one for the JPEG and one for the AVIF. The line of the AVIF ends with two times in milliseconds: that for reading the pixels, and that of the encoder. Write both lines down.
+6. Add ten photos at once. Write down the time of day in the first and in the last line, and whether the phone is warm in the hand, and read `adb shell dumpsys battery` (`temperature`, in tenths of a degree) before and after.
 7. Post one photo, and look at it in the profile. Compare its colours with the gallery's.
 
-An iPhone needs a Mac and a hub with a certificate, since nothing leads its port 20080 to the computer. Build with `build-native.sh ios` and `expo run:ios --device`; the other steps are the same. Use a photo of the phone's own camera there too: it is in Display P3, and its reds show whether the profile came along.
+An iPhone needs a Mac and a hub with a certificate, since nothing leads its port 20080 to the computer. Build with `build-native.sh ios` and `expo run:ios --device --configuration Release`: in a debug build Swift's loop over the pixels is many times slower. A release build prints to the log of the phone, which Apple's app Console shows on the Mac once its menu Action includes info messages. The other steps are the same. Use a photo of the phone's own camera there too: it is in Display P3, and its reds show whether its colours came along.
 
 ## Build steps
 
@@ -298,6 +327,6 @@ An iPhone needs a Mac and a hub with a certificate, since nothing leads its port
 - The set holds few faces, and no test with people was made. SSIMULACRA2 follows such tests well, but it is not one.
 - The energy of a server, a phone and a network is from averages and estimates, not measured.
 - No real phone has run the encoder. Its times come from a computer, and "8 times slower" is an estimate. The code for a phone's processor has run in an emulator only, and that for iOS in CI's build only.
-- `PixelsModule.swift` was written on a computer that cannot compile it. CI compiles it, but nothing runs it: that the colours of a photo in Display P3 stay right on an iPhone has to be seen there.
+- `PixelsModule.swift` was written on a computer that cannot compile it. CI compiles it, but nothing runs it: that the colours of a photo in Display P3 stay right on an iPhone has to be seen there. That a phone with a wide screen scales in extended sRGB is read from Expo's source and Apple's documentation. The hub's check takes the profile of Display P3 that Apple made in 2015 [M]; one that a newer iOS writes has not been tried.
 - The memory of the pixels on a phone is counted from their number, not measured.
 - The encoder of iOS, and what Safari answers to `toBlob`.
