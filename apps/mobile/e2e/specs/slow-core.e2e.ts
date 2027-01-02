@@ -18,37 +18,33 @@ test("a client core that arrives after 15 seconds lifts the cover, says so, and 
   await page.clock.install({ time: start });
   await page.clock.pauseAt(start);
   const core = await holdCore(page, stack.coreChunk);
-  await page.goto("/");
-  // The 15 seconds start when the page asks for the core, which it does
-  // once its first timers ran. The clock moves in steps of `STEP` until
-  // then, so that moment lies within the last step.
+  // The page asks for the core before it draws, so its `load` waits for it too.
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const cover = page.getByTestId("session-loading");
+  await expect(cover).toBeAttached();
+  expect(core.requested()).toBe(true);
+  // The 15 seconds start with the session, which starts as the cover is
+  // drawn, once its first timers ran: within the first step of the clock.
   const STEP = 100;
   let elapsed = 0;
   const advance = async (ms: number) => {
     await page.clock.runFor(ms);
     elapsed += ms;
   };
-  while (!core.requested()) {
-    expect(elapsed, "the page did not ask for the core").toBeLessThan(5_000);
-    await advance(STEP);
-  }
-  const asked = elapsed;
   // The opening ends 850 ms after the page became interactive.
   const launch = page.locator("#launch");
   while ((await launch.count()) > 0) {
-    expect(elapsed - asked, "the launch screen stays").toBeLessThan(5_000);
+    expect(elapsed, "the launch screen stays").toBeLessThan(5_000);
     await advance(STEP);
   }
-  const cover = page.getByTestId("session-loading");
   await expect(cover).toBeVisible();
   await expect(cover).toHaveText(text("profile.body"));
   await shoot(page, "cover");
 
-  // The page asked after `asked - STEP`, so the cover may lift no earlier
-  // than `asked - STEP + 15 s`: 14.8 seconds tells 15 from 14 apart.
-  await advance(asked + 14_800 - elapsed);
+  // 14.8 seconds tells 15 from 14 apart.
+  await advance(14_800 - elapsed);
   await expect(cover, "the cover lifted before 15 seconds").toBeVisible();
-  await advance(asked + 15_000 - elapsed);
+  await advance(15_000 + STEP - elapsed);
   await expect(cover).toHaveCount(0);
   // What follows does not depend on the time.
   await page.clock.resume();

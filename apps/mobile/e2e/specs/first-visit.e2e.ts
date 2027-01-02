@@ -1,4 +1,6 @@
 import { gzipSync } from "node:zlib";
+import type { Page } from "@playwright/test";
+import type { Locale } from "@whitespace/i18n";
 import { expect, test } from "../fixtures";
 import { appReady, expectWelcome } from "../support/app";
 import { text } from "../support/messages";
@@ -8,7 +10,24 @@ import { text } from "../support/messages";
  * January 2027. Brotli, which a browser gets, makes them a quarter smaller and
  * takes half a minute. Before you raise it, read docs/performance.md.
  */
-const START_BUDGET = 1_900_000;
+const START_BUDGET = 1_740_000;
+
+/** The languages whose words were asked for, in order. */
+const languagesIn = (requests: readonly string[]) =>
+  requests.flatMap((url) => url.match(/\/(de|en)-[0-9a-f]+\.js$/)?.[1] ?? []);
+
+/** The script with the German words. */
+const GERMAN = /\/de-[0-9a-f]+\.js$/;
+
+/** As somebody does in the settings of the browser while the page is open. */
+const prefer = (page: Page, language: string) =>
+  page.evaluate((tag) => {
+    Object.defineProperty(navigator, "languages", { value: [tag], configurable: true });
+    window.dispatchEvent(new Event("languagechange"));
+  }, language);
+
+const heading = (page: Page, locale: Locale) =>
+  page.getByRole("heading", { name: text("welcome.title", undefined, locale) });
 
 test("a first visit paints the shell, lifts the cover and shows the welcome screen", async ({
   page,
@@ -21,10 +40,14 @@ test("a first visit paints the shell, lifts the cover and shows the welcome scre
   await expectWelcome(page);
   await expect(page.getByRole("button", { name: text("welcome.create") })).toBeEnabled();
   await shoot(page, "welcome");
-  // The client core arrived as its own chunk.
-  expect(requests).toContain(`${stack.url}${stack.coreChunk}`);
+  // The client core arrived as its own chunk, once, and was asked for before
+  // anything was drawn, which the typeface shows.
+  const core = `${stack.url}${stack.coreChunk}`;
+  expect(requests.filter((url) => url === core)).toHaveLength(1);
+  expect(requests.indexOf(core)).toBeLessThan(requests.findIndex((url) => url.endsWith(".ttf")));
   // The messenger is as large, and waits for a person who opens their messages.
   expect(requests).not.toContain(`${stack.url}${stack.messengerChunk}`);
+  expect(languagesIn(requests)).toEqual(["en"]);
   const scripts = [...new Set(requests)].filter((url) => url.endsWith(".js"));
   const sizes = scripts.map(async (url) => {
     const script = await fetch(url);
@@ -32,6 +55,55 @@ test("a first visit paints the shell, lifts the cover and shows the welcome scre
   });
   const start = (await Promise.all(sizes)).reduce((sum, size) => sum + size, 0);
   expect(start).toBeLessThan(START_BUDGET);
+});
+
+test("another language arrives when it is chosen, and until it can the app keeps its words", async ({
+  page,
+  guard,
+  requests,
+}) => {
+  await page.goto("/");
+  await appReady(page);
+  expect(languagesIn(requests)).toEqual(["en"]);
+  await page.route(GERMAN, (route) => {
+    guard.allowMissing(new URL(route.request().url()).pathname);
+    return route.abort("internetdisconnected");
+  });
+  const failed = page.waitForEvent("requestfailed");
+  await prefer(page, "de-AT");
+  await failed;
+  await expect(heading(page, "en")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await page.unroute(GERMAN);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(heading(page, "de")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "de");
+  // Back to a language the page has, which needs no connection.
+  await prefer(page, "en-GB");
+  await expect(heading(page, "en")).toBeVisible();
+  expect(languagesIn(requests)).toEqual(["en", "de", "de"]);
+});
+
+test.describe("in German", () => {
+  test.use({ locale: "de-DE" });
+
+  test("an app whose words do not arrive says so in the person's language, and loads again", async ({
+    page,
+    guard,
+  }) => {
+    await page.route(GERMAN, (route) => {
+      guard.allowMissing(new URL(route.request().url()).pathname);
+      return route.abort("connectionreset");
+    });
+    await page.goto("/");
+    await expect(page.getByRole("alert")).toHaveText(text("unavailable.coreBody", undefined, "de"));
+    await expect(page.locator("#launch")).toHaveCount(0);
+    await page.unroute(GERMAN);
+    await page.getByRole("button", { name: text("drawingError.again", undefined, "de") }).click();
+    await expect(heading(page, "de")).toBeVisible();
+    const { consoleErrors } = await guard.settle();
+    expect(consoleErrors).toEqual([expect.stringContaining("NoWords")]);
+  });
 });
 
 test("a browser that refuses all storage says so, and still shows the public pages", async ({

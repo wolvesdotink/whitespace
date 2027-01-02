@@ -1,9 +1,9 @@
-// The client core is a chunk of its own that the app loads after it
-// starts (`loadCore` in session/environment.ts), so the first screen does
+// The client core is a chunk of its own that the app loads beside its start
+// (ahead.ts and `loadCore` in session/environment.ts), so the first script does
 // not wait for 1.63 MB of WebAssembly. Any import of `@whitespace/crypto`,
 // or of a subpath of it, that is not a type import puts the core into the
 // bundle every start loads: a value import, a bare or side-effect import,
-// a `require`, or a dynamic `import(` anywhere but the session's loader.
+// a `require`, or a dynamic `import(` anywhere but in those two files.
 // That holds for the app's sources and for the design system's, which the
 // app bundles. Only the tests and their helpers may import values. A scan
 // of sources cannot see an import that reaches the core through another
@@ -19,8 +19,8 @@ import { join, relative } from "node:path";
 const APP = join(__dirname, "..");
 const UI = join(__dirname, "../../../../packages/ui/src");
 const SKIPPED = new Set(["__tests__", "testing"]);
-/** The one file that may load the core, by a dynamic import. */
-const LOADER = "apps/mobile/src/session/environment.ts";
+/** The files that may load the core, by a dynamic import: the session's, and the one that asks ahead of it. */
+const LOADERS = ["apps/mobile/src/session/environment.ts", "apps/mobile/src/ahead.ts"];
 
 function sources(directory: string): string[] {
   return readdirSync(directory).flatMap((name) => {
@@ -69,7 +69,7 @@ it("takes only types from the client core's package, in the app and in the desig
   const root = join(APP, "../../..");
   const found = [...sources(APP), ...sources(UI)].flatMap((path) => {
     const file = relative(root, path);
-    return coreImports(readFileSync(path, "utf8"), file === LOADER).map(
+    return coreImports(readFileSync(path, "utf8"), LOADERS.includes(file)).map(
       (statement) => `${file}: ${statement.replace(/\s+/g, " ")}`,
     );
   });
