@@ -74,7 +74,7 @@ async function encode(
       const stop = () => resolve(null);
       signal.addEventListener("abort", stop, { signal: ended.signal });
       timer = setTimeout(() => {
-        isTooSlow = !wasHidden;
+        if (!wasHidden) isTooSlow = true;
         stop();
       }, MOST);
       worker.onerror = stop;
